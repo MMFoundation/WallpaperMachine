@@ -51,7 +51,8 @@ REVIEW = ("cs", "review", "--file-list", "-", "--null", "--output-format", "json
 HEALTHY = Decimal("9.0")  # a file outside the baseline may not score below this
 STEP = Decimal("0.1")  # the precision of a baseline entry, and the gain that asks for an update
 MESSAGE_LIMIT = 200
-# A long unbroken run in what cs says about a failure could be a credential: never printed, never stored.
+# A precaution for what cs says about a failure: a run of 32 or more letters, digits or +/=_- is masked
+# before the message is printed or stored. A shorter credential, or one broken by another character, is not.
 TOKEN_LIKE = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
 
 
@@ -71,8 +72,8 @@ def first_line(text):
 
 
 def shown(message, root):
-    """What cs said, as the check prints and stores it: paths relative to the checkout, anything
-    token-like masked (before the cut, so no part of it survives), then one short line."""
+    """What cs said, as the check prints and stores it: paths relative to the checkout, every
+    `TOKEN_LIKE` run masked (before the cut, so the cut cannot leave part of one), then one short line."""
     return first_line(TOKEN_LIKE.sub("[masked]", message.replace(f"{root}/", "")))
 
 

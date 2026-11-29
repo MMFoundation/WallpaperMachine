@@ -346,6 +346,11 @@ lists only the files below 9.0, each with its score rounded down to one decimal:
 - a file CodeScene gives no score (nothing scorable in it, such as a header of
   declarations) is ignored.
 
+The CodeScene check on a pull request is stricter than this ratchet: it fails on
+any new finding in a changed file, test code included, even when the file's score
+still satisfies the ratchet. `cs delta origin/main` lists the same findings
+locally.
+
 The output is one line per file that moved or broke the ratchet, then a one-line
 verdict:
 
@@ -371,9 +376,13 @@ could not run at all. That last case prints `MISSING code health not checked:
 git could not name the merge base. On a developer Mac the usual cause of a `cs`
 that exits without a result is that it is not signed in; the person signs in with
 `cs auth login` in their own terminal. A check that did not run never reads as a
-pass. A reason quoted from `cs` is its first line, cut to 200 characters, with any
-long unbroken run of letters and digits replaced by `[masked]`, so that nothing
-that could be a credential reaches the terminal or the report.
+pass.
+
+A reason quoted from `cs` is its first line, cut to 200 characters. Before the
+cut, a run of 32 or more letters, digits or `+/=_-` is replaced by `[masked]`,
+in the terminal and in the report. That is a precaution against a token in what
+`cs` says, not a guarantee: a shorter credential, or one broken by any other
+character, is quoted as it is.
 
 `--update-baseline` rewrites the entries of the reviewed files: a file below 9.0
 takes its score rounded down, a file at 9.0 or above leaves the baseline, and so

@@ -127,7 +127,7 @@ check prints `MISSING code health not checked` instead of passing.
 
 - Install it as CodeScene describes (see [References](#references)) and sign in
   once with `cs auth login`, in your own terminal; it opens a browser. The check
-  uses the stored session and never reads or prints credentials.
+  runs `cs` with the stored session and never reads the session itself.
 - `cs auth` is for the person at the keyboard only. Never run it from a script or
   an agent session: what it prints about the session can include the stored token,
   which must not reach a log or a transcript. The scripts here call only
