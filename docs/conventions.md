@@ -61,10 +61,10 @@ Adding a new target, source directory, resource or build setting means editing
   Reaching for a singleton or `Bundle.main` in the middle of a method is what
   makes a type untestable; put it in the initializer default instead.
 - **Filesystem and process work belongs in an `actor`** (`WallpaperImportService`,
-  `WorkshopDownloader`); observable UI state belongs in a `@MainActor` store
-  (`BridgeStore`, `WorkshopStore`, `SoftwareUpdateStatus`). Long operations honour
-  cancellation with `try Task.checkCancellation()` and clean up staging in
-  `defer`.
+  `UserAssetWorker`, `LockScreenExtensionRegistration`); observable UI state
+  belongs in a `@MainActor` store (`BridgeStore`, `WorkshopStore`,
+  `SoftwareUpdateStatus`). Long operations honour cancellation with
+  `try Task.checkCancellation()` and clean up staging in `defer`.
 - **Stateless namespaces are `enum` with `static` members**, not empty structs or
   classes (`AppLog`, `ClientPaths`).
 - **Errors are typed values, not strings**: a small struct conforming to
