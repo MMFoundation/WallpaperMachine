@@ -36,12 +36,13 @@ The allowlist is one table, `WallpaperBackupPreferenceCatalog`: each row names a
 preference's key and the check its value passes before a restore writes it, so a key is
 allowed only because it has a check. A key without a row is never exported, a backup
 that carries one is refused whole, and a store does not add its own. Backing up a new
-preference is one row there, plus its key in `WallpaperBackupPreferenceCatalogTests`,
-which spells the keys out because they are inside the backup files people keep. Playlists, smart queries and
-wallpaper metadata decode leniently, so they are checked against the schema each type
-declares beside its decoder (`rawSchema` in `WallpaperPlaylist.swift` and
-`WallpaperMetadataStore.swift`); the sync folder below checks its snapshot against the
-same ones.
+preference is one row there and two entries in `WallpaperBackupPreferenceCatalogTests`:
+its key in the list that spells the keys out, because they are inside the backup files
+people keep, and a row with a value the app stores under the key and one a restore
+refuses. Playlists, smart queries and wallpaper metadata decode leniently, so they are
+checked against the schema each type declares beside its decoder (`rawSchema` in
+`WallpaperPlaylist.swift` and `WallpaperMetadataStore.swift`); the sync folder below
+checks its snapshot against the same ones.
 
 Choose a backup to preview its contents, conflicts and missing-resource warnings.
 **Keep what is on this Mac** preserves conflicting per-display playlists, their
