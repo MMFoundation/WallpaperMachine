@@ -1091,7 +1091,9 @@ topic file that uses this harness, in either shape the tree already has. One is 
 registered binary, so the registry does not change. The other is an executable of its own
 that links `scene_test_support`, as `scene_lighting_fog_test` and the other names in that
 file's `scene_render_test` list do; it joins `REGRESSION_BINARIES` with its GPU flag set
-([C++/CMake test binaries](#ccmake-test-binaries)).
+([C++/CMake test binaries](#ccmake-test-binaries)). The one exception is a test that needs
+the older driver in that source's anonymous namespace (`DrawWithRenderer`, `RebuildWatch`):
+it still goes there until the driver is lifted into `tests/support/`.
 
 - **Fixtures** (`scene_package.hpp`, no GPU). A `ScenePackage` is a scratch loose project
   folder in the system temp directory, removed when it goes out of scope. `Put` and

@@ -94,7 +94,9 @@ override rule, 13 cells matched before the fix and all 22 to the 8-bit level aft
 1. Write the general test first, in the test binary that owns the area (for example
    `particle_parity_test`), named for the behavior, not the wallpaper, and failing on
    the current code. A test that asserts the old, wrong behavior is replaced, citing
-   the probe evidence.
+   the probe evidence. A new GPU scene test goes into a topic file, not into
+   `metal_scene_draw_smoke.mm`
+   ([synthetic scene harness](renderer.md#synthetic-scene-harness)).
 2. Iterate with an incremental build of the touched targets, then run them:
    `cmake --build artifacts/renderer/bin --target <test> metal_scene_draw_smoke -j 8`
    and `artifacts/renderer/bin/tests/<test> --gtest_filter='<Suite>.*'`.
