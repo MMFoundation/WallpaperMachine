@@ -1291,14 +1291,15 @@ class ThanksTests(unittest.TestCase):
 
     def test_every_language_thanks_the_same_logins(self):
         names = ("[@one](https://github.com/one)", "[@two](https://github.com/two)", "[@three](https://github.com/three)")
-        self.assertEqual(release_notes.thanks_line("english", ("one",)),
+        self.assertEqual(release_notes.BY_CODE["english"].thanks_line(("one",)),
                          f"Thanks to {names[0]} for contributing to this release.")
-        self.assertEqual(release_notes.thanks_line("english", ("one", "two", "three")),
+        self.assertEqual(release_notes.BY_CODE["english"].thanks_line(("one", "two", "three")),
                          f"Thanks to {names[0]}, {names[1]} and {names[2]} for contributing to this release.")
-        self.assertEqual(release_notes.thanks_line("chinese", ("one", "two")), f"感谢 {names[0]} 和 {names[1]} 为本版本做出的贡献。")
-        self.assertEqual(release_notes.thanks_line("korean", ("one", "two")),
+        self.assertEqual(release_notes.BY_CODE["chinese"].thanks_line(("one", "two")),
+                         f"感谢 {names[0]} 和 {names[1]} 为本版本做出的贡献。")
+        self.assertEqual(release_notes.BY_CODE["korean"].thanks_line(("one", "two")),
                          f"이번 릴리스에 기여해 주신 {names[0]}, {names[1]} 님께 감사드립니다.")
-        self.assertIsNone(release_notes.thanks_line("english", ()))
+        self.assertIsNone(release_notes.BY_CODE["english"].thanks_line(()))
 
     def test_each_language_joins_one_two_and_three_logins_its_own_way(self):
         logins = ("one", "two", "three")
@@ -1317,7 +1318,7 @@ class ThanksTests(unittest.TestCase):
         for code, lines in expected.items():
             for count, line in enumerate(lines, start=1):
                 with self.subTest(code=code, count=count):
-                    self.assertEqual(release_notes.thanks_line(code, logins[:count]), line)
+                    self.assertEqual(release_notes.BY_CODE[code].thanks_line(logins[:count]), line)
 
     def test_github_is_asked_once_for_each_address_oldest_commit_first(self):
         asked = []

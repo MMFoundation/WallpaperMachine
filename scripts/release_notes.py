@@ -72,13 +72,10 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 # CHANGELOG.md and on the release page.
 BANNERS = Path("Resources") / "ReleaseBanners"
 BANNER_TYPES = (".png", ".jpg")
-# The file name each language block's banner takes after `x.y.z`; translations fall back to English's.
-BANNER_SUFFIXES = {"english": "", "chinese": ".zh-Hans", "korean": ".ko"}
 BANNER = re.compile(r"^!\[(?P<alt>[^\]\n]*)\]\((?P<path>Resources/ReleaseBanners/(?P<name>[^/)\s]+))\)[ \t]*$", re.MULTILINE)
 # A version's note from the developer, committed before the version is cut in every language,
 # with the same file-name suffixes as the banners. It is printed as written, never by the model.
 DEVELOPER_NOTES = Path("Resources") / "ReleaseNotes"
-DEVELOPER_NOTE_HEADINGS = {"english": "A note from the developer", "chinese": "开发者的话", "korean": "개발자의 말"}
 APPLICATION = "WallpaperMachine"
 
 # `type(scope)!: subject`, the convention docs/conventions.md describes.
@@ -196,36 +193,8 @@ MODEL_SECTIONS = (
     ("improved", "Improvements"),
     ("fixed", "Bug Fixes"),
 )
-# Category headings inside a language block, conventional-changelog's names. The
-# model writes the first five; performance and other appear only in commit listings
-# and older sections.
-LANGUAGE_HEADINGS = {
-    "english": {**dict(MODEL_SECTIONS), "performance": "Performance Improvements", "other": "Other Changes"},
-    "chinese": {
-        "highlights": "亮点",
-        "breaking": "不兼容变更",
-        "new": "新功能",
-        "improved": "改进",
-        "fixed": "问题修复",
-        "performance": "性能改进",
-        "other": "其他变更",
-    },
-    "korean": {
-        "highlights": "주요 변경 사항",
-        "breaking": "호환되지 않는 변경 사항",
-        "new": "새로운 기능",
-        "improved": "개선 사항",
-        "fixed": "버그 수정",
-        "performance": "성능 개선",
-        "other": "기타 변경 사항",
-    },
-}
-LANGUAGE_BLOCKS = (("english", "English"), ("chinese", "简体中文"), ("korean", "한국어"))
 # Shared version boundary with the app's release-history validation.
 KOREAN_NOTES_VERSION = (1, 5, 7)
-CJK = re.compile(r"[\u4e00-\u9fff]")
-HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
-LATIN = re.compile(r"[A-Za-z]")
 SYSTEM_PROMPT = """\
 You are the release editor for WallpaperMachine, a native macOS app for Apple silicon \
 that plays Wallpaper Engine scene, video and web wallpapers on the desktop and, \
@@ -333,6 +302,101 @@ class Bullet(NamedTuple):
 
     texts: dict
     commits: tuple
+
+
+class Language(NamedTuple):
+    """One language of the notes: everything that differs from one language block to the next.
+
+    `code` is the model's JSON key and the key of every language-keyed dict. `block` is the
+    `###` heading the language's notes stand under. `suffix` is what the file names of its
+    banner and developer's note take after `x.y.z`. `script` proves a text is written in it.
+    `headings` names the `####` categories, conventional-changelog's names: the model writes
+    the first five; performance and other appear only in commit listings and older sections.
+    """
+
+    code: str
+    block: str
+    suffix: str
+    script: re.Pattern
+    headings: dict
+    developer_note: str
+    nothing_since: str
+    nothing_at_all: str
+    thanks: str
+    separator: str
+    final_separator: str
+
+    def nothing_to_say(self, previous):
+        """What stands in for the notes of a range with no user-visible change."""
+        return self.nothing_since.format(previous=previous) if previous else self.nothing_at_all
+
+    def thanks_line(self, logins):
+        """The sentence the block ends with when outside contributors are in the range."""
+        if not logins:
+            return None
+        *others, last = (f"[@{login}](https://github.com/{login})" for login in logins)
+        names = f"{self.separator.join(others)}{self.final_separator}{last}" if others else last
+        return self.thanks.format(names=names)
+
+
+ENGLISH = Language(
+    code="english",
+    block="English",
+    suffix="",
+    script=re.compile(r"[A-Za-z]"),
+    headings={**dict(MODEL_SECTIONS), "performance": "Performance Improvements", "other": "Other Changes"},
+    developer_note="A note from the developer",
+    nothing_since="No user-visible changes since `{previous}`.",
+    nothing_at_all="No user-visible changes in this history.",
+    thanks="Thanks to {names} for contributing to this release.",
+    separator=", ",
+    final_separator=" and ",
+)
+CHINESE = Language(
+    code="chinese",
+    block="简体中文",
+    suffix=".zh-Hans",
+    script=re.compile(r"[\u4e00-\u9fff]"),
+    headings={
+        "highlights": "亮点",
+        "breaking": "不兼容变更",
+        "new": "新功能",
+        "improved": "改进",
+        "fixed": "问题修复",
+        "performance": "性能改进",
+        "other": "其他变更",
+    },
+    developer_note="开发者的话",
+    nothing_since="自 `{previous}` 以来没有用户能察觉的变化。",
+    nothing_at_all="这段历史里没有用户能察觉的变化。",
+    thanks="感谢 {names} 为本版本做出的贡献。",
+    separator="、",
+    final_separator=" 和 ",
+)
+KOREAN = Language(
+    code="korean",
+    block="한국어",
+    suffix=".ko",
+    script=re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]"),
+    headings={
+        "highlights": "주요 변경 사항",
+        "breaking": "호환되지 않는 변경 사항",
+        "new": "새로운 기능",
+        "improved": "개선 사항",
+        "fixed": "버그 수정",
+        "performance": "성능 개선",
+        "other": "기타 변경 사항",
+    },
+    developer_note="개발자의 말",
+    nothing_since="`{previous}` 이후 사용자에게 표시되는 변경 사항이 없습니다.",
+    nothing_at_all="이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.",
+    thanks="이번 릴리스에 기여해 주신 {names} 님께 감사드립니다.",
+    separator=", ",
+    final_separator=", ",
+)
+# The order of the language blocks in a section. A translation without its own banner shares English's.
+LANGUAGES = (ENGLISH, CHINESE, KOREAN)
+BY_CODE = {language.code: language for language in LANGUAGES}
 
 
 def git(*args, cwd=ROOT):
@@ -560,20 +624,6 @@ def outside_contributors(entries, repo=None, environ=None, lookup=None):
     return tuple(thanked.values())
 
 
-def thanks_line(code, logins):
-    """The sentence a language block ends with when outside contributors are in the range."""
-    if not logins:
-        return None
-    names = [f"[@{login}](https://github.com/{login})" for login in logins]
-    if code == "english":
-        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        return f"Thanks to {listed} for contributing to this release."
-    if code == "chinese":
-        listed = names[0] if len(names) == 1 else "、".join(names[:-1]) + " 和 " + names[-1]
-        return f"感谢 {listed} 为本版本做出的贡献。"
-    return f"이번 릴리스에 기여해 주신 {', '.join(names)} 님께 감사드립니다."
-
-
 def compare_url(previous, tag, repo):
     """The comparison with the previous version, or the commit list of a first release."""
     if not repo:
@@ -583,12 +633,12 @@ def compare_url(previous, tag, repo):
     return f"https://github.com/{repo}/commits/{tag}"
 
 
-def banner_path(version, root=ROOT, code="english"):
+def banner_path(version, root=ROOT, language=ENGLISH):
     """A language's banner picture relative to `root`, as a POSIX path, or None.
 
     A language without its own picture shares the English one.
     """
-    for suffix in dict.fromkeys((BANNER_SUFFIXES[code], "")):
+    for suffix in dict.fromkeys((language.suffix, ENGLISH.suffix)):
         for kind in BANNER_TYPES:
             candidate = BANNERS / f"{display_version(version)}{suffix}{kind}"
             if (Path(root) / candidate).is_file():
@@ -596,17 +646,17 @@ def banner_path(version, root=ROOT, code="english"):
     return None
 
 
-def banner_line(version, root=ROOT, code="english"):
+def banner_line(version, root=ROOT, language=ENGLISH):
     """The image line a language block opens with when the version has a banner, or None."""
-    path = banner_path(version, root, code)
+    path = banner_path(version, root, language)
     return f"![{APPLICATION} {display_version(version)}]({path})" if path else None
 
 
 def banner_names(version):
     """Every banner file name a section of `version` may point at."""
     number = display_version(version)
-    return {(BANNERS / f"{number}{suffix}{kind}").as_posix()
-            for suffix in BANNER_SUFFIXES.values() for kind in BANNER_TYPES}
+    return {(BANNERS / f"{number}{language.suffix}{kind}").as_posix()
+            for language in LANGUAGES for kind in BANNER_TYPES}
 
 
 def developer_notes(version, root=ROOT):
@@ -617,7 +667,7 @@ def developer_notes(version, root=ROOT):
     any of which would change how the section is read.
     """
     number = display_version(version)
-    paths = {code: Path(root) / DEVELOPER_NOTES / f"{number}{BANNER_SUFFIXES[code]}.md" for code, _ in LANGUAGE_BLOCKS}
+    paths = {language.code: Path(root) / DEVELOPER_NOTES / f"{number}{language.suffix}.md" for language in LANGUAGES}
     present = {code for code, path in paths.items() if path.is_file()}
     if not present:
         return None
@@ -635,23 +685,6 @@ def developer_notes(version, root=ROOT):
         notes[code] = "\n\n".join(paragraphs)
     require_translations(notes, f"developer's note of {number}")
     return notes
-
-
-def nothing_to_say(previous):
-    span = f"since `{previous}`" if previous else "in this history"
-    return f"No user-visible changes {span}."
-
-
-def nothing_to_say_zh(previous):
-    if previous:
-        return f"自 `{previous}` 以来没有用户能察觉的变化。"
-    return "这段历史里没有用户能察觉的变化。"
-
-
-def nothing_to_say_ko(previous):
-    if previous:
-        return f"`{previous}` 이후 사용자에게 표시되는 변경 사항이 없습니다."
-    return "이 기록에는 사용자에게 표시되는 변경 사항이 없습니다."
 
 
 def install_footer(version, target=None, built_from=None):
@@ -702,7 +735,7 @@ def release_body(notes, version, built_from=None, repo=None, compare=None):
     repository; without a repository there is no address for it, and it is left out.
     """
     validated = require_localized_notes(notes, version).split(NOTES_END, 1)[0]
-    english = language_blocks(validated)["english"]
+    english = language_blocks(validated)[ENGLISH.code]
 
     def published(match):
         if not repo:
@@ -711,7 +744,7 @@ def release_body(notes, version, built_from=None, repo=None, compare=None):
         return f"![{match.group('alt')}]({address})"
 
     english = BANNER.sub(published, english)
-    parts = [f"### English\n\n{english.strip()}"]
+    parts = [f"### {ENGLISH.block}\n\n{english.strip()}"]
     if compare:
         parts.append(f"**Full changelog**: {compare}")
     else:
@@ -730,17 +763,17 @@ def render(version, collected, previous=None, repo=None, internal_label=True, th
         entries = grouped.get(key)
         if not entries:
             continue
-        heading = LANGUAGE_HEADINGS["english"][category]
+        heading = ENGLISH.headings[category]
         parts.append(f"#### {heading}\n\n" + "\n".join(bullet(entry, repo) for entry in entries))
     internal = len(grouped.get("internal", ()))
     if not parts:
-        parts.append(nothing_to_say(previous))
+        parts.append(ENGLISH.nothing_to_say(previous))
     elif internal and internal_label:
         noun = "commit" if internal == 1 else "commits"
         parts.append(f"Plus {internal} documentation, test and tooling {noun}.")
     if thanks:
-        parts.append(thanks_line("english", thanks))
-    return "### English\n\n" + "\n\n".join(parts).strip() + "\n"
+        parts.append(ENGLISH.thanks_line(thanks))
+    return f"### {ENGLISH.block}\n\n" + "\n\n".join(parts).strip() + "\n"
 
 
 # --- Written by the release-notes model ---------------------------------------------
@@ -905,9 +938,8 @@ def require_translations(texts, label):
     """Every expected language is present and uses its script, without copied translations."""
     if not all(texts.values()):
         raise NotesError(f"Release notes {label} are missing a language")
-    scripts = {"english": LATIN, "chinese": CJK, "korean": HANGUL}
     for code, text in texts.items():
-        if not scripts[code].search(text):
+        if not BY_CODE[code].script.search(text):
             raise NotesError(f"Release notes {label} are not {code}: {text[:80]!r}")
     if len(set(texts.values())) != len(texts):
         raise NotesError(f"Release notes {label} repeat a language as another translation")
@@ -918,11 +950,10 @@ def parse_translations(value, label, extra=()):
 
     `extra` names the other keys the object must carry; they are not read here.
     """
-    codes = {code for code, _ in LANGUAGE_BLOCKS}
-    if not isinstance(value, dict) or set(value) != codes | set(extra):
+    if not isinstance(value, dict) or set(value) != set(BY_CODE) | set(extra):
         fields = "english, chinese and korean text" + "".join(f" and {name}" for name in extra)
         raise NotesError(f"The release-notes model's {label} must be {fields}")
-    texts = {code: language_text(value[code], f"{label}.{code}").rstrip(".。") for code, _ in LANGUAGE_BLOCKS}
+    texts = {code: language_text(value[code], f"{label}.{code}").rstrip(".。") for code in BY_CODE}
     if not any(texts.values()):
         return None
     require_translations(texts, label)
@@ -970,7 +1001,7 @@ def parse_notes(text, available=()):
     if not isinstance(data, dict) or set(data) - keys:
         raise NotesError(f"The release-notes model replied with unexpected fields: {text.strip()[:200]!r}")
     parsed = parse_translations(data.get("summary"), "summary")
-    notes = {"summary": parsed or {code: "" for code, _ in LANGUAGE_BLOCKS}}
+    notes = {"summary": parsed or {code: "" for code in BY_CODE}}
     for key, _ in MODEL_SECTIONS:
         items = data.get(key) or []
         if not isinstance(items, list):
@@ -987,7 +1018,7 @@ def parse_notes(text, available=()):
 
 
 def empty_notes():
-    return {"summary": {code: "" for code, _ in LANGUAGE_BLOCKS}, **{key: [] for key, _ in MODEL_SECTIONS}}
+    return {"summary": {code: "" for code in BY_CODE}, **{key: [] for key, _ in MODEL_SECTIONS}}
 
 
 def bullet_suffix(item, repo=None):
@@ -996,25 +1027,25 @@ def bullet_suffix(item, repo=None):
     return link_suffix([entry.sha for entry in item.commits], closes, repo)
 
 
-def render_language(code, heading, notes, previous, banner=None, repo=None, thanks=(), note=None):
+def render_language(language, notes, previous, banner=None, repo=None, thanks=(), note=None):
     """One language block: its banner, optional summary and developer's note, then `####`
     categories, or the empty line; then the thanks line when outside contributors are in the range."""
+    code = language.code
     parts = [banner] if banner else []
     if notes["summary"][code]:
         parts.append(notes["summary"][code])
     if note:
-        parts.append(f"#### {DEVELOPER_NOTE_HEADINGS[code]}\n\n{note}")
+        parts.append(f"#### {language.developer_note}\n\n{note}")
     changes = len(parts)
     for key, _ in MODEL_SECTIONS:
         items = [f"{item.texts[code]}{bullet_suffix(item, repo)}" for item in notes[key] if item.texts[code]]
         if items:
-            parts.append(f"#### {LANGUAGE_HEADINGS[code][key]}\n\n" + "\n".join(f"- {item}" for item in items))
+            parts.append(f"#### {language.headings[key]}\n\n" + "\n".join(f"- {item}" for item in items))
     if len(parts) == changes and not notes["summary"][code]:
-        no_changes = {"english": nothing_to_say, "chinese": nothing_to_say_zh, "korean": nothing_to_say_ko}
-        parts.append(no_changes[code](previous))
+        parts.append(language.nothing_to_say(previous))
     if thanks:
-        parts.append(thanks_line(code, thanks))
-    return f"### {heading}\n\n" + "\n\n".join(parts)
+        parts.append(language.thanks_line(thanks))
+    return f"### {language.block}\n\n" + "\n\n".join(parts)
 
 
 def render_model_notes(version, notes, previous=None, repo=None, banners=None, thanks=(), developer=None):
@@ -1027,8 +1058,9 @@ def render_model_notes(version, notes, previous=None, repo=None, banners=None, t
     """
     banners = banners or {}
     developer = developer or {}
-    parts = [render_language(code, heading, notes, previous, banners.get(code), repo, thanks, developer.get(code))
-             for code, heading in LANGUAGE_BLOCKS]
+    parts = [render_language(language, notes, previous, banners.get(language.code), repo, thanks,
+                             developer.get(language.code))
+             for language in LANGUAGES]
     return "\n\n".join(parts).strip() + "\n"
 
 
@@ -1044,11 +1076,11 @@ def language_blocks(text):
     if len(headings) != len(re.findall(r"^###(?!#).*?$", body, re.MULTILINE)):
         return None
     names = [match.group(1) for match in headings]
-    expected = [heading for _, heading in LANGUAGE_BLOCKS]
+    expected = [language.block for language in LANGUAGES]
     if names not in (expected[:2], expected):
         return None
     ends = [match.start() for match in headings[1:]] + [len(body)]
-    return {code: body[match.end():end] for (code, _), match, end in zip(LANGUAGE_BLOCKS, headings, ends)}
+    return {language.code: body[match.end():end] for language, match, end in zip(LANGUAGES, headings, ends)}
 
 
 def require_localized_notes(text, version):
@@ -1065,7 +1097,7 @@ def require_localized_notes(text, version):
             "with category headings at #### (legacy sections may omit Korean). "
             "Listed English notes are a developer preview and are not published."
         )
-    if version_key(version) >= KOREAN_NOTES_VERSION and "korean" not in blocks:
+    if version_key(version) >= KOREAN_NOTES_VERSION and KOREAN.code not in blocks:
         raise NotesError(f"Release notes for {display_version(version)} are missing Korean (### 한국어)")
     for line in body.splitlines():
         if "![" not in line:
@@ -1155,7 +1187,7 @@ def write_with_model(version, previous, revision, repo=None, cwd=ROOT, transport
     for entry, change in release_commits(previous, revision, cwd):
         available.append(entry)
         entries.append((entry.short, " ".join(entry.subject.split()), entry.body, change.group == "internal"))
-    banners = {code: banner_line(version, cwd, code) for code, _ in LANGUAGE_BLOCKS}
+    banners = {language.code: banner_line(version, cwd, language) for language in LANGUAGES}
     developer = developer_notes(version, cwd)
     if not entries:
         return render_model_notes(version, empty_notes(), previous, repo, banners, developer=developer)
