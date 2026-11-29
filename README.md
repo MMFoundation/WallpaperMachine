@@ -1,6 +1,6 @@
 # WallpaperMachine for x86_64
 
-English · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · [Português](README.pt-BR.md)
+[Tiếng Việt](README.vi.md) · English
 
 WallpaperMachine brings live scene, video, and web wallpapers from Wallpaper Engine to macOS. This community build is based on [MMFoundation’s WallpaperMachine 1.17.0](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0).
 

@@ -1,6 +1,6 @@
 # x86_64용 WallpaperMachine
 
-[English](README.md) · [简体中文](README.zh-CN.md) · 한국어 · [Português](README.pt-BR.md)
+[Tiếng Việt](README.vi.md) · [English](README.md)
 
 WallpaperMachine은 Wallpaper Engine의 장면, 동영상, 웹 라이브 배경화면을 macOS에서 재생합니다. 이 커뮤니티 빌드는 [MMFoundation의 WallpaperMachine 1.17.0](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0)을 기반으로 합니다.
 

@@ -1,6 +1,6 @@
 # WallpaperMachine para x86_64
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · Português
+[Tiếng Việt](README.vi.md) · [English](README.md)
 
 O WallpaperMachine reproduz no macOS papéis de parede animados de cena, vídeo e web do Wallpaper Engine. Esta versão da comunidade é baseada no [WallpaperMachine 1.17.0 da MMFoundation](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0).
 

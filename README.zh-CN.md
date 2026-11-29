@@ -1,6 +1,6 @@
 # 适用于 x86_64 的 WallpaperMachine
 
-[English](README.md) · 简体中文 · [한국어](README.ko.md) · [Português](README.pt-BR.md)
+[Tiếng Việt](README.vi.md) · [English](README.md)
 
 WallpaperMachine 可以在 macOS 上播放 Wallpaper Engine 的场景、视频和网页动态壁纸。这个社区版本基于 [MMFoundation 的 WallpaperMachine 1.17.0](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0)。
 
