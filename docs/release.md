@@ -370,8 +370,11 @@ closing references, rendering and links, the changelog headings, range resolutio
 against a throwaway repository, the model path and its commit citations against a
 fake gateway, who is thanked (noreply logins, GitHub's commit record against a fake
 API, maintainers and bots left out) and the thanks line in every language, the publish path and the committed `CHANGELOG.md` itself;
-`scripts/tests/test_update_manifest.py` covers the manifest. Both run as part of
-`python3 scripts/test.py`.
+`scripts/tests/test_release_notes_cli.py` runs a copy of the script as a child process in
+a throwaway repository and covers what each command prints, how it exits, what it writes
+to `CHANGELOG.md` and whether it asks the model, the two commands the workflows run
+among them; `scripts/tests/test_update_manifest.py` covers the manifest. All three run as
+part of `python3 scripts/test.py`.
 
 ## Hotfix releases
 

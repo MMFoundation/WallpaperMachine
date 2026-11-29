@@ -7,11 +7,14 @@ import http.server
 import importlib.util
 import io
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.request
 from pathlib import Path
 
@@ -45,6 +48,40 @@ def suffix(sha, *issues, repo=REPOSITORY):
     links = ", ".join(f"closes [#{number}](https://github.com/{repo}/issues/{number})" for number in issues)
     closes = f" ({links})" if issues else ""
     return f"{closes} ([{sha[:7]}](https://github.com/{repo}/commit/{sha}))"
+
+
+class History:
+    """A throwaway repository. Its commits take their identity from the environment of the
+    git calls that make them, so no configuration is written anywhere, and those calls
+    inherit nothing that could point git at another repository."""
+
+    # The day every commit is dated, so a date read from the history is never today's.
+    DAY = "2026-03-01"
+    ENVIRONMENT = {
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_AUTHOR_DATE": f"{DAY}T12:00:00+00:00",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_COMMITTER_DATE": f"{DAY}T12:00:00+00:00",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args, lines=None):
+        """The output of one git command in the repository; `lines` is its standard input."""
+        result = subprocess.run(["git", *args], cwd=self.root, env={"PATH": os.environ["PATH"], **self.ENVIRONMENT},
+                                input=lines, check=True, capture_output=True, text=True)
+        return result.stdout.strip()
+
+    def commit(self, message):
+        """An empty commit carrying `message`; its full hash."""
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
 
 
 class ClassifyTests(unittest.TestCase):
@@ -230,6 +267,25 @@ class ChangelogTests(unittest.TestCase):
             if line.startswith("## "):
                 self.assertRegex(line, release_notes.LINKED_HEADING.pattern.replace("^", "^## ", 1))
 
+    def test_putting_a_recorded_section_back_leaves_the_committed_changelog_as_it_is(self):
+        text = release_notes.CHANGELOG.read_text(encoding="utf-8")
+        for entry in re.split(r"^(?=## )", text, flags=re.MULTILINE)[1:]:
+            number = re.match(r"## \[([\d.]+)\]", entry).group(1)
+            with self.subTest(version=number):
+                self.assertTrue(release_notes.insert_section(text, number, entry) == text,
+                                "The changelog came back with different bytes")
+
+    def test_a_rebuild_over_its_own_versions_leaves_the_committed_changelog_as_it_is(self):
+        text = release_notes.CHANGELOG.read_text(encoding="utf-8")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        history = History(directory.name)
+        only = history.commit("feat: everything")
+        history.git("update-ref", "--stdin", lines="".join(
+            f"create refs/tags/v{number} {only}\n" for number in re.findall(r"^## \[([\d.]+)\]", text, re.MULTILINE)))
+        self.assertTrue(release_notes.rebuild_changelog(REPOSITORY, history.root, text) == text,
+                        "The changelog came back with different bytes")
+
 
 def model_reply(text, stop="end_turn"):
     """A streamed Messages API reply carrying `text`, the way the gateway sends it:
@@ -341,6 +397,10 @@ class ModelReplyTests(unittest.TestCase):
         docs = self.notes(model_reply(trilingual(commits=("c0ffee1",), fixed=[WAKE])))
         self.assertIn(f"- A crash on wake ([c0ffee1](https://github.com/owner/repo/commit/{COMMITS[2].sha}))\n", docs)
 
+    def test_a_commit_cited_twice_is_kept_once_where_it_was_first_named(self):
+        notes = release_notes.parse_notes(trilingual(commits=("A1B2C9", "a1b2c3d4", "a1b2c3d"), fixed=[WAKE]), COMMITS)
+        self.assertEqual(notes["fixed"][0].commits, (COMMITS[1], COMMITS[0]))
+
     def test_every_bullet_must_name_commits_of_the_release(self):
         for commits in ([], "a1b2c3d", None, {"sha": "a1b2c3d"}, [7], ["zzzzzzz"], ["a1b"], ["deadbee"],
                         ["a1b2c3d", "ffff"]):
@@ -392,6 +452,18 @@ class ModelReplyTests(unittest.TestCase):
         self.assertIn("### 简体中文\n\n这段历史里没有用户能察觉的变化。", body)
         self.assertIn("### 한국어\n\n이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.", body)
         release_notes.require_localized_notes(body, "1.5.7")
+
+    def test_empty_notes_are_one_sentence_in_each_language_block(self):
+        self.assertEqual(
+            release_notes.render_model_notes("1.5.7", release_notes.empty_notes()),
+            "### English\n\nNo user-visible changes in this history.\n\n"
+            "### 简体中文\n\n这段历史里没有用户能察觉的变化。\n\n"
+            "### 한국어\n\n이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.\n")
+        self.assertEqual(
+            release_notes.render_model_notes("1.5.7", release_notes.empty_notes(), "v1.5.6"),
+            "### English\n\nNo user-visible changes since `v1.5.6`.\n\n"
+            "### 简体中文\n\n自 `v1.5.6` 以来没有用户能察觉的变化。\n\n"
+            "### 한국어\n\n`v1.5.6` 이후 사용자에게 표시되는 변경 사항이 없습니다.\n")
 
     def test_a_multi_line_entry_cannot_open_a_changelog_section(self):
         body = self.notes(model_reply(trilingual(
@@ -534,6 +606,12 @@ class GatewayTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(release_notes.NotesError, "had not finished"):
             self.ask()
 
+    def test_the_deadline_is_checked_between_the_lines_of_the_reply(self):
+        # While the reply is read, before anything decodes its events.
+        Gateway.reply = (200, "text/event-stream", ("\n".join(model_reply("{}")) + "\n").encode())
+        with mock.patch.object(release_notes, "DEADLINE", -1), self.assertRaisesRegex(release_notes.NotesError, "had not finished"):
+            list(release_notes.stream(self.url, self.key, {"model": release_notes.MODEL, "stream": True}))
+
 
 class ModelRangeTests(unittest.TestCase):
     """What the model is given and what the release page keeps, over a real history."""
@@ -614,6 +692,15 @@ class ModelRangeTests(unittest.TestCase):
         page = release_notes.release_body(notes, "0.2.0", repo=REPOSITORY).split(release_notes.NOTES_END)[0]
         self.assertIn("#### A note from the developer\n\nSorry about this bug.", page)
         self.assertNotIn("抱歉", page)
+
+    def test_a_broken_developer_note_stops_the_run_before_github_is_asked(self):
+        notes_dir = self.root / release_notes.DEVELOPER_NOTES
+        notes_dir.mkdir(parents=True)
+        (notes_dir / "0.2.0.md").write_text("Sorry about this bug.\n", encoding="utf-8")
+        asked = []
+        with self.assertRaisesRegex(release_notes.NotesError, "is missing"):
+            release_notes.write_with_model("0.2.0", "v0.1.0", "HEAD", REPOSITORY, self.root, self.reply, KEY, asked.append)
+        self.assertEqual(asked, [], "Nobody is looked up for notes that cannot be written")
 
     def test_a_developer_note_is_plain_paragraphs(self):
         notes_dir = self.root / release_notes.DEVELOPER_NOTES
@@ -722,6 +809,39 @@ class ModelRangeTests(unittest.TestCase):
         self.assertNotIn("fix(scene): keep layers in place", body)
         self.assertNotIn("<details>", body)
 
+
+class PromptBudgetTests(unittest.TestCase):
+    """How much of the commit bodies one prompt carries."""
+
+    def prompt(self, *bodies):
+        """The prompt for one user-visible commit per body, in the order given."""
+        entries = [(f"{index:07x}", "fix(scene): something", body, False) for index, body in enumerate(bodies)]
+        return release_notes.model_prompt("0.2.1", "v0.2.0", entries)
+
+    def test_the_body_that_crosses_the_budget_is_read_whole_and_the_next_is_left_out(self):
+        size = release_notes.BODY_LIMIT - 1
+        started = -(-release_notes.BODIES_BUDGET // size)
+        bodies = [f"{index:03d}".ljust(size, "x") for index in range(started + 1)]
+        prompt = self.prompt(*bodies)
+        self.assertEqual([body[:3] for body in bodies if f"    {body}\n" in prompt], [body[:3] for body in bodies[:started]])
+        self.assertGreater(started * size, release_notes.BODIES_BUDGET, "The last body read runs past the budget")
+
+    def test_a_long_body_is_cut_before_it_is_charged(self):
+        cost = release_notes.BODY_LIMIT + 1  # The cut body and its ellipsis.
+        exactly, rest = divmod(release_notes.BODIES_BUDGET, cost)
+        long = [f"{index:03d}".ljust(release_notes.BODY_LIMIT * 2, "x") for index in range(exactly + 1)]
+        prompt = self.prompt("r" * rest, *long)
+        self.assertEqual([body[:3] for body in long if f"    {body[:release_notes.BODY_LIMIT]}…\n" in prompt],
+                         [body[:3] for body in long[:exactly]], "Each body costs its cut length, so the budget ends exactly there")
+
+    def test_a_squash_merge_and_the_commits_after_it_share_one_budget(self):
+        size = release_notes.BODY_LIMIT - 1
+        started = -(-release_notes.BODIES_BUDGET // size)
+        merged = [f"{index:03d}".ljust(size, "y") for index in range(started + 1)]
+        prompt = self.prompt("\n\n".join(f"* fix(scene): part {body[:3]}\n\n{body}" for body in merged), "after the merge")
+        self.assertEqual([body[:3] for body in merged if f"      {body}\n" in prompt], [body[:3] for body in merged[:started]])
+        self.assertIn(f"    * fix(scene): part {merged[-1][:3]}\n", prompt, "A commit past the budget still brings its subject")
+        self.assertNotIn("after the merge", prompt)
 
 
 LEGACY_RECORDED = """\
@@ -1009,6 +1129,18 @@ class PublishTests(unittest.TestCase):
             release_notes.rebuild_changelog(REPOSITORY, recorded=recorded)
         self.assertIn("Unreleased", str(raised.exception))
 
+    def test_the_first_section_the_app_cannot_read_is_the_one_reported(self):
+        listed = "## 0.3.0 — 2026-02-01\n\n### Fixed\n\n- Something\n\n"
+        unreleased = "## Unreleased\n\n" + LEGACY_RECORDED + "\n"
+        for text, needle in ((listed + unreleased, "must be ### English"), (unreleased + listed, "Unreleased")):
+            with self.subTest(needle=needle), self.assertRaisesRegex(release_notes.NotesError, needle):
+                release_notes.require_bundled_history(text)
+
+    def test_a_heading_inside_an_inserted_section_is_refused_like_any_other(self):
+        entry = release_notes.section("0.2.0", "2026-01-01", LEGACY_RECORDED + "\n## Also see\n\n" + LEGACY_RECORDED)
+        with self.assertRaisesRegex(release_notes.NotesError, "Also see"):
+            release_notes.require_bundled_history(release_notes.insert_section(release_notes.CHANGELOG_PREAMBLE, "0.2.0", entry))
+
     def test_cli_release_body_reuses_the_section_and_its_heading_link(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -1167,6 +1299,41 @@ class ThanksTests(unittest.TestCase):
         self.assertEqual(release_notes.thanks_line("korean", ("one", "two")),
                          f"이번 릴리스에 기여해 주신 {names[0]}, {names[1]} 님께 감사드립니다.")
         self.assertIsNone(release_notes.thanks_line("english", ()))
+
+    def test_each_language_joins_one_two_and_three_logins_its_own_way(self):
+        logins = ("one", "two", "three")
+        one, two, three = (f"[@{login}](https://github.com/{login})" for login in logins)
+        expected = {
+            "english": (f"Thanks to {one} for contributing to this release.",
+                        f"Thanks to {one} and {two} for contributing to this release.",
+                        f"Thanks to {one}, {two} and {three} for contributing to this release."),
+            "chinese": (f"感谢 {one} 为本版本做出的贡献。",
+                        f"感谢 {one} 和 {two} 为本版本做出的贡献。",
+                        f"感谢 {one}、{two} 和 {three} 为本版本做出的贡献。"),
+            "korean": (f"이번 릴리스에 기여해 주신 {one} 님께 감사드립니다.",
+                       f"이번 릴리스에 기여해 주신 {one}, {two} 님께 감사드립니다.",
+                       f"이번 릴리스에 기여해 주신 {one}, {two}, {three} 님께 감사드립니다."),
+        }
+        for code, lines in expected.items():
+            for count, line in enumerate(lines, start=1):
+                with self.subTest(code=code, count=count):
+                    self.assertEqual(release_notes.thanks_line(code, logins[:count]), line)
+
+    def test_github_is_asked_once_for_each_address_oldest_commit_first(self):
+        asked = []
+
+        def lookup(sha):
+            asked.append(sha)
+            return {"a" * 40: ("Person", "User"), "b" * 40: ("helper", "Bot")}.get(sha)
+
+        newest_first = (
+            authored("Person@example.com", "f" * 40), authored("helper@example.com", "e" * 40),
+            authored("nobody@example.com", "d" * 40), authored("nobody@example.com", "c" * 40),
+            authored("helper@example.com", "b" * 40), authored("person@example.com", "a" * 40),
+        )
+        self.assertEqual(self.thanked(*newest_first, lookup=lookup), ("Person",))
+        self.assertEqual(asked, ["a" * 40, "b" * 40, "c" * 40],
+                         "A bot's address and one GitHub links to nobody are remembered like any other")
 
 
 class GitHubCommits(http.server.BaseHTTPRequestHandler):
