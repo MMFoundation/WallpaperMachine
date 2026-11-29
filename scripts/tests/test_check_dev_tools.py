@@ -30,14 +30,16 @@ class Machine:
         self.developer = root / "Xcode.app/Contents/Developer"
         self.applications = root / "Xcode.app/Contents/Applications"
         self.absent, self.broken, self.unstartable = absent, broken, unstartable
+        self.started = []  # every command the check ran, with the environment it was given
         for app in apps:
             (self.applications / f"{app}.app").mkdir(parents=True)
 
     def which(self, name):
         return None if name in self.absent else str(self.bin / name)
 
-    def run(self, command, **_):
+    def run(self, command, **options):
         tool = Path(command[0]).name
+        self.started.append((list(command), options.get("env")))
         if tool in self.unstartable:
             raise OSError(f"cannot execute {tool}")
         if tool in self.broken:
@@ -98,6 +100,25 @@ class DevToolsTests(unittest.TestCase):
         code, lines, _ = self.check(broken=("xcrun",))
         self.assertEqual(code, 1)
         self.assertIn("MISSING xctrace: xcrun: failed", lines)
+
+    def test_the_codescene_cli_is_reported_like_any_other_command_line_tool(self):
+        code, lines, machine = self.check()
+        self.assertEqual(code, 0)
+        self.assertIn(f"OK CodeScene CLI: {machine.bin}/cs", lines)
+        self.assertIn("  cs 1.0", lines)
+        code, lines, _ = self.check(absent=("cs",))
+        self.assertEqual(code, 1)
+        self.assertIn("MISSING CodeScene CLI: see docs/development-tools.md", lines)
+        code, lines, machine = self.check(broken=("cs",))
+        self.assertEqual(code, 1)
+        self.assertIn(f"WARN CodeScene CLI: {machine.bin}/cs", lines)
+
+    def test_cs_is_only_asked_for_its_version_and_not_to_look_for_updates(self):
+        _, _, machine = self.check()
+        asked = [(command, environment) for command, environment in machine.started if Path(command[0]).name == "cs"]
+        self.assertEqual([command for command, _ in asked], [[f"{machine.bin}/cs", "version"]])
+        self.assertEqual(asked[0][1]["CS_DISABLE_VERSION_CHECK"], "1")
+        self.assertEqual(asked[0][1]["PATH"], os.environ["PATH"])
 
     def test_every_run_ends_by_saying_what_it_did_not_do(self):
         for conditions in ({}, {"absent": ("peekaboo",)}):

@@ -6,12 +6,13 @@ the desktop needs an explicit request (see [Authorization boundary](#authorizati
 
 ## Safe setup check
 
-Run `python3 scripts/check_dev_tools.py`. It looks for the Peekaboo CLI on `PATH`
-(and runs `peekaboo --version`), for Instruments and Accessibility Inspector in
-the selected Xcode, and for `xctrace`, and exits 1 when something is missing. It
-does not run Peekaboo desktop commands, request permissions, launch apps, or
-start background services. An installed CLI is not proof that screen capture or
-input permissions work.
+Run `python3 scripts/check_dev_tools.py`. It looks for the Peekaboo CLI and the
+CodeScene CLI (`cs`) on `PATH` (and runs `peekaboo --version` and `cs version`),
+for Instruments and Accessibility Inspector in the selected Xcode, and for
+`xctrace`, and exits 1 when something is missing. It does not run Peekaboo
+desktop commands, request permissions, launch apps, or start background
+services. An installed CLI is not proof that screen capture or input permissions
+work, or that `cs` is signed in.
 
 No additional desktop automation framework or MCP server is needed: the agent
 can invoke the Peekaboo CLI directly. If Peekaboo is missing, follow the
@@ -75,6 +76,9 @@ local under `artifacts/`, and do not commit them.
   [GPU time per pass](testing/renderer.md#gpu-time-per-pass).
 - Power and energy claims: the procedure and comparison rules in
   [testing/power-benchmark.md](testing/power-benchmark.md).
+- Code health of a change (did a file get harder to maintain?):
+  `python3 scripts/check_code_health.py`, which needs the
+  [CodeScene CLI](#codescene-cli).
 
 When inspecting native reference code, verify consequential floating-point constants
 against instruction data references and the original executable bytes. The installed
@@ -112,6 +116,31 @@ attaches none; render their content alone), hover, pressed and focus states, Red
 Motion and Reduce Transparency, VoiceOver, and full-screen or Split View
 transitions. Report those as unverified.
 
+## CodeScene CLI
+
+`cs` is CodeScene's command-line tool. `scripts/check_code_health.py` uses it to
+score source files and to compare a change with the committed baseline; how to
+read that check is in
+[testing/README.md](testing/README.md#code-health-check). The tool is optional:
+the build, the routine gate and the workflows do not use it, and without it the
+check prints `MISSING code health not checked` instead of passing.
+
+- Install it as CodeScene describes (see [References](#references)) and sign in
+  once with `cs auth login`, in your own terminal; it opens a browser. The check
+  uses the stored session and never reads or prints credentials.
+- `cs auth` is for the person at the keyboard only. Never run it from a script or
+  an agent session: what it prints about the session can include the stored token,
+  which must not reach a log or a transcript. The scripts here call only
+  `cs review` and `cs version`.
+- The scripts set `CS_DISABLE_VERSION_CHECK=1`, so `cs` does not ask the network
+  for a newer version on every call. Scores come from the installed version;
+  after updating the CLI, refresh the baseline with
+  `python3 scripts/check_code_health.py --all --update-baseline`.
+- By hand, `cs review <file>` prints one file's score and findings, and
+  `cs review <revision>:./<file>` scores the file as it was at a revision.
+  `.codescene/code-health-rules.json` holds the rule sets the CLI applies in this
+  repository; `cs check-rules <file>` finds the rules that match a file.
+
 ## Asset corpus and manual smoke
 
 Register local, legally usable assets in
@@ -125,5 +154,6 @@ headless tests ran.
 ## References
 
 - Peekaboo: https://github.com/openclaw/Peekaboo
+- CodeScene CLI: https://codescene.io/docs/cli/index.html
 - Apple Metal tools: https://developer.apple.com/metal/tools/
 - Accessibility Inspector: https://developer.apple.com/documentation/accessibility/accessibility-inspector

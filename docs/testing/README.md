@@ -82,6 +82,7 @@ run the commands below with an installed newer interpreter (for example,
 | C++ renderer tests | `Renderer/Engine` | `python3 scripts/check_renderer.py` uses one `REGRESSION_BINARIES` registry for build, execution and the verdict, plus image/reload probes. Every test binary the regression docs name is registered, and every other test executable is too or is listed with its reason in `MANUAL_BINARIES`; [renderer.md](renderer.md#ccmake-test-binaries) lists what a registered binary must do without (a window, an audio device, shared temporary files) and how to run one by hand while iterating |
 | License closure | built app, `Renderer/`, `ThirdParty/` | `python3 scripts/check_licenses.py` lists every Mach-O dependency of the built app (`otool -L`, walked recursively), the code compiled or statically linked into the renderer (a source inventory with a hand-kept license table) and every linked Rust crate (`cargo tree`; a vendored path crate under `ThirdParty/`, such as `naga`, counts as third party with the license its `Cargo.toml` declares), each with its SPDX license, and classifies them against the policy table in the script (GPL-3.0-only: a GPLv3-compatible license passes; GPL-2.0-only, known GPLv3-incompatible licenses such as EPL-1.0 or CDDL-1.0, and unknown licenses fail). Report-only by default; `--enforce` exits 1 on a finding or when the default Release build is missing (an incomplete check is not a pass); `--app` picks the bundle (default: the Release build), `--skip-app` skips the dylib walk as an explicit choice that `--enforce` accepts and the verdict line names. Read-only: it never builds, installs or launches anything. Run it after any dependency, link-line or `Cargo.lock` change; it needs Homebrew and Cargo, so the routine gate does not run it |
 | License notices | built app, cargo registry, Homebrew kegs | `python3 scripts/notices.py` writes `THIRD-PARTY-NOTICES.txt` (default `artifacts/licenses/`): for every third-party component of the same closure `check_licenses.py` reports, its name, version, SPDX license and the license text taken from the component itself (the crate's `LICENSE*` files in the cargo registry or under `ThirdParty/`, the Homebrew keg's license files, a vendored library's file or header notice; a dual `MIT OR Apache-2.0` crate carries the MIT text). A component whose text is not found is marked `LICENSE TEXT NOT FOUND` in the file and named in the output. Report-only by default; `--enforce` exits 1 on a gap; `--app`/`--skip-app` as for `check_licenses.py`. `scripts/package.py` runs the same generator and bundles the file. Needs Homebrew, Cargo and a populated cargo registry (`cargo fetch` or any earlier build), so the routine gate does not run it |
+| Code health | first-party source: `App/`, `Extension/`, `Renderer/`, `Shared/`, `Tests/`, `scripts/` | `python3 scripts/check_code_health.py` scores the files a change touches with the CodeScene CLI and compares each with the committed baseline `scripts/code_health_baseline.json`: a file may not score below its entry, and a file outside the baseline may not score below 9.0. Report-only by default; `--enforce` exits 1 on a file below the ratchet and whenever the check is incomplete or could not run (an incomplete check is not a pass). On demand, like `check_licenses.py`: it needs `cs` installed and signed in, so neither the routine gate nor any workflow runs it. See [Code health check](#code-health-check) |
 | Headless GPU probes | same CMake tree | explicitly invoked executables (`offscreen_scene_probe`, `scene_reload_cycle_probe`, `wpdump`); see [renderer.md](renderer.md) |
 
 `python3 scripts/test.py` is the routine gate: it runs the Python script test
@@ -317,6 +318,80 @@ ownership: revert the change and run the gate again. A failure that survives
 the revert is not yours. Check the load average too — a gate taking three to
 five times its usual wall clock is measuring contention.
 
+### Code health check
+
+`python3 scripts/check_code_health.py` shows whether a change lowered CodeScene's
+code health score (0 to 10 per file) for the files it touches. It is an on-demand
+check beside `check_licenses.py`, not part of the routine gate and not run by any
+workflow: it needs the CodeScene CLI (`cs`) installed and signed in
+([development-tools.md](../development-tools.md#codescene-cli)).
+
+| Invocation | Files reviewed |
+| --- | --- |
+| no arguments | the files this change touches: tracked files that differ from the merge base with `--base` (default `origin/main`; committed, staged and unstaged changes) plus untracked files |
+| `PATH...` | exactly those files |
+| `--all` | every tracked first-party source file: about 2,300 files in about 20 seconds on an Apple silicon Mac, because `cs` reviews them in parallel |
+
+First-party source is a file under `App/`, `Extension/`, `Renderer/`, `Shared/`,
+`Tests/` or `scripts/` with the extension `swift`, `rs`, `cpp`, `hpp`, `h`, `c`,
+`m`, `mm` or `py` that `.ignore` does not hide (so not `App/Bridge/Generated/`).
+The selected files go to one `cs review` call.
+
+The ratchet compares every score with `scripts/code_health_baseline.json`, which
+lists only the files below 9.0, each with its score rounded down to one decimal:
+
+- a file in the baseline may not score lower than its entry;
+- a file outside the baseline may not score below 9.0;
+- a file CodeScene gives no score (nothing scorable in it, such as a header of
+  declarations) is ignored.
+
+The output is one line per file that moved or broke the ratchet, then a one-line
+verdict:
+
+```text
++ Reviewing 4 file(s) with cs review: changed since 0123abcd, the merge base with origin/main
+OK App/AppDelegate.swift: 6.1, up from its baseline 4.6
+WARN scripts/new_tool.py: 8.4 is below 9.0 and the file is not in the baseline
+WARN scripts/release_notes.py: 3.52 is below its baseline 3.9
++ 1 file(s) improved by 0.1 or more: record it with --update-baseline
+WARN code health: 4 of 4 file(s) reviewed, 2 below the ratchet, 1 improved, 0 without a score (report-only; pass --enforce to fail); report: artifacts/code-health/<run>/report.json
+```
+
+A file that still satisfies the ratchet and moved by less than 0.1 prints nothing.
+`report.json` lists every reviewed file with its score, its baseline entry and
+CodeScene's findings (the rule and the functions it names), which is where to look
+for why a file scored lower.
+
+The exit status is 0 unless `--enforce` is given. With it the check exits 1 on a
+file below the ratchet, on a file `cs` could not review (`MISSING <path>:
+<reason>`; the verdict then reads `code health incomplete`), and when the check
+could not run at all. That last case prints `MISSING code health not checked:
+<reason>` and no report: `cs` is not installed, `cs` exited without a result, or
+git could not name the merge base. On a developer Mac the usual cause of a `cs`
+that exits without a result is that it is not signed in; the person signs in with
+`cs auth login` in their own terminal. A check that did not run never reads as a
+pass. A reason quoted from `cs` is its first line, cut to 200 characters, with any
+long unbroken run of letters and digits replaced by `[masked]`, so that nothing
+that could be a credential reaches the terminal or the report.
+
+`--update-baseline` rewrites the entries of the reviewed files: a file below 9.0
+takes its score rounded down, a file at 9.0 or above leaves the baseline, and so
+does an entry whose file no longer exists. Every other entry stays, and the file
+stays sorted with one entry per line, so the gain of a change is a small diff of
+that file. Run it at the end of a change that improved a file, or split or removed
+one, and commit the result with the change. It records a lower score and a new
+file below 9.0 just the same: that is how such a file is accepted, and the diff of
+the baseline is where a reviewer sees it.
+
+Test code is scored with the rule sets in `.codescene/code-health-rules.json`.
+Under `Tests/`, `Renderer/**/tests/` and `scripts/tests/`, and in Rust test
+modules inside `src/` (`tests.rs`, `*_tests.rs`), three rules are off: Large
+Assertion Blocks, Duplicated Assertion Blocks and Lines of Code in a Single File.
+Every other rule applies there, and production code keeps CodeScene's defaults.
+Scores depend on that file and on the installed CLI version; after changing
+either, refresh the whole baseline with `--all --update-baseline` in a commit of
+its own.
+
 ## Verification tiers
 
 The full gate compiles the Debug app and test bundle and then runs well over a
@@ -351,6 +426,7 @@ runs.
 | `artifacts/renderer/bin/` | renderer check binaries |
 | `artifacts/licenses/<run>/` | `python3 scripts/check_licenses.py` (`report.json`, `closure.txt`, `cargo-tree.txt`) |
 | `artifacts/licenses/THIRD-PARTY-NOTICES.txt` | `python3 scripts/notices.py` |
+| `artifacts/code-health/<run>/report.json` | `python3 scripts/check_code_health.py` |
 | `build/Build/Products/{Debug,Release}/WallpaperMachine.app` | `python3 scripts/build.py` |
 
 `artifacts/` and `build/` are both Git-ignored and disposable; `python3
