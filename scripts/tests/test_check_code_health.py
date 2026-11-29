@@ -47,8 +47,10 @@ class FakeTools:
     search ignore file keeps `hidden`. cs prints the `review` lines and exits with `status`. A tool named
     in `absent` is not installed.
 
-    cs reads its flags as `cs review --help` describes them: `--file-list -` takes the paths from stdin,
-    one per line or NUL-separated with `--null`, and only `--output-format jsonl` prints a line per file.
+    cs answers only `review`: any other subcommand gets what the real cs gives one it does not have, its
+    usage and status 1. It reads the flags as `cs review --help` describes them: `--file-list -` takes the
+    paths from stdin, one per line or NUL-separated with `--null`, and only `--output-format jsonl` prints
+    a line per file.
     """
 
     review: Sequence[str] = ()
@@ -70,6 +72,9 @@ class FakeTools:
         return self.cs(command, env, input) if command[0] == "cs" else self.git(command)
 
     def cs(self, command, env, input):
+        if command[1] != "review":
+            return subprocess.CompletedProcess(command, 1, "USAGE\n  $ cs <command> [--help | <args>]\n",
+                                               f'Invalid arguments: ("{command[1]}")\n')
         follows = dict(zip(command, command[1:]))  # each argument to the one after it
         listed = input.split("\0" if "--null" in command else "\n") if follows.get("--file-list") == "-" else []
         self.reviews.append(([path for path in listed if path], env))
