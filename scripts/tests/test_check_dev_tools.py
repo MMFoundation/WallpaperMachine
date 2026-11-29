@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The dev tools check: what it reports for each tool, working, broken or absent, and its exit status."""
+from collections.abc import Sequence
 import contextlib
+from dataclasses import dataclass, field
 import importlib.util
 import io
 import os
@@ -18,6 +20,7 @@ check_dev_tools = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check_dev_tools)
 
 
+@dataclass
 class Machine:
     """A developer machine as the script sees it: every tool installed unless a test takes one away.
 
@@ -25,13 +28,18 @@ class Machine:
     executed; `apps` are the developer applications the selected Xcode ships.
     """
 
-    def __init__(self, root, absent=(), broken=(), unstartable=(), apps=("Instruments", "Accessibility Inspector")):
-        self.bin = root / "bin"
-        self.developer = root / "Xcode.app/Contents/Developer"
-        self.applications = root / "Xcode.app/Contents/Applications"
-        self.absent, self.broken, self.unstartable = absent, broken, unstartable
-        self.started = []  # every command the check ran, with the environment it was given
-        for app in apps:
+    root: Path
+    absent: Sequence[str] = ()
+    broken: Sequence[str] = ()
+    unstartable: Sequence[str] = ()
+    apps: Sequence[str] = ("Instruments", "Accessibility Inspector")
+    started: list = field(default_factory=list, init=False)  # every command the check ran, with the environment it was given
+
+    def __post_init__(self):
+        self.bin = self.root / "bin"
+        self.developer = self.root / "Xcode.app/Contents/Developer"
+        self.applications = self.root / "Xcode.app/Contents/Applications"
+        for app in self.apps:
             (self.applications / f"{app}.app").mkdir(parents=True)
 
     def which(self, name):

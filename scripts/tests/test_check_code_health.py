@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Code health check: review parsing, the ratchet, file selection, the baseline update and the exit codes."""
 import argparse
+from collections.abc import Sequence
 import contextlib
+from dataclasses import dataclass, field
 import importlib.util
 import io
 import json
@@ -35,6 +37,7 @@ def unreadable(path, error="Error reading file"):
     return json.dumps({"path": path, "error": error})
 
 
+@dataclass
 class FakeTools:
     """Stands in for git and cs; nothing real is run.
 
@@ -46,11 +49,16 @@ class FakeTools:
     one per line or NUL-separated with `--null`, and only `--output-format jsonl` prints a line per file.
     """
 
-    def __init__(self, review=(), status=0, stderr="", absent=(), git_status=0, **listings):
-        self.review = "".join(f"{line}\n" for line in review)
-        self.status, self.stderr, self.absent, self.git_status = status, stderr, absent, git_status
-        self.listings = listings
-        self.reviews = []  # the paths and the environment every cs call was given
+    review: Sequence[str] = ()
+    status: int = 0
+    stderr: str = ""
+    absent: Sequence[str] = ()
+    git_status: int = 0
+    changed: Sequence[str] = ()
+    untracked: Sequence[str] = ()
+    tracked: Sequence[str] = ()
+    hidden: Sequence[str] = ()
+    reviews: list = field(default_factory=list, init=False)  # the paths and the environment every cs call was given
 
     def __call__(self, command, cwd=None, env=None, input=None):
         command = [str(part) for part in command]
@@ -62,7 +70,8 @@ class FakeTools:
         follows = dict(zip(command, command[1:]))  # each argument to the one after it
         listed = input.split("\0" if "--null" in command else "\n") if follows.get("--file-list") == "-" else []
         self.reviews.append(([path for path in listed if path], env))
-        printed = self.review if follows.get("--output-format") == "jsonl" else "Code health score: 10.0\n"
+        results = "".join(f"{line}\n" for line in self.review)
+        printed = results if follows.get("--output-format") == "jsonl" else "Code health score: 10.0\n"
         return subprocess.CompletedProcess(command, self.status, printed, self.stderr)
 
     def git(self, command):
@@ -72,7 +81,7 @@ class FakeTools:
             return subprocess.CompletedProcess(command, 0, "0123456789abcdef\n", "")
         listing = ("changed" if command[1] == "diff" else "untracked" if "--others" in command
                    else "hidden" if "--ignored" in command else "tracked")
-        return subprocess.CompletedProcess(command, 0, "".join(f"{path}\0" for path in self.listings.get(listing, ())), "")
+        return subprocess.CompletedProcess(command, 0, "".join(f"{path}\0" for path in getattr(self, listing)), "")
 
     def reviewed_paths(self):
         return [path for paths, _ in self.reviews for path in paths]
