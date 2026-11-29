@@ -65,6 +65,19 @@ Adding a new target, source directory, resource or build setting means editing
   belongs in a `@MainActor` store (`BridgeStore`, `WorkshopStore`,
   `SoftwareUpdateStatus`). Long operations honour cancellation with
   `try Task.checkCancellation()` and clean up staging in `defer`.
+- **A decision over several facts is a value computed by a pure function.** When
+  a host, scheduler or service chooses among outcomes from more than three
+  inputs, the inputs go into a small `Facts` struct, a `static` function that
+  touches no store computes the outcome, and a table test covers it:
+  `NativeVideoStoragePolicy.classify(_:)` over its `Facts`, and
+  `WallpaperPresentationAuthority.suspensionReasons(for:)` over the struct it
+  calls `Request`. The caller applies the outcome at once and per item, because
+  several of these passes are re-entered or overtaken while they run: a store
+  write inside `PlaylistScheduler.evaluate()` posts
+  `PlaylistStore.didChangeNotification`, which runs `evaluate()` again before the
+  loop continues, and `NativeVideoWallpaperHost.apply(_:)` suspends between
+  displays while the bridge goes on committing snapshots. A decision computed
+  for a whole batch can be stale by the time its second item is applied.
 - **Stateless namespaces are `enum` with `static` members**, not empty structs or
   classes (`AppLog`, `ClientPaths`).
 - **Errors are typed values, not strings**: a small struct conforming to
@@ -235,6 +248,10 @@ How the panel runs (controller, actions, observation, window hosting) is in
   exit code (`0`/`1`) rather than calling `sys.exit` from nested helpers. Scripts
   that only orchestrate subprocesses may instead translate
   `subprocess.CalledProcessError` into that process's return code.
+- A script whose `main()` runs more than two stages passes one context value to
+  the stage functions (`Session` in `scripts/perf_bench.py` and `Run` with
+  `Layout` in `scripts/power_ab.py` are such values) and computes its exit status
+  in one pure function.
 - Shared logic goes in `scripts/lib/` — repository paths in `scripts/lib/paths.py`,
   status markers in `scripts/lib/glyphs.py`. Do not recompute the repository root
   or re-derive shared paths in a new script.
