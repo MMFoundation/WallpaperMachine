@@ -9,6 +9,15 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-28 — Linked folders (#274)
+
+Settings → Library & Steam → Linked folders: import what a folder gains, optionally mirror deletions. Verified on a Mac with Command Line Tools only (no Xcode).
+
+- `swiftc` harness (LinkedFolder*.swift, DirectoryWatcher, WallpaperImportService + small stubs, an XCTest shim) running the real LinkedFolderPlannerTests and LinkedFolderCoordinatorTests plus a scanner check on a temporary folder — 24/24 passed; a mutated planner (no mass guard, no size-stability wait) failed 7
+- `swiftc -typecheck` of every App/ and Shared/ source with an empty Sparkle module — only SoftwareUpdateController's Sparkle symbols unresolved; no error or warning in the files this change touched
+- `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 python3 scripts/test.py --python-only` — exit 0, 37 modules OK (catalogs, panel localization, doc links)
+- Not run: the XCTest suite (`python3 scripts/test.py`), XcodeGen, an app build and the Settings page drawn; no folder was linked in a running app
+
 ## 2026-11-27 — Christmas seasonal look and Liquid Glass window appearance (#267)
 
 - Command: python3 scripts/brand.py --seasonal

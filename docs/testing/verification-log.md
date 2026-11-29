@@ -25,6 +25,21 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-11-30 — Code health check (#284)
+
+On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and rule sets, and the `cs` row in `scripts/check_dev_tools.py`. Python and documentation only, checked on an Apple silicon Mac with `cs` 1.0.58.
+
+- `python3 scripts/tests/test_check_code_health.py` and `python3 scripts/tests/test_check_dev_tools.py` — exit 0; 47 and 8 tests passed, and again with `cs` off `PATH`. Five of them run git in a temporary repository and one starts a stand-in `cs` shell script as a real process.
+- `python3 scripts/test.py --python-only` — exit 0; 39 modules OK in 12 seconds.
+- `python3 scripts/check_code_health.py --all --enforce` — exit 0 in 18 seconds: 2269 of 2269 files reviewed, 0 below the ratchet, 0 improved, 239 without a score, so the committed baseline (390 entries) needs no update.
+- The same command with one tracked file deleted and not staged — exit 0: 2268 of 2268 reviewed, and the deleted file reported as a baseline entry that is gone.
+- `python3 scripts/check_code_health.py --enforce` (the files changed since `origin/main`) — exit 0; 5 of 5 reviewed, each at 10.0.
+- `cs delta origin/main` — no new issue; `scripts/check_dev_tools.py` went from 9.53 to 10.0.
+- Rule sets: over the 2,266 first-party files at `f4e14490`, `.codescene/code-health-rules.json` raised 135 scores and lowered none; files below 9.0 went from 447 to 390 and the line-weighted mean from 7.60 to 7.83.
+- Hosted: the Checks workflow (`python3 scripts/test.py --python-only` on ubuntu-latest, where `cs` is not installed) passed before the review changes. No workflow runs the check itself.
+- Not run: the native phase of `python3 scripts/test.py` (no Swift, Rust or C++ changed), a Release build, any desktop run.
+- Not verified: a signed-out or failing real `cs` (those paths are tested against fakes, and `cs auth` was never run), a CLI version other than 1.0.58, `cs` itself on Linux.
+
 ## 2026-11-30 — Menu bar icon visibility setting (#281)
 
 - Added Settings -> General -> Show menu bar icon (WallpaperMachine.showMenuBarIcon, on by default, backed up and reset by Reset all settings) with immediate NSStatusBar add/remove and menu bar energy timer suspension while hidden.
@@ -86,12 +101,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - Local full run on `d2ccb327` (Apple silicon, macOS 27.0.1, Xcode 27.2): `python3 scripts/test.py` — exit 0; all 37 Python modules passed. XCTest reported 5,444 passed, 0 failed and 70 skipped out of 5,514 in 123 seconds, with one runtime warning. These are not hosted CI results.
 - Regression coverage includes archive replay with poster writing off, already-pruned records, same-size atomic journal replacement, damaged baselines, bounded poster writes and installer requests during an existing quit.
 - Not exercised: a real Sparkle install, live desktop/lock-screen handback, or the opt-in asset and network cases. No Release app was built.
-
-## 2026-11-28 — Linked folders (#274)
-
-Settings → Library & Steam → Linked folders: import what a folder gains, optionally mirror deletions. Verified on a Mac with Command Line Tools only (no Xcode).
-
-- `swiftc` harness (LinkedFolder*.swift, DirectoryWatcher, WallpaperImportService + small stubs, an XCTest shim) running the real LinkedFolderPlannerTests and LinkedFolderCoordinatorTests plus a scanner check on a temporary folder — 24/24 passed; a mutated planner (no mass guard, no size-stability wait) failed 7
-- `swiftc -typecheck` of every App/ and Shared/ source with an empty Sparkle module — only SoftwareUpdateController's Sparkle symbols unresolved; no error or warning in the files this change touched
-- `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 python3 scripts/test.py --python-only` — exit 0, 37 modules OK (catalogs, panel localization, doc links)
-- Not run: the XCTest suite (`python3 scripts/test.py`), XcodeGen, an app build and the Settings page drawn; no folder was linked in a running app
