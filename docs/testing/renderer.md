@@ -1081,6 +1081,18 @@ own loader. It is test support only and changes no production behaviour. The CMa
 checks itself in `scene_harness_selftest`, which is registered and GPU-gated; read it first
 for working examples.
 
+New GPU scene tests do not go into `Renderer/Engine/tests/metal_scene_draw_smoke.mm`. That
+one source already holds 236 tests in about 21,000 lines, and renderer fixes made in
+parallel that each append a test to it conflict with one another. A new test goes into a
+topic file that uses this harness, in either shape the tree already has. One is a
+`<topic>_gpu_test.mm` source with a suite of its own, added to the sources of the
+`metal_scene_draw_smoke` executable in `Renderer/Engine/tests/CMakeLists.txt` as
+`camera_fade_gpu_test.mm` and the other `*_gpu_test.mm` files are; it runs with that
+registered binary, so the registry does not change. The other is an executable of its own
+that links `scene_test_support`, as `scene_lighting_fog_test` and the other names in that
+file's `scene_render_test` list do; it joins `REGRESSION_BINARIES` with its GPU flag set
+([C++/CMake test binaries](#ccmake-test-binaries)).
+
 - **Fixtures** (`scene_package.hpp`, no GPU). A `ScenePackage` is a scratch loose project
   folder in the system temp directory, removed when it goes out of scope. `Put` and
   `PutJson` write any file; `AddImageModel`, `AddTexture`, `AddPngTexture` and
