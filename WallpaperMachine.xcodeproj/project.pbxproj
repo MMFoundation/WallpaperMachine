@@ -80,6 +80,7 @@
 		0CD8CD4049A66806162C1FD5 /* PanelController+DisplayPosition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AA9BD84A740CEDD5F6E8C4A /* PanelController+DisplayPosition.swift */; };
 		0D3BD65BCCD5578B9D8945B4 /* WelcomeOverlayHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11EC2CBD8FEF3F3676BF4540 /* WelcomeOverlayHost.swift */; };
 		0D9DB2D5ED14B0541EA9B25F /* LockScreenFrameBacking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71B9BC7910CE95E183ABE68A /* LockScreenFrameBacking.swift */; };
+		0DCC437620DC8CB200A5AC99 /* WallpaperBackupPreferenceCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82A3D9D0EFF957FECC1CE5CA /* WallpaperBackupPreferenceCatalogTests.swift */; };
 		0DE929443B83FCFF26E50E50 /* WorkshopInspectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26A9CDE553AEB1EC2305AFCD /* WorkshopInspectorTests.swift */; };
 		0E00DC248EB6E48605803DD9 /* AppLogRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 739C82869FBAC0392BCD8562 /* AppLogRouter.swift */; };
 		0E133EC6287DDA08D1FA136B /* InstalledGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB8DCE4F2B33F4F2272B7FC /* InstalledGrid.swift */; };
@@ -1981,6 +1982,7 @@
 		81B9B4FF0208C2CFC07603A8 /* LockScreenConnectionTraceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenConnectionTraceTests.swift; sourceTree = "<group>"; };
 		81E8900808C3FBFCA975A433 /* NativeVideoAdmissionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVideoAdmissionTests.swift; sourceTree = "<group>"; };
 		829ECEC151B1EB4938F5E8BC /* WallpaperMetadataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperMetadataStore.swift; sourceTree = "<group>"; };
+		82A3D9D0EFF957FECC1CE5CA /* WallpaperBackupPreferenceCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperBackupPreferenceCatalogTests.swift; sourceTree = "<group>"; };
 		82B3C1A69756317CEABE07E8 /* LinkedFolderRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedFolderRow.swift; sourceTree = "<group>"; };
 		836E34D0CB775D350D32A402 /* WallpaperPreviewRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperPreviewRequest.swift; sourceTree = "<group>"; };
 		83AAC0EC92D545F53EAB56EC /* SettingsRadioKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRadioKeys.swift; sourceTree = "<group>"; };
@@ -3445,6 +3447,7 @@
 				63CAFB3AB1EFD82A4FFCFFF5 /* VideoLetterboxProbeMediaTests.swift */,
 				1B070CDFC5561092A2CB2331 /* VideoLetterboxProbeTests.swift */,
 				A656C465663350212B687389 /* VideoLetterboxStoreTests.swift */,
+				82A3D9D0EFF957FECC1CE5CA /* WallpaperBackupPreferenceCatalogTests.swift */,
 				870B521585FBD724D9A19E02 /* WallpaperBackupSolarTests.swift */,
 				D30E997411637543C4B9B43E /* WallpaperBackupTests.swift */,
 				C2A4EAF37E20BBD46A86D070 /* WallpaperCollectionStoreTests.swift */,
@@ -5263,6 +5266,7 @@
 				71ED0F11477B73961796BA05 /* WallpaperAutomationPlannerTests.swift in Sources */,
 				557DA5DAB9C2B804441551D3 /* WallpaperAutomationSchedulerTests.swift in Sources */,
 				60600B3AC0E39826B67C8314 /* WallpaperAutomationStoreTests.swift in Sources */,
+				0DCC437620DC8CB200A5AC99 /* WallpaperBackupPreferenceCatalogTests.swift in Sources */,
 				5CB8AC1E83D70FB35526D2AA /* WallpaperBackupSolarTests.swift in Sources */,
 				5EE08F0A5B0C03EC1DCCB54A /* WallpaperBackupTests.swift in Sources */,
 				6AB0D55DDA0D84B0C8BE608D /* WallpaperCollectionStoreTests.swift in Sources */,
