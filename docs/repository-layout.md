@@ -78,7 +78,9 @@ App/                               WallpaperMachine application target sources o
                                    QR-code sign-ins (QR sign-in, connection manager, depot content)
     Support/                       the one-time prompts: support after a downloaded wallpaper is applied,
                                    the later star request, the performance data question, the
-                                   subscriptions offer and the Discord invitation
+                                   subscriptions offer and the Discord invitation; and the JSON helpers the stores
+                                   and import checks of several domains share (PreservedJSON for a saved value with
+                                   an entry this build cannot read, StrictJSONValue for telling a Boolean from a number)
     SystemMedia/                   shared now-playing session (MediaRemote, Music/Spotify
                                    AppleScript fallback) and artwork for Web and Scene media integration
     Telemetry/                     Send performance data: report schema, frame windows, local spool, upload;

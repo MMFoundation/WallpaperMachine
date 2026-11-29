@@ -1827,6 +1827,10 @@ of use, last of all and once for good, not after joining from About or the Help 
 state saved by earlier builds still loads (before the invitation, with it unspent). `Support/` also holds the shared fixtures
 (`TemporaryDefaults`, `TestAppLanguage`, bridge snapshots).
 
+`StrictJSONValueTests` — a Boolean is never read as a number and a number never as a
+Boolean, for Swift values, `NSNumber`s and what `JSONSerialization` and a property list
+hand back; a whole number refuses a fraction, an infinity, NaN and a value no `Int` holds.
+
 ## Telemetry
 
 `TelemetryServiceTests`, `TelemetrySamplerTests` and `TelemetryClientTests` run

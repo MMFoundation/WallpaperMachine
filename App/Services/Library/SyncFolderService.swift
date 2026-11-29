@@ -1770,7 +1770,7 @@ struct SyncFolderService: Sendable {
                     )
                 case "rating":
                     if item is NSNull { continue }
-                    guard let value = strictInt(item), WallpaperMetadata.ratingRange.contains(value) else {
+                    guard let value = StrictJSONValue.integer(item), WallpaperMetadata.ratingRange.contains(value) else {
                         throw invalidMetadataError()
                     }
                 case "note":
@@ -1779,7 +1779,7 @@ struct SyncFolderService: Sendable {
                           text.count <= WallpaperMetadata.maximumNoteLength
                     else { throw invalidMetadataError() }
                 case "excludedFromRotation":
-                    guard isStrictBool(item) else { throw invalidMetadataError() }
+                    guard StrictJSONValue.bool(item) != nil else { throw invalidMetadataError() }
                 default:
                     throw invalidMetadataError()
                 }
@@ -1818,17 +1818,17 @@ struct SyncFolderService: Sendable {
                 case "trigger":
                     guard let str = item as? String, PlaylistTrigger(rawValue: str) != nil else { throw invalidPlaylistError() }
                 case "waitsForClipEnd", "preferHigherRated":
-                    guard isStrictBool(item) else { throw invalidPlaylistError() }
+                    guard StrictJSONValue.bool(item) != nil else { throw invalidPlaylistError() }
                 case "interval":
-                    guard let value = strictInt(item), DisplayPlaylist.intervalRange.contains(value) else {
+                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.intervalRange.contains(value) else {
                         throw invalidPlaylistError()
                     }
                 case "skipRecentDays":
-                    guard let value = strictInt(item), DisplayPlaylist.skipRecentDayRange.contains(value) else {
+                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.skipRecentDayRange.contains(value) else {
                         throw invalidPlaylistError()
                     }
                 case "dayStart", "nightStart":
-                    guard let value = strictInt(item), DisplayPlaylist.minuteOfDay(value) != nil else {
+                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.minuteOfDay(value) != nil else {
                         throw invalidPlaylistError()
                     }
                 case "smartQuery":
@@ -1877,7 +1877,7 @@ struct SyncFolderService: Sendable {
                 }
             case "minimumRating":
                 if value is NSNull { continue }
-                guard let rating = strictInt(value), WallpaperMetadata.ratingRange.contains(rating) else {
+                guard let rating = StrictJSONValue.integer(value), WallpaperMetadata.ratingRange.contains(rating) else {
                     throw invalidPlaylistError()
                 }
             case "maximumEnergy":
@@ -1886,7 +1886,7 @@ struct SyncFolderService: Sendable {
                     throw invalidPlaylistError()
                 }
             case "favoritesOnly", "excludeMature":
-                guard isStrictBool(value) else { throw invalidPlaylistError() }
+                guard StrictJSONValue.bool(value) != nil else { throw invalidPlaylistError() }
             default:
                 throw invalidPlaylistError()
             }
@@ -1902,8 +1902,8 @@ struct SyncFolderService: Sendable {
             guard Self.isSafeWallpaperID(wallpaperID),
                   let entry = value as? [String: Any],
                   Set(entry.keys) == allowed,
-                  let start = strictDouble(entry["startSeconds"]),
-                  let end = strictDouble(entry["endSeconds"]),
+                  let start = StrictJSONValue.number(entry["startSeconds"]),
+                  let end = StrictJSONValue.number(entry["endSeconds"]),
                   (try? VideoTrimRange(startSeconds: start, endSeconds: end)) != nil
             else {
                 throw invalidTrimError()
@@ -1921,28 +1921,6 @@ struct SyncFolderService: Sendable {
                   seen.insert(trimmed.lowercased()).inserted
             else { throw invalidMetadataError() }
         }
-    }
-
-    private func strictInt(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite,
-              number.doubleValue == Double(number.intValue)
-        else { return nil }
-        return number.intValue
-    }
-
-    private func strictDouble(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.isFinite
-        else { return nil }
-        return number.doubleValue
-    }
-
-    private func isStrictBool(_ value: Any?) -> Bool {
-        guard let number = value as? NSNumber else { return false }
-        return CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
     // MARK: - Low-Level Safe Atomic I/O & Linear JSON Depth Guard

@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 struct WallpaperBackupFailure: LocalizedError, Equatable, Sendable {
@@ -218,14 +217,13 @@ struct WallpaperBackupPreferences: Sendable {
                     }
                 case "minimumRating":
                     if value is NSNull { continue }
-                    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                          number.doubleValue == Double(number.intValue),
-                          WallpaperMetadata.ratingRange.contains(number.intValue) else { throw invalid() }
+                    guard let rating = StrictJSONValue.integer(value),
+                          WallpaperMetadata.ratingRange.contains(rating) else { throw invalid() }
                 case "maximumEnergy":
                     if value is NSNull { continue }
                     guard let raw = value as? String, EnergyLevel(rawValue: raw) != nil else { throw invalid() }
                 case "favoritesOnly", "excludeMature":
-                    guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid() }
+                    guard StrictJSONValue.bool(value) != nil else { throw invalid() }
                 default:
                     throw invalid()
                 }
@@ -250,17 +248,15 @@ struct WallpaperBackupPreferences: Sendable {
                     case "order": guard let raw = item as? String, PlaylistOrder(rawValue: raw) != nil else { throw invalid() }
                     case "trigger": guard let raw = item as? String, PlaylistTrigger(rawValue: raw) != nil else { throw invalid() }
                     case "waitsForClipEnd", "preferHigherRated":
-                        guard let flag = item as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid() }
+                        guard StrictJSONValue.bool(item) != nil else { throw invalid() }
                     case "skipRecentDays":
-                        guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                              number.doubleValue == Double(number.intValue),
-                              DisplayPlaylist.skipRecentDayRange.contains(number.intValue) else { throw invalid() }
+                        guard let days = StrictJSONValue.integer(item),
+                              DisplayPlaylist.skipRecentDayRange.contains(days) else { throw invalid() }
                     case "smartQuery":
                         try validateSmartQuery(item)
                     case "interval", "dayStart", "nightStart":
-                        guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                              number.doubleValue == Double(number.intValue),
-                              (key == "interval" ? DisplayPlaylist.intervalRange.contains(number.intValue) : DisplayPlaylist.minuteOfDay(number.intValue) != nil) else { throw invalid() }
+                        guard let minutes = StrictJSONValue.integer(item),
+                              (key == "interval" ? DisplayPlaylist.intervalRange.contains(minutes) : DisplayPlaylist.minuteOfDay(minutes) != nil) else { throw invalid() }
                     case "wallpaperIDs": guard let ids = item as? [String] else { throw invalid() }; try identities(ids)
                     default:
                         if item is NSNull { continue }
@@ -304,15 +300,14 @@ struct WallpaperBackupPreferences: Sendable {
                                          maximumLength: WallpaperMetadata.maximumTagLength)
                     case "rating":
                         if item is NSNull { continue }
-                        guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                              number.doubleValue == Double(number.intValue),
-                              WallpaperMetadata.ratingRange.contains(number.intValue) else { throw invalid() }
+                        guard let rating = StrictJSONValue.integer(item),
+                              WallpaperMetadata.ratingRange.contains(rating) else { throw invalid() }
                     case "note":
                         if item is NSNull { continue }
                         guard let text = item as? String, !text.contains("\0"),
                               text.count <= WallpaperMetadata.maximumNoteLength else { throw invalid() }
                     case "excludedFromRotation":
-                        guard let flag = item as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid() }
+                        guard StrictJSONValue.bool(item) != nil else { throw invalid() }
                     default:
                         throw invalid()
                     }
@@ -352,7 +347,7 @@ struct WallpaperBackupPreferences: Sendable {
             guard let records = value as? [String: Any] else { throw invalid() }
             try identities(Array(records.keys))
             for item in records.values {
-                guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite else { throw invalid() }
+                guard StrictJSONValue.number(item) != nil else { throw invalid() }
             }
         case AppThemeStore.defaultsKey:
             guard let record = value as? [String: String],
@@ -374,33 +369,28 @@ struct WallpaperBackupPreferences: Sendable {
         case PlaybackPreferences.displaySleepKey: guard let raw = value as? String, DisplaySleepAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.otherAudioKey: guard let raw = value as? String, OtherAudioAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.otherAudioVolumeKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue),
-                  PlaybackPreferences.otherAudioVolumeRange.contains(number.intValue) else { throw invalid() }
+            guard let volume = StrictJSONValue.integer(value), PlaybackPreferences.otherAudioVolumeRange.contains(volume) else { throw invalid() }
         case PlaybackPreferences.otherAppInFrontKey: guard let raw = value as? String, OtherAppInFrontAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.desktopCoveredKey: guard let raw = value as? String, DesktopCoveredAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.lowPowerModeKey, PlaybackPreferences.thermalKey, PlaybackPreferences.lowBatteryActionKey:
             guard let raw = value as? String, SystemConditionAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.lowBatteryThresholdKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue),
-                  PlaybackPreferences.lowBatteryThresholds.contains(number.intValue) else { throw invalid() }
+            guard let percent = StrictJSONValue.integer(value), PlaybackPreferences.lowBatteryThresholds.contains(percent) else { throw invalid() }
         case PlaybackPreferences.inactivityActionKey: guard let raw = value as? String, InactivityAction(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.inactivityMinutesKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue),
-                  PlaybackPreferences.inactivityMinuteChoices.contains(number.intValue) else { throw invalid() }
+            guard let minutes = StrictJSONValue.integer(value), PlaybackPreferences.inactivityMinuteChoices.contains(minutes) else { throw invalid() }
         case PlaybackPreferences.switchTransitionStyleKey:
             guard let raw = value as? String, SwitchTransitionStyle(rawValue: raw) != nil else { throw invalid() }
         case PlaybackPreferences.switchTransitionDurationKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite,
-                  PlaybackPreferences.switchTransitionDurationRange.contains(number.doubleValue) else { throw invalid() }
+            guard let seconds = StrictJSONValue.number(value),
+                  PlaybackPreferences.switchTransitionDurationRange.contains(seconds) else { throw invalid() }
         case WorkshopStore.concurrentDownloadsKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue),
-                  WorkshopDownloadManager.concurrentDownloadRange.contains(number.intValue) else { throw invalid() }
+            guard let downloads = StrictJSONValue.integer(value), WorkshopDownloadManager.concurrentDownloadRange.contains(downloads) else { throw invalid() }
         case PanelPreferences.tileZoomKey:
-            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue),
-                  TileZoom.steps.contains(number.intValue) else { throw invalid() }
+            guard let step = StrictJSONValue.integer(value), TileZoom.steps.contains(step) else { throw invalid() }
         case StatusItemClick.defaultsKey: guard let raw = value as? String, StatusItemClick(rawValue: raw) != nil else { throw invalid() }
         case ClientPaths.assetsPathKey: guard let path = value as? String, !path.contains("\0"), path.utf8.count <= 1024 else { throw invalid() }
-        default: guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw invalid() }
+        default: guard StrictJSONValue.bool(value) != nil else { throw invalid() }
         }
     }
 
