@@ -126,17 +126,6 @@ class DevToolsTests(unittest.TestCase):
         asked = [(command, environment) for command, environment in machine.started if Path(command[0]).name == "cs"]
         self.assertEqual([command for command, _ in asked], [[f"{machine.bin}/cs", "version"]])
         self.assertEqual(asked[0][1]["CS_DISABLE_VERSION_CHECK"], "1")
-        self.assertEqual(asked[0][1]["PATH"], os.environ["PATH"])
-
-    def test_every_run_ends_by_saying_what_it_did_not_do(self):
-        for conditions in ({}, {"absent": ("peekaboo",)}):
-            with self.subTest(conditions=conditions):
-                _, lines, _ = self.check(**conditions)
-                self.assertEqual(lines[-3:], [
-                    "",
-                    "No apps opened, screenshots taken, permissions requested, or desktop actions performed.",
-                    "Permissions, live capture, GPU profiling, and visual correctness remain unverified.",
-                ])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -88,6 +89,16 @@ class FakeTools:
 
     def reviewed_paths(self):
         return [path for paths, _ in self.reviews for path in paths]
+
+
+# A cs for the test that starts a real process. It notes how it was started in a file beside itself, then
+# gives every file it is handed the score written in that file, which it can read only from the checkout.
+STAND_IN_CS = r"""#!/bin/sh
+printf '%s\n' "$*" "$CS_DISABLE_VERSION_CHECK" "$CODE_HEALTH_TEST_MARKER" > "$0.started"
+tr '\0' '\n' | while IFS= read -r path; do
+    printf '{"score": %s, "review": [], "path": "%s"}\n' "$(cat "$path")" "$path"
+done
+"""
 
 
 class CheckCase(unittest.TestCase):
@@ -505,7 +516,20 @@ class RunTests(CheckCase):
         self.assertEqual(tools.reviewed_paths(), sorted(paths))
         environment = tools.reviews[0][1]
         self.assertEqual(environment["CS_DISABLE_VERSION_CHECK"], "1")
-        self.assertEqual(environment["PATH"], os.environ["PATH"])
+
+    def test_cs_starts_in_the_checkout_with_the_environment_of_the_check_and_no_update_check(self):
+        stand_in = self.write("bin/cs", STAND_IN_CS)
+        stand_in.chmod(0o755)
+        named = [self.write("scripts/tool.py", "9.25"), self.write("App/Main.swift", "10.0")]
+        environment = {"PATH": f"{stand_in.parent}{os.pathsep}{os.environ['PATH']}",
+                       "CODE_HEALTH_TEST_MARKER": "set by the test"}
+        with mock.patch.dict(os.environ, environment):
+            code, _ = self.check("--enforce", *map(str, named), tools=check_code_health.run_command)
+        self.assertEqual(code, 0)
+        self.assertEqual({file["path"]: file["score"] for file in self.report()["files"]},
+                         {"App/Main.swift": 10.0, "scripts/tool.py": 9.25})
+        self.assertEqual(Path(f"{stand_in}.started").read_text().splitlines(),
+                         ["review --file-list - --null --output-format jsonl", "1", "set by the test"])
 
     def test_the_report_holds_every_reviewed_file_with_what_cs_found(self):
         self.have_baseline({"scripts/old.py": 3.9})
