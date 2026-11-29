@@ -322,6 +322,8 @@ FRAMEWORKS = "Contents/Frameworks"
 EXTENSION = "Contents/Extensions/WallpaperMachineExtension.appex"
 LICENSES = "Contents/Resources/Licenses"
 SYSTEM = "/usr/lib/libSystem.B.dylib"
+# The real copy, kept for the stand-in that confines `--install` to the test's own folder.
+COPYTREE = shutil.copytree
 # The arguments of scripts/package.py for a Release build when no option is given.
 ARGUMENTS = {"configuration": "Release", "install": False, "check": False, "require_deployment_target": False,
              "require_notices": False, "sign_identity": "-", "notarize": None, "notary_keychain": None,
@@ -508,7 +510,7 @@ class PipelineTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name).resolve()
+        self.scratch = root = Path(scratch.name).resolve()
         self.prefix, self.home, self.app = root / "homebrew", root / "home", root / "products" / APP
         self.home.mkdir()
         self.libpng = self.brew("libpng", "1.6.50", "libpng16.16.dylib")
@@ -546,6 +548,12 @@ class PipelineTests(unittest.TestCase):
         shutil.rmtree(self.app / FRAMEWORKS)
         edit_commands(self.binary, loads=[str(self.freetype), "@rpath/libswiftCore.dylib", SYSTEM])
 
+    def copytree(self, source, destination, *arguments, **options):
+        """`shutil.copytree`, for a destination in the test's own folder only: `--install` must never reach a real home."""
+        if self.scratch not in Path(destination).parents:
+            raise AssertionError(f"package(args) would copy {Path(source).name} outside the test's folder: {destination}")
+        return COPYTREE(source, destination, *arguments, **options)
+
     def package(self, **options):
         """Run `package(args)` on the bundle with the stand-in tools and a home of its own; returns the lines it printed."""
         tools = self.tools
@@ -557,6 +565,7 @@ class PipelineTests(unittest.TestCase):
                 mock.patch.object(notices, "generate", tools.generate), \
                 mock.patch.object(check_licenses, "cargo_environment", return_value={}), \
                 mock.patch.dict(os.environ, HOME=str(self.home)), \
+                mock.patch.object(shutil, "copytree", self.copytree), \
                 contextlib.redirect_stdout(io.StringIO()) as stdout:
             try:
                 package.package(argparse.Namespace(**{**ARGUMENTS, **options}))
