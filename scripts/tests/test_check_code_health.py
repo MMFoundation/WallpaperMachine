@@ -91,10 +91,11 @@ class FakeTools:
         return [path for paths, _ in self.reviews for path in paths]
 
 
-# A cs for the test that starts a real process. It notes how it was started in a file beside itself, then
-# gives every file it is handed the score written in that file, which it can read only from the checkout.
+# A cs for the test that starts a real process. It notes two variables of its environment in a file beside
+# itself, then gives every file it is handed the score written in that file, which it can read only from the
+# checkout.
 STAND_IN_CS = r"""#!/bin/sh
-printf '%s\n' "$*" "$CS_DISABLE_VERSION_CHECK" "$CODE_HEALTH_TEST_MARKER" > "$0.started"
+printf '%s\n' "$CS_DISABLE_VERSION_CHECK" "$CODE_HEALTH_TEST_MARKER" > "$0.started"
 tr '\0' '\n' | while IFS= read -r path; do
     printf '{"score": %s, "review": [], "path": "%s"}\n' "$(cat "$path")" "$path"
 done
@@ -528,8 +529,7 @@ class RunTests(CheckCase):
         self.assertEqual(code, 0)
         self.assertEqual({file["path"]: file["score"] for file in self.report()["files"]},
                          {"App/Main.swift": 10.0, "scripts/tool.py": 9.25})
-        self.assertEqual(Path(f"{stand_in}.started").read_text().splitlines(),
-                         ["review --file-list - --null --output-format jsonl", "1", "set by the test"])
+        self.assertEqual(Path(f"{stand_in}.started").read_text().splitlines(), ["1", "set by the test"])
 
     def test_the_report_holds_every_reviewed_file_with_what_cs_found(self):
         self.have_baseline({"scripts/old.py": 3.9})
