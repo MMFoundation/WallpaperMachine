@@ -1,11 +1,13 @@
-# WallpaperMachine 1.17.0 for Intel
+# WallpaperMachine 1.17.0 for x86_64
 
-This community build targets Intel Macs (`x86_64`) running macOS 26 Tahoe. It is
-based on [upstream v1.17.0](https://github.com/MMFoundation/WallpaperMachine/tree/v1.17.0)
+This community build targets `x86_64` hardware running macOS 26 Tahoe.
+It was tested on Intel. Compatibility on AMD Hackintosh depends on the
+system's Metal support and has yet to be verified. The build is based on
+[upstream v1.17.0](https://github.com/MMFoundation/WallpaperMachine/tree/v1.17.0)
 at `25953cc1082938af11b6a04fe2ce30ddc4e38f33`.
 
-Get `WallpaperMachine-1.17.0-Intel.dmg` from the fork's
-[Intel release](https://github.com/xnpty/WallpaperMachine/releases/tag/v1.17.0-intel.1).
+Get `WallpaperMachine-1.17.0-x86_64.dmg` from the fork's
+[x86_64 release](https://github.com/xnpty/WallpaperMachine/releases/tag/v1.17.0-intel.1).
 Open the image and drag WallpaperMachine to Applications. This build is signed
 locally. See [Apple's first launch guidance](https://support.apple.com/102445)
 for an app that hasn't been notarized.
