@@ -674,6 +674,15 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   full-size preset archives and manifest preflight. `PanelStorageActionsTests` and
   `StorageSettingsModelTests` (Panel) turn the Storage page's choices into the
   requested pending restore and open no file panels.
+- `PortableRecordSchemaParityTests` — the same raw playlist, smart-query and metadata
+  records put to the backup's restore check and to a sync folder snapshot. Each row says
+  what both answer (a valid record, each field with the wrong kind of value or out of
+  range, an unknown key, `null` where it is allowed and where it is not) and, for the
+  snapshot, which of its errors. A row where the two differ says why: the ids a backup of
+  this Mac takes and a sync folder does not, the snapshot's limit on a list of wallpapers,
+  and a smart query's tag list reported with the metadata error. What holds the records
+  (the count limits, the saved playlist around a playlist) is each side's own, a number
+  that is not finite gets past neither, and what the models encode passes both.
 - `StorageVolumeMonitorTests` — the drive of a library kept on another disk, as a
   folder under a temporary `WALLPAPER_MACHINE_HOME` whose mount notifications go to a
   private center: ejecting or unplugging it stops every wallpaper through the

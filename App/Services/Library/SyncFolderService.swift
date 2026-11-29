@@ -1743,154 +1743,41 @@ struct SyncFolderService: Sendable {
 
     private func validateRawMetadata(_ raw: Any?) throws {
         guard let raw else { return }
-        guard let records = raw as? [String: Any] else {
-            throw SyncFolderFailure.invalidSnapshot(
-                String(localized: "This sync snapshot contains an invalid wallpaper metadata entry.")
-            )
-        }
+        guard let records = raw as? [String: Any] else { throw invalidMetadataError() }
         guard records.count <= limits.maximumMetadataEntries else { throw oversizedError() }
-        let allowedFields: Set<String> = ["customTags", "rating", "note", "excludedFromRotation"]
-        for (wallpaperID, entryRaw) in records {
-            guard Self.isSafeWallpaperID(wallpaperID),
-                  let record = entryRaw as? [String: Any],
-                  Set(record.keys).isSubset(of: allowedFields)
-            else {
-                throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid wallpaper metadata entry.")
-                )
-            }
-            for (field, item) in record {
-                switch field {
-                case "customTags":
-                    guard let tags = item as? [String] else { throw invalidMetadataError() }
-                    try validateRawTags(
-                        tags,
-                        maximumCount: WallpaperMetadata.maximumTagsPerWallpaper,
-                        maximumLength: WallpaperMetadata.maximumTagLength
-                    )
-                case "rating":
-                    if item is NSNull { continue }
-                    guard let value = StrictJSONValue.integer(item), WallpaperMetadata.ratingRange.contains(value) else {
-                        throw invalidMetadataError()
-                    }
-                case "note":
-                    if item is NSNull { continue }
-                    guard let text = item as? String, !text.contains("\0"),
-                          text.count <= WallpaperMetadata.maximumNoteLength
-                    else { throw invalidMetadataError() }
-                case "excludedFromRotation":
-                    guard StrictJSONValue.bool(item) != nil else { throw invalidMetadataError() }
-                default:
-                    throw invalidMetadataError()
-                }
+        for (wallpaperID, record) in records {
+            guard Self.isSafeWallpaperID(wallpaperID), WallpaperMetadata.rawSchema.accepts(record) else {
+                throw invalidMetadataError()
             }
         }
     }
 
     private func validateRawPlaylists(_ raw: Any?) throws {
         guard let raw else { return }
-        guard let records = raw as? [[String: Any]] else {
-            throw invalidPlaylistError()
-        }
+        guard let records = raw as? [[String: Any]] else { throw invalidPlaylistError() }
         guard records.count <= limits.maximumPlaylists else { throw oversizedError() }
+        let schema = DisplayPlaylist.rawSchema(DisplayPlaylist.RawIdentifiers(
+            wallpaper: { Self.isSafeWallpaperID($0) },
+            record: { Self.isSafeIdentifier($0) },
+            maximumWallpapers: limits.maximumCollectionWallpapers
+        ))
         let allowedPlanKeys: Set<String> = ["id", "name", "playlist"]
-        let allowedPlaylistKeys: Set<String> = [
-            "mode", "source", "order", "trigger", "interval", "waitsForClipEnd",
-            "skipRecentDays", "preferHigherRated", "smartQuery",
-            "wallpaperIDs", "collectionID", "planID", "dayWallpaperID", "nightWallpaperID",
-            "dayStart", "nightStart",
-        ]
         for plan in records {
-            guard Set(plan.keys).isSubset(of: allowedPlanKeys),
-                  let playlist = plan["playlist"] as? [String: Any],
-                  Set(playlist.keys).isSubset(of: allowedPlaylistKeys)
-            else {
+            guard Set(plan.keys).isSubset(of: allowedPlanKeys), let playlist = plan["playlist"] as? [String: Any] else {
                 throw invalidPlaylistError()
             }
-            for (key, item) in playlist {
-                switch key {
-                case "mode":
-                    guard let str = item as? String, PlaylistMode(rawValue: str) != nil else { throw invalidPlaylistError() }
-                case "source":
-                    guard let str = item as? String, PlaylistSource(rawValue: str) != nil else { throw invalidPlaylistError() }
-                case "order":
-                    guard let str = item as? String, PlaylistOrder(rawValue: str) != nil else { throw invalidPlaylistError() }
-                case "trigger":
-                    guard let str = item as? String, PlaylistTrigger(rawValue: str) != nil else { throw invalidPlaylistError() }
-                case "waitsForClipEnd", "preferHigherRated":
-                    guard StrictJSONValue.bool(item) != nil else { throw invalidPlaylistError() }
-                case "interval":
-                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.intervalRange.contains(value) else {
-                        throw invalidPlaylistError()
-                    }
-                case "skipRecentDays":
-                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.skipRecentDayRange.contains(value) else {
-                        throw invalidPlaylistError()
-                    }
-                case "dayStart", "nightStart":
-                    guard let value = StrictJSONValue.integer(item), DisplayPlaylist.minuteOfDay(value) != nil else {
-                        throw invalidPlaylistError()
-                    }
-                case "smartQuery":
-                    try validateRawSmartQuery(item)
-                case "wallpaperIDs":
-                    guard let ids = item as? [String], ids.count <= limits.maximumCollectionWallpapers,
-                          Set(ids).count == ids.count, ids.allSatisfy(Self.isSafeWallpaperID)
-                    else { throw invalidPlaylistError() }
-                case "dayWallpaperID", "nightWallpaperID":
-                    if item is NSNull { continue }
-                    guard let id = item as? String, Self.isSafeWallpaperID(id) else { throw invalidPlaylistError() }
-                case "collectionID", "planID":
-                    if item is NSNull { continue }
-                    guard let id = item as? String, Self.isSafeIdentifier(id) else { throw invalidPlaylistError() }
-                default:
-                    throw invalidPlaylistError()
-                }
-            }
+            if let path = schema.rejectedPath(in: playlist) { throw playlistError(at: path, in: playlist) }
         }
     }
 
-    private func validateRawSmartQuery(_ item: Any) throws {
-        if item is NSNull { return }
-        guard let query = item as? [String: Any] else { throw invalidPlaylistError() }
-        let allowed: Set<String> = [
-            "requiredTags", "excludedTags", "types", "minimumRating", "maximumEnergy",
-            "favoritesOnly", "excludeMature",
-        ]
-        guard Set(query.keys).isSubset(of: allowed) else { throw invalidPlaylistError() }
-        for (key, value) in query {
-            switch key {
-            case "requiredTags", "excludedTags":
-                guard let tags = value as? [String] else { throw invalidPlaylistError() }
-                try validateRawTags(
-                    tags,
-                    maximumCount: SmartPlaylistQuery.maximumTags,
-                    maximumLength: SmartPlaylistQuery.maximumTagLength
-                )
-            case "types":
-                guard let types = value as? [String] else { throw invalidPlaylistError() }
-                var seen = Set<String>()
-                for raw in types {
-                    guard SmartWallpaperType(rawValue: raw) != nil, seen.insert(raw).inserted else {
-                        throw invalidPlaylistError()
-                    }
-                }
-            case "minimumRating":
-                if value is NSNull { continue }
-                guard let rating = StrictJSONValue.integer(value), WallpaperMetadata.ratingRange.contains(rating) else {
-                    throw invalidPlaylistError()
-                }
-            case "maximumEnergy":
-                if value is NSNull { continue }
-                guard let raw = value as? String, EnergyLevel(rawValue: raw) != nil else {
-                    throw invalidPlaylistError()
-                }
-            case "favoritesOnly", "excludeMature":
-                guard StrictJSONValue.bool(value) != nil else { throw invalidPlaylistError() }
-            default:
-                throw invalidPlaylistError()
-            }
-        }
+    /// The error for a saved playlist that breaks its schema at `path`. A smart query's tag list that
+    /// is a list of strings but breaks the rules for tags has always been reported as a metadata
+    /// entry; anything else wrong with a playlist is the playlist's error.
+    private func playlistError(at path: [String], in playlist: [String: Any]) -> SyncFolderFailure {
+        guard path.count == 2, path[0] == "smartQuery", path[1] == "requiredTags" || path[1] == "excludedTags",
+              let query = playlist["smartQuery"] as? [String: Any], query[path[1]] is [String]
+        else { return invalidPlaylistError() }
+        return invalidMetadataError()
     }
 
     private func validateRawVideoTrims(_ raw: Any?) throws {
@@ -1908,18 +1795,6 @@ struct SyncFolderService: Sendable {
             else {
                 throw invalidTrimError()
             }
-        }
-    }
-
-    private func validateRawTags(_ tags: [String], maximumCount: Int, maximumLength: Int) throws {
-        guard tags.count <= maximumCount else { throw invalidMetadataError() }
-        var seen = Set<String>()
-        for tag in tags {
-            let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed.count <= maximumLength,
-                  !trimmed.contains(where: { $0.isNewline || $0 == "\0" }),
-                  seen.insert(trimmed.lowercased()).inserted
-            else { throw invalidMetadataError() }
         }
     }
 
