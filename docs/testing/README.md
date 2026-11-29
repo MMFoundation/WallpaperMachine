@@ -335,7 +335,8 @@ workflow: it needs the CodeScene CLI (`cs`) installed and signed in
 First-party source is a file under `App/`, `Extension/`, `Renderer/`, `Shared/`,
 `Tests/` or `scripts/` with the extension `swift`, `rs`, `cpp`, `hpp`, `h`, `c`,
 `m`, `mm` or `py` that `.ignore` does not hide (so not `App/Bridge/Generated/`).
-The selected files go to one `cs review` call.
+Only `PATH...` can select a file that is gone from the working tree, whether or
+not its deletion is staged. The selected files go to one `cs review` call.
 
 The ratchet compares every score with `scripts/code_health_baseline.json`, which
 lists only the files below 9.0, each with its score rounded down to one decimal:

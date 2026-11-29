@@ -12,7 +12,8 @@ rounded down to one decimal. The ratchet:
 Selection. By default the files this change touches: tracked files that differ from the merge
 base with `--base` (committed, staged and unstaged changes) plus untracked files, narrowed to
 first-party source (`SOURCE_ROOTS`, `SOURCE_SUFFIXES`, minus what `.ignore` hides). `PATH...` reviews
-exactly those files; `--all` every tracked first-party source file (about 20 seconds here).
+exactly those files; `--all` every tracked first-party source file (about 20 seconds here). Only
+`PATH...` can select a file that is gone from the working tree, whether or not its deletion is staged.
 
 Report-only by default: findings are warnings and the exit status is 0. `--enforce` exits 1 on a
 file below the ratchet, on a file that could not be reviewed, and when the check could not run at
@@ -150,8 +151,9 @@ def select(check):
     # git applies the patterns itself; it rejects a file that does not exist.
     ignore = [f"--exclude-from={SEARCH_IGNORE}"] if (check.root / SEARCH_IGNORE).is_file() else []
     if options.all:
-        return Selection(first_party(check, check.listed("ls-files", "-z"), ignore),
-                         "every tracked first-party source file")
+        # The index still lists a file deleted without staging it, and there is nothing of it left to review.
+        present = set(check.listed("ls-files", "-z")) - set(check.listed("ls-files", "-z", "--deleted"))
+        return Selection(first_party(check, present, ignore), "every tracked first-party source file")
     merge_base = check.git("merge-base", options.base, "HEAD").strip()
     touched = (check.listed("diff", "--name-only", "-z", "--diff-filter=d", merge_base)
                + check.listed("ls-files", "-z", "--others", "--exclude-standard", *ignore))

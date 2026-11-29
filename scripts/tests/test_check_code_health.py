@@ -42,8 +42,9 @@ class FakeTools:
     """Stands in for git and cs; nothing real is run.
 
     git answers from the lists it is given: the files `changed` since the merge base, the `untracked`
-    ones, every `tracked` one and the tracked ones the search ignore file keeps `hidden`. cs prints the
-    `review` lines and exits with `status`. A tool named in `absent` is not installed.
+    ones, every `tracked` one, the tracked ones `deleted` from the working tree and the tracked ones the
+    search ignore file keeps `hidden`. cs prints the `review` lines and exits with `status`. A tool named
+    in `absent` is not installed.
 
     cs reads its flags as `cs review --help` describes them: `--file-list -` takes the paths from stdin,
     one per line or NUL-separated with `--null`, and only `--output-format jsonl` prints a line per file.
@@ -57,6 +58,7 @@ class FakeTools:
     changed: Sequence[str] = ()
     untracked: Sequence[str] = ()
     tracked: Sequence[str] = ()
+    deleted: Sequence[str] = ()
     hidden: Sequence[str] = ()
     reviews: list = field(default_factory=list, init=False)  # the paths and the environment every cs call was given
 
@@ -80,7 +82,8 @@ class FakeTools:
         if command[1] == "merge-base":
             return subprocess.CompletedProcess(command, 0, "0123456789abcdef\n", "")
         listing = ("changed" if command[1] == "diff" else "untracked" if "--others" in command
-                   else "hidden" if "--ignored" in command else "tracked")
+                   else "hidden" if "--ignored" in command else "deleted" if "--deleted" in command
+                   else "tracked")
         return subprocess.CompletedProcess(command, 0, "".join(f"{path}\0" for path in getattr(self, listing)), "")
 
     def reviewed_paths(self):
@@ -237,6 +240,10 @@ class SelectionTests(CheckCase):
         self.assertEqual(self.selected("--all", tools=tools),
                          ["App/Main.swift", "Renderer/Shader/tests/c/abi.c", "scripts/build.py"])
 
+    def test_all_leaves_out_a_tracked_file_that_is_gone_from_the_working_tree(self):
+        tools = FakeTools(tracked=["App/Main.swift", "App/Removed.swift", "scripts/build.py"], deleted=["App/Removed.swift"])
+        self.assertEqual(self.selected("--all", tools=tools), ["App/Main.swift", "scripts/build.py"])
+
     def test_named_paths_are_reviewed_exactly_as_named_without_asking_git(self):
         named = [self.write("docs/snippet.py"), self.write("scripts/build.py"), self.write("scripts/build.py")]
         tools = FakeTools(absent=("git",), changed=["scripts/other.py"])
@@ -337,6 +344,15 @@ class GitSelectionTests(unittest.TestCase):
         self.assertEqual(self.repository.select(all=True), [
             "App/Committed.swift", "App/Kept.swift", "App/Staged.swift", "App/Unstaged.swift",
             "Renderer/Core/src/added.rs"])
+
+    def test_a_tracked_file_deleted_without_staging_the_deletion_is_not_selected(self):
+        self.branch_off(ignore=True)
+        for path in ("App/Committed.swift", "App/Kept.swift"):
+            (self.repository.root / path).unlink()
+        self.assertEqual(self.repository.select(), [
+            "App/Staged.swift", "App/Unstaged.swift", "Renderer/Core/src/added.rs", "scripts/untracked.py"])
+        self.assertEqual(self.repository.select(all=True), [
+            "App/Staged.swift", "App/Unstaged.swift", "Renderer/Core/src/added.rs"])
 
     def test_without_a_search_ignore_file_nothing_is_hidden(self):
         self.branch_off(ignore=False)
