@@ -32,6 +32,17 @@ preferences (`workshopFiltersCollapsed`, `installedFiltersCollapsed` and
 `pixivFiltersCollapsed`, under the `WallpaperMachine.` prefix) are on the allowlist
 although the panel does not read them, so backups made by earlier versions restore.
 
+The allowlist is one table, `WallpaperBackupPreferenceCatalog`: each row names a
+preference's key and the check its value passes before a restore writes it, so a key is
+allowed only because it has a check. A key without a row is neither exported nor
+restored, and a store does not add its own. Backing up a new preference is one row
+there, plus its key in `WallpaperBackupPreferenceCatalogTests`, which spells the keys
+out because they are inside the backup files people keep. Playlists, smart queries and
+wallpaper metadata decode leniently, so they are checked against the schema each type
+declares beside its decoder (`rawSchema` in `WallpaperPlaylist.swift` and
+`WallpaperMetadataStore.swift`); the sync folder below checks its snapshot against the
+same ones.
+
 Choose a backup to preview its contents, conflicts and missing-resource warnings.
 **Keep what is on this Mac** preserves conflicting per-display playlists, their
 deadlines, per-wallpaper metadata records and automatic-selection configurations as
@@ -124,7 +135,9 @@ drive), without background directory watchers, real-time merge races or CloudKit
   surface a clear message instead of hanging. Reading enforces `O_NOFOLLOW | S_IFREG` (rejecting
   symlinks and special files), an 8 MB size cap, linear pre-parse JSON depth and node count limits,
   a top-level key allowlist, schema version checks, strict numeric Workshop ID validation, and
-  per-field bounds validation across every category.
+  per-field bounds validation across every category. Saved playlists and metadata records are
+  checked against the schemas a backup restore uses, with the narrower ids a sync folder takes
+  and its limit on a list of wallpapers.
 - **Diff & conflict preview:** **Pull & Review…** displays source Mac metadata, per-category diff
   counts (added, updated, conflicting), selectable categories, and an explicit conflict strategy:
   **Merge** (default: union sets, keep this Mac’s value on same-item conflicts, append non-duplicate

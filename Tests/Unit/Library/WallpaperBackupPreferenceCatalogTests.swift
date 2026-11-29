@@ -444,6 +444,16 @@ final class WallpaperBackupPreferenceCatalogTests: XCTestCase {
         ])
     }
 
+    /// A key has one row. The lookup takes the first of two rather than trap, so a second row
+    /// for a key is caught here.
+    func testNoTwoRowsNameOneKey() {
+        let keys = WallpaperBackupPreferenceCatalog.rules.map(\.key)
+        let repeated = Dictionary(grouping: keys, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+
+        XCTAssertEqual(repeated, [])
+        XCTAssertEqual(Set(keys), WallpaperBackupPreferences.allowedKeys)
+    }
+
     func testEveryKeyAcceptsAStoredValueAndRejectsAWrongOne() throws {
         XCTAssertNotNil(invalidValue)
         let rows = try rows()

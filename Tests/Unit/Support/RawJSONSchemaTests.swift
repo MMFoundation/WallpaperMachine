@@ -30,6 +30,8 @@ final class RawJSONSchemaTests: XCTestCase {
                  refused: ["bitter", "Sweet", "", 1, true, NSNull()]),
         FieldRow(label: "a whole number from 1 to 5", field: .integer { (1...5).contains($0) }, accepted: [1, 5, 3.0],
                  refused: [0, 6, 3.5, true, "3", NSNull()]),
+        FieldRow(label: "a number from 0 to 1", field: .number { (0...1).contains($0) }, accepted: [0, 0.5, 1, NSNumber(value: 1)],
+                 refused: [1.5, -0.5, true, "0.5", Double.nan, Double.infinity, NSNull()]),
         FieldRow(label: "a string of at most three characters", field: .string { $0.count <= 3 }, accepted: ["", "abc"],
                  refused: ["abcd", 7, ["a"], NSNull()]),
         FieldRow(label: "a list of at most two strings", field: .strings { $0.count <= 2 }, accepted: [[String](), ["a", "b"]],

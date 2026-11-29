@@ -1,7 +1,8 @@
 import Foundation
 
-/// The strict rule one field of a JSON object has to meet before a lenient `Decodable` initializer,
-/// which would quietly put a default in its place, is allowed to read it.
+/// The strict rule one raw value has to meet where a lenient reader would quietly put a default
+/// in its place: a field of a JSON object before a `Decodable` initializer reads it, or a
+/// preference as a property list hands it back.
 struct RawJSONField: Sendable {
     /// Nil when the value meets the rule. Otherwise where it broke: no keys for the value itself,
     /// or the keys that lead to the field inside it that broke.
@@ -22,6 +23,11 @@ struct RawJSONField: Sendable {
         RawJSONField(accepts: { StrictJSONValue.integer($0).map(accepts) ?? false })
     }
 
+    /// A finite number, never a Boolean, that `accepts` allows.
+    static func number(_ accepts: @escaping @Sendable (Double) -> Bool) -> RawJSONField {
+        RawJSONField(accepts: { StrictJSONValue.number($0).map(accepts) ?? false })
+    }
+
     static func string(_ accepts: @escaping @Sendable (String) -> Bool) -> RawJSONField {
         RawJSONField(accepts: { ($0 as? String).map(accepts) ?? false })
     }
@@ -33,7 +39,7 @@ struct RawJSONField: Sendable {
 
     /// An object that meets `schema`. What breaks it is reported with the keys that lead there.
     static func object(_ schema: RawJSONSchema) -> RawJSONField {
-        RawJSONField(rejectedPath: schema.rejectedPath(in:))
+        RawJSONField(rejectedPath: { schema.rejectedPath(in: $0) })
     }
 
     /// The same rule, also met by an explicit `null`.

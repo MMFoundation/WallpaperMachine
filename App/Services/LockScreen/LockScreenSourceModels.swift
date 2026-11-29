@@ -139,7 +139,7 @@ struct LockScreenModeSources: Codable, Equatable, Sendable {
     return ids
   }
 
-  /// Strict decoder used both at restore-validation time (`WallpaperBackupModels`) and when
+  /// Strict decoder used both at restore-validation time (`WallpaperBackupPreferenceCatalog`) and when
   /// reading persisted preferences.
   static func decode(_ data: Data) throws -> LockScreenModeSources {
     guard data.count <= maximumEncodedBytes else {
