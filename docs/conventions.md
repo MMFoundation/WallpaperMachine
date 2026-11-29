@@ -249,9 +249,8 @@ How the panel runs (controller, actions, observation, window hosting) is in
   that only orchestrate subprocesses may instead translate
   `subprocess.CalledProcessError` into that process's return code.
 - A script whose `main()` runs more than two stages passes one context value to
-  the stage functions (`Session` in `scripts/perf_bench.py` and `Run` with
-  `Layout` in `scripts/power_ab.py` are such values) and computes its exit status
-  in one pure function.
+  the stage functions (`Session` in `scripts/perf_bench.py` is such a value) and
+  computes its exit status in one pure function.
 - Shared logic goes in `scripts/lib/` — repository paths in `scripts/lib/paths.py`,
   status markers in `scripts/lib/glyphs.py`. Do not recompute the repository root
   or re-derive shared paths in a new script.
