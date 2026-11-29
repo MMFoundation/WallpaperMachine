@@ -641,6 +641,13 @@ class PipelineTests(unittest.TestCase):
             "libpng16.16.dylib": ("@rpath/libpng16.16.dylib", [SYSTEM], ["@executable_path/../Frameworks"]),
         })
 
+    def test_the_bundle_carries_the_license_of_every_keg_it_embeds_and_the_generated_notices(self):
+        self.package()
+        resources = self.app / "Contents/Resources"
+        self.assertEqual({file.parent.name: file.read_text() for file in (resources / "Licenses").glob("*/LICENSE")},
+                         {"freetype-2.14.1": "freetype license\n", "libpng-1.6.50": "libpng license\n"})
+        self.assertEqual((resources / "THIRD-PARTY-NOTICES.txt").read_text(), noticeset().text)
+
     def test_a_notarized_release_staples_the_app_before_the_image_is_made_and_the_image_before_it_is_proven(self):
         self.package(**RELEASE)
         steps, release = self.tools.steps, Signature("Developer ID Application", hardened_runtime=True, secure_timestamp=True)
@@ -732,11 +739,11 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Sparkle.framework", str(refusal.exception))
         self.assertEqual((self.tools.steps, self.tools.disk()), ([], before))
 
-    def test_a_library_still_loaded_from_homebrew_stops_packaging_before_the_app_is_notarized_or_imaged(self):
+    def test_a_library_still_loaded_from_homebrew_is_found_after_the_contract_check_and_before_notarization(self):
         self.tools.effects["install_name_tool"] = lambda arguments, file: None  # a tool that rewrites nothing
         with self.assertRaises(package.PackagingError):
             self.package(**RELEASE)
-        self.assertEqual({"notary", "dmg"} & {tool for tool, _, _ in self.tools.steps}, set())
+        self.assertEqual(self.tools.steps[-1], ("bundle_contract", "verify_bundle", APP))
 
     def test_a_library_built_for_a_newer_macos_raises_the_minimum_once_between_the_licenses_and_the_signatures(self):
         edit_commands(self.freetype, minos="26.0")
