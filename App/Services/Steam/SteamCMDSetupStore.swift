@@ -4,7 +4,7 @@ import Observation
 
 struct SteamCMDSetupIssue: LocalizedError, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
-        case invalidSelection, incompleteRuntime, network, invalidArchive, appleSiliconRequired
+        case invalidSelection, incompleteRuntime, network, invalidArchive, nativeArchitectureRequired
         case securityApprovalRequired, invalidSignature, updateFailed, timedOut, fileSystem
     }
     let kind: Kind
@@ -246,9 +246,8 @@ final class SteamCMDSetupStore {
                               URL(fileURLWithPath: "/opt/homebrew/bin/steamcmd"),
                               URL(fileURLWithPath: "/usr/local/bin/steamcmd"),
                               FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Steam/steamcmd.sh")]
-            // An Intel-only copy is not usable, but saying so beats reporting nothing installed:
-            // its reinstall offer is what moves the user to a native copy.
-            var intelOnly: SteamCMDSetupIssue?
+            // Keep the architecture error so the user can reinstall a compatible runtime.
+            var architectureIssue: SteamCMDSetupIssue?
             for candidate in candidates {
                 try store.check(token)
                 do {
@@ -258,13 +257,13 @@ final class SteamCMDSetupStore {
                     store.state = .ready
                     return
                 } catch is CancellationError { throw CancellationError() }
-                catch let issue as SteamCMDSetupIssue where issue.kind == .appleSiliconRequired {
-                    if intelOnly == nil { intelOnly = issue }
+                catch let issue as SteamCMDSetupIssue where issue.kind == .nativeArchitectureRequired {
+                    if architectureIssue == nil { architectureIssue = issue }
                 } catch { continue }
             }
             try store.check(token)
             store.selectedRuntime = nil
-            if let intelOnly { throw intelOnly }
+            if let architectureIssue { throw architectureIssue }
             store.state = .idle
         }
         await operation?.value

@@ -219,7 +219,7 @@ final class SteamCMDSetupTests: XCTestCase {
     }
 
     func testSignatureGatekeeperAndAppleSiliconFailuresNeverRunSmoke() async throws {
-        for kind: SteamCMDSetupIssue.Kind in [.invalidSignature, .securityApprovalRequired, .appleSiliconRequired] {
+        for kind: SteamCMDSetupIssue.Kind in [.invalidSignature, .securityApprovalRequired, .nativeArchitectureRequired] {
             let fixture = try Fixture()
             defer { fixture.remove() }
             let store = fixture.store(blocked: kind)
@@ -791,12 +791,14 @@ final class SteamCMDSetupTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
     }
 
-    func testIntelOnlyManagedCopyReportsNativeReinstall() async throws {
+    func testOtherArchitectureManagedCopyReportsNativeReinstall() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let binary = try fixture.oldRuntime()
         var header = Data()
-        for word: UInt32 in [0xfeedfacf, SteamCMDArchitecture.x86_64, 3, 2, 0, 0, 0, 0] {
+        let otherCPU = SteamCMDArchitecture.native == SteamCMDArchitecture.arm64
+            ? SteamCMDArchitecture.x86_64 : SteamCMDArchitecture.arm64
+        for word: UInt32 in [0xfeedfacf, otherCPU, 0, 2, 0, 0, 0, 0] {
             var little = word.littleEndian
             withUnsafeBytes(of: &little) { header.append(contentsOf: $0) }
         }
@@ -805,8 +807,8 @@ final class SteamCMDSetupTests: XCTestCase {
         fixture.defaults.removeObject(forKey: preferenceKey)
         let store = fixture.store(provider: ManagedNativeFixtureRuntime(root: fixture.root))
         await store.refresh()
-        guard case .failed(let issue) = store.state else { return XCTFail("Intel copy must offer reinstall") }
-        XCTAssertEqual(issue.kind, .appleSiliconRequired)
+        guard case .failed(let issue) = store.state else { return XCTFail("Incompatible copy must offer reinstall") }
+        XCTAssertEqual(issue.kind, .nativeArchitectureRequired)
         XCTAssertNil(store.selectedRuntime)
     }
 
