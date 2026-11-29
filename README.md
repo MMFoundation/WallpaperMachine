@@ -36,6 +36,10 @@ The [x86_64 build guide](https://github.com/xnpty/WallpaperMachine/blob/v0.1.0/d
 
 WallpaperMachine is developed by [MMFoundation and its contributors](https://github.com/MMFoundation/WallpaperMachine). The app remains under [GNU GPL v3 only](LICENSE). Third-party components keep their own licenses. See [LICENSING.md](LICENSING.md) and the [original project’s acknowledgments](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md).
 
+[Project documentation](docs/README.md)
+
+<a name="upstream-supporters"></a>
+
 <details>
 <summary>Upstream supporters</summary>
 

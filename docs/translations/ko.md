@@ -1,6 +1,6 @@
 # x86_64용 WallpaperMachine
 
-[Tiếng Việt](README.vi.md) · [English](README.md)
+[Tiếng Việt](../../README.vi.md) · [English](../../README.md)
 
 WallpaperMachine은 Wallpaper Engine의 장면, 동영상, 웹 라이브 배경화면을 macOS에서 재생합니다. 이 커뮤니티 빌드는 [MMFoundation의 WallpaperMachine 1.17.0](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0)을 기반으로 합니다.
 
@@ -34,7 +34,7 @@ WallpaperMachine은 Wallpaper Engine의 장면, 동영상, 웹 라이브 배경�
 
 이 릴리스를 다시 빌드하려면 [x86_64 빌드 안내](https://github.com/xnpty/WallpaperMachine/blob/v0.1.0/docs/intel-build.md)를 참고하세요. DMG의 **Source** 폴더에는 대응 소스 코드, 의존성, 빌드 방법과 라이선스가 들어 있습니다.
 
-WallpaperMachine은 [MMFoundation과 기여자들](https://github.com/MMFoundation/WallpaperMachine)이 개발합니다. 앱에는 [GNU GPL v3 only](LICENSE)가 적용되며, 서드 파티 구성 요소는 각자의 라이선스를 따릅니다. [LICENSING.md](LICENSING.md)와 [원본 프로젝트의 감사 인사](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md)를 참고하세요.
+WallpaperMachine은 [MMFoundation과 기여자들](https://github.com/MMFoundation/WallpaperMachine)이 개발합니다. 앱에는 [GNU GPL v3 only](../../LICENSE)가 적용되며, 서드 파티 구성 요소는 각자의 라이선스를 따릅니다. [LICENSING.md](../../LICENSING.md)와 [원본 프로젝트의 감사 인사](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md)를 참고하세요.
 
 <details>
 <summary>원본 프로젝트 후원자</summary>

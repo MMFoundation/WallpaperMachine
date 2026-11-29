@@ -11,10 +11,10 @@ live under `testing/`.
 |---|---|
 | [Tiếng Việt](../README.vi.md) | Tổng quan, tương thích và cách cài bản x86_64 |
 | [English](../README.md) | Overview, compatibility, and installation for the x86_64 build |
-| [../SPONSORS.md](../SPONSORS.md) | Sponsoring MMFoundation on Open Collective, and Priority Support (a paid service) for users; follows the website's pricing page, policy in LICENSING.md |
-| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Contributor working agreement and day-to-day loop |
-| [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | Conduct expected in issues, discussions, pull requests and reviews; how it is enforced |
-| [../SECURITY.md](../SECURITY.md) | Private vulnerability reporting, supported versions, scope, checking a download |
+| [Sponsoring](sponsors.md) | Sponsoring MMFoundation on Open Collective, and Priority Support (a paid service) for users; follows the website's pricing page, policy in LICENSING.md |
+| [Contributing](../.github/CONTRIBUTING.md) | Contributor working agreement and day-to-day loop |
+| [Code of conduct](../.github/CODE_OF_CONDUCT.md) | Conduct expected in issues, discussions, pull requests and reviews; how it is enforced |
+| [Security policy](../.github/SECURITY.md) | Private vulnerability reporting, supported versions, scope, checking a download |
 | [build.md](build.md) | Toolchain, dependencies, build, package, install, troubleshooting |
 | [intel-build.md](intel-build.md) | Install or rebuild this fork's x86_64 version for macOS 26 |
 | [nix.md](nix.md) | Nix flake package, Home Manager and nix-darwin configuration, and verification |
@@ -28,6 +28,7 @@ live under `testing/`.
 | [container-readers.md](container-readers.md) | `Renderer/Media`: the project's own MP4 and Matroska/WebM readers, what they parse and refuse, their limits, and how they are tested |
 | [sound-decoding.md](sound-decoding.md) | `Renderer/Sound`: how a scene's sounds are decoded, remixed, resampled and looped for the output device, which decoder serves which file, and how that is tested |
 | [localization.md](localization.md) | Language resolution, the string catalogs and the panel's live language switch, how to add or remove a language |
+| README translations | [简体中文](translations/zh-cn.md), [Português](translations/pt-br.md), [한국어](translations/ko.md) |
 
 ## Process
 

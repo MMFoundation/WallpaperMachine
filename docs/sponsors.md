@@ -3,7 +3,7 @@
      section follows the website's pricing page (https://www.wallpapermachine.app/pricing/)
      and the Priority Support section of LICENSING.md; change them together. Its price stays
      on the website, which shows it per country. The thank-you list stays in README.md (and
-     its translations README.zh-CN.md, README.pt-BR.md and README.ko.md), where the website
+     its translations in docs/translations/), where the website
      and LICENSING.md promised everyone who bought Priority Support as Supporter a name and
      picture; the Supporters workflow rewrites it from the website's thank-you wall every
      hour (docs/release.md). -->
@@ -29,7 +29,7 @@ every month. The money goes to MMFoundation and backs its work on WallpaperMachi
 and OhMyShot. Every contribution, and every expense with its receipt, is public
 there. The tiers are recognition only: sponsoring unlocks nothing, and the app stays
 the same for everyone. Sponsors appear in the
-[README](README.md#sponsors-on-open-collective), a company with its logo and a link and
+[upstream README](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md#sponsors-on-open-collective), a company with its logo and a link and
 a person with their avatar, as Open Collective draws them.
 
 ## Priority Support.
@@ -48,7 +48,7 @@ the project, and its money doesn't pass through the Collective.
   special build. The app works the same with or without it, buyers get the same
   GPL-3.0-only license as everyone else, and a refund takes none of it back. The
   reasons are in
-  [LICENSING.md](LICENSING.md#priority-support-a-paid-service-not-the-software).
+  [LICENSING.md](../LICENSING.md#priority-support-a-paid-service-not-the-software).
 - **14-day money-back guarantee.** The
   [refund policy](https://www.wallpapermachine.app/refunds/) explains how to ask
   for one.
@@ -66,7 +66,7 @@ links the purchase to you.
 People who bought Priority Support under its earlier name, Supporter, were promised
 a sponsor place: a name and picture on the website's
 [thank-you wall](https://www.wallpapermachine.app/#sponsors) and in the
-[README's list](README.md#thank-you-to-every-priority-support-member). That listing
+[README's list](../README.md#upstream-supporters). That listing
 stays, and they can still change it from their account.
 
 New buyers can choose to appear on the thank-you wall. It's off by default and isn't
@@ -78,7 +78,7 @@ part of what they buy.
 - **Report a wallpaper that looks wrong.** **Not working? Report on GitHub** in
   its details opens an [issue](https://github.com/WallpaperMachine/WallpaperMachine/issues)
   with the wallpaper's information filled in.
-- **Send a fix.** [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work on the
+- **Send a fix.** [CONTRIBUTING.md](../.github/CONTRIBUTING.md) explains how to work on the
   code.
 - **Tell a friend** who wants a moving desktop on their Mac.
 

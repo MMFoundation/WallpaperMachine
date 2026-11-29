@@ -139,7 +139,7 @@ does not restart the wait, and an offer earned under a build that did not record
 time of the apply is due at once. **Star on GitHub** opens the project repository; **Sponsor on Open Collective** opens
 MMFoundation's Open Collective (https://opencollective.com/mmfoundation), the same
 page in every app language. Priority Support is a paid service, not a way to give, so
-the prompt does not offer it ([SPONSORS.md](../../SPONSORS.md)). Both require a click.
+the prompt does not offer it ([Sponsoring](../sponsors.md)). Both require a click.
 **Not now** and Escape dismiss the offer. A link that fails to open says so and leaves
 both choices available (`SupportPromptPresenter`).
 
@@ -161,7 +161,7 @@ hides the window after the first downloaded wallpaper as after any other; only a
 prompt that is already due keeps the window up. Only a displayed offer consumes the one-time
 flag; after that it never returns automatically, including after quitting or
 updating. Opening a link neither stars the repository nor makes a payment; the user
-finishes that action in their browser. See [Supporter details](../../SPONSORS.md).
+finishes that action in their browser. See [Supporter details](../sponsors.md).
 
 ## Star prompt, the performance data question and the subscriptions offer
 

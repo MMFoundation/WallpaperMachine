@@ -35,3 +35,5 @@ Các bản x86_64 mới sẽ được đăng trong [mục Releases của fork](h
 Xem [hướng dẫn build cho x86_64](https://github.com/xnpty/WallpaperMachine/blob/v0.1.0/docs/intel-build.md) nếu muốn tự build. Thư mục **Source** trong DMG chứa mã nguồn tương ứng, các thư viện phụ thuộc, hướng dẫn build và giấy phép.
 
 WallpaperMachine do [MMFoundation và các cộng tác viên](https://github.com/MMFoundation/WallpaperMachine) phát triển. Ứng dụng dùng [giấy phép GNU GPL v3 only](LICENSE). Các thành phần bên thứ ba giữ giấy phép riêng. Xem [thông tin giấy phép](LICENSING.md) và [ghi công của dự án gốc](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md).
+
+[Tài liệu dự án](docs/README.md)

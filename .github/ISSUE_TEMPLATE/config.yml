@@ -16,4 +16,4 @@ contact_links:
     about: From the download to the first-run guide, including Open Anyway on first launch.
   - name: Security vulnerability
     url: https://github.com/WallpaperMachine/WallpaperMachine/security/advisories/new
-    about: Report it privately, never in a public issue. See SECURITY.md.
+    about: Report it privately, never in a public issue. See .github/SECURITY.md.

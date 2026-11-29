@@ -1,6 +1,6 @@
 # 适用于 x86_64 的 WallpaperMachine
 
-[Tiếng Việt](README.vi.md) · [English](README.md)
+[Tiếng Việt](../../README.vi.md) · [English](../../README.md)
 
 WallpaperMachine 可以在 macOS 上播放 Wallpaper Engine 的场景、视频和网页动态壁纸。这个社区版本基于 [MMFoundation 的 WallpaperMachine 1.17.0](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0)。
 
@@ -34,7 +34,7 @@ WallpaperMachine 可以在 macOS 上播放 Wallpaper Engine 的场景、视频�
 
 参阅 [x86_64 构建指南](https://github.com/xnpty/WallpaperMachine/blob/v0.1.0/docs/intel-build.md)了解如何重新构建。DMG 内的 **Source** 文件夹包含对应的源代码、依赖、构建说明与许可证。
 
-WallpaperMachine 由 [MMFoundation 及其贡献者](https://github.com/MMFoundation/WallpaperMachine)开发。应用采用 [GNU GPL v3 only](LICENSE)，第三方组件保留各自的许可证。详见 [LICENSING.md](LICENSING.md) 和[原项目的致谢](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md)。
+WallpaperMachine 由 [MMFoundation 及其贡献者](https://github.com/MMFoundation/WallpaperMachine)开发。应用采用 [GNU GPL v3 only](../../LICENSE)，第三方组件保留各自的许可证。详见 [LICENSING.md](../../LICENSING.md) 和[原项目的致谢](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md)。
 
 <details>
 <summary>原项目支持者</summary>

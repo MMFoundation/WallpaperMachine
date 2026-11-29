@@ -1,4 +1,4 @@
-<!-- Thanks for sending a change. CONTRIBUTING.md has the full working agreement. Title the PR as a Conventional Commit subject (`fix(scene): …`): a squash merge uses it as the commit subject, and `feat`, `fix` and `perf` subjects feed the release notes. -->
+<!-- Thanks for sending a change. .github/CONTRIBUTING.md has the full working agreement. Title the PR as a Conventional Commit subject (`fix(scene): …`): a squash merge uses it as the commit subject, and `feat`, `fix` and `perf` subjects feed the release notes. -->
 
 ## What and why
 
@@ -20,4 +20,4 @@
 - [ ] Generated files regenerated, not hand-edited (`project.yml` → Xcode project; bridge bindings through `scripts/build.py`); `ThirdParty/` changes update `ThirdParty/provenance.json`
 - [ ] The document that owns the behavior updated
 - [ ] No build output, secrets, private wallpapers or personal paths in the diff
-- [ ] My commits are signed off (`git commit -s`): I certify the Developer Certificate of Origin and license this change under GPL-3.0-only (CONTRIBUTING.md)
+- [ ] My commits are signed off (`git commit -s`): I certify the Developer Certificate of Origin and license this change under GPL-3.0-only (.github/CONTRIBUTING.md)

@@ -228,7 +228,7 @@ ships in an official release; updating the app keeps the selected language.
 Run `python3 scripts/tests/test_localization_catalogs.py` and
 `python3 scripts/tests/test_panel_localization.py` for a quick, Xcode-free coverage
 and format check. The full gate below also checks bundled resources and panel
-layout. General contribution steps are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+layout. General contribution steps are in [CONTRIBUTING.md](../.github/CONTRIBUTING.md).
 
 ## Crowdin
 

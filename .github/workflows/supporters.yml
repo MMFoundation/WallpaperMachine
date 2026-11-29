@@ -38,6 +38,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          readmes=(README.md docs/translations/zh-cn.md docs/translations/pt-br.md docs/translations/ko.md)
           for attempt in 1 2 3; do
             # Version pushes its bump commit to main without retrying, so a commit
             # landing while it runs would fail the release. The list waits an hour.
@@ -50,10 +51,10 @@ jobs:
             git fetch --quiet origin main
             git reset --quiet --hard origin/main
             python3 scripts/update_sponsors.py
-            if git diff --quiet -- README.md README.zh-CN.md README.pt-BR.md README.ko.md; then
+            if git diff --quiet -- "${readmes[@]}"; then
               exit 0
             fi
-            git commit --quiet -m "docs(readme): update the Supporter list" -- README.md README.zh-CN.md README.pt-BR.md README.ko.md
+            git commit --quiet -m "docs(readme): update the Supporter list" -- "${readmes[@]}"
             if git push origin HEAD:main; then
               exit 0
             fi

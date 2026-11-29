@@ -48,7 +48,7 @@ are kept as `ThirdParty/received-licenses/wallpaper-engine-for-macos.GPL-2.0.txt
 `ThirdParty/received-licenses/open-wallpaper-engine.GPL-2.0.txt`: a record of how it
 arrived, not the license of any code in the tree.
 
-Contributions are accepted under GPL-3.0-only ([CONTRIBUTING.md](CONTRIBUTING.md#license-and-sign-off)).
+Contributions are accepted under GPL-3.0-only ([CONTRIBUTING.md](.github/CONTRIBUTING.md#license-and-sign-off)).
 If you contributed to the project before 2026-10-22 and object to your contribution
 being offered under GPL-3.0-only, open an issue; that code will be replaced.
 
@@ -71,10 +71,10 @@ software is sold:
 GPLv3 allows charging for support (section 4). Priority Support is a service the
 developer sells, not a donation and not a way to sponsor the project, and its money
 does not pass through MMFoundation's Open Collective. Sponsoring MMFoundation there is
-a gift that buys nothing in return ([SPONSORS.md](SPONSORS.md)).
+a gift that buys nothing in return ([sponsors.md](docs/sponsors.md)).
 
 A listing on the website's thank-you wall and in the
-[README's list](README.md#thank-you-to-every-priority-support-member) is not part of
+[README's list](README.md#upstream-supporters) is not part of
 the purchase. People who bought Priority Support under its earlier name, Supporter,
 were promised that listing and keep it. A new buyer may turn the same listing on as a
 courtesy; it is off by default and not part of what they buy.

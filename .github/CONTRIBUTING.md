@@ -14,7 +14,7 @@ Discussions Q&A or MMFoundation's [Discord](https://mmfoundation.dev/discord).
 
 Apple Silicon, macOS 15.6 or later, and a full Xcode 26 selected with
 `xcode-select`. Install the Homebrew packages that
-[docs/build.md](docs/build.md#prerequisites) lists, then:
+[docs/build.md](../docs/build.md#prerequisites) lists, then:
 
 ```sh
 python3 scripts/build.py
@@ -24,7 +24,7 @@ python3 scripts/check_dev_tools.py   # optional diagnostics only
 
 The first build compiles the renderer, generates the Swift bridge bindings,
 generates the Xcode project and builds the app. Flags and failure modes:
-[docs/build.md](docs/build.md).
+[docs/build.md](../docs/build.md).
 
 ## Day-to-day loop
 
@@ -36,7 +36,7 @@ generates the Xcode project and builds the app. Flags and failure modes:
    tests, project generation, then `WallpaperMachineTests`) once before you open
    the PR. Neither touches the desktop. Only failures and a verdict reach the
    terminal; the full log is in `artifacts/tests/` (`--verbose` streams it). The
-   [verification tiers](docs/testing/README.md#verification-tiers) scale this to
+   [verification tiers](../docs/testing/README.md#verification-tiers) scale this to
    the size of the change.
 3. Run the targeted check your change needs: `python3 scripts/check_rust.py` for
    Rust crates, `python3 scripts/check_renderer.py` for renderer, bridge or scene
@@ -53,22 +53,22 @@ generates the Xcode project and builds the app. Flags and failure modes:
 
 | I want to | Read |
 |---|---|
-| Understand how the pieces fit together | [docs/architecture.md](docs/architecture.md) |
-| Find out where a file or new code belongs | [docs/repository-layout.md](docs/repository-layout.md) |
-| Build, package, or install locally | [docs/build.md](docs/build.md) |
-| Know the code, test and doc rules | [docs/conventions.md](docs/conventions.md) |
-| Translate the app, improve existing wording or ask for a language | [Crowdin](https://translate.wallpapermachine.app/project/wallpaper-machine), then [docs/localization.md](docs/localization.md#contributing-translations) |
-| Write or run tests, or record evidence | [docs/testing/README.md](docs/testing/README.md) |
-| Debug the renderer or GPU output | [docs/testing/renderer.md](docs/testing/renderer.md) |
-| Ship a version | [docs/release.md](docs/release.md) |
-| Profile, inspect, or diagnose the desktop | [docs/development-tools.md](docs/development-tools.md) |
-| Work on panel UX, downloads, audio, lock screen, theming | [docs/README.md](docs/README.md) product feature section |
-| Check licensing constraints | [LICENSING.md](LICENSING.md) |
+| Understand how the pieces fit together | [docs/architecture.md](../docs/architecture.md) |
+| Find out where a file or new code belongs | [docs/repository-layout.md](../docs/repository-layout.md) |
+| Build, package, or install locally | [docs/build.md](../docs/build.md) |
+| Know the code, test and doc rules | [docs/conventions.md](../docs/conventions.md) |
+| Translate the app, improve existing wording or ask for a language | [Crowdin](https://translate.wallpapermachine.app/project/wallpaper-machine), then [docs/localization.md](../docs/localization.md#contributing-translations) |
+| Write or run tests, or record evidence | [docs/testing/README.md](../docs/testing/README.md) |
+| Debug the renderer or GPU output | [docs/testing/renderer.md](../docs/testing/renderer.md) |
+| Ship a version | [docs/release.md](../docs/release.md) |
+| Profile, inspect, or diagnose the desktop | [docs/development-tools.md](../docs/development-tools.md) |
+| Work on panel UX, downloads, audio, lock screen, theming | [docs/README.md](../docs/README.md) product feature section |
+| Check licensing constraints | [LICENSING.md](../LICENSING.md) |
 
 ## Hard rules
 
-The rules contributors trip over; [AGENTS.md](AGENTS.md) and
-[docs/conventions.md](docs/conventions.md) hold the full set.
+The rules contributors trip over; [AGENTS.md](../AGENTS.md) and
+[docs/conventions.md](../docs/conventions.md) hold the full set.
 
 - **Never hand-edit generated files.** `WallpaperMachine.xcodeproj` comes from
   `project.yml`; `App/Bridge/Generated` comes from `uniffi-bindgen`. Change the
@@ -96,7 +96,7 @@ The rules contributors trip over; [AGENTS.md](AGENTS.md) and
 ## Commits and pull requests
 
 - Commit subjects and PR titles are Conventional Commits (`fix(scene): …`,
-  `feat(downloads): …`); [docs/conventions.md](docs/conventions.md#commits-and-pull-requests)
+  `feat(downloads): …`); [docs/conventions.md](../docs/conventions.md#commits-and-pull-requests)
   has the rules. The type is not decoration: `scripts/release_notes.py` hands the
   commits of a release to the release-notes model, and the subjects and bodies of
   `feat`, `fix` and `perf` commits become the notes users read.
@@ -105,19 +105,19 @@ The rules contributors trip over; [AGENTS.md](AGENTS.md) and
   one), and the commit messages become the body, so title a PR as you would the
   commit.
 - A `release:` line in a PR title or in any commit message cuts a version when the
-  change lands on `main` ([docs/release.md](docs/release.md#release-specs-in-commit-messages)).
+  change lands on `main` ([docs/release.md](../docs/release.md#release-specs-in-commit-messages)).
   Leave it out unless a maintainer asked for that release.
 - CI commits to `main` on its own (version bumps and the Supporter list), so a
   long-lived branch falls behind quickly; update it from `origin/main` before you
   ask for review, rebasing commits you have not pushed yet rather than merging
   `origin/main` into them.
-- The [PR template](.github/pull_request_template.md) carries the checklist, and
-  the definition of done is in [docs/conventions.md](docs/conventions.md#definition-of-done).
+- The [PR template](pull_request_template.md) carries the checklist, and
+  the definition of done is in [docs/conventions.md](../docs/conventions.md#definition-of-done).
 
 ## License and sign-off
 
-WallpaperMachine is licensed under the GNU GPL version 3 only ([LICENSE](LICENSE));
-[LICENSING.md](LICENSING.md) records where its code came from and the licenses of the
+WallpaperMachine is licensed under the GNU GPL version 3 only ([LICENSE](../LICENSE));
+[LICENSING.md](../LICENSING.md) records where its code came from and the licenses of the
 components it uses. By contributing you agree that your contribution is licensed under
 the same terms, GPL-3.0-only, and that it does not carry code you may not license that
 way: code available only under GPL-2.0-only, for example, cannot be accepted.
@@ -166,7 +166,7 @@ By making a contribution to this project, I certify that:
 
 ## Automated review
 
-The [project triage bot](docs/project-management.md) maintains issue/PR area and
+The [project triage bot](../docs/project-management.md) maintains issue/PR area and
 status labels and checks DCO trailers. Use closing links only for issues a PR
 fully resolves; use `Related: #123` for partial work. Its readiness labels help
 find the next action; maintainers still review, verify and decide when to merge.
@@ -188,7 +188,7 @@ runs `.github/workflows/claude.yml`.
 
 ## Automated contributors
 
-Agents working in this repository must follow [AGENTS.md](AGENTS.md) in addition
+Agents working in this repository must follow [AGENTS.md](../AGENTS.md) in addition
 to everything above; it is the authoritative rule file for ownership, permissions,
 verification, build delivery and commits.
 

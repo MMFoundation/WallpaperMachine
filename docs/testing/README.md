@@ -411,4 +411,4 @@ they do not establish.
    write to it.
 
 Naming, style and review rules are in [../conventions.md](../conventions.md);
-the contributor workflow is in [../../CONTRIBUTING.md](../../CONTRIBUTING.md).
+the contributor workflow is in [CONTRIBUTING.md](../../.github/CONTRIBUTING.md).

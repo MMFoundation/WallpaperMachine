@@ -9,17 +9,11 @@ For how the pieces interact at runtime, see [architecture.md](architecture.md).
 AGENTS.md                          agent rules; authoritative for automated contributors
 CLAUDE.md -> AGENTS.md              Claude entry point; relative symlink, same rules
 CHANGELOG.md                       published versions, newest first; written by scripts/release_notes.py
-CODE_OF_CONDUCT.md                 conduct expected in the project's spaces and how it is enforced
-CONTRIBUTING.md                    contributor working agreement
 crowdin.yml                        Crowdin project config: the three string catalogs as multilingual sources; no credentials (docs/localization.md#crowdin)
 LICENSE                            GNU GPL version 3 text; the license of this repository's source
 LICENSING.md                       GPL-3.0-only license, Priority Support, component licenses and notices
-README.md                          product overview after the website, build quickstart, FAQ, Priority Support member list (written by scripts/update_sponsors.py), documentation index
-README.zh-CN.md                    README.md in 简体中文; change it with README.md (same member list block)
-README.pt-BR.md                    README.md in Português; change it with README.md (same member list block)
-README.ko.md                       README.md in 한국어; change it with README.md (same member list block)
-SECURITY.md                        private vulnerability reporting, supported versions and scope
-SPONSORS.md                        sponsoring on Open Collective, Priority Support and other ways to help; follows the website's pricing page
+README.md                          x86_64 overview, download, compatibility and upstream supporters
+README.vi.md                       Vietnamese x86_64 overview, download and compatibility
 project.yml                        XcodeGen spec: the only source of truth for targets/settings/versions
 WallpaperMachine.xcodeproj/        generated from project.yml by xcodegen; committed, never hand-edited
 App/                               WallpaperMachine application target sources only
@@ -123,6 +117,8 @@ Tests/Unit/<Domain>/               WallpaperMachineTests, one folder per App/Ser
 Tests/UI/                          WallpaperMachineUITests; desktop-driving XCUITest suite
 docs/                              all project documentation; see docs/README.md for the index
   features/                        product behavior, one document per feature
+  sponsors.md                      sponsoring MMFoundation and Priority Support
+  translations/                    Simplified Chinese, Brazilian Portuguese and Korean READMEs
   testing/                         test strategy, renderer checks, verification log
   archive/                         retired plans and records; rg skips them (repository .ignore, `rg -u` to search)
 scripts/                           developer command line; Python only
@@ -184,7 +180,10 @@ ThirdParty/                        vendored third-party code only, each item und
                                    code is only in Git history)
 artifacts/                         Git-ignored: all test and verification evidence
 build/                             Git-ignored: Xcode derived data and built products only
+.github/CODE_OF_CONDUCT.md          conduct expected in the project's spaces and how it is enforced
+.github/CONTRIBUTING.md             contributor working agreement
 .github/FUNDING.yml                the repository's Sponsor button; links MMFoundation's Open Collective
+.github/SECURITY.md                 private vulnerability reporting, supported versions and scope
 .github/ISSUE_TEMPLATE/            issue forms (bug report, feature request) and the chooser's links (config.yml);
                                    blank issues stay on for the prefilled link of app versions up to 1.6.0
 .github/pull_request_template.md   the pull-request description outline and checklist
@@ -253,5 +252,5 @@ Things that must not appear:
 | Python tests | `test_<module>.py` under `scripts/tests/` |
 | Control-panel tests | flat in `Tests/Unit/Panel/`, named after the type or area they cover (`PanelErrorStateTests.swift`, `InstalledBrowserModelTests.swift`, `ShellRenderTests.swift`) |
 | Markdown under `docs/` | lowercase-hyphenated (`repository-layout.md`, `development-tools.md`); `README.md` is the only uppercase name |
-| Root Markdown | uppercase (`README.md`, `AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSING.md`); the license text is the extensionless `LICENSE` |
+| Root Markdown | uppercase (`README.md`, `AGENTS.md`, `CHANGELOG.md`, `LICENSING.md`); the Vietnamese README uses `README.vi.md`; the license text is the extensionless `LICENSE` |
 | Bundle identifiers | `app.wallpapermachine` and `app.wallpapermachine.wallpaper-extension` (plus `.MediaRemoteAdapter`, `.tests` and `.uitests` for the other targets) |

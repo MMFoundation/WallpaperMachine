@@ -352,7 +352,7 @@ The rules that bind every change:
   - a behavior change and the documentation that describes that behavior;
   - a new user-facing string and the catalog of each target that shows it, in
     every language;
-  - `README.md`, `README.zh-CN.md`, `README.pt-BR.md` and `README.ko.md`;
+  - `README.md` and the READMEs in `docs/translations/`;
   - a vendored `ThirdParty/` update and `ThirdParty/provenance.json`.
 - History stays linear: catch up with `origin/main` by rebasing unpushed commits
   (`git pull --rebase`), not with a `Merge remote-tracking branch` commit. CI commits

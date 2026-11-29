@@ -56,7 +56,7 @@ The **Project triage / DCO** commit status checks every PR commit for a final
 `Signed-off-by: Name <email>` trailer. `Co-Authored-By:` or a trailer quoted in
 the message body does not satisfy it. It checks the trailer format, not the
 signer's identity or agreement, and never signs for a contributor or ticks the
-PR's DCO checkbox. See [the contribution agreement](../CONTRIBUTING.md#license-and-sign-off).
+PR's DCO checkbox. See [the contribution agreement](../.github/CONTRIBUTING.md#license-and-sign-off).
 
 Readiness is a navigation aid, not a replacement for review, the native gate,
 manual verification, or a maintainer's merge decision. In particular, the bot

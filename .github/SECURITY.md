@@ -40,9 +40,9 @@ itself and offers **Restart to Update**; builds from source should follow `main`
   to a site it does not allow, an image from a host it does not allow), and the
   Steam and pixiv sign-in web views reaching beyond the sign-in page.
 - Steam and pixiv sign-ins leaving the Mac, or becoming readable by other apps.
-- The [updater](docs/features/updates.md#installing) accepting an unsigned feed or installing
+- The [updater](../docs/features/updates.md#installing) accepting an unsigned feed or installing
   an archive whose WallpaperMachine release signature does not verify.
-- [Diagnostics reports](docs/features/diagnostics.md) that leak what they promise
+- [Diagnostics reports](../docs/features/diagnostics.md) that leak what they promise
   to replace: home folder paths, the Mac user name, Steam account names.
 - This repository's release workflows and the files they publish.
 
@@ -53,7 +53,7 @@ itself and offers **Restart to Update**; builds from source should follow `main`
 - A wallpaper that is only offensive or misleading to look at: report it on the
   Workshop.
 - The first-launch prompt from macOS: the download is signed but not yet
-  notarized, as the [README](README.md#quick-start) says.
+  notarized, as the [README](../README.md#install) says.
 - The website, wallpapermachine.app: email support@wallpapermachine.app.
 
 ## Check a download

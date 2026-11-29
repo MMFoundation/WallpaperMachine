@@ -1,6 +1,6 @@
 # WallpaperMachine para x86_64
 
-[Tiếng Việt](README.vi.md) · [English](README.md)
+[Tiếng Việt](../../README.vi.md) · [English](../../README.md)
 
 O WallpaperMachine reproduz no macOS papéis de parede animados de cena, vídeo e web do Wallpaper Engine. Esta versão da comunidade é baseada no [WallpaperMachine 1.17.0 da MMFoundation](https://github.com/MMFoundation/WallpaperMachine/releases/tag/v1.17.0).
 
@@ -34,7 +34,7 @@ Baixe futuras versões para x86_64 na [página de lançamentos deste fork](https
 
 O [guia de compilação para x86_64](https://github.com/xnpty/WallpaperMachine/blob/v0.1.0/docs/intel-build.md) explica como recompilar esta versão. A pasta **Source** do DMG inclui o código-fonte correspondente, as dependências, as instruções de compilação e as licenças.
 
-O WallpaperMachine é desenvolvido pela [MMFoundation e seus colaboradores](https://github.com/MMFoundation/WallpaperMachine). O app segue a [GNU GPL somente na versão 3](LICENSE). Os componentes de terceiros mantêm suas próprias licenças. Consulte [LICENSING.md](LICENSING.md) e os [agradecimentos do projeto original](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md).
+O WallpaperMachine é desenvolvido pela [MMFoundation e seus colaboradores](https://github.com/MMFoundation/WallpaperMachine). O app segue a [GNU GPL somente na versão 3](../../LICENSE). Os componentes de terceiros mantêm suas próprias licenças. Consulte [LICENSING.md](../../LICENSING.md) e os [agradecimentos do projeto original](https://github.com/MMFoundation/WallpaperMachine/blob/v1.17.0/README.md).
 
 <details>
 <summary>Apoiadores do projeto original</summary>

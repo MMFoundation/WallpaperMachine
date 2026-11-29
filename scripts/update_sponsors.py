@@ -7,11 +7,10 @@ the ones who stay private (https://www.wallpapermachine.app/#sponsors). It serve
 list, names and months only, at /api/sponsors, with a version that changes whenever
 the wall does, and draws the wall as one picture at /sponsors/wall: its portraits,
 names and months on the brand wallpaper. This reads the list and rewrites the block
-between the `supporters:start` and `supporters:end` markers under README.md's
-"Thank you. To every Priority Support member." heading, and under its translations' in
-README.zh-CN.md, README.pt-BR.md and README.ko.md: the picture, linked to the wall, at /sponsors/wall?v=<version>, so
-GitHub's image proxy fetches it again when the wall changes, with every listed name
-and the count in its alt text. A member who turns the listing on, off, renames it
+between the `supporters:start` and `supporters:end` markers in README.md and its
+translations in docs/translations/. The image links to the wall and uses
+/sponsors/wall?v=<version> so GitHub's image proxy fetches it again when the wall
+changes. Its alt text records the listed names and the count. A member who turns the listing on, off, renames it
 or changes their picture is followed here too. Nothing outside the markers changes.
 
     python3 scripts/update_sponsors.py                       # read the live wall, rewrite the list
@@ -41,7 +40,12 @@ from lib.paths import ROOT
 
 MARK = markers()
 # Every README that carries the list: the English page and its translations.
-READMES = (ROOT / "README.md", ROOT / "README.zh-CN.md", ROOT / "README.pt-BR.md", ROOT / "README.ko.md")
+READMES = (
+    ROOT / "README.md",
+    ROOT / "docs/translations/zh-cn.md",
+    ROOT / "docs/translations/pt-br.md",
+    ROOT / "docs/translations/ko.md",
+)
 SOURCE = "https://www.wallpapermachine.app/api/sponsors"
 # The picture and the wall it links to, on the same site as the list.
 PICTURE_PATH = "/sponsors/wall"

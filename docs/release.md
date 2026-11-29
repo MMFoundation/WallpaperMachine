@@ -508,7 +508,7 @@ on the hotfix branch rather than `main`.
 Version, Build, Release, Rehearsal, Warm caches and Supporters are the release workflows
 in `.github/workflows/`; Supporters shares only `main` with the others.
 `claude.yml` and `claude-code-review.yml` are pull-request automation, described
-in [CONTRIBUTING.md](../CONTRIBUTING.md#automated-review). `checks.yml` runs
+in [CONTRIBUTING.md](../.github/CONTRIBUTING.md#automated-review). `checks.yml` runs
 `python3 scripts/test.py --python-only` on Linux for every pull request into `main` or a
 `hotfix/**` branch and every push to them, the fast check a pull request waits for. `codeql.yml` is code scanning,
 described [below](#codeql-codeqlyml).
@@ -518,8 +518,8 @@ Version, Build and Release grant `contents: write`; Build's publish job also nee
 build job `actions: read` to find the app icon among the run's jobs and artifacts. All
 three callers (Version, Release, Rehearsal) pass those through, together with the
 repository's secrets (`secrets: inherit`); Rehearsal must grant what the skipped publish
-job declares. Warm caches only reads. Supporters writes only `README.md`,
-`README.zh-CN.md`, `README.pt-BR.md` and `README.ko.md`, with `contents: write`, and reads Version's runs with
+job declares. Warm caches only reads. Supporters writes `README.md` and the
+three READMEs in `docs/translations/` with `contents: write` and reads Version's runs with
 `actions: read`. The macOS setup Build and Warm caches share lives in one
 composite action,
 [`.github/actions/prepare-build`](../.github/actions/prepare-build/action.yml).
@@ -862,9 +862,8 @@ measure the build and verify the signed artifacts before tagging.
 
 ### Supporters (`supporters.yml`)
 
-Keeps the [README's Supporter list](../README.md#thank-you-to-every-priority-support-member)
-of Priority Support members, and the same list in its translations `README.zh-CN.md`,
-`README.pt-BR.md` and `README.ko.md`, in step with the website's
+Keeps the [README's Supporter list](../README.md#upstream-supporters)
+and its copies in `docs/translations/` in step with the website's
 [thank-you wall](https://www.wallpapermachine.app/#sponsors). Every hour (and on
 demand from **Actions -> Supporters -> Run workflow**) it runs
 `python3 scripts/update_sponsors.py` on `main`, which reads the wall's JSON from
