@@ -744,6 +744,7 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaises(package.PackagingError):
             self.package(**RELEASE)
         self.assertEqual(self.tools.steps[-1], ("bundle_contract", "verify_bundle", APP))
+        self.assertEqual({"notary", "dmg"} & {tool for tool, _, _ in self.tools.steps}, set())
 
     def test_a_library_built_for_a_newer_macos_raises_the_minimum_once_between_the_licenses_and_the_signatures(self):
         edit_commands(self.freetype, minos="26.0")
