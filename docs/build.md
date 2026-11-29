@@ -321,6 +321,10 @@ bundle is absent.
    It refuses to overwrite an existing installation: quit and remove the old copy
    first.
 
+The order of these steps is pinned: `PipelineTests` in `scripts/tests/test_package.py`
+runs all of them on a stand-in bundle, with every tool replaced by a recorder, and
+fails when a step moves. No real `codesign`, `notarytool` or `hdiutil` runs there.
+
 The background art is generated, not drawn by hand: `python3 scripts/brand.py
 --dmg` renders both PNGs from `scripts/lib/dmg.py`'s window geometry and the
 brand palette and changes nothing else. Regenerate it whenever that geometry or
