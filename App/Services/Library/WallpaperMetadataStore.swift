@@ -43,6 +43,31 @@ struct WallpaperMetadata: Codable, Equatable, Hashable, Sendable {
         )
     }
 
+    /// What a stored record has to be when it comes from outside (a backup, a sync folder), where
+    /// `init(from:)` above would repair a bad field instead of refusing the file. A field added
+    /// to the record is added here too.
+    static let rawSchema = RawJSONSchema(fields: [
+        "customTags": rawTags(maximumCount: maximumTagsPerWallpaper, maximumLength: maximumTagLength),
+        "rating": RawJSONField.integer { ratingRange.contains($0) }.nullable,
+        "note": RawJSONField.string { !$0.contains("\0") && $0.count <= maximumNoteLength }.nullable,
+        "excludedFromRotation": .bool,
+    ])
+
+    /// A list of tags as the stores keep one: at most `maximumCount`, each of them one line of at
+    /// most `maximumLength` characters once the space around it is gone, and no two alike
+    /// without regard to case.
+    static func rawTags(maximumCount: Int, maximumLength: Int) -> RawJSONField {
+        .strings { tags in
+            var seen = Set<String>()
+            return tags.count <= maximumCount && tags.allSatisfy { tag in
+                let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !trimmed.isEmpty && trimmed.count <= maximumLength
+                    && !trimmed.contains(where: { $0.isNewline || $0 == "\0" })
+                    && seen.insert(trimmed.lowercased()).inserted
+            }
+        }
+    }
+
     /// True when every field is at its default value, so the store can prune the entry.
     var isEmpty: Bool {
         customTags.isEmpty && rating == nil && (note == nil || note?.isEmpty == true) && !excludedFromRotation

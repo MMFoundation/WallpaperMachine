@@ -1831,6 +1831,12 @@ state saved by earlier builds still loads (before the invitation, with it unspen
 Boolean, for Swift values, `NSNumber`s and what `JSONSerialization` and a property list
 hand back; a whole number refuses a fraction, an infinity, NaN and a value no `Int` holds.
 
+`RawJSONSchemaTests` — each field rule (a Boolean, one of an enum's raw values, a whole
+number, a string, a list of strings, an object, any of them or `null`) takes its own kind
+of value and no other; a schema refuses a key it does not have before it reads a value,
+lets an absent field pass, and names the keys that lead to the field that broke it, also
+through an object inside.
+
 ## Telemetry
 
 `TelemetryServiceTests`, `TelemetrySamplerTests` and `TelemetryClientTests` run

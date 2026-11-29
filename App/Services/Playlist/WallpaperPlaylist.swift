@@ -112,6 +112,19 @@ struct SmartPlaylistQuery: Codable, Equatable, Hashable, Sendable {
         )
     }
 
+    /// What a stored query has to be when it comes from outside (a backup, a sync folder), where
+    /// `init(from:)` above would repair a bad field instead of refusing the file. A field added
+    /// to the query is added here too.
+    static let rawSchema = RawJSONSchema(fields: [
+        "requiredTags": WallpaperMetadata.rawTags(maximumCount: maximumTags, maximumLength: maximumTagLength),
+        "excludedTags": WallpaperMetadata.rawTags(maximumCount: maximumTags, maximumLength: maximumTagLength),
+        "types": .strings { Set($0).count == $0.count && $0.allSatisfy { SmartWallpaperType(rawValue: $0) != nil } },
+        "minimumRating": RawJSONField.integer { WallpaperMetadata.ratingRange.contains($0) }.nullable,
+        "maximumEnergy": RawJSONField.choice(EnergyLevel.self).nullable,
+        "favoritesOnly": .bool,
+        "excludeMature": .bool,
+    ])
+
     /// Whether evaluating this query needs manifest tags or content rating (not just in-memory
     /// bridge entries, favorites, user metadata and energy ratings).
     var needsManifestMetadata: Bool {
@@ -235,6 +248,46 @@ struct DisplayPlaylist: Codable, Equatable, Sendable {
             ?? fallback.dayStart
         nightStart = Self.minuteOfDay((try? container.decodeIfPresent(Int.self, forKey: .nightStart)) ?? nil)
             ?? fallback.nightStart
+    }
+
+    /// What the reader of a file from outside takes for an id a playlist names. The checks differ
+    /// here on purpose: a backup of this Mac takes any id a store wrote, a sync folder only ids
+    /// that are safe to carry to another Mac.
+    struct RawIdentifiers: Sendable {
+        /// A wallpaper: an entry of `wallpaperIDs`, the day and the night wallpaper.
+        var wallpaper: @Sendable (String) -> Bool
+        /// A collection or a saved playlist.
+        var record: @Sendable (String) -> Bool
+        /// The most wallpapers `wallpaperIDs` may name, or nil for no limit.
+        var maximumWallpapers: Int?
+    }
+
+    /// What a stored playlist has to be when it comes from outside (a backup, a sync folder), where
+    /// `init(from:)` above would repair a bad field instead of refusing the file. A field added
+    /// to the playlist is added here too.
+    static func rawSchema(_ ids: RawIdentifiers) -> RawJSONSchema {
+        let wallpaper = RawJSONField.string(ids.wallpaper).nullable
+        let record = RawJSONField.string(ids.record).nullable
+        return RawJSONSchema(fields: [
+            "mode": .choice(PlaylistMode.self),
+            "source": .choice(PlaylistSource.self),
+            "order": .choice(PlaylistOrder.self),
+            "trigger": .choice(PlaylistTrigger.self),
+            "interval": .integer { intervalRange.contains($0) },
+            "waitsForClipEnd": .bool,
+            "skipRecentDays": .integer { skipRecentDayRange.contains($0) },
+            "preferHigherRated": .bool,
+            "smartQuery": RawJSONField.object(SmartPlaylistQuery.rawSchema).nullable,
+            "wallpaperIDs": .strings { list in
+                list.count <= (ids.maximumWallpapers ?? .max) && Set(list).count == list.count && list.allSatisfy(ids.wallpaper)
+            },
+            "collectionID": record,
+            "planID": record,
+            "dayWallpaperID": wallpaper,
+            "nightWallpaperID": wallpaper,
+            "dayStart": .integer { minuteOfDay($0) != nil },
+            "nightStart": .integer { minuteOfDay($0) != nil },
+        ])
     }
 
     /// The Smart Playlist query in force for `.smart` mode, defaulting to an empty match-all query.

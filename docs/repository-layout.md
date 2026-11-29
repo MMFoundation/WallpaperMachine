@@ -80,7 +80,9 @@ App/                               WallpaperMachine application target sources o
                                    the later star request, the performance data question, the
                                    subscriptions offer and the Discord invitation; and the JSON helpers the stores
                                    and import checks of several domains share (PreservedJSON for a saved value with
-                                   an entry this build cannot read, StrictJSONValue for telling a Boolean from a number)
+                                   an entry this build cannot read, StrictJSONValue for telling a Boolean from a number,
+                                   RawJSONSchema and RawJSONField for the field rules a record from outside meets
+                                   before its lenient decoder reads it)
     SystemMedia/                   shared now-playing session (MediaRemote, Music/Spotify
                                    AppleScript fallback) and artwork for Web and Scene media integration
     Telemetry/                     Send performance data: report schema, frame windows, local spool, upload;

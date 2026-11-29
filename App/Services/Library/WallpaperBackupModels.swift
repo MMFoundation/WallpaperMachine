@@ -169,6 +169,16 @@ struct WallpaperBackupPreferences: Sendable {
         return value
     }
 
+    /// An id as this Mac's stores write one, which is what a backup may name.
+    @Sendable private static func isIdentity(_ id: String) -> Bool {
+        !id.isEmpty && !id.contains("\0") && id.utf8.count <= 1024
+    }
+
+    /// A playlist in a backup: any id a store wrote, and no limit of its own on a list.
+    private static let playlistSchema = DisplayPlaylist.rawSchema(
+        DisplayPlaylist.RawIdentifiers(wallpaper: isIdentity, record: isIdentity)
+    )
+
     /// Validate at the restore boundary, rather than letting stores silently hydrate defaults.
     static func validate(_ value: Any, forKey key: String) throws {
         func invalid() -> WallpaperBackupFailure {
@@ -179,90 +189,17 @@ struct WallpaperBackupPreferences: Sendable {
             return data
         }
         func identities(_ ids: [String]) throws {
-            guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty && !$0.contains("\0") && $0.utf8.count <= 1024 }) else { throw invalid() }
+            guard Set(ids).count == ids.count, ids.allSatisfy(Self.isIdentity) else { throw invalid() }
         }
         func name(_ text: String) throws {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 128,
                   !text.contains(where: { $0.isNewline || $0 == "\0" }) else { throw invalid() }
         }
-        func validateTags(_ tags: [String], maximumCount: Int, maximumLength: Int) throws {
-            guard tags.count <= maximumCount else { throw invalid() }
-            var seen = Set<String>()
-            for tag in tags {
-                let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty, trimmed.count <= maximumLength,
-                      !trimmed.contains(where: { $0.isNewline || $0 == "\0" }),
-                      seen.insert(trimmed.lowercased()).inserted else { throw invalid() }
-            }
-        }
-        func validateSmartQuery(_ item: Any) throws {
-            if item is NSNull { return }
-            guard let query = item as? [String: Any] else { throw invalid() }
-            let allowed: Set<String> = [
-                "requiredTags", "excludedTags", "types", "minimumRating", "maximumEnergy",
-                "favoritesOnly", "excludeMature",
-            ]
-            guard Set(query.keys).isSubset(of: allowed) else { throw invalid() }
-            for (key, value) in query {
-                switch key {
-                case "requiredTags", "excludedTags":
-                    guard let tags = value as? [String] else { throw invalid() }
-                    try validateTags(tags, maximumCount: SmartPlaylistQuery.maximumTags,
-                                     maximumLength: SmartPlaylistQuery.maximumTagLength)
-                case "types":
-                    guard let types = value as? [String] else { throw invalid() }
-                    var seen = Set<String>()
-                    for raw in types {
-                        guard SmartWallpaperType(rawValue: raw) != nil, seen.insert(raw).inserted else { throw invalid() }
-                    }
-                case "minimumRating":
-                    if value is NSNull { continue }
-                    guard let rating = StrictJSONValue.integer(value),
-                          WallpaperMetadata.ratingRange.contains(rating) else { throw invalid() }
-                case "maximumEnergy":
-                    if value is NSNull { continue }
-                    guard let raw = value as? String, EnergyLevel(rawValue: raw) != nil else { throw invalid() }
-                case "favoritesOnly", "excludeMature":
-                    guard StrictJSONValue.bool(value) != nil else { throw invalid() }
-                default:
-                    throw invalid()
-                }
-            }
-        }
         func playlists(_ json: Any) throws {
             guard let records = json as? [String: Any] else { throw invalid() }
             for (display, record) in records {
                 try identities([display])
-                guard let record = record as? [String: Any] else { throw invalid() }
-                let allowed: Set<String> = [
-                    "mode", "source", "order", "trigger", "interval", "waitsForClipEnd",
-                    "skipRecentDays", "preferHigherRated", "smartQuery",
-                    "wallpaperIDs", "collectionID", "planID", "dayWallpaperID", "nightWallpaperID",
-                    "dayStart", "nightStart",
-                ]
-                guard Set(record.keys).isSubset(of: allowed) else { throw invalid() }
-                for (key, item) in record {
-                    switch key {
-                    case "mode": guard let raw = item as? String, PlaylistMode(rawValue: raw) != nil else { throw invalid() }
-                    case "source": guard let raw = item as? String, PlaylistSource(rawValue: raw) != nil else { throw invalid() }
-                    case "order": guard let raw = item as? String, PlaylistOrder(rawValue: raw) != nil else { throw invalid() }
-                    case "trigger": guard let raw = item as? String, PlaylistTrigger(rawValue: raw) != nil else { throw invalid() }
-                    case "waitsForClipEnd", "preferHigherRated":
-                        guard StrictJSONValue.bool(item) != nil else { throw invalid() }
-                    case "skipRecentDays":
-                        guard let days = StrictJSONValue.integer(item),
-                              DisplayPlaylist.skipRecentDayRange.contains(days) else { throw invalid() }
-                    case "smartQuery":
-                        try validateSmartQuery(item)
-                    case "interval", "dayStart", "nightStart":
-                        guard let minutes = StrictJSONValue.integer(item),
-                              (key == "interval" ? DisplayPlaylist.intervalRange.contains(minutes) : DisplayPlaylist.minuteOfDay(minutes) != nil) else { throw invalid() }
-                    case "wallpaperIDs": guard let ids = item as? [String] else { throw invalid() }; try identities(ids)
-                    default:
-                        if item is NSNull { continue }
-                        guard let id = item as? String else { throw invalid() }; try identities([id])
-                    }
-                }
+                guard Self.playlistSchema.accepts(record) else { throw invalid() }
             }
         }
         switch key {
@@ -287,31 +224,9 @@ struct WallpaperBackupPreferences: Sendable {
             let bytes = try data()
             _ = try JSONDecoder().decode([String: WallpaperMetadata].self, from: bytes)
             guard let records = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw invalid() }
-            for (wallpaperID, raw) in records {
+            for (wallpaperID, record) in records {
                 try identities([wallpaperID])
-                guard let record = raw as? [String: Any] else { throw invalid() }
-                let allowed: Set<String> = ["customTags", "rating", "note", "excludedFromRotation"]
-                guard Set(record.keys).isSubset(of: allowed) else { throw invalid() }
-                for (field, item) in record {
-                    switch field {
-                    case "customTags":
-                        guard let tags = item as? [String] else { throw invalid() }
-                        try validateTags(tags, maximumCount: WallpaperMetadata.maximumTagsPerWallpaper,
-                                         maximumLength: WallpaperMetadata.maximumTagLength)
-                    case "rating":
-                        if item is NSNull { continue }
-                        guard let rating = StrictJSONValue.integer(item),
-                              WallpaperMetadata.ratingRange.contains(rating) else { throw invalid() }
-                    case "note":
-                        if item is NSNull { continue }
-                        guard let text = item as? String, !text.contains("\0"),
-                              text.count <= WallpaperMetadata.maximumNoteLength else { throw invalid() }
-                    case "excludedFromRotation":
-                        guard StrictJSONValue.bool(item) != nil else { throw invalid() }
-                    default:
-                        throw invalid()
-                    }
-                }
+                guard WallpaperMetadata.rawSchema.accepts(record) else { throw invalid() }
             }
         case PlaylistStore.plansKey:
             let bytes = try data()
