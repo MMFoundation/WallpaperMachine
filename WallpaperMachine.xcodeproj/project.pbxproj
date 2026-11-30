@@ -233,6 +233,7 @@
 		2DBB65A8D972D380C1F7C305 /* WallpaperSwitchHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41470AD55C1716242308586F /* WallpaperSwitchHold.swift */; };
 		2E0988260C41000B0E60E7EA /* WebWallpaperAudioMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FA5F8C179419D9DDD24183C /* WebWallpaperAudioMediaTests.swift */; };
 		2E7A5B9565F33DD39E67A2C1 /* PanelOrganizationFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AFCE87311B928E524CD26DF /* PanelOrganizationFixtures.swift */; };
+		2E8CB5CA641EF49A572AE37E /* DesktopWallpaperLedgerPosterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CC29E4F06BAF0EBAC47AE93 /* DesktopWallpaperLedgerPosterTests.swift */; };
 		2EC10C94CB851CE80EF04BEB /* DisplaysDesktopRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADD8A7A09D45A6CB35B0D033 /* DisplaysDesktopRows.swift */; };
 		2EC42197B8A5554593F98B08 /* WebWallpaperFramePacer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A13C97940F8D6EBE19F769EF /* WebWallpaperFramePacer.swift */; };
 		2ED43E4FFD0BBC30EC4E93BC /* UserAssetStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C4AC97EA48925743FBF26E4 /* UserAssetStoreTests.swift */; };
@@ -1984,6 +1985,7 @@
 		7C334DA6B667BB6DB5AD68C9 /* AppUpdateNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdateNotice.swift; sourceTree = "<group>"; };
 		7C65B1A90258590EEE70CBA4 /* SteamNativeLiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamNativeLiveTests.swift; sourceTree = "<group>"; };
 		7C78C14259ADF2FAD5F6AE81 /* AsyncAssertions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsyncAssertions.swift; sourceTree = "<group>"; };
+		7CC29E4F06BAF0EBAC47AE93 /* DesktopWallpaperLedgerPosterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWallpaperLedgerPosterTests.swift; sourceTree = "<group>"; };
 		7D20EEDDAF2B2DAED1B194F6 /* SettingsBRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBRenderTests.swift; sourceTree = "<group>"; };
 		7D2FD60A51494C310AF1CF0F /* AppPermissionLocalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPermissionLocalizationTests.swift; sourceTree = "<group>"; };
 		7D920EFE2EA61F27FF247A82 /* DesktopWallpaperStoreRestoration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWallpaperStoreRestoration.swift; sourceTree = "<group>"; };
@@ -2697,6 +2699,7 @@
 				DE336CD385C6F948887271E7 /* DesktopSettledPosterStoreTests.swift */,
 				2F877B5E91FFB8FBF72FA13D /* DesktopSpacePosterCacheTests.swift */,
 				C2707018096BB7B62DCF8C55 /* DesktopWallpaperFramesTests.swift */,
+				7CC29E4F06BAF0EBAC47AE93 /* DesktopWallpaperLedgerPosterTests.swift */,
 				9E14E5E8368A68E8D548F4C5 /* DesktopWallpaperTests.swift */,
 				8F3ADBBF8BA7110E5A70944B /* DesktopWidgetControllerTests.swift */,
 				C9A2928EAA5C75A878C6819C /* DesktopWidgetTests.swift */,
@@ -4983,6 +4986,7 @@
 				B9C2913451E580B87009A2E9 /* DesktopSettledPosterStoreTests.swift in Sources */,
 				831F569B06937A7FC33E55B3 /* DesktopSpacePosterCacheTests.swift in Sources */,
 				C169A7A64E9F3F8EE2591B63 /* DesktopWallpaperFramesTests.swift in Sources */,
+				2E8CB5CA641EF49A572AE37E /* DesktopWallpaperLedgerPosterTests.swift in Sources */,
 				3EC78F33AEB0BCA3212578DA /* DesktopWallpaperTests.swift in Sources */,
 				8A633DCA59E85D97B6F774E3 /* DesktopWidgetControllerTests.swift in Sources */,
 				87537C1F1C850E42BF4FA607 /* DesktopWidgetSnappingTests.swift in Sources */,
