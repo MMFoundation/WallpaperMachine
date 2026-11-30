@@ -214,6 +214,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(timer.requested.last, .seconds(30 * 60))
         await settle()
         XCTAssertEqual(applied, ["b"], "showing again is not a change")
+        XCTAssertEqual(started, ["primary"], "one turn in all: showing again starts none")
     }
 
     /// The change under way dates the next one. A pass that finds it still waiting for its turn
@@ -299,6 +300,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "due, and it plays")
         try await waitUntil("the second change has its turn") { finished.count >= 2 }
+        XCTAssertEqual(started, ["primary", "primary"], "one turn for each change")
         XCTAssertEqual(applied, ["b", "c"])
     }
 
