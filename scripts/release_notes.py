@@ -1249,35 +1249,6 @@ def bundled_heading_version(line):
     return tuple(int(number) for number in numbers)
 
 
-def require_bundled_history(text, root=ROOT):
-    """Refuse a changelog `AppReleaseHistory` cannot parse.
-
-    The update manifest carries the newest sections to the app's update window. Every
-    `## ` line is a release heading; one that is not a version fails the whole
-    changelog in the app, so publishing must fail here rather than keep or drop it.
-    Localized notes are validated against each section's version; every named banner
-    must also exist under `root`, where GitHub serves it from.
-    """
-    seen = set()
-    for entry in split_sections(text or "")[1]:
-        heading, _, body = entry.partition("\n")
-        version = bundled_heading_version(heading)
-        if version is None:
-            raise NotesError(
-                f"Changelog heading {heading!r} is not a semantic version. "
-                "The app rejects every ## line that is not x.y.z, including ## Unreleased and headings inside notes."
-            )
-        if version in seen:
-            raise NotesError(f"Changelog repeats {'.'.join(str(part) for part in version)}.")
-        seen.add(version)
-        number = ".".join(str(part) for part in version)
-        require_localized_notes(body, number)
-        for match in BANNER.finditer(body):
-            if not (Path(root) / match.group("path")).is_file():
-                raise NotesError(f"The banner of {number} is missing: {match.group('path')}")
-    return text
-
-
 def write_with_model(version, previous, revision, repo=None, cwd=ROOT, transport=None, environ=None, lookup=None):
     """Notes the release-notes model writes from the commits in the range. A range with
     no commits is reported in all three languages without a request. The model names
@@ -1322,8 +1293,8 @@ def published_notes(version, previous, revision, repo, changelog_text, day, ai=F
     app cannot parse are refused: neither is kept nor dropped.
     Returns `(notes, changelog_text, generated)`.
     """
-    require_bundled_history(changelog_text, root=cwd)
-    recorded = recorded_notes(changelog_text, version)
+    changelog = Changelog.parse(changelog_text or CHANGELOG_PREAMBLE).require_bundled(cwd)
+    recorded = changelog.notes(version)
     if recorded is not None:
         require_localized_notes(recorded, version)
         return recorded, changelog_text, False
@@ -1336,12 +1307,11 @@ def published_notes(version, previous, revision, repo, changelog_text, day, ai=F
                       lookup=lookup)
     require_localized_notes(notes, version)
     entry = section(version, day, notes, previous, repo)
-    updated = insert_section(changelog_text or CHANGELOG_PREAMBLE, version, entry)
-    require_bundled_history(updated, root=cwd)
-    stored = recorded_notes(updated, version)
+    updated = changelog.with_section(version, entry).require_bundled(cwd)
+    stored = updated.notes(version)
     if stored is None or stored.strip() != notes.strip():
         raise NotesError("Generated notes were not stored unchanged in the changelog")
-    return stored, updated, True
+    return stored, updated.text(), True
 
 
 # --- CHANGELOG.md -------------------------------------------------------------------
@@ -1366,46 +1336,107 @@ def section(version, day, body, previous=None, repo=None):
     return f"{heading(version, day, previous, repo)}\n\n{body.strip()}\n\n"
 
 
-def split_sections(text):
-    """`(preamble, [section, ...])`; each section starts at a `## ` heading."""
-    positions = [match.start() for match in re.finditer(r"^## ", text, re.MULTILINE)]
-    if not positions:
-        return text, []
-    bounds = positions + [len(text)]
-    return text[: positions[0]], [text[bounds[index] : bounds[index + 1]] for index in range(len(positions))]
+class Section(NamedTuple):
+    """One `## ` section of a changelog, from its heading line up to the next, as written.
+
+    `version` is the `x.y.z` `AppReleaseHistory` reads in the heading, or None when it reads none.
+    """
+
+    version: tuple | None
+    text: str
+
+    @property
+    def heading(self):
+        return self.text.partition("\n")[0]
 
 
-def section_version(text):
-    return bundled_heading_version(text.partition("\n")[0])
+class Changelog(NamedTuple):
+    """A changelog read once: its preamble, then every `## ` section in order.
 
+    Each part is held exactly as written, so `text()` gives back the bytes it was read from.
+    """
 
-def recorded_link(text, version):
-    """The compare link `version`'s section heading carries, or None (older headings carry none)."""
-    target = version_key(version)
-    for item in split_sections(text or "")[1]:
-        if section_version(item) == target:
-            linked = LINKED_HEADING.match(item.partition("\n")[0][3:].lstrip(" "))
-            return linked.group("url") if linked else None
-    return None
+    preamble: str
+    sections: tuple
+
+    @classmethod
+    def parse(cls, text):
+        starts = [match.start() for match in re.finditer(r"^## ", text, re.MULTILINE)]
+        spans = [text[start:end] for start, end in zip(starts, starts[1:] + [len(text)])]
+        sections = tuple(Section(bundled_heading_version(span.partition("\n")[0]), span) for span in spans)
+        return cls(text[: starts[0]] if starts else text, sections)
+
+    def text(self):
+        return self.preamble + "".join(section.text for section in self.sections)
+
+    def section(self, version):
+        """The first section for `version`, or None."""
+        target = version_key(version)
+        return next((section for section in self.sections if section.version == target), None)
+
+    def notes(self, version):
+        """The notes of `version`'s section, without its heading, or None."""
+        section = self.section(version)
+        return None if section is None else section.text.split("\n", 1)[1].strip() + "\n"
+
+    def compare_link(self, version):
+        """The compare link `version`'s section heading carries, or None (older headings carry none)."""
+        section = self.section(version)
+        linked = section and LINKED_HEADING.match(section.heading[3:].lstrip(" "))
+        return linked.group("url") if linked else None
+
+    def with_section(self, version, entry):
+        """`entry` in place of any section for the same version, above the first lower one.
+
+        The result is read again from its text, so a `## ` line inside `entry` opens a
+        section of its own, which `require_bundled` refuses like any other.
+        """
+        target = version_key(version)
+        kept = [section for section in self.sections if section.version != target]
+        index = next((position for position, section in enumerate(kept)
+                      if (section.version or (0, 0, 0)) < target), len(kept))
+        texts = [section.text for section in kept]
+        texts.insert(index, entry)
+        return Changelog.parse(self.preamble.rstrip("\n") + "\n\n" + "".join(texts).rstrip("\n") + "\n")
+
+    def versioned(self):
+        """Every section in order, each once its heading proves to name an `x.y.z` that no
+        section before it names. The app rejects the whole changelog otherwise, so a heading
+        that is not a version is never kept and never dropped."""
+        seen = set()
+        for section in self.sections:
+            if section.version is None:
+                raise NotesError(
+                    f"Changelog heading {section.heading!r} is not a semantic version. "
+                    "The app rejects every ## line that is not x.y.z, including ## Unreleased and headings inside notes."
+                )
+            if section.version in seen:
+                raise NotesError(f"Changelog repeats {'.'.join(str(part) for part in section.version)}.")
+            seen.add(section.version)
+            yield section
+
+    def require_bundled(self, root=ROOT):
+        """This changelog, once `AppReleaseHistory` can parse it.
+
+        The update manifest carries the newest sections to the app's update window. Every
+        `## ` line is a release heading; one that is not a version fails the whole
+        changelog in the app, so publishing must fail here rather than keep or drop it.
+        Localized notes are validated against each section's version; every named banner
+        must also exist under `root`, where GitHub serves it from.
+        """
+        for section in self.versioned():
+            number = ".".join(str(part) for part in section.version)
+            body = section.text.partition("\n")[2]
+            require_localized_notes(body, number)
+            for match in BANNER.finditer(body):
+                if not (Path(root) / match.group("path")).is_file():
+                    raise NotesError(f"The banner of {number} is missing: {match.group('path')}")
+        return self
 
 
 def recorded_notes(text, version):
     """The notes of `version`'s section in a changelog, without its heading, or None."""
-    target = version_key(version)
-    for item in split_sections(text or "")[1]:
-        if section_version(item) == target:
-            return item.split("\n", 1)[1].strip() + "\n"
-    return None
-
-
-def insert_section(text, version, entry):
-    """`entry` replaces any section for the same version and lands in descending order."""
-    preamble, sections = split_sections(text or CHANGELOG_PREAMBLE)
-    target = version_key(version)
-    kept = [item for item in sections if section_version(item) != target]
-    index = next((position for position, item in enumerate(kept) if (section_version(item) or (0, 0, 0)) < target), len(kept))
-    kept.insert(index, entry)
-    return preamble.rstrip("\n") + "\n\n" + "".join(kept).rstrip("\n") + "\n"
+    return Changelog.parse(text or "").notes(version)
 
 
 def rebuild_changelog(repo=None, cwd=ROOT, recorded=""):
@@ -1416,18 +1447,7 @@ def rebuild_changelog(repo=None, cwd=ROOT, recorded=""):
     heading that is not `x.y.z` is refused, not dropped. It never calls the
     model: one request per tag would rewrite history nobody asked to change.
     """
-    kept = {}
-    for item in split_sections(recorded or "")[1]:
-        heading = item.split("\n", 1)[0]
-        version = bundled_heading_version(heading)
-        if version is None:
-            raise NotesError(
-                f"Changelog heading {heading!r} is not a semantic version. "
-                "The app rejects every ## line that is not x.y.z, including ## Unreleased and headings inside notes."
-            )
-        if version in kept:
-            raise NotesError(f"Changelog repeats {'.'.join(str(part) for part in version)}.")
-        kept[version] = item.rstrip("\n") + "\n\n"
+    kept = {section.version: section.text.rstrip("\n") + "\n\n" for section in Changelog.parse(recorded or "").versioned()}
     tags = version_tags(cwd)
     if not tags:
         raise NotesError("No vx.y.z tags to build a changelog from.")
@@ -1477,7 +1497,7 @@ def main(argv=None):
             return 0
         recorded = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.exists() else ""
         rebuilt = rebuild_changelog(args.repository or repository(), recorded=recorded)
-        require_bundled_history(rebuilt)
+        Changelog.parse(rebuilt).require_bundled()
         CHANGELOG.write_text(rebuilt, encoding="utf-8")
         print(f"{MARK.ok} Rewrote {CHANGELOG.relative_to(ROOT)} from {len(version_tags())} tags, keeping recorded sections")
         return 0
@@ -1498,18 +1518,19 @@ def main(argv=None):
             CHANGELOG.write_text(updated, encoding="utf-8")
             print(f"{MARK.ok} Wrote localized notes for {version} into {CHANGELOG.relative_to(ROOT)} before publish", file=sys.stderr)
         recorded = notes
-        compare = recorded_link(updated, version) or compare_url(earlier, f"v{version}", repo)
+        compare = Changelog.parse(updated).compare_link(version) or compare_url(earlier, f"v{version}", repo)
         body = release_body(notes, version, args.built_from, repo, compare)
     else:
+        changelog = Changelog.parse(existing or CHANGELOG_PREAMBLE)
         if args.changelog:
-            require_bundled_history(existing)
+            changelog.require_bundled()
         notes = notes_for(version, earlier, revision, repo, ai=args.ai)
         body = section(version, day, notes, earlier, repo)
-        updated = insert_section(existing, version, body)
+        updated = changelog.with_section(version, body).text()
 
     if args.changelog and not args.release_body:
         require_localized_notes(notes, version)
-        require_bundled_history(updated)
+        Changelog.parse(updated).require_bundled()
         if args.apply:
             CHANGELOG.write_text(updated, encoding="utf-8")
             print(f"{MARK.ok} {CHANGELOG.relative_to(ROOT)}: {version} — {day}")
