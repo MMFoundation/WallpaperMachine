@@ -63,9 +63,9 @@ final class LockScreenReadinessReaderTests: XCTestCase {
       revision: "r", bundlePath: expected.path, supportedVersion: LockScreenConfiguration.supportedVersion,
       error: "unreadable")
     try JSONEncoder().encode(status).write(to: exchange.appendingPathComponent(LockScreenExtensionStatus.fileName))
-    XCTAssertEqual(
-      message { try reader.checkFailures(configuration, retiring: [7]) },
-      LockScreenExtensionDiagnostics.failure(status: status, revision: "r", expectedBundle: expected)?.message)
+    let extensionFailure = try XCTUnwrap(
+      LockScreenExtensionDiagnostics.failure(status: status, revision: "r", expectedBundle: expected))
+    XCTAssertEqual(message { try reader.checkFailures(configuration, retiring: []) }, extensionFailure.message)
   }
 
   /// One look counts the first frames once every lock-screen display has acknowledged, from a

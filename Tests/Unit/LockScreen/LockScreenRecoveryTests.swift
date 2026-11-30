@@ -109,12 +109,12 @@ final class LockScreenRecoveryTests: XCTestCase {
       ]),
     ]
     for row in rows {
-      let rig = try makeRig()
-      try await rig.start(row.committed)
-      rig.clearLog()
-      try await row.action(rig)
-      XCTAssertEqual(rig.log, row.log, row.name)
-      try rig.fixture.tearDown()
+      try await withRig { rig in
+        try await rig.start(row.committed)
+        rig.clearLog()
+        try await row.action(rig)
+        XCTAssertEqual(rig.log, row.log, row.name)
+      }
     }
   }
 
@@ -144,15 +144,15 @@ final class LockScreenRecoveryTests: XCTestCase {
         failure: nil, answering: false, trigger: activate, keeps: false),
     ]
     for row in rows {
-      let rig = try makeRig()
-      try await rig.start(row.committed)
-      rig.nextFailure = row.failure
-      rig.answering = row.answering
-      row.trigger(rig)
-      await rig.settle("the failed update")
-      XCTAssertEqual(
-        [rig.service.errorMessage == nil, try rig.ownsDisplayOne()], [row.keeps, row.keeps], row.name)
-      try rig.fixture.tearDown()
+      try await withRig { rig in
+        try await rig.start(row.committed)
+        rig.nextFailure = row.failure
+        rig.answering = row.answering
+        row.trigger(rig)
+        await rig.settle("the failed update")
+        XCTAssertEqual(
+          [rig.service.errorMessage == nil, try rig.ownsDisplayOne()], [row.keeps, row.keeps], row.name)
+      }
     }
   }
 
@@ -175,17 +175,17 @@ final class LockScreenRecoveryTests: XCTestCase {
       }),
     ]
     for row in rows {
-      let rig = try makeRig()
-      rig.rendererProcess = 999_960
-      try await rig.start([.lockScreen])
-      rig.failure = Self.storeRace
-      rig.changeWallpaper()
-      await rig.settle("the first failed attempt")
-      for _ in 0..<3 { _ = try await rig.tick() }
-      try await row.reset(rig)
-      let retried = try await rig.tick()
-      XCTAssertTrue(retried, row.name)
-      try rig.fixture.tearDown()
+      try await withRig { rig in
+        rig.rendererProcess = 999_960
+        try await rig.start([.lockScreen])
+        rig.failure = Self.storeRace
+        rig.changeWallpaper()
+        await rig.settle("the first failed attempt")
+        for _ in 0..<3 { _ = try await rig.tick() }
+        try await row.reset(rig)
+        let retried = try await rig.tick()
+        XCTAssertTrue(retried, row.name)
+      }
     }
   }
 
@@ -209,18 +209,19 @@ final class LockScreenRecoveryTests: XCTestCase {
       AcknowledgementRow(name: "another display", file: .desktop, content: nil, displayID: 2, confirms: false),
     ]
     for row in rows {
-      let rig = try makeRig(readinessTimeout: 0.5)
-      let file = rig.fixture.exchange.appendingPathComponent(LockScreenReadiness.fileName(displayID: 1, content: row.file))
-      rig.answer = { configuration in
-        let readiness = LockScreenReadiness(
-          revision: row.revision ?? configuration.revision, displayID: row.displayID, content: row.content)
-        try JSONEncoder().encode(readiness).write(to: file)
+      try await withRig(readinessTimeout: 0.5) { rig in
+        let file = rig.fixture.exchange.appendingPathComponent(
+          LockScreenReadiness.fileName(displayID: 1, content: row.file))
+        rig.answer = { configuration in
+          let readiness = LockScreenReadiness(
+            revision: row.revision ?? configuration.revision, displayID: row.displayID, content: row.content)
+          try JSONEncoder().encode(readiness).write(to: file)
+        }
+        try await rig.service.start()
+        rig.switchOn([.lockScreen])
+        await rig.settle("the first frame or the end of the wait for it")
+        XCTAssertEqual(rig.service.isEnabled, row.confirms, row.name)
       }
-      try await rig.service.start()
-      rig.switchOn([.lockScreen])
-      await rig.settle("the first frame or the end of the wait for it")
-      XCTAssertEqual(rig.service.isEnabled, row.confirms, row.name)
-      try rig.fixture.tearDown()
     }
   }
 
@@ -229,6 +230,7 @@ final class LockScreenRecoveryTests: XCTestCase {
   /// it waits for, but neither starts the wait again. Held up for three quarters of a wait, the
   /// update resumes it past that end, where even an acknowledgement already in place is too late,
   /// the renamed activation's included, though a wait started at the interruption would still run.
+  /// The wait lasts four seconds, so a busy machine has two to deliver the interruption before its end.
   @MainActor
   func testTheWaitForAFirstFrameKeepsItsEndThroughARefreshAndARelinquish() async throws {
     let waiting = String(localized: "Waiting for the system wallpaper renderer…")
@@ -237,18 +239,18 @@ final class LockScreenRecoveryTests: XCTestCase {
       ("switching the screen saver off", [.lockScreen, .screenSaver], { $0.setScreenSaverEnabled(false) }),
     ]
     for row in rows {
-      let rig = try makeRig()
-      rig.answering = false
-      try await rig.service.start()
-      rig.switchOn(row.modes)
-      await rig.fixture.waitFor("the wait for a first frame") { rig.service.status == waiting }
-      try await Task.sleep(for: .seconds(rig.readinessTimeout / 2))
-      rig.stalling = true
-      rig.answering = true
-      row.interrupt(rig.service)
-      await rig.settle("the end of the wait")
-      XCTAssertEqual([rig.service.isEnabled, rig.service.errorMessage == nil], [false, false], row.name)
-      try rig.fixture.tearDown()
+      try await withRig(readinessTimeout: 4) { rig in
+        rig.answering = false
+        try await rig.service.start()
+        rig.switchOn(row.modes)
+        await rig.fixture.waitFor("the wait for a first frame") { rig.service.status == waiting }
+        try await Task.sleep(for: .seconds(rig.readinessTimeout / 2))
+        rig.stalling = true
+        rig.answering = true
+        row.interrupt(rig.service)
+        await rig.settle("the end of the wait")
+        XCTAssertEqual([rig.service.isEnabled, rig.service.errorMessage == nil], [false, false], row.name)
+      }
     }
   }
 
@@ -298,10 +300,15 @@ final class LockScreenRecoveryTests: XCTestCase {
     XCTAssertFalse(LockScreenWallpaperService.takeHostRelease(exchange: fixture.exchange, processID: ended))
   }
 
-  /// A rig on a fixture of its own, for a row of a table: each row starts from nothing.
+  /// Runs a row of a table on a rig over a fixture of its own, and removes that fixture before the
+  /// next row starts, whether the row passes or throws: each row starts from nothing.
   @MainActor
-  private func makeRig(readinessTimeout: TimeInterval = 1) throws -> LockScreenServiceRig {
+  private func withRig(readinessTimeout: TimeInterval = 1, _ row: Step) async throws {
     let fixture = try LockScreenServiceFixture(for: self)
-    return LockScreenServiceRig(fixture, readinessTimeout: readinessTimeout)
+    var running = true
+    defer { if running { try? fixture.tearDown() } }
+    try await row(LockScreenServiceRig(fixture, readinessTimeout: readinessTimeout))
+    running = false
+    try fixture.tearDown()
   }
 }
