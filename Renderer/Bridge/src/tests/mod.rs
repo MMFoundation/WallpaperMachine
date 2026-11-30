@@ -16,6 +16,7 @@ mod file_properties;
 mod fixture_values;
 mod fixture_observations;
 mod live_scene_fixture;
+mod live_overlay_agreement;
 mod media_integration_default;
 mod missing_wallpaper_bootstrap;
 mod audio_response_nonblocking;
