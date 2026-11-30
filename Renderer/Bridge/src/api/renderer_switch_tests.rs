@@ -95,9 +95,9 @@ fn a_named_setter_reaches_its_own_switch_on_an_engine_that_takes_switches() {
 
             assert_eq!(
                 fake.renderer_switch_order(),
-                [each.setter],
-                "{:?}",
-                each.switch
+                [each.switch],
+                "{}",
+                each.setter
             );
             assert_eq!(
                 (each.pushed)(&fake),

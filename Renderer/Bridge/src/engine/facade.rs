@@ -2145,21 +2145,13 @@ impl FakeEngineFacade {
         self.renderer_switch_calls(RendererSwitch::MetalFxUpscaling)
     }
 
-    /// The facade method of every renderer switch the bridge pushed, in order:
-    /// the named setter for that switch, which sends it through
-    /// `set_renderer_switch`.
+    /// Every renderer switch the bridge pushed, in order.
     #[must_use]
-    pub fn renderer_switch_order(&self) -> Vec<&'static str> {
+    pub fn renderer_switch_order(&self) -> Vec<RendererSwitch> {
         self.renderer_switches
             .snapshot()
             .into_iter()
-            .map(|(switch, _)| match switch {
-                RendererSwitch::SceneOptimization => "set_scene_optimization_enabled",
-                RendererSwitch::SceneOnDemand => "set_scene_on_demand_enabled",
-                RendererSwitch::VideoPlaneSampling => "set_scene_video_plane_sampling_enabled",
-                RendererSwitch::DisplayFraming => "set_scene_display_framing_enabled",
-                RendererSwitch::MetalFxUpscaling => "set_metalfx_upscaling_enabled",
-            })
+            .map(|(switch, _)| switch)
             .collect()
     }
 

@@ -8,6 +8,7 @@
 use std::{fs, path::Path, sync::Arc};
 
 use futures_util::future::{BoxFuture, FutureExt};
+use wallpaper_core::RendererSwitch;
 
 use super::{
     engine_release::EngineRelease,
@@ -31,8 +32,8 @@ type Reply<'a> = BoxFuture<'a, Result<BridgeSnapshotBundle, BridgeError>>;
 /// what the renderer was told.
 #[derive(Clone, Copy)]
 struct Switch {
-    /// The facade method that pushes it, as the fake engine's log names it.
-    call: &'static str,
+    /// The switch the fake engine's log records for it.
+    call: RendererSwitch,
     /// What a fresh install starts with.
     default: bool,
     set: for<'a> fn(&'a WallpaperBridge, bool) -> Reply<'a>,
@@ -45,7 +46,7 @@ struct Switch {
 fn switches() -> [Switch; 5] {
     [
         Switch {
-            call: "set_scene_optimization_enabled",
+            call: RendererSwitch::SceneOptimization,
             default: true,
             set: |bridge, on| bridge.set_scene_optimization_enabled(on).boxed(),
             shown: |settings| settings.scene_optimization_enabled,
@@ -53,7 +54,7 @@ fn switches() -> [Switch; 5] {
             pushed: FakeEngineFacade::scene_optimization_calls,
         },
         Switch {
-            call: "set_scene_on_demand_enabled",
+            call: RendererSwitch::SceneOnDemand,
             default: false,
             set: |bridge, on| bridge.set_scene_on_demand_enabled(on).boxed(),
             shown: |settings| settings.scene_on_demand_enabled,
@@ -61,7 +62,7 @@ fn switches() -> [Switch; 5] {
             pushed: FakeEngineFacade::scene_on_demand_calls,
         },
         Switch {
-            call: "set_scene_video_plane_sampling_enabled",
+            call: RendererSwitch::VideoPlaneSampling,
             default: false,
             set: |bridge, on| bridge.set_scene_video_plane_sampling_enabled(on).boxed(),
             shown: |settings| settings.scene_video_plane_sampling_enabled,
@@ -69,7 +70,7 @@ fn switches() -> [Switch; 5] {
             pushed: FakeEngineFacade::scene_video_plane_sampling_calls,
         },
         Switch {
-            call: "set_scene_display_framing_enabled",
+            call: RendererSwitch::DisplayFraming,
             default: false,
             set: |bridge, on| bridge.set_scene_display_framing_enabled(on).boxed(),
             shown: |settings| settings.scene_display_framing_enabled,
@@ -77,7 +78,7 @@ fn switches() -> [Switch; 5] {
             pushed: FakeEngineFacade::scene_display_framing_calls,
         },
         Switch {
-            call: "set_metalfx_upscaling_enabled",
+            call: RendererSwitch::MetalFxUpscaling,
             default: false,
             set: |bridge, on| bridge.set_metalfx_upscaling_enabled(on).boxed(),
             shown: |settings| settings.metalfx_upscaling_enabled,
@@ -157,19 +158,19 @@ async fn each_switch_reaches_its_own_renderer_call_with_the_value_it_was_given()
         assert_eq!(
             (switch.shown)(&settings),
             !switch.default,
-            "{}",
+            "{:?}",
             switch.call
         );
         assert_eq!(
             rig.engine.renderer_switch_order(),
             [switch.call; 2],
-            "{} reaches its own renderer call and no other",
+            "{:?} reaches its own renderer call and no other",
             switch.call
         );
         assert_eq!(
             (switch.pushed)(&rig.engine),
             [!switch.default, switch.default],
-            "{} pushes the value it was given",
+            "{:?} pushes the value it was given",
             switch.call
         );
     }
@@ -185,25 +186,25 @@ async fn a_switch_that_could_not_be_saved_changes_in_memory_and_stays_off_the_re
 
         let error = (switch.set)(&rig.bridge, !switch.default)
             .await
-            .expect_err(switch.call);
+            .expect_err(&format!("{:?}", switch.call));
         let settings = rig.bridge.settings_snapshot().await.unwrap();
 
         assert_eq!(
             error.kind(),
             BridgeErrorKind::Io,
-            "{}: {}",
+            "{:?}: {}",
             switch.call,
             error.message()
         );
         assert_eq!(
             (switch.shown)(&settings),
             !switch.default,
-            "{}: the change is kept in memory",
+            "{:?}: the change is kept in memory",
             switch.call
         );
         assert!(
             rig.engine.renderer_switch_order().is_empty(),
-            "{}: a change that was not saved never reaches the renderer",
+            "{:?}: a change that was not saved never reaches the renderer",
             switch.call
         );
     }
@@ -218,27 +219,27 @@ async fn a_switch_the_renderer_refused_is_saved_and_the_refusal_returned() {
 
         let error = (switch.set)(&rig.bridge, !switch.default)
             .await
-            .expect_err(switch.call);
+            .expect_err(&format!("{:?}", switch.call));
         let settings = rig.bridge.settings_snapshot().await.unwrap();
         let saved = store(home.path()).load().unwrap().config;
 
-        assert_eq!(error.kind(), BridgeErrorKind::Engine, "{}", switch.call);
+        assert_eq!(error.kind(), BridgeErrorKind::Engine, "{:?}", switch.call);
         assert!(
             error.message().contains("renderer switch failed"),
-            "{}: {}",
+            "{:?}: {}",
             switch.call,
             error.message()
         );
         assert_eq!(
             (switch.shown)(&settings),
             !switch.default,
-            "{}: in memory",
+            "{:?}: in memory",
             switch.call
         );
         assert_eq!(
             (switch.saved)(&saved),
             !switch.default,
-            "{}: and saved",
+            "{:?}: and saved",
             switch.call
         );
     }
@@ -299,7 +300,7 @@ async fn every_saved_switch_survives_a_restart_and_is_pushed_back_in() {
         assert_eq!(
             (chosen.shown)(&settings),
             value,
-            "{} is read back",
+            "{:?} is read back",
             chosen.call
         );
         assert_eq!(
@@ -311,7 +312,7 @@ async fn every_saved_switch_survives_a_restart_and_is_pushed_back_in() {
                     switch.default
                 }]
             }),
-            "bootstrap pushes {} as saved and every other switch as a fresh install has it",
+            "bootstrap pushes {:?} as saved and every other switch as a fresh install has it",
             chosen.call
         );
     }
