@@ -1499,7 +1499,7 @@ def rebuild_changelog(repo=None, cwd=ROOT, recorded=""):
 
 
 def resolve(args):
-    """Version, range and repository for this invocation."""
+    """The release this invocation is about: its version, range and repository."""
     version = display_version(args.tag or current_version())
     revision = args.to or f"v{version}"
     repo = args.repository or repository()
@@ -1507,7 +1507,85 @@ def resolve(args):
         earlier = args.previous or None
     else:
         earlier = previous_tag(version, revision)
-    return version, revision, earlier, repo
+    return Release(version, earlier, revision, repo)
+
+
+def read_changelog():
+    """CHANGELOG.md as it stands, or the preamble alone while there is none."""
+    return CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.exists() else CHANGELOG_PREAMBLE
+
+
+class Draft(NamedTuple):
+    """What one invocation delivers, and what its report line says about the notes: who
+    wrote them (`origin`, empty for a listing) and where they came from (`source`) when
+    that is not the release's range."""
+
+    body: str
+    origin: str = ""
+    source: str | None = None
+
+
+def rebuild(args):
+    """--rebuild-changelog: every section of CHANGELOG.md from the version tags, keeping recorded ones."""
+    if args.ai:
+        raise NotesError("--rebuild-changelog never calls the model: it keeps recorded sections and lists the commits of the rest")
+    if not args.apply:
+        print(f"{MARK.step} Would rewrite {CHANGELOG.relative_to(ROOT)} from {len(version_tags())} tags; --apply writes it")
+        return 0
+    recorded = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.exists() else ""
+    rebuilt = rebuild_changelog(args.repository or repository(), recorded=recorded)
+    Changelog.parse(rebuilt).require_bundled()
+    CHANGELOG.write_text(rebuilt, encoding="utf-8")
+    print(f"{MARK.ok} Rewrote {CHANGELOG.relative_to(ROOT)} from {len(version_tags())} tags, keeping recorded sections")
+    return 0
+
+
+def release_page(args, release, day):
+    """--release-body: the English part of the version's localized section, which is written
+    into CHANGELOG.md first when it is missing."""
+    notes, updated, generated = published_notes(release, read_changelog(), day, ai=args.ai)
+    if generated:
+        CHANGELOG.write_text(updated, encoding="utf-8")
+        print(f"{MARK.ok} Wrote localized notes for {release.version} into {CHANGELOG.relative_to(ROOT)} before publish", file=sys.stderr)
+    compare = Changelog.parse(updated).compare_link(release.version) or compare_url(release.previous, f"v{release.version}", release.repo)
+    body = release_body(notes, release, args.built_from, compare)
+    if generated:
+        return Draft(body, "written once into CHANGELOG.md")
+    return Draft(body, "reused from CHANGELOG.md", "its CHANGELOG.md section")
+
+
+def changelog_section(args, release, day):
+    """The version's section, written by the model with --ai and listed without it. With
+    --changelog, CHANGELOG.md is checked before the notes are made and again with the
+    section in place, which --apply writes."""
+    changelog = Changelog.parse(read_changelog() or CHANGELOG_PREAMBLE)
+    if args.changelog:
+        changelog.require_bundled()
+    notes = notes_for(release, ai=args.ai)
+    body = release.section(day, notes)
+    if args.changelog:
+        require_localized_notes(notes, release.version)
+        updated = changelog.with_section(release.version, body).require_bundled()
+        if args.apply:
+            CHANGELOG.write_text(updated.text(), encoding="utf-8")
+            print(f"{MARK.ok} {CHANGELOG.relative_to(ROOT)}: {release.version} — {day}")
+        else:
+            print(f"{MARK.step} Would write {CHANGELOG.relative_to(ROOT)}: {release.version} — {day}; --apply writes it")
+    return Draft(body, "written by the release-notes model" if args.ai else "")
+
+
+def deliver(args, release, draft):
+    """--output gets the draft and a report line on where its notes came from; without it the
+    draft goes to stdout, unless --changelog asked for the section to be recorded."""
+    if args.output:
+        destination = Path(args.output)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(draft.body, encoding="utf-8")
+        source = draft.source or f"{release.previous or 'first release'}..{release.revision}"
+        writer = f", {draft.origin}" if draft.origin else ""
+        print(f"{MARK.ok} Notes for {release.version} ({source}{writer}): {destination}")
+    elif not args.changelog:
+        sys.stdout.write(draft.body)
 
 
 def main(argv=None):
@@ -1528,67 +1606,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.rebuild_changelog:
-        if args.ai:
-            raise NotesError("--rebuild-changelog never calls the model: it keeps recorded sections and lists the commits of the rest")
-        if not args.apply:
-            print(f"{MARK.step} Would rewrite {CHANGELOG.relative_to(ROOT)} from {len(version_tags())} tags; --apply writes it")
-            return 0
-        recorded = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.exists() else ""
-        rebuilt = rebuild_changelog(args.repository or repository(), recorded=recorded)
-        Changelog.parse(rebuilt).require_bundled()
-        CHANGELOG.write_text(rebuilt, encoding="utf-8")
-        print(f"{MARK.ok} Rewrote {CHANGELOG.relative_to(ROOT)} from {len(version_tags())} tags, keeping recorded sections")
-        return 0
-
-    version, revision, earlier, repo = resolve(args)
-    release = Release(version, earlier, revision, repo)
-    day = tag_date(f"v{version}") if args.to is None else date.today().isoformat()
+        return rebuild(args)
+    release = resolve(args)
+    day = tag_date(f"v{release.version}") if args.to is None else date.today().isoformat()
     if args.changelog and not (args.apply or args.output):
-        print(f"{MARK.step} Would write {CHANGELOG.relative_to(ROOT)}: {version} — {day}; --apply writes it")
+        print(f"{MARK.step} Would write {CHANGELOG.relative_to(ROOT)}: {release.version} — {day}; --apply writes it")
         return 0
-
-    existing = CHANGELOG.read_text(encoding="utf-8") if CHANGELOG.exists() else CHANGELOG_PREAMBLE
-    generated = False
-    recorded = None
-    if args.release_body:
-        notes, updated, generated = published_notes(release, existing, day, ai=args.ai)
-        if generated:
-            CHANGELOG.write_text(updated, encoding="utf-8")
-            print(f"{MARK.ok} Wrote localized notes for {version} into {CHANGELOG.relative_to(ROOT)} before publish", file=sys.stderr)
-        recorded = notes
-        compare = Changelog.parse(updated).compare_link(version) or compare_url(earlier, f"v{version}", repo)
-        body = release_body(notes, release, args.built_from, compare)
-    else:
-        changelog = Changelog.parse(existing or CHANGELOG_PREAMBLE)
-        if args.changelog:
-            changelog.require_bundled()
-        notes = notes_for(release, ai=args.ai)
-        body = release.section(day, notes)
-        updated = changelog.with_section(version, body).text()
-
-    if args.changelog and not args.release_body:
-        require_localized_notes(notes, version)
-        Changelog.parse(updated).require_bundled()
-        if args.apply:
-            CHANGELOG.write_text(updated, encoding="utf-8")
-            print(f"{MARK.ok} {CHANGELOG.relative_to(ROOT)}: {version} — {day}")
-        else:
-            print(f"{MARK.step} Would write {CHANGELOG.relative_to(ROOT)}: {version} — {day}; --apply writes it")
-
-    if args.output:
-        destination = Path(args.output)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(body, encoding="utf-8")
-        source = "its CHANGELOG.md section" if recorded is not None and not generated else f"{earlier or 'first release'}..{revision}"
-        if generated:
-            writer = ", written once into CHANGELOG.md"
-        elif recorded is not None:
-            writer = ", reused from CHANGELOG.md"
-        else:
-            writer = ", written by the release-notes model" if args.ai else ""
-        print(f"{MARK.ok} Notes for {version} ({source}{writer}): {destination}")
-    elif not args.changelog:
-        sys.stdout.write(body)
+    command = release_page if args.release_body else changelog_section
+    deliver(args, release, command(args, release, day))
     return 0
 
 
