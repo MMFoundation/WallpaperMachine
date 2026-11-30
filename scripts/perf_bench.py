@@ -689,14 +689,12 @@ def _record_rejection_reasons(record: dict) -> list[str]:
 
 
 def _reject_power_source_mismatches(runs: list[dict]) -> None:
+    from power_benchmark import run_power_source
+
     pairs = sorted({run["pair"] for run in runs if "pair" in run})
     for pair in pairs:
         pair_runs = [run for run in runs if run.get("pair") == pair and run["accepted"]]
-        sources = {
-            ((run.get("power") or {}).get("before") or {}).get("source")
-            or ((run.get("power") or {}).get("after") or {}).get("source")
-            for run in pair_runs
-        }
+        sources = {run_power_source(run) for run in pair_runs}
         sources.discard(None)
         if len(sources) <= 1:
             continue

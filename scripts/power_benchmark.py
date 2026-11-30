@@ -188,6 +188,14 @@ def power_state():
     return state
 
 
+def run_power_source(run):
+    """Best-known power source for a benchmark run, preferring before over after."""
+    power = run.get("power") or {}
+    before = power.get("before") or {}
+    after = power.get("after") or {}
+    return before.get("source") or after.get("source")
+
+
 def thermal_state():
     raw = command_output(["pmset", "-g", "therm"])
     return raw.splitlines() if raw else []
