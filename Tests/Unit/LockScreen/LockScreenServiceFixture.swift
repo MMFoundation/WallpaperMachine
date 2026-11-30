@@ -18,7 +18,7 @@ final class LockScreenServiceFixture {
   let root: URL
   let defaults: UserDefaults
   let defaultsSuite: String
-  private var timers: [Timer] = []
+  private(set) var timers: [Timer] = []
   var store: URL { root.appendingPathComponent("Index.plist") }
   var journal: URL { root.appendingPathComponent("journal.plist") }
   var exchange: URL { root.appendingPathComponent("Exchange") }

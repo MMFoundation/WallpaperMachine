@@ -954,8 +954,22 @@ or depend on a second physical monitor.
   publishes the fields it uses; a project's checks run in order and its first defect is the
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
-  Only this suite uses `LockScreenServiceFixture`, a copy of the service suite's setup;
-  `LockScreenWallpaperServiceTests` keeps its own.
+  It shares `LockScreenServiceFixture`, a copy of the service suite's setup, with
+  `LockScreenRecoveryTests`; `LockScreenWallpaperServiceTests` keeps its own.
+- `LockScreenRecoveryTests` — how the service carries a committed lock screen through
+  failures, through whole updates on `LockScreenServiceRig`: the durable steps each kind of
+  update takes, in order (an activation, a steady tick, the lock screen switched off beside the
+  screen saver or alone, a lock screen without a first frame demoted to the screen saver, a
+  shutdown, and the two failures an update retries at once: a desktop without an original and
+  another copy of the extension), each configuration persisted before its activation request and
+  announced once both name its revision; a failure keeps the committed selection only when a
+  later attempt can get past it (a store race, or a renderer that never answers an update that
+  changed only the wallpaper) and no committed mode is switched off; a Retry click or a
+  successful attempt starts the back-off over; a first frame is taken only from an
+  acknowledgement of the revision, display and content just published, and the wait for it keeps
+  its end through a refresh and a relinquish; a renderer replaced by a live process leaves every
+  release marker in place, and taking a host release removes only the markers of processes that
+  are gone.
 - `LockScreenRevisionStoreTests`, `LockScreenProjectTests` and `LockScreenUserAssetsTests` — the
   types staging goes through: a revision is filled only when it is missing, and a fill that fails
   leaves nothing behind; a folder's revision follows the folder's layout and stays the one staged
