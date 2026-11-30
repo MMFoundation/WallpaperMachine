@@ -1344,7 +1344,7 @@ TEST_F(VtFrameDecoderTest, EachAcceptedH264RecordComesOutWithItsCodecPixelFormat
     });
 }
 
-TEST_F(VtFrameDecoderTest, EachAcceptedHevcVp9AndAv1RecordComesOutWithItsCodecPixelFormatAndExtensions)
+TEST_F(VtFrameDecoderTest, EachAcceptedHevcAndVp9RecordComesOutWithItsCodecPixelFormatAndExtensions)
 {
     auto hevc = OpenEmbedded(tm::kHevcFullRangeMp4, sizeof tm::kHevcFullRangeMp4);
     ASSERT_NE(hevc, nullptr);
@@ -1364,8 +1364,20 @@ TEST_F(VtFrameDecoderTest, EachAcceptedHevcVp9AndAv1RecordComesOutWithItsCodecPi
     bt709KeyFrame.height          = 360;
     // Version 1, profile 0, level 4.1, 8-bit 4:2:0 video range, BT.709 primaries, transfer and matrix.
     const std::vector<std::uint8_t> vpcC { 1, 0, 0, 0, 0, 41, 0x82, 1, 1, 1, 0, 0 };
+    namespace mt = wallpaper::media::testing;
+    // Version 1, profile 0, level 3.1, 8-bit 4:2:0 full range, BT.709 primaries, transfer and matrix.
+    const std::vector<std::uint8_t> ownVpcC { 1, 0, 0, 0, 0, 31, 0x83, 1, 1, 1, 0, 0 };
+    mt::Mp4Spec spec;
+    spec.entry   = "vp09";
+    spec.config  = ownVpcC;
+    spec.samples = mt::Samples(2);
+    Error error;
+    auto  vp9Mp4 = IsoBmffReader::Open(MakeMemoryByteSource(mt::BuildMp4(spec).bytes), &error);
+    ASSERT_NE(vp9Mp4, nullptr) << Describe(error);
+    NSMutableDictionary* fullRangeBt709 = [Bt709() mutableCopy];
+    fullRangeBt709[(__bridge NSString*)kCMFormatDescriptionExtension_FullRangeVideo] = @YES;
 
-    std::vector<AcceptedStream> streams {
+    ExpectDescribedAsStated({
         { "an hvcC record whose parameter sets say full range", hevc->info(), {}, {}, kCMVideoCodecType_HEVC,
           kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, RecordExtensions(@"hvcC", hevc->info().codecConfig, @{}) },
         { "an hvcC record with BT.2020 PQ colour, mdcv and clli", hdr->info(), {}, {}, kCMVideoCodecType_HEVC,
@@ -1373,12 +1385,17 @@ TEST_F(VtFrameDecoderTest, EachAcceptedHevcVp9AndAv1RecordComesOutWithItsCodecPi
           RecordExtensions(@"hvcC", hdr->info().codecConfig, Bt2020PqWithLightLevels()) },
         { "a vpcC record made from a BT.709 key frame header", vp9, bt709KeyFrame, {}, kCMVideoCodecType_VP9,
           kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, RecordExtensions(@"vpcC", vpcC, Bt709()) },
-    };
+        { "an MP4's own vpcC record stating full-range BT.709", vp9Mp4->info(), {}, {}, kCMVideoCodecType_VP9,
+          kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, RecordExtensions(@"vpcC", ownVpcC, fullRangeBt709) },
+    });
+}
+
+TEST_F(VtFrameDecoderTest, EachAcceptedAv1RecordComesOutWithItsCodecPixelFormatAndExtensions)
+{
     if (! VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
-        RecordProperty("av1", "skipped: without an AV1 hardware decoder AV1 is refused before it is described");
-        ExpectDescribedAsStated(streams);
-        return;
+        GTEST_SKIP() << "no AV1 hardware decoder on this Mac, so AV1 streams are refused before they are described";
     }
+    std::vector<AcceptedStream> streams;
     for (const bool full : { true, false }) {
         VideoStreamInfo av1;
         av1.codecFourcc  = FourCC('a', 'v', '0', '1');

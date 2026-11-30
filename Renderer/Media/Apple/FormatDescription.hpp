@@ -39,9 +39,11 @@ struct CodecChoice {
     std::uint32_t codecType { 0 };
     /// 8 or 10.
     std::uint8_t bitDepth { 8 };
-    /// Empty when this Mac can decode the stream. Otherwise what it cannot decode
-    /// ("VP8 video", "4:2:2 chroma video"), reported after `kFormatNotSupported`;
-    /// the other fields then say nothing.
+    /// What this Mac cannot decode ("VP8 video", "4:2:2 chroma video"), reported
+    /// after `kFormatNotSupported`; the other fields then say nothing. Empty only
+    /// means nothing about the codec, chroma, depth or decoder rules the stream
+    /// out: a damaged or missing record surfaces when the stream is described,
+    /// reported as damage rather than as a refusal.
     std::string refusal;
 };
 
@@ -49,7 +51,9 @@ struct CodecChoice {
 /// it states (`vp9` as for ChromaSubsamplingOf), and whether this Mac has the
 /// decoder, refused in that order: VP8 or an unknown codec, 4:2:2 or 4:4:4
 /// chroma, a depth other than 8 and 10, no decoder (VP9 registers VideoToolbox's
-/// supplemental decoder once; AV1 needs hardware decoding).
+/// supplemental decoder once; AV1 needs hardware decoding). Those rules are all
+/// it checks: a stream it lets through can still have a damaged or missing
+/// record, which MakeStreamFormat finds when it describes the stream.
 CodecChoice ChooseCodec(const VideoStreamInfo& info, const Vp9FrameHeader* vp9);
 
 /// An owned CMVideoFormatDescriptionRef. Move only.
