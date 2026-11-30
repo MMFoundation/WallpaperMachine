@@ -1935,7 +1935,10 @@ without presenting a desktop window. It covers the page contract (`WebWallpaperP
 `srcdoc` and script-created frames), property payloads and file staging
 (`WebWallpaperPropertyPayloadTests`), the author API (`WebWallpaperAuthorAPITests`:
 audio, the silence a listener with Audio response off hears, media, random-file and
-directory listeners), audio delivery, output and
+directory listeners, and what a page asks its host for as it loads, gains and loses
+listeners, is paused or suspended and its two settings change, each reported only when
+it changes and audio before media), what a page asks for from every combination of the
+six facts that decide it (`WebWallpaperPageDemandTests`), audio delivery, output and
 single-owner rules (`WebWallpaperAudioMediaTests`, `WebWallpaperAudioOutputTests`,
 `MirrorAudioOwnershipTests`), host lifecycle, crash budget and reload
 recovery (`WebWallpaperHostLifecycleTests`, `WebWallpaperRecoveryTests`),

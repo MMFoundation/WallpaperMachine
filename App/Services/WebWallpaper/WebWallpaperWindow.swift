@@ -1047,20 +1047,24 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         for change in changes { send(change) }
     }
 
+    /// What the page asks the host for, from its state now.
+    private var demand: WebWallpaperPageDemand {
+        WebWallpaperPageDemand(
+            live: isLoaded && !hostSuspended, userPaused: committed.userPaused,
+            audioListener: audioListenerRegistered, mediaListener: mediaListenerRegistered,
+            audioResponse: audioResponseEnabled, mediaIntegration: mediaIntegrationEnabled)
+    }
+
     /// Recomputes what the host owes this page and reports only real changes,
     /// so a reconcile that alters nothing does not reopen the capture tap or
     /// re-add a consumer to the media provider.
     private func refreshDemand() {
-        let live = isLoaded && !hostSuspended
-        // The renderer stops capturing for a wallpaper the user paused, so nothing is polled for it.
-        let audio = live && !committed.userPaused && audioListenerRegistered && audioResponseEnabled
+        let audio = demand.audio
         if audio != audioDemand {
             audioDemand = audio
             onAudioDemandChanged?(audio)
         }
-        let media = MediaDemand(
-            listening: live && mediaListenerRegistered,
-            consuming: live && mediaListenerRegistered && mediaIntegrationEnabled)
+        let media = demand.media
         if media != mediaDemand {
             mediaDemand = media
             onMediaDemandChanged?(media)
@@ -1079,8 +1083,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// inspector's audio status does not count it as delivery. With Audio response on,
     /// the pump feeds the page, silence included, and this stays off.
     private func refreshSilence() {
-        let wanted = isLoaded && !hostSuspended && !committed.userPaused
-            && audioListenerRegistered && !audioResponseEnabled
+        let wanted = demand.feedsSilence
         guard wanted != (silenceTask != nil) else { return }
         silenceTask?.cancel()
         silenceTask = nil

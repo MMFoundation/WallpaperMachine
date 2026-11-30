@@ -506,6 +506,7 @@
 		6287137D837348592EF4EEC5 /* NativeVideoRecoveryBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06084B0D49248EF710AE4AC5 /* NativeVideoRecoveryBudgetTests.swift */; };
 		62A1012679F02EDE983168F4 /* PixivDownloadQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2C3F73A1D7B3B3166D9702 /* PixivDownloadQueue.swift */; };
 		62A52DF887D167CC326C1A51 /* PanelController+HotKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4391FAA77F687E4211984EB1 /* PanelController+HotKeys.swift */; };
+		62B1092E152A2BE48D9794ED /* WebWallpaperPageDemand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D936D61B48AFE7247B1CB8 /* WebWallpaperPageDemand.swift */; };
 		62C25EDBAED286379A892146 /* InstalledPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5725B2D6F879C724B2CA5845 /* InstalledPage.swift */; };
 		62C59569B47805D23D686A71 /* InstalledBrowserModel+LivePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DDD08BFD42027AD46173DA7 /* InstalledBrowserModel+LivePreview.swift */; };
 		62C6C2E4993B002A3F1341A3 /* WallpaperExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 842D5FE50CAC8B8746522A88 /* WallpaperExtension.swift */; };
@@ -638,6 +639,7 @@
 		7B17882BC109B7C8CCECBBFD /* SceneReportsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F831F5E21DD2FC05A59E54B /* SceneReportsTests.swift */; };
 		7B212422924EB6441C8BD47B /* ControlPanelLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1F7C715A065AACB4253181C /* ControlPanelLaunch.swift */; };
 		7B3555BF855EC5563CB4C0EA /* PanelErrorState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6550EC58D657ECFA05BBECD /* PanelErrorState.swift */; };
+		7B420330E8EC515D8943C610 /* WebWallpaperPageDemandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEFA164169056543C1C4DFB /* WebWallpaperPageDemandTests.swift */; };
 		7B61498C86608F765F74F7F8 /* NativeWorkshopDownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 996E71B8FCBD43BFC1CD7875 /* NativeWorkshopDownloadTests.swift */; };
 		7BAC2D7A4AC7897601C88DD7 /* UserInactivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92609BEFE26A3F51FB0A7639 /* UserInactivityMonitor.swift */; };
 		7BFCB40751B86F2D7B43FC51 /* LockScreenAcquireReplies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 992B67A70245191A6A7EACB8 /* LockScreenAcquireReplies.swift */; };
@@ -1625,6 +1627,7 @@
 		348D59085E3C4AD3DEE698FB /* QuitTimingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuitTimingsTests.swift; sourceTree = "<group>"; };
 		349B8E6EF90BCE39363DB67E /* LockScreenExtensionRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenExtensionRegistration.swift; sourceTree = "<group>"; };
 		34A6FDD14B2BD4D0FA8B62F5 /* PanelController+LibraryState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+LibraryState.swift"; sourceTree = "<group>"; };
+		34D936D61B48AFE7247B1CB8 /* WebWallpaperPageDemand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPageDemand.swift; sourceTree = "<group>"; };
 		34E7B48A2D06B8F2CFEB3A0D /* PixivActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivActivity.swift; sourceTree = "<group>"; };
 		34FF5B8D11B3A1A143A4465B /* WorkshopItemDownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopItemDownloadTests.swift; sourceTree = "<group>"; };
 		3503666BFB572F4354ED44F2 /* RuntimeCountersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuntimeCountersTests.swift; sourceTree = "<group>"; };
@@ -2211,6 +2214,7 @@
 		AA6B039F71629C848BF966CD /* MenuBarIconVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIconVisibility.swift; sourceTree = "<group>"; };
 		AA822E8954C5E3DB1D380E56 /* SystemMediaEventCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemMediaEventCodec.swift; sourceTree = "<group>"; };
 		AA9229072BD157732B7D47C6 /* PanelPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPreferences.swift; sourceTree = "<group>"; };
+		AAEFA164169056543C1C4DFB /* WebWallpaperPageDemandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPageDemandTests.swift; sourceTree = "<group>"; };
 		AAF02A3FA12DA36B5F1C3BCF /* PanelShellActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelShellActionsTests.swift; sourceTree = "<group>"; };
 		AAF4CE800A4892E3BA3C5E39 /* WorkshopInspectorComments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopInspectorComments.swift; sourceTree = "<group>"; };
 		AB212CCF8DE290A9623BF76E /* PixivTileFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivTileFacts.swift; sourceTree = "<group>"; };
@@ -4225,6 +4229,7 @@
 				D43C48AF65A792F5D2716803 /* WebWallpaperInspection.swift */,
 				E9F2A78D0B0B6A1C6674A67A /* WebWallpaperMediaRelay.swift */,
 				0D2F52E979627634A3C87E53 /* WebWallpaperMouseForwarder.swift */,
+				34D936D61B48AFE7247B1CB8 /* WebWallpaperPageDemand.swift */,
 				BC972898437FBF43DDFCE1B0 /* WebWallpaperPageDiagnostics.swift */,
 				688F4E980B136CA89A7A3372 /* WebWallpaperWindow.swift */,
 				0988EDF389A47B52AA2E3620 /* WebWallpaperWindowComposition.swift */,
@@ -4418,6 +4423,7 @@
 				8D8684C67CC5B1EC8B88E0FB /* WebWallpaperLocalRequestTests.swift */,
 				BFC328E07E753B4921A5B1D7 /* WebWallpaperMouseRoutingTests.swift */,
 				361C2772BDF99B1B4ABD7269 /* WebWallpaperMoveThrottleTests.swift */,
+				AAEFA164169056543C1C4DFB /* WebWallpaperPageDemandTests.swift */,
 				2A4319D2DF31E70F43090B39 /* WebWallpaperPageDiagnosticsTests.swift */,
 				A3B354D7A4E137806240A1A2 /* WebWallpaperPageMessageTests.swift */,
 				FB971B62174C5F9F826731BB /* WebWallpaperPageTests.swift */,
@@ -5397,6 +5403,7 @@
 				F69C35262E531829E1CB1ED0 /* WebWallpaperLocalRequestTests.swift in Sources */,
 				FF5FEBBC45F351CCE916A9FD /* WebWallpaperMouseRoutingTests.swift in Sources */,
 				CDC4D2E998E646EBE241DF3F /* WebWallpaperMoveThrottleTests.swift in Sources */,
+				7B420330E8EC515D8943C610 /* WebWallpaperPageDemandTests.swift in Sources */,
 				EC065F713C44BEB93ABED4C0 /* WebWallpaperPageDiagnosticsTests.swift in Sources */,
 				DB73CA0F6F6F41C35F966243 /* WebWallpaperPageMessageTests.swift in Sources */,
 				4C6866DB119A76AC01E2A208 /* WebWallpaperPageTests.swift in Sources */,
@@ -6105,6 +6112,7 @@
 				074EA90259E347DF8BC84BFA /* WebWallpaperInspection.swift in Sources */,
 				5AF0C610DCB9169597CEA861 /* WebWallpaperMediaRelay.swift in Sources */,
 				6547BE4A0FFAEA7F3FE3B4E5 /* WebWallpaperMouseForwarder.swift in Sources */,
+				62B1092E152A2BE48D9794ED /* WebWallpaperPageDemand.swift in Sources */,
 				C934F41D291F6C5E3DB0EE6A /* WebWallpaperPageDiagnostics.swift in Sources */,
 				4805FC7769E419C4078451B2 /* WebWallpaperPreviewSurface.swift in Sources */,
 				15DA31D7D561041703462B0B /* WebWallpaperProtocol.swift in Sources */,
