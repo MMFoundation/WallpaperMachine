@@ -1729,6 +1729,8 @@ waited for its turn is still made; kept apart from `PlaylistSchedulerTests`, whi
 already flags for its number of functions),
 `PlaylistRotationStepTests` (the step one evaluation takes for a timed rotation: every deadline
 against every state, and when it asks whether the display is out of sight),
+`PlaylistChangeReasonTests` (whether a change that waited is still made: every reason against every
+state, and what each reason asks, in order),
 and in Panel `PanelPlaylistActionsTests` and `PanelPlanActionsTests` (settings reach the
 named display's playlist, values no control offers are refused, button and drag sorting
 with a stale drag refused, Resume, Change now, clearing only the named display's history,
