@@ -253,7 +253,7 @@
   "Renderer/Engine/tests/video_source_input_test.cpp": 8.9,
   "Renderer/Engine/tests/workshop_corpus.cpp": 8.9,
   "Renderer/Engine/tests/workshop_snapshot.cpp": 7.8,
-  "Renderer/Media/Apple/FormatDescription.mm": 5.4,
+  "Renderer/Media/Apple/FormatDescription.mm": 7.2,
   "Renderer/Media/Apple/VtFrameDecoder.mm": 7.4,
   "Renderer/Media/Apple/WebMReader.mm": 7.0,
   "Renderer/Media/Apple/tests/vt_frame_decoder_test.mm": 8.5,
