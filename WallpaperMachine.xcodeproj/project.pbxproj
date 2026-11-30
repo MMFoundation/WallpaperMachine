@@ -389,6 +389,7 @@
 		499C8599DCB1C41584F754A0 /* InspectorStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23708EB6A384136C8EA81B70 /* InspectorStyles.swift */; };
 		4A26685F7284EF53DDC54225 /* LockScreenServiceFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C37538658E33FD015F14C60A /* LockScreenServiceFixture.swift */; };
 		4A33AD7BC8080C01F0B301CB /* MediaTimerScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D06EA9F6CF492DC267CD5C67 /* MediaTimerScheduler.swift */; };
+		4A3441023853376B7F122173 /* LockScreenModeScenesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE93580050E35C95FC2EE4D /* LockScreenModeScenesTests.swift */; };
 		4A49D3F623659A3FC0612868 /* InactivitySettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E58692EEFE888AF88B50112E /* InactivitySettingsTests.swift */; };
 		4A75CAA365300F6FBBF078B0 /* WorkshopFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C82F965E8454CAC6C590E8B5 /* WorkshopFooter.swift */; };
 		4AE87C8A11BAEC047EFC8843 /* LockScreenVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 272A390B656B5D22D26A7B6D /* LockScreenVideoPlayer.swift */; };
@@ -1551,6 +1552,7 @@
 		1A4E70A600F935888576B19F /* PanelTitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelTitleTests.swift; sourceTree = "<group>"; };
 		1A544A510EB65C7085B646CB /* PanelController+InspectorUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+InspectorUI.swift"; sourceTree = "<group>"; };
 		1AA9BD84A740CEDD5F6E8C4A /* PanelController+DisplayPosition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+DisplayPosition.swift"; sourceTree = "<group>"; };
+		1AE93580050E35C95FC2EE4D /* LockScreenModeScenesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenModeScenesTests.swift; sourceTree = "<group>"; };
 		1AFCE87311B928E524CD26DF /* PanelOrganizationFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelOrganizationFixtures.swift; sourceTree = "<group>"; };
 		1B070CDFC5561092A2CB2331 /* VideoLetterboxProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoLetterboxProbeTests.swift; sourceTree = "<group>"; };
 		1B2590993430AE371346E337 /* ManualSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualSleep.swift; sourceTree = "<group>"; };
@@ -4554,6 +4556,7 @@
 				56534C81E185DAA1A7932E25 /* LockScreenIdleExitTests.swift */,
 				11BA030C425688A80C0C0D14 /* LockScreenLiveFeedTests.swift */,
 				D6BB96C68E24D5AB2F42C557 /* LockScreenModePreferencesTests.swift */,
+				1AE93580050E35C95FC2EE4D /* LockScreenModeScenesTests.swift */,
 				A3214EEE56D6D1D4B8BCC83B /* LockScreenModeSettingsTests.swift */,
 				9146F745E5DB88BF559AD3B9 /* LockScreenModeStatusTests.swift */,
 				8021AA40A5757BFC166EC442 /* LockScreenPerDisplayAndPlaylistTests.swift */,
@@ -5206,6 +5209,7 @@
 				EEF9C591AE30A377AFCFE40F /* LockScreenIdleExitTests.swift in Sources */,
 				A536C110625FD4FCD58B4439 /* LockScreenLiveFeedTests.swift in Sources */,
 				490ACB7280C64545E576CFDD /* LockScreenModePreferencesTests.swift in Sources */,
+				4A3441023853376B7F122173 /* LockScreenModeScenesTests.swift in Sources */,
 				5B44C5DCB70CFFA795877BA2 /* LockScreenModeSettingsTests.swift in Sources */,
 				1179E14BAAABF8352ACB0C42 /* LockScreenModeStatusTests.swift in Sources */,
 				546E6384401E4B7380ED98B0 /* LockScreenPerDisplayAndPlaylistTests.swift in Sources */,

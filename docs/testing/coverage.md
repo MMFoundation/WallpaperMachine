@@ -955,8 +955,8 @@ or depend on a second physical monitor.
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
   It shares `LockScreenServiceFixture`, a copy of the service suite's setup, with
-  `LockScreenRecoveryTests` and `LockScreenModeSettingsTests`; `LockScreenWallpaperServiceTests`
-  keeps its own.
+  `LockScreenRecoveryTests`, `LockScreenModeSettingsTests` and `LockScreenModeScenesTests`;
+  `LockScreenWallpaperServiceTests` keeps its own.
 - `LockScreenRecoveryTests` — how the service carries a committed lock screen through
   failures, through whole updates on `LockScreenServiceRig`: the durable steps each kind of
   update takes, in order (an activation, a steady tick, the lock screen switched off beside the
@@ -1019,6 +1019,17 @@ or depend on a second physical monitor.
   out the settle delay at utility priority, a newer wait of its mode replaces the older one, a
   switch-off cancels only its mode's, a stop or the rotation's end cancels both, and a
   notification hands its mode over only while the rotation observes.
+- `LockScreenModeScenesTests` — which scenes each mode shows and on which displays, through whole
+  updates, each row on a fixture of its own: the lock screen shows a wallpaper of its own only on
+  the displays the desktop has a scene on, and per display the desktop's scene where it follows
+  the desktop and nothing where its wallpaper has no scene; the screen saver shows its own
+  wallpaper wherever that has a scene, without the desktop's unless the lock screen shows it, and
+  per display finds its displays among the desktop's and the online ones or, with no list of
+  online displays and no desktop scene, among those its own wallpapers name; a desktop that fails
+  to load is the lock screen's failure, and the screen saver's only where it follows the desktop
+  on every display; a screen saver showing wallpapers of its own alone stages nothing of the
+  desktop; and an update fetches each wallpaper once, and the desktop's scenes only when a mode
+  can follow the desktop.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
