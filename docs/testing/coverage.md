@@ -1840,6 +1840,10 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   quarantine scope and explicit discard. `SteamCMDReportedFailureTests` — which
   reported reasons count as credential rejection and which are only a connection
   that can be retried.
+- `SteamCMDOutputReadingTests` — what one line of SteamCMD's output says, whole or
+  unfinished, signing in or not, for an item or the shared assets: the Steam Guard
+  method it names, a saved sign-in Steam no longer takes, and the one failure,
+  prompt, transfer or step it signals, in the order its phrases are judged.
 
 Not covered: whether Valve's current distribution passes this Mac's policy. The
 opt-in `SteamCMDLiveInstallTests` check that with a temporary native package
@@ -2053,8 +2057,8 @@ unless `scripts/we_reference.py render` hands it real pages to draw. Detail and 
 ### Downloads
 
 `DownloaderTestCase` is shared by `DownloadQueueTests`, `DownloaderLifecycleTests`,
-`DownloaderSessionTests`, `DownloadTelemetryTests`, `SteamCMDRuntimeValidationTests`
-and `WorkshopDownloadPersistenceTests`:
+`DownloaderOutputReactionTests`, `DownloaderSessionTests`, `DownloadTelemetryTests`,
+`SteamCMDRuntimeValidationTests` and `WorkshopDownloadPersistenceTests`:
 
 - Queue: private terminals per job; transfers side by side up to the slot limit
   once the first sign-in is accepted; serial order without a saved sign-in; a
@@ -2082,8 +2086,8 @@ and `WorkshopDownloadPersistenceTests`:
   fixed floor whatever is staged, since their depot download starts over; a
   checkpoint an earlier version kept is deleted, not restored. Depot progress is
   the network bytes against the (compressed) size SteamCMD names, never the
-  folder's larger weight, and the reported folder, backslashes and all, is used
-  only inside the run's own staging.
+  folder's larger weight. The reported folder, backslashes and all, is used only
+  inside the run's own staging (`DownloaderStorageTests`).
 - Retry (`DownloaderRetryTests`, scripted runtime counting its launches): a
   timeout after the sign-in is retried in the same staging without a new prompt
   and then completes; the budget is three retries, but a silent stall is
@@ -2096,6 +2100,16 @@ and `WorkshopDownloadPersistenceTests`:
   failure line is judged only once whole, whether a read stops before its reason
   or the process ends without a newline. Real SteamCMD output for a dropped
   connection is not covered.
+- Output reactions (`DownloaderOutputReactionTests`, the shell stand-in on a real
+  terminal): a refusal SteamCMD words as a whole line gets the diagnosis of the
+  bracketed reason it stands for (an item the account may not have, one that
+  cannot be downloaded, shared assets that cannot be installed) and is not
+  retried; `Access Denied` before Steam takes the sign-in and a failed depot on
+  an item's run let the download finish; a sign-in rejected in a whole line ends
+  the sign-in as a credentials failure that can be tried again; a saved sign-in
+  refused on the line that asks for the password asks for it; a saved sign-in
+  shows as signing in, and once Steam has taken it, sign-in and update lines no
+  longer move the job back from its transfer.
 - Sleep and wake (`DownloaderRetryTests` on an injected clock and a frozen byte
   meter; `DownloadQueueTests` with a private `NotificationCenter`): a transfer
   silent for the grace period after a wake is relaunched in the same staging without

@@ -51,6 +51,7 @@ import check_licenses
 from lib import bundle_contract, dmg, notary
 from lib.homebrew import KEG_LICENSE_FILE, keg_of
 from lib.glyphs import markers
+from lib.macho import parse_otool, parse_rpaths
 from lib.paths import PROVENANCE, ROOT, THIRD_PARTY, app_bundle
 import notices
 
@@ -146,14 +147,12 @@ def report(warnings, reported):
 
 
 def dependencies(file):
-    return check_licenses.parse_otool(output(["otool", "-L", file]))
+    return parse_otool(output(["otool", "-L", file]))
 
 
 def rpaths(file):
     """The LC_RPATH entries of a Mach-O file, in load-command order."""
-    load_commands = output(["otool", "-l", file]).splitlines()
-    return [load_commands[index + 2].strip().split(" (offset")[0].removeprefix("path ")
-            for index, line in enumerate(load_commands) if line.strip() == "cmd LC_RPATH"]
+    return parse_rpaths(output(["otool", "-l", file]))
 
 
 def keg_rpath_target(file, dependency, prefix):
@@ -235,7 +234,7 @@ def minimum_system_version(file):
 
 def strong_dependencies(file):
     """The libraries a Mach-O file loads unconditionally; `otool -L` marks the weak ones."""
-    return check_licenses.parse_otool(output(["otool", "-L", file]), strong_only=True)
+    return parse_otool(output(["otool", "-L", file]), strong_only=True)
 
 
 def unavailable_system_libraries(compiled, libraries, prefix):
@@ -354,11 +353,7 @@ def relocate(file, prefix, rpath):
         if dependency.startswith(str(prefix)):
             run(["install_name_tool", "-change", dependency, f"@rpath/{Path(dependency).name}", file])
     # Executable-relative path also resolves transitive dylibs without a Homebrew installation.
-    load_commands = output(["otool", "-l", file]).splitlines()
-    paths = []
-    for index, line in enumerate(load_commands):
-        if line.strip() == "cmd LC_RPATH":
-            paths.append(load_commands[index + 2].strip().split(" (offset")[0].removeprefix("path "))
+    paths = rpaths(file)
     for path in set(paths):
         if path.startswith(str(prefix)) or path.startswith(str(ROOT)):
             run(["install_name_tool", "-delete_rpath", path, file])

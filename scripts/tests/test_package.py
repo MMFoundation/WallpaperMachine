@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import os
 import plistlib
@@ -49,6 +50,12 @@ class RaisedMinimumTests(unittest.TestCase):
 def otool_listing(file, *loads):
     """`otool -L` output: the header line, then one load command per line."""
     return "\n".join([f"{file}:", *(f"\t{load}" for load in loads)]) + "\n"
+
+
+def rpath_listing(file, *paths):
+    """`otool -l` output cut to its LC_RPATH load commands, one per path."""
+    return f"{file}:\n" + "".join(f"Load command {index}\n          cmd LC_RPATH\n      cmdsize 48\n         path {path} (offset 12)\n"
+                                  for index, path in enumerate(paths))
 
 
 class SystemLibraryTests(unittest.TestCase):
@@ -159,6 +166,49 @@ class ResolveLibrariesTests(unittest.TestCase):
         self.rpaths[self.decoder] = [str(outside)]
         with self.assertRaisesRegex(package.PackagingError, "libbrotlicommon"):
             self.resolve()
+
+
+class RelocateTests(unittest.TestCase):
+    """What `relocate` asks `install_name_tool` to do to one file, for each kind of LC_RPATH entry the file holds."""
+
+    prefix = Path("/opt/homebrew")
+    file = Path("/build/WallpaperMachine.app/Contents/Frameworks/libfreetype.6.dylib")
+    bundle = "@executable_path/../Frameworks"
+    loads = ("@rpath/libfreetype.6.dylib", f"{prefix}/opt/libpng/lib/libpng16.16.dylib", f"{prefix}/opt/brotli/lib/libbrotlidec.1.dylib",
+             "/usr/lib/libSystem.B.dylib", "@rpath/libswiftCore.dylib")
+
+    def command(self, *arguments):
+        return ("install_name_tool", *arguments, self.file)
+
+    def relocated(self, *rpaths):
+        """The commands run on the file, each run of `-delete_rpath` sorted: `relocate` deletes in no fixed order."""
+        commands = []
+        listings = {("otool", "-L", self.file): otool_listing(self.file, *(f"{load} (compatibility version 1.0.0, current version 1.0.0)"
+                                                                          for load in self.loads)),
+                    ("otool", "-l", self.file): rpath_listing(self.file, *rpaths)}
+        with mock.patch.object(package, "output", lambda args: listings[tuple(args)]), \
+                mock.patch.object(package, "run", lambda args: commands.append(tuple(args))):
+            package.relocate(self.file, self.prefix, self.bundle)
+        runs = itertools.groupby(commands, key=lambda command: command[1] == "-delete_rpath")
+        return [command for deleting, run in runs for command in (sorted(run) if deleting else run)]
+
+    def test_homebrew_loads_are_renamed_and_only_homebrew_and_build_tree_rpaths_give_way_to_the_bundle_s(self):
+        renamed = [self.command("-change", f"{self.prefix}/opt/libpng/lib/libpng16.16.dylib", "@rpath/libpng16.16.dylib"),
+                   self.command("-change", f"{self.prefix}/opt/brotli/lib/libbrotlidec.1.dylib", "@rpath/libbrotlidec.1.dylib")]
+        homebrew, build_tree = f"{self.prefix}/lib", f"{package.ROOT}/Renderer/target/release"
+        for rpaths, rewritten in (
+            ((), [self.command("-add_rpath", self.bundle)]),
+            ((self.bundle,), []),
+            ((homebrew,), [self.command("-delete_rpath", homebrew), self.command("-add_rpath", self.bundle)]),
+            (("/usr/lib/swift",), [self.command("-add_rpath", self.bundle)]),
+            # Each entry is deleted once, however often it is listed; the bundle's own keeps its place.
+            (("/usr/lib/swift", homebrew, build_tree, f"{self.prefix}/opt/brotli/lib", homebrew, self.bundle),
+             sorted([self.command("-delete_rpath", path) for path in (homebrew, build_tree, f"{self.prefix}/opt/brotli/lib")])),
+            (("/usr/lib/swift", homebrew, build_tree),
+             [*sorted(self.command("-delete_rpath", path) for path in (homebrew, build_tree)), self.command("-add_rpath", self.bundle)]),
+        ):
+            with self.subTest(rpaths=rpaths):
+                self.assertEqual(self.relocated(*rpaths), renamed + rewritten)
 
 
 class ReportTests(unittest.TestCase):

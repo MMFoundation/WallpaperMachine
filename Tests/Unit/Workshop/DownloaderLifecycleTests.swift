@@ -911,37 +911,6 @@ final class DownloaderLifecycleTests: DownloaderTestCase {
     }
   }
 
-  func testDepotLinesNameTheirSizeAndFolder() throws {
-    XCTAssertEqual(WorkshopDownloader.depotSize(in: "downloading depot 431961 (788 mb) ..."), 788 * mebibyte)
-    XCTAssertEqual(
-      WorkshopDownloader.depotSize(in: "downloading depot 431961 (241 files, 1.5 gb) ..."), 3 * 512 * mebibyte)
-    XCTAssertNil(WorkshopDownloader.depotSize(in: "downloading depot 431961 ..."))
-
-    let staging = URL(fileURLWithPath: "/tmp/run/staging", isDirectory: true)
-    let content = URL(fileURLWithPath: "/Volumes/Library/run", isDirectory: true)
-    let windowsStyle = WorkshopDownloader.depotFolders(
-      reported: #"/tmp/run/staging/sub\steamapps\content\app_431960\depot_431961"#,
-      staging: staging, content: content)
-    XCTAssertEqual(
-      windowsStyle.first?.resolvingSymlinksInPath().path,
-      URL(fileURLWithPath: "/tmp/run/staging/sub/steamapps/content/app_431960/depot_431961")
-        .resolvingSymlinksInPath().path,
-      "The folder SteamCMD names comes first, whichever separators it prints")
-    // What SteamCMD for macOS prints: the real path of its folder, then backslashes.
-    let printed = WorkshopDownloader.depotFolders(
-      reported: #"/private/tmp/run/staging\steamapps\content\app_431960\depot_431961"#,
-      staging: staging, content: content)
-    XCTAssertEqual(printed.count, 4, "The reported folder is one of the expected ones, listed once")
-    XCTAssertEqual(
-      printed.first?.resolvingSymlinksInPath().path,
-      staging.appendingPathComponent("steamapps/content/app_431960/depot_431961").resolvingSymlinksInPath().path)
-    for outside in ["/Users/someone/Desktop", "/tmp/run/staging/../elsewhere", "/tmp/run/staging"] {
-      let folders = WorkshopDownloader.depotFolders(reported: outside, staging: staging, content: content)
-      XCTAssertEqual(folders.count, 4, "\(outside) is not inside this run's own folders")
-      XCTAssertTrue(folders.allSatisfy { $0.path.hasSuffix("steamapps/content/app_431960/depot_431961") })
-    }
-  }
-
   func testGuardFailureAfterMobileApprovalStopsWithoutRequestingAnotherCode() async throws {
     let root = try makeRuntime(
       """
