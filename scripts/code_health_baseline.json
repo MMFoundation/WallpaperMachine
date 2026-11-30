@@ -157,7 +157,7 @@
   "Renderer/Engine/src/Scene/MetalRender/MetalRender.mm": 1.0,
   "Renderer/Engine/src/Scene/MetalRender/MetalShaderReflection.cpp": 7.5,
   "Renderer/Engine/src/Scene/MetalRender/MetalVideoTextures.mm": 5.8,
-  "Renderer/Engine/src/Scene/MetalRender/ScenePassDescription.cpp": 3.8,
+  "Renderer/Engine/src/Scene/MetalRender/ScenePassDescription.cpp": 4.8,
   "Renderer/Engine/src/Scene/Parse/ImageOrientation.hpp": 7.6,
   "Renderer/Engine/src/Scene/Parse/LayerParallax.hpp": 8.7,
   "Renderer/Engine/src/Scene/Parse/ParticleLayerImage.hpp": 5.2,
