@@ -362,6 +362,16 @@ bool TargetExtent(const Scene& scene, const std::string& key, uint32_t& width, u
     return true;
 }
 
+/// The author's background, opaque: what the scene's own image clears to.
+std::array<float, 4> SceneClearColor(const Scene& scene)
+{
+    return { scene.clearColor[0], scene.clearColor[1], scene.clearColor[2], 1.0f };
+}
+
+/// What every other image clears to: nothing, so a layer composited onto it is not composited
+/// onto a colour.
+constexpr std::array<float, 4> kNoColor { 0.0f, 0.0f, 0.0f, 0.0f };
+
 /// Declares a copy's destination when the graph invented the name.
 ///
 /// The destination inherits
@@ -428,7 +438,7 @@ void ClearSceneBeforeAnEarlyRead(Scene& scene, std::vector<ScenePassDescription>
             clear.uses_scene_clear_color = true;
             clear.conditional_scene_clear = true;
             clear.enabled = first_reads;
-            clear.clear_color = {scene.clearColor[0], scene.clearColor[1], scene.clearColor[2], 1.0f};
+            clear.clear_color = SceneClearColor(scene);
             if (const auto* target = scene.FindRenderTarget(scene_key))
                 clear.samples = rg::NormalizeSampleCount(target->sample_count);
             if (TargetExtent(scene, scene_key, clear.target_width, clear.target_height))
@@ -446,8 +456,7 @@ void ClearSceneBeforeAnEarlyRead(Scene& scene, std::vector<ScenePassDescription>
             clear.target_key             = scene_key;
             clear.load_action            = MetalLoadAction::Clear;
             clear.uses_scene_clear_color = true;
-            clear.clear_color = { scene.clearColor[0], scene.clearColor[1], scene.clearColor[2],
-                                  1.0f };
+            clear.clear_color            = SceneClearColor(scene);
             if (! TargetExtent(scene, scene_key, clear.target_width, clear.target_height)) return;
             out.insert(out.begin() + static_cast<std::ptrdiff_t>(i), std::move(clear));
             return;
@@ -744,31 +753,283 @@ std::vector<rg::NodeID> MetalPassOrder(const Scene& scene, const rg::RenderGraph
     return planner.in_place.empty() ? order : graph.topologicalOrder(planner.in_place);
 }
 
-std::optional<ScenePassDescription> BuildCopyPassDescription(Scene& scene, const rg::PassNode& pass_node,
-                                                             const rg::CopyPass& step, std::string* error)
+bool SetError(std::string* error, std::string message)
 {
-    const auto fail = [error](std::string message) -> std::optional<ScenePassDescription> {
-        if (error != nullptr) *error = std::move(message);
-        return std::nullopt;
-    };
-    const auto&          copy = step.desc();
+    if (error != nullptr) *error = std::move(message);
+    return false;
+}
+
+std::optional<ScenePassDescription> NoDescription(std::string* error, std::string message)
+{
+    SetError(error, std::move(message));
+    return std::nullopt;
+}
+
+/// What describing one step needs: the scene, which a copy may add its destination to, the
+/// graph, and where a refusal's reason goes.
+struct PassBuild
+{
+    Scene&                 scene;
+    const rg::RenderGraph& graph;
+    std::string*           error;
+};
+
+std::optional<ScenePassDescription> DescribeClear(const PassBuild& build,
+                                                  const rg::PassNode& pass_node,
+                                                  const rg::Pass& pass)
+{
+    const auto* clear = dynamic_cast<const rg::ClearPass*>(&pass);
+    if (clear == nullptr) return NoDescription(build.error, "a clear step has an unexpected shape");
+    const auto&          pre = clear->desc();
+    ScenePassDescription desc;
+    desc.kind                   = MetalPassKind::Clear;
+    desc.sort_owner             = pre.sort_owner;
+    desc.reflection_pass        = pre.reflection_pass;
+    desc.name                   = std::string(pass_node.name());
+    desc.target_key             = build.scene.ResolveRenderTargetName(pre.result);
+    desc.load_action            = MetalLoadAction::Clear;
+    desc.uses_scene_clear_color = ! pre.transparent;
+    desc.clear_color            = pre.transparent ? kNoColor : SceneClearColor(build.scene);
+    if (! TargetExtent(build.scene, desc.target_key, desc.target_width, desc.target_height)) {
+        return NoDescription(build.error, "a clear step targets an image with no size");
+    }
+    return desc;
+}
+
+std::optional<ScenePassDescription> DescribeCopy(const PassBuild& build,
+                                                 const rg::PassNode& pass_node,
+                                                 const rg::Pass& pass)
+{
+    const auto* step = dynamic_cast<const rg::CopyPass*>(&pass);
+    if (step == nullptr) return NoDescription(build.error, "a copy step has an unexpected shape");
+    const auto&          copy = step->desc();
     ScenePassDescription desc;
     desc.kind            = MetalPassKind::Copy;
     desc.sort_owner      = copy.sort_owner;
     desc.reflection_pass = copy.reflection_pass;
     desc.name            = std::string(pass_node.name());
     desc.draw_snapshot   = copy.draw_snapshot;
-    desc.source_key      = scene.ResolveRenderTargetName(copy.src);
-    desc.target_key      = scene.ResolveRenderTargetName(copy.dst);
+    desc.source_key      = build.scene.ResolveRenderTargetName(copy.src);
+    desc.target_key      = build.scene.ResolveRenderTargetName(copy.dst);
     desc.load_action     = MetalLoadAction::DontCare;
-    if (! TargetExtent(scene, desc.source_key, desc.source_width, desc.source_height)) {
-        return fail("a copy step reads an image with no size");
+    if (! TargetExtent(build.scene, desc.source_key, desc.source_width, desc.source_height)) {
+        return NoDescription(build.error, "a copy step reads an image with no size");
     }
-    EnsureCopyDestination(scene, desc.source_key, desc.target_key);
-    if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
-        return fail("a copy step targets an image with no size");
+    EnsureCopyDestination(build.scene, desc.source_key, desc.target_key);
+    if (! TargetExtent(build.scene, desc.target_key, desc.target_width, desc.target_height)) {
+        return NoDescription(build.error, "a copy step targets an image with no size");
     }
     return desc;
+}
+
+/// The material a draw step draws with, or none when the step names no mesh, or a submesh or
+/// material slot its mesh lacks.
+const SceneMaterial* DrawMaterial(const rg::DrawPass::Desc& src, std::string* error)
+{
+    if (src.node == nullptr || src.node->Mesh() == nullptr) {
+        SetError(error, "a draw step has no mesh");
+        return nullptr;
+    }
+    auto* mesh = src.node->Mesh();
+    if (src.submesh_index >= mesh->Submeshes().size()) {
+        SetError(error, "a draw step names a submesh that does not exist");
+        return nullptr;
+    }
+    const auto* material = mesh->MaterialForSlot(src.material_slot);
+    if (material == nullptr) SetError(error, "a draw step has no material");
+    return material;
+}
+
+MetalDepthCompare MetalDepthCompareOf(DepthCompare compare)
+{
+    switch (compare) {
+    case DepthCompare::GreaterEqual: return MetalDepthCompare::GreaterEqual;
+    case DepthCompare::Greater: return MetalDepthCompare::Greater;
+    default: return MetalDepthCompare::LessEqual;
+    }
+}
+
+/// How a draw tests and writes depth and which faces it culls: what its material asks for
+/// unless the graph step overrides it.
+void ResolveDrawDepth(const Scene& scene, const rg::DrawPass::Desc& src,
+                      const SceneMaterial& material, ScenePassDescription& desc)
+{
+    const auto* target    = scene.FindRenderTarget(desc.target_key);
+    const bool  has_depth = target != nullptr && target->withDepth;
+    const auto  depth =
+        src.depth_override.value_or(ResolveSceneDepthState(material, desc.blend, has_depth));
+    desc.depth_test    = depth.test;
+    desc.depth_write   = depth.write;
+    desc.depth_compare = MetalDepthCompareOf(depth.compare);
+    desc.cull_mode     = SceneMetalCullMode(src.cull_override.value_or(material.cull_mode));
+}
+
+void ResolveDrawLoad(const rg::DrawPass::Desc& src, ScenePassDescription& desc)
+{
+    if (! src.depth_only) {
+        desc.load_action = ResolveLoadAction(src.preserve_target_contents, src.clear_on_first_use);
+        return;
+    }
+    // Depth alone: nothing blends, and the clear is the reversed far plane.
+    desc.blend       = BlendMode::Disable;
+    desc.write_alpha = false;
+    desc.clear_depth = src.depth_clear;
+    desc.load_action = src.clear_depth_on_first_use ? MetalLoadAction::Clear
+                                                    : MetalLoadAction::Load;
+}
+
+/// Marks the slots that name an `_alias_*` texture, and keeps a light cookie's slot on the
+/// alias, which the backend binds the live light's cookie through.
+void MarkBorderSlots(const Scene& scene, const SceneMaterial& material, ScenePassDescription& desc)
+{
+    const auto slots = std::min(material.textures.size(), desc.texture_keys.size());
+    for (std::size_t i = 0; i < slots; ++i) {
+        if (! std::string_view(material.textures[i]).starts_with(WE_ALIAS_PREFIX)) continue;
+        desc.border_slots.resize(desc.texture_keys.size());
+        desc.border_slots[i] = true;
+        if (! scene.shadows.cookie_features || material.textures[i] != kLightCookieAlias) continue;
+        desc.light_cookie_slots |= 1u << i;
+        desc.texture_keys[i] = kLightCookieAlias;
+    }
+}
+
+void BindDrawTextures(const Scene& scene, const rg::DrawPass::Desc& src,
+                      const SceneMaterial& material, ScenePassDescription& desc)
+{
+    desc.texture_keys.reserve(src.textures.size());
+    for (const auto& texture : src.textures) {
+        desc.texture_keys.push_back(
+            texture.empty() ? std::string {} : scene.ResolveRenderTargetName(texture));
+    }
+    if (! material.cover_slots.empty()) {
+        desc.cover_keys = material.cover_slots;
+        desc.cover_keys.resize(desc.texture_keys.size());
+    }
+    MarkBorderSlots(scene, material, desc);
+}
+
+std::optional<ScenePassDescription> DescribeDraw(const PassBuild& build, const rg::Pass& pass)
+{
+    const auto* draw = dynamic_cast<const rg::DrawPass*>(&pass);
+    if (draw == nullptr) return NoDescription(build.error, "a draw step has an unexpected shape");
+    const auto& src      = draw->desc();
+    const auto* material = DrawMaterial(src, build.error);
+    if (material == nullptr) return std::nullopt;
+
+    const auto&          scene = build.scene;
+    ScenePassDescription desc;
+    desc.kind                = MetalPassKind::CustomShader;
+    desc.name                = material->name;
+    desc.sort_owner          = src.sort_owner;
+    desc.reflection_pass     = src.reflection_pass;
+    desc.node                = src.node;
+    desc.visibility_node     = src.visibility_node != nullptr ? src.visibility_node : src.node;
+    desc.material_slot       = src.material_slot;
+    desc.submesh_index       = src.submesh_index;
+    desc.camera_override     = src.camera_override;
+    desc.blend               = src.replace_target ? BlendMode::Disable : material->blenmode;
+    desc.alpha_rule          = src.alpha_rule;
+    desc.samples             = src.samples;
+    desc.force_single_sample = src.force_single_sample;
+    desc.write_alpha         = src.write_alpha;
+    desc.target_key          = scene.ResolveRenderTargetName(src.output);
+    ResolveDrawDepth(scene, src, *material, desc);
+    desc.depth_only       = src.depth_only;
+    desc.depth_bias_slope = src.depth_bias_slope;
+    desc.depth_bias_clamp = src.depth_bias_clamp;
+    desc.viewport         = src.viewport_uv;
+    desc.flip_winding     = src.flip_winding;
+    ResolveDrawLoad(src, desc);
+    // Only the scene's own colour buffer clears to the author's background.
+    desc.uses_scene_clear_color =
+        desc.target_key == scene.ResolveRenderTargetName(SpecTex_Default);
+    desc.clear_color = desc.uses_scene_clear_color ? SceneClearColor(scene) : kNoColor;
+    if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
+        return NoDescription(build.error, "a draw step targets an image with no size");
+    }
+    BindDrawTextures(scene, src, *material, desc);
+    return desc;
+}
+
+std::optional<ScenePassDescription> DescribePass(const PassBuild& build, MetalPassKind kind,
+                                                 const rg::PassNode& pass_node,
+                                                 const rg::Pass& pass)
+{
+    switch (kind) {
+    case MetalPassKind::Clear: return DescribeClear(build, pass_node, pass);
+    case MetalPassKind::Copy: return DescribeCopy(build, pass_node, pass);
+    case MetalPassKind::CustomShader: return DescribeDraw(build, pass);
+    default:
+        return NoDescription(build.error, "the render graph contains a step the native renderer "
+                                          "does not recognise");
+    }
+}
+
+bool AppendPassDescription(const PassBuild& build, rg::NodeID node_id,
+                           std::vector<ScenePassDescription>& out)
+{
+    const auto* pass_node = build.graph.getPassNode(node_id);
+    const auto* pass      = build.graph.getPass(node_id);
+    if (pass_node == nullptr || pass == nullptr) {
+        return SetError(build.error, "the render graph contains a step with no pass");
+    }
+    const auto kind = ClassifyMetalPassKind(static_cast<int>(pass_node->type()));
+    // Bookkeeping only: it records a writer so versioning works, and
+    // produces no pixels. Skipped rather than rejected.
+    if (kind == MetalPassKind::Virtual) return true;
+    auto desc = DescribePass(build, kind, *pass_node, *pass);
+    if (! desc) return false;
+    out.push_back(std::move(*desc));
+    return true;
+}
+
+/// Gives a scene with nothing to draw one step all the same: a clear of its image.
+bool EnsureSceneOutput(const Scene& scene, std::vector<ScenePassDescription>& out,
+                       std::string* error)
+{
+    if (! out.empty()) return true;
+    // A property init may create the scene's first model, or a replacement
+    // may temporarily remove its last shape. Keep a shader-free output so
+    // the runtime can reach that next event without inventing geometry.
+    ScenePassDescription clear;
+    clear.kind                   = MetalPassKind::Clear;
+    clear.name                   = "empty scene output";
+    clear.target_key             = scene.ResolveRenderTargetName(std::string(SpecTex_Default));
+    clear.load_action            = scene.clearEnabled ? MetalLoadAction::Clear
+                                                      : MetalLoadAction::Load;
+    clear.uses_scene_clear_color = true;
+    clear.clear_color            = SceneClearColor(scene);
+    if (! TargetExtent(scene, clear.target_key, clear.target_width, clear.target_height)) {
+        return SetError(error, "the empty scene has no output target");
+    }
+    out.push_back(std::move(clear));
+    return true;
+}
+
+bool VolumetricsReadSceneDepth(const Scene& scene)
+{
+    const auto* frame = scene.FindRenderTarget(SpecTex_Default);
+    return frame != nullptr && frame->withDepth &&
+           scene.FindRenderTarget("_rt_volumetricsBack") != nullptr;
+}
+
+bool AttachesSceneDepth(const ScenePassDescription& desc)
+{
+    return ! desc.depth_only && ! desc.force_single_sample &&
+           (desc.kind == MetalPassKind::CustomShader || desc.kind == MetalPassKind::Clear);
+}
+
+/// While volumetric lighting reads the scene's depth, the draws and clears into the scene's
+/// image keep it attached, and a pass that samples `_rt_volumetricsBack` says it reads it.
+void MarkSceneDepthUse(const Scene& scene, std::vector<ScenePassDescription>& out)
+{
+    if (! VolumetricsReadSceneDepth(scene)) return;
+    const auto scene_key = scene.ResolveRenderTargetName(SpecTex_Default);
+    for (auto& desc : out) {
+        desc.scene_depth_attachment = desc.target_key == scene_key && AttachesSceneDepth(desc);
+        desc.reads_scene_depth = std::find(desc.texture_keys.begin(), desc.texture_keys.end(),
+                                           "_rt_volumetricsBack") != desc.texture_keys.end();
+    }
 }
 
 } // namespace
@@ -783,184 +1044,13 @@ bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
                                 std::vector<ScenePassDescription>& out, ScenePassBuildOptions options)
 {
     out.clear();
-    const auto set_error = [error = options.error](std::string message) {
-        if (error != nullptr) *error = std::move(message);
-        return false;
-    };
-
+    const PassBuild build { scene, graph, options.error };
     for (const auto node_id : MetalPassOrder(scene, graph, options.tile_reads)) {
-        const auto* pass_node = graph.getPassNode(node_id);
-        auto*       pass      = graph.getPass(node_id);
-        if (pass_node == nullptr || pass == nullptr) {
-            return set_error("the render graph contains a step with no pass");
-        }
-
-        const auto kind = ClassifyMetalPassKind(static_cast<int>(pass_node->type()));
-        switch (kind) {
-        case MetalPassKind::Virtual:
-            // Bookkeeping only: it records a writer so versioning works, and
-            // produces no pixels. Skipped rather than rejected.
-            continue;
-        case MetalPassKind::Unsupported:
-            return set_error("the render graph contains a step the native renderer does not "
-                             "recognise");
-        case MetalPassKind::Clear: {
-            const auto* clear = dynamic_cast<const rg::ClearPass*>(pass);
-            if (clear == nullptr) return set_error("a clear step has an unexpected shape");
-            const auto& pre = clear->desc();
-            ScenePassDescription desc;
-            desc.kind        = MetalPassKind::Clear;
-            desc.sort_owner  = pre.sort_owner;
-            desc.reflection_pass = pre.reflection_pass;
-            desc.name        = std::string(pass_node->name());
-            desc.target_key  = scene.ResolveRenderTargetName(pre.result);
-            desc.load_action = MetalLoadAction::Clear;
-            if (pre.transparent) {
-                desc.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
-            } else {
-                desc.uses_scene_clear_color = true;
-                desc.clear_color = { scene.clearColor[0], scene.clearColor[1], scene.clearColor[2],
-                                     1.0f };
-            }
-            if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
-                return set_error("a clear step targets an image with no size");
-            }
-            out.push_back(std::move(desc));
-            continue;
-        }
-        case MetalPassKind::Copy: {
-            const auto* step = dynamic_cast<const rg::CopyPass*>(pass);
-            if (step == nullptr) return set_error("a copy step has an unexpected shape");
-            auto desc = BuildCopyPassDescription(scene, *pass_node, *step, options.error);
-            if (! desc) return false;
-            out.push_back(std::move(*desc));
-            continue;
-        }
-        case MetalPassKind::CustomShader: {
-            const auto* custom = dynamic_cast<const rg::DrawPass*>(pass);
-            if (custom == nullptr) return set_error("a draw step has an unexpected shape");
-            const auto& src = custom->desc();
-            if (src.node == nullptr || src.node->Mesh() == nullptr) {
-                return set_error("a draw step has no mesh");
-            }
-            auto* mesh = src.node->Mesh();
-            if (src.submesh_index >= mesh->Submeshes().size()) {
-                return set_error("a draw step names a submesh that does not exist");
-            }
-            const auto* material = mesh->MaterialForSlot(src.material_slot);
-            if (material == nullptr) return set_error("a draw step has no material");
-
-            ScenePassDescription desc;
-            desc.kind            = MetalPassKind::CustomShader;
-            desc.name            = material->name;
-            desc.sort_owner      = src.sort_owner;
-            desc.reflection_pass = src.reflection_pass;
-            desc.node            = src.node;
-            desc.visibility_node = src.visibility_node != nullptr ? src.visibility_node : src.node;
-            desc.material_slot   = src.material_slot;
-            desc.submesh_index   = src.submesh_index;
-            desc.camera_override = src.camera_override;
-            desc.blend           = src.replace_target ? BlendMode::Disable : material->blenmode;
-            desc.alpha_rule      = src.alpha_rule;
-            desc.samples         = src.samples;
-            desc.force_single_sample = src.force_single_sample;
-            desc.write_alpha     = src.write_alpha;
-            desc.target_key      = scene.ResolveRenderTargetName(src.output);
-            {
-                const auto* target    = scene.FindRenderTarget(desc.target_key);
-                const bool  has_depth = target != nullptr && target->withDepth;
-                auto        depth     = ResolveSceneDepthState(*material, desc.blend, has_depth);
-                if (src.depth_override.has_value()) depth = *src.depth_override;
-                desc.depth_test       = depth.test;
-                desc.depth_write      = depth.write;
-                desc.depth_compare    = depth.compare == DepthCompare::GreaterEqual
-                                            ? MetalDepthCompare::GreaterEqual
-                                            : depth.compare == DepthCompare::Greater
-                                                  ? MetalDepthCompare::Greater : MetalDepthCompare::LessEqual;
-                desc.cull_mode        = SceneMetalCullMode(src.cull_override.value_or(material->cull_mode));
-            }
-            desc.depth_only   = src.depth_only;
-            desc.depth_bias_slope = src.depth_bias_slope;
-            desc.depth_bias_clamp = src.depth_bias_clamp;
-            desc.viewport     = src.viewport_uv;
-            desc.flip_winding = src.flip_winding;
-            if (src.depth_only) {
-                // Depth alone: nothing blends, and the clear is the reversed far plane.
-                desc.blend       = BlendMode::Disable;
-                desc.write_alpha = false;
-                desc.clear_depth = src.depth_clear;
-                desc.load_action = src.clear_depth_on_first_use ? MetalLoadAction::Clear
-                                                                : MetalLoadAction::Load;
-            } else {
-                desc.load_action = ResolveLoadAction(src.preserve_target_contents,
-                                                     src.clear_on_first_use);
-            }
-            // Only the scene's own colour buffer clears to the author's
-            // background; every other target clears to nothing, so a layer
-            // composited onto it is not composited onto a colour.
-            if (desc.target_key == scene.ResolveRenderTargetName(SpecTex_Default)) {
-                desc.uses_scene_clear_color = true;
-                desc.clear_color = { scene.clearColor[0], scene.clearColor[1], scene.clearColor[2],
-                                     1.0f };
-            } else {
-                desc.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
-            }
-            if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
-                return set_error("a draw step targets an image with no size");
-            }
-            desc.texture_keys.reserve(src.textures.size());
-            for (const auto& texture : src.textures) {
-                desc.texture_keys.push_back(texture.empty()
-                                                ? std::string {}
-                                                : scene.ResolveRenderTargetName(texture));
-            }
-            if (!material->cover_slots.empty()) {
-                desc.cover_keys = material->cover_slots;
-                desc.cover_keys.resize(desc.texture_keys.size());
-            }
-            for (std::size_t i = 0; i < material->textures.size() && i < desc.texture_keys.size(); ++i) {
-                if (! std::string_view(material->textures[i]).starts_with(WE_ALIAS_PREFIX)) continue;
-                desc.border_slots.resize(desc.texture_keys.size());
-                desc.border_slots[i] = true;
-                if (scene.shadows.cookie_features && material->textures[i] == kLightCookieAlias) {
-                    desc.light_cookie_slots |= 1u << i;
-                    desc.texture_keys[i] = kLightCookieAlias;
-                }
-            }
-            out.push_back(std::move(desc));
-            continue;
-        }
-        }
-        return set_error("the render graph contains a step the native renderer does not recognise");
+        if (! AppendPassDescription(build, node_id, out)) return false;
     }
-
-    if (out.empty()) {
-        // A property init may create the scene's first model, or a replacement
-        // may temporarily remove its last shape. Keep a shader-free output so
-        // the runtime can reach that next event without inventing geometry.
-        ScenePassDescription clear;
-        clear.kind = MetalPassKind::Clear;
-        clear.name = "empty scene output";
-        clear.target_key = scene.ResolveRenderTargetName(std::string(SpecTex_Default));
-        clear.load_action = scene.clearEnabled ? MetalLoadAction::Clear : MetalLoadAction::Load;
-        clear.uses_scene_clear_color = true;
-        clear.clear_color = {scene.clearColor[0], scene.clearColor[1], scene.clearColor[2], 1.0f};
-        if (!TargetExtent(scene, clear.target_key, clear.target_width, clear.target_height))
-            return set_error("the empty scene has no output target");
-        out.push_back(std::move(clear));
-    }
+    if (! EnsureSceneOutput(scene, out, options.error)) return false;
     ClearSceneBeforeAnEarlyRead(scene, out);
-    const auto* frame = scene.FindRenderTarget(SpecTex_Default);
-    if (frame != nullptr && frame->withDepth && scene.FindRenderTarget("_rt_volumetricsBack")) {
-        const auto scene_key = scene.ResolveRenderTargetName(SpecTex_Default);
-        for (auto& desc : out) {
-            desc.scene_depth_attachment = desc.target_key == scene_key && !desc.depth_only &&
-                !desc.force_single_sample &&
-                (desc.kind == MetalPassKind::CustomShader || desc.kind == MetalPassKind::Clear);
-            desc.reads_scene_depth = std::find(desc.texture_keys.begin(), desc.texture_keys.end(),
-                "_rt_volumetricsBack") != desc.texture_keys.end();
-        }
-    }
+    MarkSceneDepthUse(scene, out);
     PlaceMipmapGeneration(scene, out);
     if (ScenePassMergeEnabled()) ShareDepthAttachments(out, scene.transparent_sorting);
     return true;
