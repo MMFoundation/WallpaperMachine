@@ -1097,7 +1097,7 @@ final class LockScreenWallpaperService {
       awaitingFirstFrame: unconfirmed?.revision == configuration.revision, failed: lockScreenError != nil)
     let screenSaver = LockScreenModeStatus.ScreenSaverFacts(
       requested: screenSaverRequested, published: configuration.screenSaverEnabled,
-      displays: configuration.scenes(for: .screenSaver).count, failed: saverError != nil, sources: screenSaverSources)
+      displays: configuration.scenes(for: .screenSaver).count, failed: saverError != nil)
     isEnabled = lockScreen.enabled
     screenSaverEnabled = screenSaver.enabled
     onAvailabilityChanged?()
@@ -1108,7 +1108,8 @@ final class LockScreenWallpaperService {
       status += " — " + held
     }
     screenSaverError = saverError
-    screenSaverStatus = Self.statusLine(LockScreenModeStatus.screenSaver(screenSaver))
+    screenSaverStatus = Self.statusLine(
+      LockScreenModeStatus.screenSaver(screenSaver, followsDesktop: { screenSaverSources.alwaysFollowsDesktop }))
   }
 
   /// The words a mode's row shows for `status`, as the panel has always shown them.

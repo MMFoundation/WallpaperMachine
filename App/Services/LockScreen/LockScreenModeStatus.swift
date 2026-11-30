@@ -39,9 +39,6 @@ enum LockScreenModeStatus: Equatable {
     /// The displays the configuration's screen-saver scenes are on.
     var displays: Int
     var failed: Bool
-    /// The screen saver's sources: whether every display follows the desktop is asked only of a
-    /// screen saver that is asked for, has not failed, and shows nowhere.
-    var sources: LockScreenModeSources
 
     /// Whether the screen saver is selected: asked for and published on a display.
     var enabled: Bool { requested && published && displays > 0 }
@@ -54,10 +51,13 @@ enum LockScreenModeStatus: Equatable {
     return facts.awaitingFirstFrame ? .waitingForRenderer : .waitingForWallpaper
   }
 
-  static func screenSaver(_ facts: ScreenSaverFacts) -> LockScreenModeStatus {
+  /// The screen saver's row. `followsDesktop` answers whether every display of the screen saver follows
+  /// the desktop. It is asked only when the answer decides the row: the screen saver is asked for,
+  /// has not failed and is selected for no display.
+  static func screenSaver(_ facts: ScreenSaverFacts, followsDesktop: () -> Bool) -> LockScreenModeStatus {
     guard facts.requested else { return .off }
     if facts.failed { return .actionRequired }
     if facts.enabled { return .selected(displays: facts.displays) }
-    return facts.sources.alwaysFollowsDesktop ? .waitingForWallpaper : .noCompatibleDisplay
+    return followsDesktop() ? .waitingForWallpaper : .noCompatibleDisplay
   }
 }

@@ -1012,11 +1012,12 @@ or depend on a second physical monitor.
   from its JSON, else the older key, and are stored and removed with both keys together, and its
   switch is written off every time and on only when it is off; each mode's row follows its facts
   (asked for, published on a display, past its first frame, failed, and whether every display
-  follows the desktop); a rotation advances the slots of the displays the mode or the desktop was
-  published on or that are online, else of each display with a source of its own, in sorted order
-  and once whatever the case of a UUID, and asks which displays are online only of sources per
-  display; it waits out the settle delay at utility priority, a newer wait of its mode replaces the
-  older one, a switch-off cancels only its mode's, a stop or the rotation's end cancels both, and a
+  follows the desktop, which the screen saver's row asks only when the answer decides it); a
+  rotation advances the slots of the displays the mode or the desktop was published on or that
+  are online, else of each display with a source of its own, in sorted order and once whatever
+  the case of a UUID, and asks which displays are online only of sources per display; it waits
+  out the settle delay at utility priority, a newer wait of its mode replaces the older one, a
+  switch-off cancels only its mode's, a stop or the rotation's end cancels both, and a
   notification hands its mode over only while the rotation observes.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
