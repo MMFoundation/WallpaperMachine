@@ -97,8 +97,6 @@ use crate::{
     state::drafts::{moved_framing, saved_framing},
 };
 
-const MIRROR_DISPLAY_MODE: &str = "mirror";
-
 #[derive(kameo::Actor)]
 pub struct BridgeActor<E: EngineFacade> {
     pub state: BridgeActorState,
@@ -652,7 +650,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
 
         for monitor in self.state.app_config.monitors.iter().filter(|monitor| {
             monitor.enabled
-                && (if monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE) {
+                && (if monitor.is_mirror() {
                     include_mirrors && monitor
                             .mirror_target
                             .as_ref()
@@ -693,7 +691,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .into_iter()
             .filter_map(|row| {
                 if !row.config.enabled
-                    || row.config.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
+                    || row.config.is_mirror()
                     || row.config.wallpaper.as_deref() != Some(wallpaper_id)
                 {
                     return None;
@@ -713,7 +711,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
     fn target_has_wallpaper(&self, selector: &SerializedSelector, wallpaper_id: &str) -> bool {
         self.state.app_config.monitors.iter().any(|monitor| {
             monitor.enabled
-                && !monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
+                && !monitor.is_mirror()
                 && monitor.wallpaper.as_deref() == Some(wallpaper_id)
                 && monitor.selector == *selector
         })
@@ -832,7 +830,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                             .is_some_and(|display| display.desc.display_id == entry.desc.display_id)
                 })
                 .and_then(|row| {
-                    if row.config.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE) {
+                    if row.config.is_mirror() {
                         let target = row.config.mirror_target.as_ref()?;
                         let source_display = target.to_selector().resolve_display(&displays)?;
                         let source_selector = source_display.config_selector(&displays);
@@ -1006,7 +1004,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         let displays = self.engine.display_snapshot();
         let monitor = self.state.app_config.monitors.iter().find(|monitor| {
             monitor.enabled
-                && !monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
+                && !monitor.is_mirror()
                 && monitor.wallpaper.as_deref() == Some(wallpaper_id)
                 && monitor.selector == *selector
         })?;
@@ -1025,9 +1023,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         displays: &[DisplaySnapshotEntry],
     ) -> Option<SceneHandle> {
         let monitor = self.state.app_config.monitors.iter().find(|monitor| {
-            monitor.enabled
-                && monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
-                && monitor.selector == *selector
+            monitor.enabled && monitor.is_mirror() && monitor.selector == *selector
         })?;
         monitor
             .selector
@@ -1466,7 +1462,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                     }))
                     .cloned()
                     .unwrap_or(row.config);
-                if !monitor.enabled || monitor.mode.eq_ignore_ascii_case("mirror") {
+                if !monitor.enabled || monitor.is_mirror() {
                     return None;
                 }
                 monitor.selector = row.selector;
@@ -2706,7 +2702,7 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
         let target = (msg.display_id, msg.wallpaper_id.clone());
         let mut config = self.state.app_config.clone();
         let selector = config.monitors.iter().find(|monitor| {
-            monitor.enabled && !monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
+            monitor.enabled && !monitor.is_mirror()
                 && monitor.selector.to_selector().resolve_display(&displays)
                     .is_some_and(|display| display.desc.display_id == msg.display_id)
         }).map(|monitor| monitor.selector.clone()).map_or_else(
@@ -3231,7 +3227,7 @@ impl<E: EngineFacade + Clone> Message<SetWallpaperSceneQuality> for BridgeActor<
         }
         let assigned = self.state.app_config.monitors.iter().any(|monitor| {
             monitor.enabled
-                && !monitor.mode.eq_ignore_ascii_case(MIRROR_DISPLAY_MODE)
+                && !monitor.is_mirror()
                 && monitor.wallpaper.as_deref() == Some(msg.wallpaper_id.as_str())
         });
         if assigned {

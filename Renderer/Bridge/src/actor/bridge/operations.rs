@@ -794,7 +794,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                         block.selector == SerializedSelector::LiveDisplayId { display_id }
                     }) {
                         row.enabled = block.enabled;
-                        row.mode = if block.mode.eq_ignore_ascii_case("mirror") {
+                        row.mode = if block.is_mirror() {
                             BridgeDisplayMode::Mirror
                         } else {
                             BridgeDisplayMode::Standalone
@@ -1413,7 +1413,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .iter()
             .find(|block| block.selector == selector)
             .ok_or_else(|| BridgeError::invalid_input("unknown mirror display"))?;
-        if !block.enabled || !block.mode.eq_ignore_ascii_case("mirror") {
+        if !block.enabled || !block.is_mirror() {
             return Err(BridgeError::invalid_input(
                 "display is not configured for mirror mode",
             ));

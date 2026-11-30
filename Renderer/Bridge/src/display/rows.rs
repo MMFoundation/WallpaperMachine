@@ -144,7 +144,7 @@ impl MonitorCfg {
     /// Whether the block shows a wallpaper of its own: it is switched on and
     /// does not mirror another display.
     fn shows_own_wallpaper(&self) -> bool {
-        self.enabled && !self.mode.eq_ignore_ascii_case("mirror")
+        self.enabled && !self.is_mirror()
     }
 
     /// Configuration for a display seen for the first time. It starts enabled

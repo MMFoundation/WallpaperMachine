@@ -68,7 +68,7 @@ pub(super) fn visit_selected<'a>(
     }
 
     for monitor in &inputs.app_config.monitors {
-        if !monitor.enabled || !monitor.mode.eq_ignore_ascii_case("mirror") {
+        if !monitor.enabled || !monitor.is_mirror() {
             continue;
         }
         let Some(display) = monitor

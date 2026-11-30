@@ -173,7 +173,7 @@ pub(crate) fn prepare_apply(
     let preserve_primary_mirror = !user_initiated
         && primary_identity.is_some_and(|identity| {
             config.monitors.iter().any(|row| {
-                &row.selector == identity && row.mode.eq_ignore_ascii_case("mirror")
+                &row.selector == identity && row.is_mirror()
             })
         });
     let mut effective_enabled = draft.effective_enabled_displays(&active);

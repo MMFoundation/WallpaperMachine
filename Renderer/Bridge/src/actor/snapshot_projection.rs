@@ -290,9 +290,7 @@ fn settings_row(
         .find(|config| config.selector == row.selector);
     let primary = row.selector == SerializedSelector::Primary;
     let mode = match configured {
-        Some(config) if !primary && config.mode.eq_ignore_ascii_case("mirror") => {
-            BridgeDisplayMode::Mirror
-        }
+        Some(config) if !primary && config.is_mirror() => BridgeDisplayMode::Mirror,
         Some(_) => BridgeDisplayMode::Standalone,
         None if matches!(display.assignment, Some(WallpaperAssignment::Mirror(_))) => {
             BridgeDisplayMode::Mirror

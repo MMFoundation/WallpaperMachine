@@ -564,6 +564,14 @@ impl Default for MonitorCfg {
     }
 }
 
+impl MonitorCfg {
+    /// Whether the block mirrors another display, in whatever case its mode
+    /// was saved.
+    pub fn is_mirror(&self) -> bool {
+        self.mode.eq_ignore_ascii_case("mirror")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MonitorSettingsCfg {
     #[serde(flatten)]
@@ -735,6 +743,28 @@ impl AppConfig {
             preferred.min(profile)
         } else {
             preferred
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MonitorCfg;
+
+    #[test]
+    fn a_block_mirrors_whatever_the_case_of_its_mode() {
+        for (mode, mirrors) in [
+            ("mirror", true),
+            ("Mirror", true),
+            ("MIRROR", true),
+            ("independent", false),
+            ("", false),
+        ] {
+            let block = MonitorCfg {
+                mode: mode.to_owned(),
+                ..MonitorCfg::default()
+            };
+            assert_eq!(block.is_mirror(), mirrors, "mode {mode:?}");
         }
     }
 }
