@@ -35,7 +35,7 @@
   "App/Services/Library/WallpaperUsageStore.swift": 8.5,
   "App/Services/LockScreen/LockScreenLiveFeedCoordinator.swift": 8.7,
   "App/Services/LockScreen/LockScreenWallpaperSelection.swift": 4.6,
-  "App/Services/LockScreen/LockScreenWallpaperService.swift": 2.6,
+  "App/Services/LockScreen/LockScreenWallpaperService.swift": 3.0,
   "App/Services/NativeVideo/NativeVideoWallpaperHost.swift": 4.9,
   "App/Services/NativeVideo/VideoFormatSupport.swift": 8.6,
   "App/Services/Pixiv/PixivStore.swift": 7.4,
