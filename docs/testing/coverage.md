@@ -1052,6 +1052,18 @@ or depend on a second physical monitor.
   awake; switching a mode off, or its own wallpaper failing to load, gives back that mode alone
   before any display needs its UUID, and a store race while a failed wallpaper's mode is given back
   is not retried; and a mode with nothing of its own to show is published off.
+- `LockScreenPublicationLedgerTests` — the type those decisions come from: a request turns a mode
+  off only when the published configuration has it on; an update finds the published configuration
+  steady only for the target the last completed update was for, with no new revision owed and the
+  published first frame arrived; a staged configuration is the published one again when it shows
+  the same scenes in the same modes, whatever its revision and version, unless a new revision is
+  owed; publishing turns on a mode the extension does not show yet when a mode is on while nothing
+  is shown, or a mode is on that the published configuration has off; the displays shown are those
+  a published mode shows a scene on; a departed display keeps the committed scenes only while the
+  displays are away, which is asked only for a display that showed a scene; and a staged
+  configuration publishes a mode that is asked for, found no error and shows a scene (the lock
+  screen only beside the desktop's scenes), makes an independent mode's empty list explicit and
+  drops the scenes of each mode it has off.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
