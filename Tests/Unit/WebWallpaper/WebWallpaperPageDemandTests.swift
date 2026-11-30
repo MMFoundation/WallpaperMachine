@@ -95,10 +95,11 @@ final class WebWallpaperPageDemandTests: XCTestCase {
   ]
 
   private static func demand(_ facts: Facts) -> WebWallpaperPageDemand {
-    WebWallpaperPageDemand(
-      live: facts.contains(.live), userPaused: facts.contains(.userPaused),
-      audioListener: facts.contains(.audioListener), mediaListener: facts.contains(.mediaListener),
-      audioResponse: facts.contains(.audioResponse), mediaIntegration: facts.contains(.mediaIntegration))
+    .classify(
+      WebWallpaperPageDemand.Facts(
+        live: facts.contains(.live), userPaused: facts.contains(.userPaused),
+        audioListener: facts.contains(.audioListener), mediaListener: facts.contains(.mediaListener),
+        audioResponse: facts.contains(.audioResponse), mediaIntegration: facts.contains(.mediaIntegration)))
   }
 
   private static func name(_ facts: Facts) -> String {

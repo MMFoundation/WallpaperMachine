@@ -1049,10 +1049,10 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
 
     /// What the page asks the host for, from its state now.
     private var demand: WebWallpaperPageDemand {
-        WebWallpaperPageDemand(
+        .classify(WebWallpaperPageDemand.Facts(
             live: isLoaded && !hostSuspended, userPaused: committed.userPaused,
             audioListener: audioListenerRegistered, mediaListener: mediaListenerRegistered,
-            audioResponse: audioResponseEnabled, mediaIntegration: mediaIntegrationEnabled)
+            audioResponse: audioResponseEnabled, mediaIntegration: mediaIntegrationEnabled))
     }
 
     /// Recomputes what the host owes this page and reports only real changes,
