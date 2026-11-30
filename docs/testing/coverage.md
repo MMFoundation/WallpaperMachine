@@ -2086,8 +2086,8 @@ unless `scripts/we_reference.py render` hands it real pages to draw. Detail and 
   fixed floor whatever is staged, since their depot download starts over; a
   checkpoint an earlier version kept is deleted, not restored. Depot progress is
   the network bytes against the (compressed) size SteamCMD names, never the
-  folder's larger weight, and the reported folder, backslashes and all, is used
-  only inside the run's own staging.
+  folder's larger weight. The reported folder, backslashes and all, is used only
+  inside the run's own staging (`DownloaderStorageTests`).
 - Retry (`DownloaderRetryTests`, scripted runtime counting its launches): a
   timeout after the sign-in is retried in the same staging without a new prompt
   and then completes; the budget is three retries, but a silent stall is
