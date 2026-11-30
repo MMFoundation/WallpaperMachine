@@ -315,6 +315,16 @@ struct DisplayPlaylist: Codable, Equatable, Sendable {
             || order != before.order || mode != before.mode
     }
 
+    /// This playlist without the wallpapers in `ids`: they leave the list, and a day or night
+    /// choice of one of them is cleared.
+    func removing(_ ids: Set<String>) -> DisplayPlaylist {
+        var kept = self
+        kept.wallpaperIDs.removeAll(where: ids.contains)
+        if let day = dayWallpaperID, ids.contains(day) { kept.dayWallpaperID = nil }
+        if let night = nightWallpaperID, ids.contains(night) { kept.nightWallpaperID = nil }
+        return kept
+    }
+
     /// A minute of the day, or nil when `value` is missing or outside 0..<1440.
     static func minuteOfDay(_ value: Int?) -> Int? {
         guard let value, (0..<minutesPerDay).contains(value) else { return nil }

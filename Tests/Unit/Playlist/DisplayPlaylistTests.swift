@@ -31,4 +31,23 @@ final class DisplayPlaylistTests: XCTestCase {
         after.order = .sequential
         XCTAssertEqual([after.restartsDeadline(from: before), after.restartsRound(from: before)], [true, true])
     }
+
+    func testRemovingDropsTheWallpapersFromTheListAndTheDayAndNightChoice() {
+        for removal in DisplayPlaylistFixtures.removals {
+            XCTAssertEqual(removal.playlist.removing(["gone"]), removal.kept, removal.name)
+        }
+    }
+
+    /// Several wallpapers go at once, every entry of each goes, and removing what the playlist does
+    /// not name leaves it as it was.
+    func testRemovingSeveralWallpapersOrNoneOfThem() {
+        let playlist = DisplayPlaylistFixtures.rotation {
+            $0.wallpaperIDs = ["a", "b", "a", "c"]
+            $0.dayWallpaperID = "a"
+            $0.nightWallpaperID = "c"
+        }
+        XCTAssertEqual(playlist.removing(["a", "c"]), DisplayPlaylistFixtures.rotation { $0.wallpaperIDs = ["b"] })
+        XCTAssertEqual(playlist.removing(["gone"]), playlist)
+        XCTAssertEqual(playlist.removing([]), playlist)
+    }
 }

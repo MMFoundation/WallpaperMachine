@@ -426,8 +426,8 @@ revision only for the displays that named the wallpaper, re-dating without a cha
 rejection, a shuffle round surviving a relaunch and being dropped when its source,
 collection, order or mode changes, when the playlist behind it is gone or was
 restored, and for an in-order rotation, pruned for deleted wallpapers, capped, and
-ignored when unreadable), `DisplayPlaylistTests` (the same edit rows asked of the playlist
-itself), `PlaylistSchedulerTests` (a waited interval, a change that fell due
+ignored when unreadable), `DisplayPlaylistTests` (the same rows asked of the playlist
+itself: what an edit restarts and what deleting wallpapers leaves of it), `PlaylistSchedulerTests` (a waited interval, a change that fell due
 while paused happening once, day and night with
 a manual choice left alone, Change now, nothing playable, bounded failure skipping,
 cooldown expiry, cancellation, manual-command precedence and a rotation giving

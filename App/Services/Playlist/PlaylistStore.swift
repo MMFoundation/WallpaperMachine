@@ -157,10 +157,7 @@ final class PlaylistStore {
         let gone = Set(ids)
         var changed = false
         for (display, playlist) in playlists {
-            var kept = playlist
-            kept.wallpaperIDs.removeAll(where: gone.contains)
-            if let day = kept.dayWallpaperID, gone.contains(day) { kept.dayWallpaperID = nil }
-            if let night = kept.nightWallpaperID, gone.contains(night) { kept.nightWallpaperID = nil }
+            let kept = playlist.removing(gone)
             if kept != playlist {
                 playlists[display] = kept
                 revisions[display, default: 0] &+= 1
@@ -169,9 +166,7 @@ final class PlaylistStore {
         }
         for index in plans.indices {
             let before = plans[index].playlist
-            plans[index].playlist.wallpaperIDs.removeAll(where: gone.contains)
-            if let day = before.dayWallpaperID, gone.contains(day) { plans[index].playlist.dayWallpaperID = nil }
-            if let night = before.nightWallpaperID, gone.contains(night) { plans[index].playlist.nightWallpaperID = nil }
+            plans[index].playlist = before.removing(gone)
             changed = changed || plans[index].playlist != before
         }
         var roundsChanged = false

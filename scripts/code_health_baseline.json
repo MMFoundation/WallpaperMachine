@@ -42,7 +42,7 @@
   "App/Services/Pixiv/PixivStore.swift": 7.4,
   "App/Services/Playlist/PlaylistPlanner.swift": 8.2,
   "App/Services/Playlist/PlaylistScheduler.swift": 6.2,
-  "App/Services/Playlist/PlaylistStore.swift": 8.6,
+  "App/Services/Playlist/PlaylistStore.swift": 8.7,
   "App/Services/Steam/SteamCMDPackages.swift": 7.4,
   "App/Services/Steam/SteamCMDRuntime.swift": 5.2,
   "App/Services/Steam/SteamCMDSetupStore.swift": 6.3,
