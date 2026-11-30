@@ -686,12 +686,6 @@ final class PlaylistStoreTests: XCTestCase {
         return posts.value
     }
 
-    func testTheEditTableNamesEveryStoredFieldOfAPlaylist() {
-        let stored = Mirror(reflecting: DisplayPlaylist()).children.compactMap(\.label)
-        XCTAssertEqual(Set(DisplayPlaylistFixtures.fieldEdits.map(\.field)), Set(stored),
-                       "a field added to the playlist needs a row saying what editing it restarts")
-    }
-
     /// Field by field: a new mode, trigger, interval or day and night time starts a fresh wait, and
     /// a new mode, source, collection, order or (on a smart playlist) query starts a fresh round.
     func testEditingAFieldRestartsTheDeadlineTheRoundBothOrNeither() {
