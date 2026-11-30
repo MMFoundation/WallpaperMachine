@@ -44,10 +44,6 @@ final class NativeVideoWallpaperHost {
     private var trimObserver: NSObjectProtocol?
     private var spanObserver: NSObjectProtocol?
 
-    private struct SpanGroupKey: Hashable {
-        let wallpaperID: String
-        let admissionKey: UInt64
-    }
     /// Follower display ID -> leader display ID for displays sharing the leader's single `AVPlayer`.
     private var spanFollowerLeaders: [UInt32: UInt32] = [:]
 
@@ -659,13 +655,7 @@ final class NativeVideoWallpaperHost {
 
         // Open/update non-followers (standalone displays and span leaders) before span followers
         // so each follower can attach its `AVPlayerLayer` directly to the leader's single player.
-        let orderedWanted = wanted.sorted { lhs, rhs in
-            let lhsFollower = plannedSpan.isFollower(lhs.key) ? 1 : 0
-            let rhsFollower = plannedSpan.isFollower(rhs.key) ? 1 : 0
-            return lhsFollower != rhsFollower ? lhsFollower < rhsFollower : lhs.key < rhs.key
-        }
-
-        for (displayID, wallpaper) in orderedWanted {
+        for (displayID, wallpaper) in plannedSpan.openingOrder(of: wanted) {
             // Every open before this one may have waited on a metadata read, and
             // a newer pass can have taken over meanwhile. What is left of this
             // list is then out of date: opening from it would read files
@@ -1549,47 +1539,14 @@ final class NativeVideoWallpaperHost {
 
     // MARK: Multi-display span coordination
 
-    private struct PlannedSpan {
-        let leaderByDisplay: [UInt32: UInt32]
-
-        func isFollower(_ displayID: UInt32) -> Bool {
-            guard let leader = leaderByDisplay[displayID] else { return false }
-            return leader != displayID
+    private func computePlannedSpan(for wanted: [UInt32: BridgeNativeVideoWallpaper]) -> NativeVideoSpanPlan {
+        let facts = NativeVideoSpanPlan.Facts(
+            wanted: wanted.mapValues { NativeVideoSpanPlan.GroupKey($0) },
+            audioSources: wanted.mapValues(\.audioSourceDisplayId), enabled: spanStore.isEnabled)
+        return NativeVideoSpanPlan.classify(facts) { displayID, group in
+            surfaces[displayID] != nil && spanFollowerLeaders[displayID] == nil
+                && descriptors[displayID].map { NativeVideoSpanPlan.GroupKey($0) } == group
         }
-
-        func members(ofLeader leaderID: UInt32) -> [UInt32] {
-            leaderByDisplay.compactMap { $0.value == leaderID ? $0.key : nil }.sorted()
-        }
-    }
-
-    private func computePlannedSpan(for wanted: [UInt32: BridgeNativeVideoWallpaper]) -> PlannedSpan {
-        guard spanStore.isEnabled else { return PlannedSpan(leaderByDisplay: [:]) }
-        var groups: [SpanGroupKey: [UInt32]] = [:]
-        for (displayID, wallpaper) in wanted {
-            let key = SpanGroupKey(wallpaperID: wallpaper.wallpaperId, admissionKey: wallpaper.admissionKey)
-            groups[key, default: []].append(displayID)
-        }
-        var leaderByDisplay: [UInt32: UInt32] = [:]
-        for (key, members) in groups where members.count >= 2 {
-            let sorted = members.sorted()
-            let memberSet = Set(sorted)
-            let audioSources = Set(sorted.compactMap { wanted[$0]?.audioSourceDisplayId }.filter { memberSet.contains($0) })
-            let leader: UInt32
-            if audioSources.count == 1, let source = audioSources.first {
-                leader = source
-            } else if let liveNonFollower = sorted.first(where: { id in
-                surfaces[id] != nil
-                    && spanFollowerLeaders[id] == nil
-                    && descriptors[id]?.wallpaperId == key.wallpaperID
-                    && descriptors[id]?.admissionKey == key.admissionKey
-            }) {
-                leader = liveNonFollower
-            } else {
-                leader = sorted[0]
-            }
-            for id in sorted { leaderByDisplay[id] = leader }
-        }
-        return PlannedSpan(leaderByDisplay: leaderByDisplay)
     }
 
     private func currentDisplayConfiguration() -> DisplayConfiguration {
@@ -1613,11 +1570,8 @@ final class NativeVideoWallpaperHost {
             refreshAudioOutputs()
             return
         }
-        var groups: [SpanGroupKey: [UInt32]] = [:]
-        for (displayID, descriptor) in descriptors where surfaces[displayID] != nil {
-            let key = SpanGroupKey(wallpaperID: descriptor.wallpaperId, admissionKey: descriptor.admissionKey)
-            groups[key, default: []].append(displayID)
-        }
+        let groups = NativeVideoSpanPlan.groups(
+            of: descriptors.filter { surfaces[$0.key] != nil }.mapValues { NativeVideoSpanPlan.GroupKey($0) })
         let config = currentDisplayConfiguration()
         var spannedDisplays: Set<UInt32> = []
         for members in groups.values where members.count >= 2 {
@@ -1822,5 +1776,12 @@ final class NativeVideoWallpaperHost {
 
     private func notifySurfacesChanged() {
         onSurfacesChanged?()
+    }
+}
+
+private extension NativeVideoSpanPlan.GroupKey {
+    /// The group of a display offered `wallpaper`.
+    init(_ wallpaper: BridgeNativeVideoWallpaper) {
+        self.init(wallpaperID: wallpaper.wallpaperId, admissionKey: wallpaper.admissionKey)
     }
 }

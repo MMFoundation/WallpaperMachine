@@ -1171,7 +1171,11 @@ need an authorized runtime check
   cannot lend its player leaving each display its own; a follower's phase as it attaches and
   after its leader's first picture, for every combination of the two surfaces' readiness,
   paused offers and hidden displays; and a failed leader failing its followers while a
-  failed follower fails alone.
+  failed follower fails alone. `NativeVideoSpanPlanTests` takes the decision alone: a pair's
+  leader and the displays asked about, for every combination of where each display is heard
+  from and which already plays the clip alone, with span on and off; groups of three, groups
+  decided one by one in the order of their lowest display, the grouping by wallpaper and
+  admission key, each display's role, and the order displays open in.
 - The metadata-read bound, in the host suite with a hand-fired clock
   (`ManualSleeper`) and a read held open by a gate: a read that never returns is
   abandoned after the limit for its storage (8, 30 or 60 seconds, per class) and the
