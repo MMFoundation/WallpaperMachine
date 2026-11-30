@@ -117,18 +117,8 @@ final class PlaylistStore {
         playlists[display] = after
         // Turning the playlist off leaves nothing to wait for.
         if after.mode == .off { holds[display] = nil }
-        if after.mode != before.mode || after.trigger != before.trigger || after.interval != before.interval
-            || after.dayStart != before.dayStart || after.nightStart != before.nightStart
-        {
-            nextChange[display] = nil
-        }
-        // A round belongs to the wallpapers it was drawn from, and to a rotation that is running.
-        if after.source != before.source || after.collectionID != before.collectionID
-            || (after.source == .smart && after.effectiveSmartQuery != before.effectiveSmartQuery)
-            || after.order != before.order || after.mode != before.mode
-        {
-            recent[display] = nil
-        }
+        if after.restartsDeadline(from: before) { nextChange[display] = nil }
+        if after.restartsRound(from: before) { recent[display] = nil }
         persist()
     }
 

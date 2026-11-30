@@ -1707,6 +1707,7 @@ the shuffle round, with all an edit changes saved by the time the store posts, r
 copied across displays and detached on manual edit, cleanup when wallpapers or collections go (a
 new revision only for a display whose playlist named a deleted wallpaper), a shuffle round kept across a relaunch and dropped with its playlist,
 Random Wallpaper's own round per display and pool, kept apart from the playlist's),
+`DisplayPlaylistTests` (the same edit rows asked of the playlist itself: what an edit restarts),
 `PlaylistSchedulerTests` (fake clock, library and activation;
 no renderer: failure cooldowns, paused catch-up, a newer manual command
 outranking a failed automatic switch, a rotation yielding to a waiting Apply, a manual choice holding a
