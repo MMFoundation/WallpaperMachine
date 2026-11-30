@@ -420,8 +420,9 @@ left out of a backup too.
 
 `PlaylistPlannerTests` (candidates, order, shuffle rounds, day and night
 boundaries including a wrap past midnight and a daylight-saving day, decoding),
-`PlaylistStoreTests` (persistence, a fresh wait after a new rhythm, removal from
-every playlist, re-dating without a change, persisted reorder and stale-order
+`PlaylistStoreTests` (persistence, a fresh wait after a new rhythm and, field by field, which
+edit restarts the wait and which the shuffle round, removal from every playlist with a new
+revision only for the displays that named the wallpaper, re-dating without a change, persisted reorder and stale-order
 rejection, a shuffle round surviving a relaunch and being dropped when its source,
 collection, order or mode changes, when the playlist behind it is gone or was
 restored, and for an in-order rotation, pruned for deleted wallpapers, capped, and
@@ -446,7 +447,11 @@ Change now or turning the option off ending it, and one change per display for o
 `PanelPlaylistActionsTests` and `PanelPlanActionsTests` (the actions' validation, the trigger
 and the held state, Next change naming the latest time while a change waits for a video, and
 Play: the source, order and kept interval, the change at once, an emptied
-display filled, and a source with nothing that can play refused) with `PanelLibraryActionsTests` (Now Playing's Next wallpaper). `WallpaperPresentationPolicyTests` checks the unlock edge: once per unlock, also
+display filled, and a source with nothing that can play refused) with `PanelLibraryActionsTests` (Now Playing's Next wallpaper).
+`PlaylistSchedulerRotationTests` drives one evaluation of a timed rotation through the real
+scheduler with a command slot the test holds, two displays due in the same pass included, and
+checks, for every reason a change is made against everything its turn can find, whether a change
+that waited for its turn is still made. `WallpaperPresentationPolicyTests` checks the unlock edge: once per unlock, also
 when the notification was missed, after a wake or a user switch, and never at start or
 stop. `WallpaperBackupTests` checks that a backup carries the trigger and the video option and
 rejects an unknown trigger or an option that is not a yes or no. `NativeVideoWallpaperHostTests`

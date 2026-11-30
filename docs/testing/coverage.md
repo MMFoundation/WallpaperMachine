@@ -1702,9 +1702,10 @@ signed-in answers and the real sign-in page are not covered
 
 `PlaylistPlannerTests` (candidates, order, shuffle rounds, day/night boundaries),
 `PlaylistStoreTests` (persistence, custom intervals, the trigger defaulting for older
-records and starting a fresh wait, reordering, plans copied
-across displays and detached on manual edit, cleanup when wallpapers or
-collections go, a shuffle round kept across a relaunch and dropped with its playlist,
+records and starting a fresh wait, which edit of each stored field restarts the wait and which
+the shuffle round, with all an edit changes saved by the time the store posts, reordering, plans
+copied across displays and detached on manual edit, cleanup when wallpapers or collections go (a
+new revision only for a display whose playlist named a deleted wallpaper), a shuffle round kept across a relaunch and dropped with its playlist,
 Random Wallpaper's own round per display and pool, kept apart from the playlist's),
 `PlaylistSchedulerTests` (fake clock, library and activation;
 no renderer: failure cooldowns, paused catch-up, a newer manual command
@@ -1717,6 +1718,13 @@ a rotation that waits for videos, against a fake video host: the change made whe
 starts over, the limit reached on the scheduler's own timer fired by hand, the wait noted for
 the panel, a pause, a display out of sight, a hand-chosen wallpaper and Change now, and one
 change per display for one end),
+`PlaylistSchedulerRotationTests` (the same scheduler with a command slot the test holds and a
+count of the questions it asks: what one evaluation does for a timed rotation, including a date
+written for one display, or a display dated for the first time, never making another display
+change twice in that pass, and whether a display is out of sight asked only when the answer
+decides it; and, for each reason against everything its turn can find, whether a change that
+waited for its turn is still made; kept apart from `PlaylistSchedulerTests`, which CodeScene
+already flags for its number of functions),
 and in Panel `PanelPlaylistActionsTests` and `PanelPlanActionsTests` (settings reach the
 named display's playlist, values no control offers are refused, button and drag sorting
 with a stale drag refused, Resume, Change now, clearing only the named display's history,
