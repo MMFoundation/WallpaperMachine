@@ -556,4 +556,14 @@ impl BridgeActorState {
             (None, None) => None,
         }
     }
+
+    /// What plays on top of every saved rate, mute and volume now: the
+    /// frame-rate ceiling in force, the transient mute and the transient gain.
+    pub(super) fn live_overlay(&self) -> crate::engine::LiveOverlay {
+        crate::engine::LiveOverlay {
+            fps_cap: self.active_target_fps_cap(),
+            audio_suppressed: self.audio_suppressed,
+            audio_gain: self.audio_gain,
+        }
+    }
 }

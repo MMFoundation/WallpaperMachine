@@ -84,7 +84,7 @@ use crate::{
     },
     display::{DisplaySelectorExt, DisplaySnapshotExt},
     engine::{
-        ActivationInputs, AudioCaptureDemand, AudioGain, EngineFacade, LoadJournal,
+        ActivationInputs, AudioCaptureDemand, AudioGain, EngineFacade, LiveOverlay, LoadJournal,
     },
     library::scan,
     login::LaunchAtLoginController,
@@ -892,7 +892,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
 
     /// Saved rate, never above the ceiling currently in force.
     fn live_target_fps(&self, rate: u32) -> u32 {
-        capped_frame_rate(rate, self.active_target_fps_cap())
+        self.state.live_overlay().fps(rate)
     }
 
     /// Puts the quality settings the current power source and any quality
@@ -936,7 +936,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             let Some(configured) = rates.get(&entry.desc.display_id).copied() else {
                 continue;
             };
-            let fps = cap.map_or(configured, |cap| configured.min(cap)).max(1);
+            let fps = self.live_target_fps(configured);
             self.engine
                 .set_fps(handle, fps)
                 .await
@@ -1665,13 +1665,9 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             return Ok(None);
         }
 
+        let overlay = self.state.live_overlay();
         if scenes.iter().all(|scene| {
-            let live = live_scene(
-                scene.clone(),
-                self.active_target_fps_cap(),
-                self.state.audio_suppressed,
-                self.state.audio_gain,
-            );
+            let live = overlay.scene(scene.clone());
             snapshot.iter().any(|entry| {
                 entry.handle.is_some()
                     && entry
@@ -1852,33 +1848,6 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             }
         }
     }
-}
-
-/// The saved rate, never above the ceiling in force.
-fn capped_frame_rate(rate: u32, cap: Option<u32>) -> u32 {
-    cap.map_or(rate, |cap| rate.min(cap)).max(1)
-}
-
-/// `scene` as its renderer runs it: the saved rate under the frame-rate
-/// ceiling in force, the saved mute with the transient mute on top, and the
-/// saved volume under the transient gain.
-///
-/// All three are applied live, and applying them rewrites the open scene's
-/// descriptor. The engine reopens any scene whose descriptor differs from the
-/// one it is handed, so every reconcile hands over, and every unchanged check
-/// compares against, this form. The saved values would reload each capped,
-/// muted or turned-down scene on every Apply, display edit, backend switch or
-/// repair.
-fn live_scene(
-    mut scene: SceneDesc,
-    fps_cap: Option<u32>,
-    audio_suppressed: bool,
-    audio_gain: AudioGain,
-) -> SceneDesc {
-    scene.fps = capped_frame_rate(scene.fps, fps_cap);
-    scene.audio_muted = scene.audio_muted || audio_suppressed;
-    scene.audio_volume = audio_gain.applied_to_volume(scene.audio_volume);
-    scene
 }
 
 impl<E: EngineFacade + Clone> Message<Bootstrap> for BridgeActor<E> {
@@ -2529,9 +2498,10 @@ impl<E: EngineFacade + Clone> Message<SetAudioSuppressed> for BridgeActor<E> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.audio_suppressed = msg.suppressed;
+        let overlay = self.state.live_overlay();
         for (handle, scene) in self.open_configured_scenes()? {
             self.engine
-                .set_audio_muted(handle, scene.audio_muted || msg.suppressed)
+                .set_audio_muted(handle, overlay.muted(scene.audio_muted))
                 .await
                 .map_err(|error| BridgeError::engine(error.to_string()))?;
         }
@@ -2548,13 +2518,13 @@ impl<E: EngineFacade + Clone> Message<SetAudioGain> for BridgeActor<E> {
         msg: SetAudioGain,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let gain = AudioGain::new(msg.gain)?;
-        self.state.audio_gain = gain;
+        self.state.audio_gain = AudioGain::new(msg.gain)?;
+        let overlay = self.state.live_overlay();
         // Scenes take the new volume live. Web pages and native video take it
         // from the descriptors in the snapshots this returns.
         for (handle, scene) in self.open_configured_scenes()? {
             self.engine
-                .set_audio_volume(handle, gain.applied_to_volume(scene.audio_volume))
+                .set_audio_volume(handle, overlay.volume(scene.audio_volume))
                 .await
                 .map_err(|error| BridgeError::engine(error.to_string()))?;
         }
@@ -2756,7 +2726,8 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
         let inputs = || ActivationInputs { app_config: &config, paused: true, audio_suppressed: true,
             ..self.activation_inputs(&displays, true) };
         if let Some(scene) = inputs().build()?.into_iter().next() {
-            let scene = live_scene(scene, self.active_target_fps_cap(), true, self.state.audio_gain);
+            let overlay = LiveOverlay { audio_suppressed: true, ..self.state.live_overlay() };
+            let scene = overlay.scene(scene);
             self.engine.preload_scene(scene, f64::from(preload_render_scale)).await
                 .map_err(|error| BridgeError::engine(error.to_string()))?;
             if preload_render_scale < 1.0 {
@@ -3883,7 +3854,7 @@ impl<E: EngineFacade + Clone> Message<SetVolume> for BridgeActor<E> {
             let level = AudioVolume::try_from(audio.volume)
                 .map_err(|error| BridgeError::invalid_input(error.to_string()))?;
             self.engine
-                .set_audio_volume(handle, self.state.audio_gain.applied_to_volume(level))
+                .set_audio_volume(handle, self.state.live_overlay().volume(level))
                 .await
                 .map_err(engine_failed)?;
         }
@@ -3907,7 +3878,7 @@ impl<E: EngineFacade + Clone> Message<SetMuted> for BridgeActor<E> {
         self.save_wallpaper(msg.wallpaper_id.clone(), wallpaper_config)?;
         for (handle, audio) in self.wallpaper_audio_outputs(&msg.wallpaper_id) {
             self.engine
-                .set_audio_muted(handle, audio.muted || self.state.audio_suppressed)
+                .set_audio_muted(handle, self.state.live_overlay().muted(audio.muted))
                 .await
                 .map_err(|error| BridgeError::engine(error.to_string()))?;
         }
@@ -3935,7 +3906,7 @@ impl<E: EngineFacade + Clone> Message<SetDisplayVolume> for BridgeActor<E> {
         self.save_wallpaper(msg.wallpaper_id.clone(), saved)?;
         if let Some(handle) = self.display_handle(&msg.wallpaper_id, &selector) {
             self.engine
-                .set_audio_volume(handle, self.state.audio_gain.applied_to_volume(volume))
+                .set_audio_volume(handle, self.state.live_overlay().volume(volume))
                 .await
                 .map_err(engine_failed)?;
         }
@@ -3961,7 +3932,7 @@ impl<E: EngineFacade + Clone> Message<SetDisplayMuted> for BridgeActor<E> {
         self.save_wallpaper(msg.wallpaper_id.clone(), saved)?;
         if let Some(handle) = self.display_handle(&msg.wallpaper_id, &selector) {
             self.engine
-                .set_audio_muted(handle, msg.muted || self.state.audio_suppressed)
+                .set_audio_muted(handle, self.state.live_overlay().muted(msg.muted))
                 .await
                 .map_err(engine_failed)?;
         }

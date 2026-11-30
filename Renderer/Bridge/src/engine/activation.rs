@@ -10,10 +10,10 @@ use std::{
 
 use wallpaper_core::{
     DisplayDesc, DisplaySnapshotEntry,
-    media::audio::AudioVolume,
     project::{ScalingMode, SceneDesc, SceneFraming, WallpaperProjectType},
 };
 
+use super::LiveOverlay;
 use crate::{
     api::{BridgeError, BridgeErrorKind, BridgeWallpaperEntry},
     config::{AppConfig, MonitorCfg, MonitorSettingsCfg, WallpaperConfig},
@@ -53,13 +53,6 @@ impl AudioGain {
     pub fn applied_to(self, volume: f32) -> f32 {
         volume * self.0
     }
-
-    /// [`Self::applied_to`] for a scene's validated volume.
-    #[must_use]
-    pub fn applied_to_volume(self, volume: AudioVolume) -> AudioVolume {
-        // Two numbers from 0 to 1 multiply to one, so the fallback is never taken.
-        AudioVolume::try_from(self.applied_to(f32::from(volume))).unwrap_or(volume)
-    }
 }
 
 pub struct ActivationInputs<'a> {
@@ -95,7 +88,8 @@ pub struct ActivationInputs<'a> {
     pub audio_suppressed: bool,
     /// Transient gain composed on top of each slot's saved volume. Web and
     /// native-video descriptors carry the product because those hosts have no
-    /// later volume change of their own; a scene takes it in `live_scene`.
+    /// later volume change of their own; a scene takes it in
+    /// [`LiveOverlay::scene`].
     pub audio_gain: AudioGain,
     /// Wallpapers the load journal holds back because the app died while
     /// opening them in consecutive sessions. They get no scene, web or
@@ -261,6 +255,15 @@ fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
 }
 
 impl ActivationInputs<'_> {
+    /// What plays on top of each slot's saved rate, mute and volume.
+    fn overlay(&self) -> LiveOverlay {
+        LiveOverlay {
+            fps_cap: self.frame_rate_cap,
+            audio_suppressed: self.audio_suppressed,
+            audio_gain: self.audio_gain,
+        }
+    }
+
     /// Effective paused state for one display: a global reason, or that display
     /// being suspended on its own.
     fn display_paused(&self, display_id: u32) -> bool {
@@ -410,8 +413,8 @@ impl ActivationInputs<'_> {
                 entry_file,
                 fps,
                 paused,
-                volume: self.audio_gain.applied_to(audio.volume),
-                muted: audio.muted || self.audio_suppressed,
+                volume: self.overlay().volume(audio.volume),
+                muted: self.overlay().muted(audio.muted),
                 audio_response_enabled: slot.wallpaper.audio.response_enabled,
                 properties,
             });
@@ -440,8 +443,8 @@ impl ActivationInputs<'_> {
                 display: mirror.display,
                 fps,
                 paused,
-                volume: self.audio_gain.applied_to(mirror.settings.volume),
-                muted: mirror.settings.muted || self.audio_suppressed,
+                volume: self.overlay().volume(mirror.settings.volume),
+                muted: self.overlay().muted(mirror.settings.muted),
                 ..source
             });
         }
@@ -593,17 +596,13 @@ impl ActivationInputs<'_> {
             .and_then(|render| render.frame_rate),
             refresh,
         );
-        self.apply_frame_rate_cap(fps)
+        self.overlay().fps(fps)
     }
 
     /// One mirror display's effective target frame rate, under the global cap.
     fn mirror_fps(&self, mirror: &MirrorSlot) -> u32 {
         let fps = mirror.settings.fps_on(mirror.display.refresh_rate_hz);
-        self.apply_frame_rate_cap(fps)
-    }
-
-    fn apply_frame_rate_cap(&self, fps: u32) -> u32 {
-        self.frame_rate_cap.map_or(fps, |cap| fps.min(cap.max(1)))
+        self.overlay().fps(fps)
     }
 
     /// Plain local videos for every enabled, resolved display, including
@@ -636,8 +635,8 @@ impl ActivationInputs<'_> {
                     .map(|render| render.framing.to_scene())
                     .unwrap_or_default(),
                 paused: self.display_paused(slot.display.display_id),
-                volume: self.audio_gain.applied_to(audio.volume),
-                muted: audio.muted || self.audio_suppressed,
+                volume: self.overlay().volume(audio.volume),
+                muted: self.overlay().muted(audio.muted),
                 scaling_mode: render
                     .map(crate::config::wallpaper::MonitorRender::parse_scaling_mode)
                     .unwrap_or_default(),
@@ -673,8 +672,8 @@ impl ActivationInputs<'_> {
             videos.push(NativeVideoWallpaperDesc {
                 framing: SceneFraming::default(),
                 paused: self.display_paused(mirror.display.display_id),
-                volume: self.audio_gain.applied_to(mirror.settings.volume),
-                muted: mirror.settings.muted || self.audio_suppressed,
+                volume: self.overlay().volume(mirror.settings.volume),
+                muted: self.overlay().muted(mirror.settings.muted),
                 scaling_mode: mirror.settings.parse_scaling_mode(),
                 scaling_factor: mirror.settings.scaling_factor,
                 display: mirror.display,

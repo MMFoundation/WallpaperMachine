@@ -22,7 +22,9 @@ use crate::config::{
     stored_frame_rate,
 };
 use crate::display::{DisplaySelectorExt, DisplaySnapshotExt};
-use crate::engine::{ActivationInputs, EngineFacade, LoadJournal, displays_awaiting_first_frame};
+use crate::engine::{
+    ActivationInputs, EngineFacade, LiveOverlay, LoadJournal, displays_awaiting_first_frame,
+};
 use crate::paths::BridgePaths;
 use crate::project::ProjectModel;
 
@@ -59,9 +61,7 @@ struct ReconcileWork<E> {
     journal: LoadJournal,
     paused: bool,
     unloaded: bool,
-    audio_suppressed: bool,
-    audio_gain: crate::engine::AudioGain,
-    frame_rate_cap: Option<u32>,
+    overlay: LiveOverlay,
     quality_in_force: crate::config::QualityInForce,
     reduced_scale_displays: std::sync::Arc<std::sync::Mutex<BTreeSet<u32>>>,
     force_shader_refresh: bool,
@@ -82,9 +82,9 @@ impl<E: EngineFacade> ReconcileWork<E> {
             paths: &self.paths,
             force_shader_refresh: self.force_shader_refresh,
             project_models: &self.models,
-            frame_rate_cap: self.frame_rate_cap,
-            audio_suppressed: self.audio_suppressed,
-            audio_gain: self.audio_gain,
+            frame_rate_cap: self.overlay.fps_cap,
+            audio_suppressed: self.overlay.audio_suppressed,
+            audio_gain: self.overlay.audio_gain,
             held: &self.held,
         }
     }
@@ -104,17 +104,7 @@ impl<E: EngineFacade> ReconcileWork<E> {
         };
         let (scenes, owners): (Vec<_>, Vec<_>) = owned
             .into_iter()
-            .map(|(scene, owner)| {
-                (
-                    super::live_scene(
-                        scene,
-                        self.frame_rate_cap,
-                        self.audio_suppressed,
-                        self.audio_gain,
-                    ),
-                    owner,
-                )
-            })
+            .map(|(scene, owner)| (self.overlay.scene(scene), owner))
             .unzip();
         let awaiting = displays_awaiting_first_frame(&displays, &self.engine.scene_windows(), &scenes);
         let openings = owners
@@ -411,9 +401,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             journal: self.operation_journal().clone(),
             paused: self.playback_paused(),
             unloaded: self.operation_unloaded(),
-            audio_suppressed: self.operation_audio_suppressed(),
-            audio_gain: self.operation_audio_gain(),
-            frame_rate_cap: self.active_target_fps_cap(),
+            overlay: self.operation_overlay(),
             quality_in_force: self.state.quality_in_force(),
             reduced_scale_displays: self.reduced_scale_displays.clone(),
             force_shader_refresh,
@@ -1077,14 +1065,14 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                 // The saved volume is `volume`; what plays is its share under the gain in force.
                 MirrorControl::Volume(volume) => self.operation_engine().set_audio_volume(
                     handle,
-                    self.operation_audio_gain().applied_to_volume(
+                    self.operation_overlay().volume(
                         wallpaper_core::media::audio::AudioVolume::try_from(volume)
                             .map_err(|error| BridgeError::invalid_input(error.to_string()))?,
                     ),
                 ),
                 MirrorControl::Muted(muted) => self
                     .operation_engine()
-                    .set_audio_muted(handle, muted || self.operation_audio_suppressed()),
+                    .set_audio_muted(handle, self.operation_overlay().muted(muted)),
             };
             setter.await.map_err(engine_error)?;
         }

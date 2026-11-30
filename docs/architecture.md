@@ -706,7 +706,9 @@ three members:
 
 Within the bridge, `engine/activation.rs` owns the scene/web/native-video/export
 consumers; `engine/activation_remaining.rs` supplies selection and scene construction,
-and `engine/render_settings.rs` resolves render overrides. Display traits and records
+and `engine/render_settings.rs` resolves render overrides. `engine/live_overlay.rs` puts the
+frame-rate ceiling, transient mute and gain on top of a saved rate, mute and volume, the one
+form a live change pushes and the next reconcile compares against. Display traits and records
 remain in `display/{label,rows}.rs`; their private `replacement` children provide the
 independently authored bodies. `display/rows.rs` retains reconnect alias reconciliation
 and connected-display inheritance. Public exports and host routing are unchanged;
