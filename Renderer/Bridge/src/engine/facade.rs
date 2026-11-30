@@ -1480,6 +1480,10 @@ pub struct FakeEngineFacade {
     scene_video_plane_sampling_calls: Observation<bool>,
     scene_display_framing_calls: Observation<bool>,
     metalfx_upscaling_calls: Observation<bool>,
+    /// The facade method of every renderer switch the bridge pushed, in order:
+    /// how the five switches' pushes interleave, which their own logs cannot
+    /// tell.
+    renderer_switch_order: Observation<&'static str>,
     audio_response_tuning_calls: Observation<AudioResponseTuning>,
     audio_response_target_app_calls: Observation<Option<String>>,
     scene_resolution_calls: Observation<SceneResolution>,
@@ -1563,6 +1567,7 @@ enum ControlledOperation {
     Framing,
     PropertyPreview,
     RenderScale,
+    RendererSwitch,
 }
 
 #[cfg(test)]
@@ -1675,6 +1680,7 @@ impl Default for FakeEngineFacade {
             scene_video_plane_sampling_calls: Observation::new(),
             scene_display_framing_calls: Observation::new(),
             metalfx_upscaling_calls: Observation::new(),
+            renderer_switch_order: Observation::new(),
             audio_response_tuning_calls: Observation::new(),
             audio_response_target_app_calls: Observation::new(),
             scene_resolution_calls: Observation::new(),
@@ -2137,6 +2143,12 @@ impl FakeEngineFacade {
         self.metalfx_upscaling_calls.snapshot()
     }
 
+    /// The facade method of every renderer switch the bridge pushed, in order.
+    #[must_use]
+    pub fn renderer_switch_order(&self) -> Vec<&'static str> {
+        self.renderer_switch_order.snapshot()
+    }
+
     /// Every audio-response FFT tuning change the bridge pushed, in order.
     #[must_use]
     pub fn audio_response_tuning_calls(&self) -> Vec<AudioResponseTuning> {
@@ -2377,6 +2389,28 @@ impl FakeEngineFacade {
             category: FaultCategory::Platform,
             message: "render scale failed".into(),
         }));
+    }
+
+    /// The next process-wide renderer switch the bridge pushes is refused by
+    /// the renderer, which keeps the value it had.
+    pub fn fail_next_renderer_switch(&self) {
+        self.failures.set(
+            ControlledOperation::RendererSwitch,
+            FailurePolicy::Next(Fault {
+                category: FaultCategory::Platform,
+                message: "renderer switch failed".into(),
+            }),
+        );
+    }
+
+    /// Lets a renderer switch through unless a test armed a refusal, noting
+    /// which facade method pushed it. A refused switch is not recorded.
+    fn admit_renderer_switch(&self, call: &'static str) -> Result<(), EngineError> {
+        self.failures
+            .check(ControlledOperation::RendererSwitch)
+            .map_err(engine_fault)?;
+        self.renderer_switch_order.record(call);
+        Ok(())
     }
 
     /// The next property document shown on a scene is refused by the
@@ -2791,26 +2825,31 @@ impl EngineFacade for FakeEngineFacade {
     }
 
     fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.admit_renderer_switch("set_scene_optimization_enabled")?;
         self.scene_optimization_calls.record(enabled);
         Ok(())
     }
 
     fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.admit_renderer_switch("set_scene_on_demand_enabled")?;
         self.scene_on_demand_calls.record(enabled);
         Ok(())
     }
 
     fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.admit_renderer_switch("set_scene_video_plane_sampling_enabled")?;
         self.scene_video_plane_sampling_calls.record(enabled);
         Ok(())
     }
 
     fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.admit_renderer_switch("set_scene_display_framing_enabled")?;
         self.scene_display_framing_calls.record(enabled);
         Ok(())
     }
 
     fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.admit_renderer_switch("set_metalfx_upscaling_enabled")?;
         self.metalfx_upscaling_calls.record(enabled);
         Ok(())
     }
