@@ -476,13 +476,6 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         }
     }
 
-    fn save_operation_app(&self, candidate: &AppConfig) -> Result<(), BridgeError> {
-        if let Some(store) = self.operation_store() {
-            store.save_app_config(candidate)?;
-        }
-        Ok(())
-    }
-
     fn save_operation_apply(&self, candidate: &PreparedApply) -> Result<(), BridgeError> {
         if let Some(store) = self.operation_store() {
             store.save_app_config(candidate.app_config())?;
@@ -628,7 +621,7 @@ impl<E: EngineFacade + Clone> Message<DisplayFinished> for BridgeActor<E> {
         }
         self.refresh_mouse_polling_policy();
         self.align_live_pause_with_policy().await;
-        self.save_operation_app(&msg.candidate)?;
+        self.save_app_config(&msg.candidate)?;
         *self.operation_app_slot() = msg.candidate;
         *self.operation_rows_slot() = msg.rows;
         let audio_result = self.publish_operation_scenes(&msg.scenes).await;
@@ -1050,7 +1043,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         let (candidate, selector, displays, live_fps) =
             self.prepare_mirror_control(&id, control)?;
         let handle = self.mirror_display_handle(&selector, &displays);
-        self.save_operation_app(&candidate)?;
+        self.save_app_config(&candidate)?;
         *self.operation_app_slot() = candidate;
         self.refresh_mouse_polling_policy();
         if let Some(handle) = handle {

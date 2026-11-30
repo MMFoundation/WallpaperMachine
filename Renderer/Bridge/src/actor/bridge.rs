@@ -1052,6 +1052,14 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         Ok(())
     }
 
+    /// Saves `app_config` to the store, when the bridge has one.
+    fn save_app_config(&self, app_config: &crate::config::AppConfig) -> Result<(), BridgeError> {
+        if let Some(store) = &self.config_store {
+            store.save_app_config(app_config)?;
+        }
+        Ok(())
+    }
+
     fn refresh_library(&mut self) -> Result<(), BridgeError> {
         let workshop_root = self.paths.steam_workshop_root();
         let entries = scan(&workshop_root)?;
@@ -1137,9 +1145,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             return Ok(());
         }
 
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&next)?;
-        }
+        self.save_app_config(&next)?;
         self.state.app_config = next;
         self.state.rebase_drafts();
         Ok(())
@@ -2410,9 +2416,7 @@ impl<E: EngineFacade + Clone> Message<SetBatteryMode> for BridgeActor<E> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.power.on_battery = msg.mode;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // Leaving reduced quality has to hand the saved scale and rates back
         // in this step, not on the next power sample.
         self.apply_quality_profile().await?;
@@ -2431,9 +2435,7 @@ impl<E: EngineFacade + Clone> Message<SetFrameRateCap> for BridgeActor<E> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.quality.frame_rate_cap = msg.cap.map(|cap| cap.max(1));
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         self.apply_quality_profile().await?;
         self.invalidate_operations();
         Ok(self.all_snapshots())
@@ -2542,9 +2544,7 @@ impl<E: EngineFacade + Clone> Message<SetVerboseLogging> for BridgeActor<E> {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.diagnostics.verbose_logging = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         crate::logging::ApplicationLogger::set_verbose(msg.enabled);
         self.invalidate_operations();
         Ok(self.all_snapshots())
@@ -2774,9 +2774,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneResolution> for BridgeActor<E> {
             return Ok(self.all_snapshots());
         }
         self.state.app_config.quality.scene_resolution = msg.resolution;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // The size the canvas is rasterized at, not what a scene is: the
         // process switch is set, and every open scene is then handed the render
         // scale it already has, which is when a running scene reads the switch
@@ -2804,9 +2802,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneQuality> for BridgeActor<E> {
             return Ok(self.all_snapshots());
         }
         self.state.app_config.quality.scene = msg.quality;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // Shadows, volumetrics, reflection and post-processing change how a
         // scene is parsed, so each running scene loads once more: the new
         // quality makes its description differ. Videos and web pages carry no
@@ -2834,9 +2830,7 @@ impl<E: EngineFacade + Clone> Message<SetRenderScale> for BridgeActor<E> {
     ) -> Self::Reply {
         let scale = crate::config::clamp_render_scale(msg.scale);
         self.state.app_config.quality.render_scale = scale;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // What the user saved is not necessarily what runs: a battery profile
         // already in force keeps its own scale until the machine leaves
         // battery power.
@@ -2857,9 +2851,7 @@ impl<E: EngineFacade + Clone> Message<SetBatteryQualityProfile> for BridgeActor<
         let quality = &mut self.state.app_config.quality;
         quality.battery.render_scale = crate::config::clamp_render_scale(msg.render_scale);
         quality.battery.target_fps = msg.target_fps.max(1);
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // A machine already on reduced quality has to pick the new scale and
         // rate up now. Leaving that mode is `SetBatteryMode`'s restore.
         self.apply_quality_profile().await?;
@@ -2877,9 +2869,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneOptimizationEnabled> for BridgeAct
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.quality.scene_optimization_enabled = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // Frame-building strategy, not scene content: running scenes pick it
         // up where they are, so nothing here rebuilds or reparses anything.
         self.engine
@@ -2899,9 +2889,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneOnDemandEnabled> for BridgeActor<E
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.quality.scene_on_demand_enabled = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // When a scene ticks, not what a scene is: running scenes re-decide
         // where they are, so nothing here rebuilds, reparses, or restarts a
         // wallpaper, and a pause the user asked for is untouched.
@@ -2925,9 +2913,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneVideoPlaneSamplingEnabled> for Bri
             .app_config
             .experimental
             .scene_video_plane_sampling = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // Which of two already-compiled programs draws a video material, not
         // what a scene is: a running scene picks the change up at its next
         // frame boundary, so nothing here rebuilds, reparses or reopens
@@ -2949,9 +2935,7 @@ impl<E: EngineFacade + Clone> Message<SetSceneDisplayFramingEnabled> for BridgeA
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.experimental.scene_display_framing = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // How much of a scene's layout is drawn, not what a scene is: a
         // running scene picks the change up at its next frame by sizing its
         // render targets again in place, so nothing here rebuilds, reparses
@@ -2973,9 +2957,7 @@ impl<E: EngineFacade + Clone> Message<SetMetalFxUpscalingEnabled> for BridgeActo
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.state.app_config.quality.metalfx_upscaling_enabled = msg.enabled;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         // How a finished frame is brought to the display, not what a scene
         // draws: running scenes pick it up at their next presented frame, so
         // nothing here rebuilds, reparses or reopens anything.
@@ -3009,9 +2991,7 @@ impl<E: EngineFacade + Clone> Message<SetAudioResponseTuning> for BridgeActor<E>
         self.state.app_config.audio_response_sensitivity = sensitivity;
         self.state.app_config.audio_response_noise_floor_db = noise_floor_db;
         self.state.app_config.audio_response_smoothing = smoothing;
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         self.engine
             .set_audio_response_tuning(wallpaper_core::AudioResponseTuning {
                 sensitivity,
@@ -3035,14 +3015,10 @@ impl<E: EngineFacade + Clone> Message<SetAudioResponseTargetApp> for BridgeActor
         let normalized = normalize_audio_response_target_app(msg.bundle_id.as_deref());
         let previous = self.state.app_config.audio_response_target_app.clone();
         self.state.app_config.audio_response_target_app = normalized.clone();
-        if let Some(store) = &self.config_store {
-            store.save_app_config(&self.state.app_config)?;
-        }
+        self.save_app_config(&self.state.app_config)?;
         if let Err(error) = self.engine.set_audio_response_target_app(normalized).await {
             self.state.app_config.audio_response_target_app = previous;
-            if let Some(store) = &self.config_store {
-                let _ = store.save_app_config(&self.state.app_config);
-            }
+            let _ = self.save_app_config(&self.state.app_config);
             return Err(BridgeError::engine(error.to_string()));
         }
         self.invalidate_operations();
