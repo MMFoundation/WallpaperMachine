@@ -215,9 +215,9 @@ final class LockScreenModeScenesTests: XCTestCase {
   }
 
   /// Runs `row` on a fixture of its own, with a stand-in answering the extension's readiness files:
-  /// keeps the modes' sources in the defaults, starts a service, switches those modes on and waits
-  /// for that update, then hands the row's world and the service to `body`. The fixture is removed
-  /// before the next row starts, once the stand-in has stopped, whether the row passes or throws.
+  /// starts the row's service and waits for the update that switches its modes on, then hands the
+  /// row's world and the service to `body`. The fixture is removed before the next row starts, once
+  /// the stand-in has stopped, whether the row passes or throws.
   @MainActor
   private func withWorld(
     _ row: Row, _ body: @MainActor (World, LockScreenWallpaperService) async throws -> Void
@@ -227,18 +227,7 @@ final class LockScreenModeScenesTests: XCTestCase {
     var failure: (any Error)?
     do {
       let world = try World(fixture, row)
-      let encoder = JSONEncoder()
-      if let sources = row.lockScreen {
-        fixture.defaults.set(try encoder.encode(sources), forKey: LockScreenWallpaperService.lockScreenSourcesPreference)
-      }
-      if let sources = row.screenSaver {
-        fixture.defaults.set(
-          try encoder.encode(sources), forKey: LockScreenWallpaperService.screenSaverSourcesPreference)
-      }
-      let service = makeService(world)
-      try await service.start()
-      if row.lockScreen != nil { service.setEnabled(true) }
-      if row.screenSaver != nil { service.setScreenSaverEnabled(true) }
+      let service = try await startService(world)
       await fixture.waitFor("the update") { !service.isBusy }
       try await body(world, service)
     } catch {
@@ -253,12 +242,20 @@ final class LockScreenModeScenesTests: XCTestCase {
     try fixture.tearDown()
   }
 
-  /// A service that shows `world`'s desktop and wallpapers on displays 1, 2 and 3, named `one`,
-  /// `two` and `three`, and publishes through it.
+  /// Keeps the sources of `world`'s modes in the defaults, starts a service that shows its desktop
+  /// and wallpapers on displays 1, 2 and 3, named `one`, `two` and `three`, and publishes through
+  /// it, then switches those modes on.
   @MainActor
-  private func makeService(_ world: World) -> LockScreenWallpaperService {
+  private func startService(_ world: World) async throws -> LockScreenWallpaperService {
     let fixture = world.fixture
-    return LockScreenWallpaperService(
+    let encoder = JSONEncoder()
+    if let sources = world.row.lockScreen {
+      fixture.defaults.set(try encoder.encode(sources), forKey: LockScreenWallpaperService.lockScreenSourcesPreference)
+    }
+    if let sources = world.row.screenSaver {
+      fixture.defaults.set(try encoder.encode(sources), forKey: LockScreenWallpaperService.screenSaverSourcesPreference)
+    }
+    let service = LockScreenWallpaperService(
       prepareExtension: {}, notifyConfigurationChanged: {}, scenes: { try world.desktop() },
       wallpaperScenes: { world.scenes(of: $0) },
       selection: LockScreenWallpaperSelection(storeURL: fixture.store, journalURL: fixture.journal, reload: {}),
@@ -267,6 +264,10 @@ final class LockScreenModeScenesTests: XCTestCase {
       onlineDisplayIDs: world.row.online.map { online in { online } },
       persistConfiguration: { try world.persist($1, to: $0) }, runningExtensionBundles: { [] },
       readinessTimeout: 0.5)
+    try await service.start()
+    if world.row.lockScreen != nil { service.setEnabled(true) }
+    if world.row.screenSaver != nil { service.setScreenSaverEnabled(true) }
+    return service
   }
 
   private static func perDisplay(_ choices: [String: LockScreenSourceChoice]) -> LockScreenModeSources {
