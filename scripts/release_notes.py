@@ -64,6 +64,7 @@ import urllib.request
 
 from lib import dmg
 from lib.glyphs import markers
+from lib.notes.versions import NotesError, VERSION_TAG, display_version, version_key
 from lib.paths import PROJECT_YML, ROOT
 
 MARK = markers()
@@ -80,7 +81,6 @@ APPLICATION = "WallpaperMachine"
 
 # `type(scope)!: subject`, the convention docs/conventions.md describes.
 CONVENTIONAL = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<breaking>!)?:[ \t]*(?P<subject>.+)$")
-VERSION_TAG = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 # The Version workflow's own commit; it describes the release, it is not part of it.
 BUMP_COMMIT = re.compile(r"^chore: bump version to \d+\.\d+\.\d+$")
 BREAKING_BODY = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
@@ -269,10 +269,6 @@ Use an empty list for a section with nothing in it. Do not write headings, links
 issue numbers or hashes into the text; the script adds them from commits."""
 
 
-class NotesError(Exception):
-    """A condition that stops note generation; the message is the whole report."""
-
-
 class Change(NamedTuple):
     """One commit, already classified for the section it belongs to.
 
@@ -404,17 +400,6 @@ def git(*args, cwd=ROOT):
     if result.returncode != 0:
         raise NotesError(f"git {' '.join(map(str, args))} failed: {result.stderr.strip() or result.stdout.strip()}")
     return result.stdout
-
-
-def version_key(value):
-    match = VERSION_TAG.match(value.strip())
-    if not match:
-        raise NotesError(f"Not an x.y.z version: {value!r}")
-    return tuple(int(part) for part in match.groups())
-
-
-def display_version(value):
-    return ".".join(str(part) for part in version_key(value))
 
 
 def repository(cwd=ROOT):

@@ -20,6 +20,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+from lib.notes import versions  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("release_notes", SCRIPTS / "release_notes.py")
 release_notes = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
@@ -423,16 +424,16 @@ class ModelReplyTests(unittest.TestCase):
         for commits in ([], "a1b2c3d", None, {"sha": "a1b2c3d"}, [7], ["zzzzzzz"], ["a1b"], ["deadbee"],
                         ["a1b2c3d", "ffff"]):
             reply = trilingual(fixed=[dict(WAKE, commits=commits)])
-            with self.subTest(commits=commits), self.assertRaisesRegex(release_notes.NotesError, "commits"):
+            with self.subTest(commits=commits), self.assertRaisesRegex(versions.NotesError, "commits"):
                 self.notes(model_reply(reply))
         for section in ("highlights", "breaking", "new", "improved", "fixed"):
-            with self.subTest(section=section), self.assertRaisesRegex(release_notes.NotesError, "more than one commit"):
+            with self.subTest(section=section), self.assertRaisesRegex(versions.NotesError, "more than one commit"):
                 self.notes(model_reply(trilingual(commits=("a1b2c",), **{section: [WAKE]})))
         data = json.loads(trilingual(fixed=[WAKE]))
         del data["fixed"][0]["commits"]
-        with self.assertRaisesRegex(release_notes.NotesError, "commits"):
+        with self.assertRaisesRegex(versions.NotesError, "commits"):
             self.notes(model_reply(json.dumps(data)))
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             self.notes(model_reply(trilingual(summary=dict(WAKE, commits=["a1b2c3d"]))))
 
     def test_highlights_lead_all_languages(self):
@@ -491,7 +492,7 @@ class ModelReplyTests(unittest.TestCase):
         self.assertEqual(len(release_notes.Changelog.parse("# Changelog\n\n## 0.6.0 — day\n\n" + body).sections), 1)
 
     def test_the_release_notes_boundary_is_refused(self):
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             self.notes(model_reply(trilingual(fixed=[translations("Fixed <!-- release-notes-end --> early", "提前结束", "조기 종료")])))
 
     def test_a_missing_language_stops_the_run(self):
@@ -503,7 +504,7 @@ class ModelReplyTests(unittest.TestCase):
             trilingual(fixed=[translations("Album covers show again.", "OK", "앨범 표지가 다시 표시됨")]),
             trilingual(fixed=[translations("专辑封面", "专辑封面重新显示", "앨범 표지가 다시 표시됨")]),
         ):
-            with self.assertRaises(release_notes.NotesError):
+            with self.assertRaises(versions.NotesError):
                 self.notes(model_reply(reply))
 
     def test_korean_is_required_in_the_summary_and_every_bullet(self):
@@ -513,7 +514,7 @@ class ModelReplyTests(unittest.TestCase):
                 if korean is None:
                     del item["korean"]
                 reply = trilingual(**{field: item if field == "summary" else [item]})
-                with self.subTest(field=field, korean=korean), self.assertRaises(release_notes.NotesError):
+                with self.subTest(field=field, korean=korean), self.assertRaises(versions.NotesError):
                     self.notes(model_reply(reply))
 
     def test_copied_korean_is_rejected_even_when_the_source_contains_hangul(self):
@@ -521,39 +522,39 @@ class ModelReplyTests(unittest.TestCase):
             item = dict(LAYERS)
             item[source] += " 다시"
             item["korean"] = item[source]
-            with self.subTest(source=source), self.assertRaises(release_notes.NotesError):
+            with self.subTest(source=source), self.assertRaises(versions.NotesError):
                 self.notes(model_reply(trilingual(fixed=[item])))
 
     def test_the_summary_must_be_a_trilingual_object(self):
         for summary in (None, "", {}, {"english": "", "chinese": ""}):
-            with self.subTest(summary=summary), self.assertRaises(release_notes.NotesError):
+            with self.subTest(summary=summary), self.assertRaises(versions.NotesError):
                 self.notes(model_reply(trilingual(summary=summary)))
         data = json.loads(trilingual())
         del data["summary"]
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             self.notes(model_reply(json.dumps(data)))
 
     def test_translation_objects_reject_unknown_fields_and_non_text_values(self):
         for field in ("summary", "fixed"):
             for item in (dict(LAYERS, japanese="翻訳"), dict(LAYERS, english=7), dict(LAYERS, chinese=[])):
-                with self.subTest(field=field, item=item), self.assertRaises(release_notes.NotesError):
+                with self.subTest(field=field, item=item), self.assertRaises(versions.NotesError):
                     self.notes(model_reply(trilingual(**{field: item if field == "summary" else [item]})))
 
     def test_a_reply_that_is_not_json_stops_the_run(self):
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             self.notes(model_reply("### English\n\n- Something"))
 
     def test_unexpected_fields_stop_the_run(self):
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             self.notes(model_reply(json.dumps({"summary": translations("", "", ""), "security": [WAKE]})))
 
     def test_a_reply_cut_off_at_the_token_limit_stops_the_run(self):
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.streamed_text(model_reply(trilingual(fixed=[WAKE]), stop="max_tokens"))
 
     def test_an_error_event_stops_the_run(self):
         lines = model_reply("")[:6] + ["event: error", 'data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}']
-        with self.assertRaisesRegex(release_notes.NotesError, "Overloaded"):
+        with self.assertRaisesRegex(versions.NotesError, "Overloaded"):
             release_notes.streamed_text(lines)
 
     def test_an_error_event_says_its_message_else_its_type_else_itself(self):
@@ -567,7 +568,7 @@ class ModelReplyTests(unittest.TestCase):
     def test_the_stream_passes_events_on_until_an_error_event_ends_it(self):
         stream = release_notes.events(['data: {"type": "ping"}', 'data: {"type": "error", "error": {"type": "overloaded_error"}}'])
         self.assertEqual(next(stream), {"type": "ping"})
-        with self.assertRaisesRegex(release_notes.NotesError, r"^The release-notes model failed: overloaded_error$"):
+        with self.assertRaisesRegex(versions.NotesError, r"^The release-notes model failed: overloaded_error$"):
             next(stream)
 
     def test_the_gateway_base_may_name_its_api_version(self):
@@ -627,7 +628,7 @@ class GatewayTransportTests(unittest.TestCase):
     def test_a_refusal_carries_the_gateways_own_message(self):
         Gateway.reply = (401, "application/json",
                          b'{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')
-        with self.assertRaisesRegex(release_notes.NotesError, "HTTP 401.*invalid x-api-key"):
+        with self.assertRaisesRegex(versions.NotesError, "HTTP 401.*invalid x-api-key"):
             self.ask()
 
     def test_a_reply_past_the_deadline_stops_the_run(self):
@@ -635,13 +636,13 @@ class GatewayTransportTests(unittest.TestCase):
         deadline = release_notes.DEADLINE
         release_notes.DEADLINE = -1
         self.addCleanup(setattr, release_notes, "DEADLINE", deadline)
-        with self.assertRaisesRegex(release_notes.NotesError, "had not finished"):
+        with self.assertRaisesRegex(versions.NotesError, "had not finished"):
             self.ask()
 
     def test_the_deadline_is_checked_between_the_lines_of_the_reply(self):
         # While the reply is read, before anything decodes its events.
         Gateway.reply = (200, "text/event-stream", ("\n".join(model_reply("{}")) + "\n").encode())
-        with mock.patch.object(release_notes, "DEADLINE", -1), self.assertRaisesRegex(release_notes.NotesError, "had not finished"):
+        with mock.patch.object(release_notes, "DEADLINE", -1), self.assertRaisesRegex(versions.NotesError, "had not finished"):
             list(release_notes.stream(self.url, self.key, {"model": release_notes.MODEL, "stream": True}))
 
 
@@ -691,7 +692,7 @@ class ModelRangeTests(unittest.TestCase):
     def test_a_bullet_may_cite_only_commits_of_the_range(self):
         for cited in (self.bump[:7], head(self.root, "v0.1.0")[:7]):
             self.reply = Transport(model_reply(trilingual(commits=(cited,), fixed=[LAYERS])))
-            with self.subTest(cited=cited), self.assertRaisesRegex(release_notes.NotesError, "matches no commit"):
+            with self.subTest(cited=cited), self.assertRaisesRegex(versions.NotesError, "matches no commit"):
                 self.write()
 
     def test_only_a_feature_release_asks_for_highlights(self):
@@ -713,7 +714,7 @@ class ModelRangeTests(unittest.TestCase):
         notes_dir.mkdir(parents=True)
         (notes_dir / "0.2.0.md").write_text("Sorry about\nthis bug.\n\nWe will test more.\n", encoding="utf-8")
         (notes_dir / "0.2.0.zh-Hans.md").write_text("抱歉。\n\n我们会多测试。\n", encoding="utf-8")
-        with self.assertRaisesRegex(release_notes.NotesError, "0.2.0.ko.md"):
+        with self.assertRaisesRegex(versions.NotesError, "0.2.0.ko.md"):
             self.write()
         self.assertEqual(len(self.reply.requests), 0, "A broken note stops the run before the model is asked")
         (notes_dir / "0.2.0.ko.md").write_text("죄송합니다.\n\n더 많이 테스트하겠습니다.\n", encoding="utf-8")
@@ -733,7 +734,7 @@ class ModelRangeTests(unittest.TestCase):
         notes_dir.mkdir(parents=True)
         (notes_dir / "0.2.0.md").write_text("Sorry about this bug.\n", encoding="utf-8")
         asked = []
-        with self.assertRaisesRegex(release_notes.NotesError, "is missing"):
+        with self.assertRaisesRegex(versions.NotesError, "is missing"):
             release_notes.write_with_model(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
                                            release_notes.Sources(self.root, self.reply, KEY, asked.append))
         self.assertEqual(asked, [], "Nobody is looked up for notes that cannot be written")
@@ -745,10 +746,10 @@ class ModelRangeTests(unittest.TestCase):
         (notes_dir / "0.2.0.ko.md").write_text("죄송합니다.\n", encoding="utf-8")
         for english in ("## 9.9.9\n", "- a list\n", "![x](y.png)\n", "Ends <!-- release-notes-end -->\n"):
             (notes_dir / "0.2.0.md").write_text("Sorry.\n\n" + english, encoding="utf-8")
-            with self.subTest(english=english), self.assertRaisesRegex(release_notes.NotesError, "plain paragraphs"):
+            with self.subTest(english=english), self.assertRaisesRegex(versions.NotesError, "plain paragraphs"):
                 self.write()
         (notes_dir / "0.2.0.md").write_text("抱歉。\n", encoding="utf-8")
-        with self.assertRaisesRegex(release_notes.NotesError, "not english|repeat a language"):
+        with self.assertRaisesRegex(versions.NotesError, "not english|repeat a language"):
             self.write()
 
     def test_the_additions_of_a_version_are_its_banners_and_its_developers_note(self):
@@ -847,15 +848,15 @@ class ModelRangeTests(unittest.TestCase):
         self.assertEqual(self.reply.requests, [])
 
     def test_a_missing_key_stops_before_any_request(self):
-        with self.assertRaisesRegex(release_notes.NotesError, "RELEASE_NOTES_API_KEY"):
+        with self.assertRaisesRegex(versions.NotesError, "RELEASE_NOTES_API_KEY"):
             self.write(environ={})
         self.assertEqual(self.reply.requests, [])
 
     def test_a_github_failure_is_reported_before_a_missing_key(self):
         def refused(sha):
-            raise release_notes.NotesError("GitHub refused the lookup")
+            raise versions.NotesError("GitHub refused the lookup")
 
-        with self.assertRaisesRegex(release_notes.NotesError, "GitHub refused the lookup"):
+        with self.assertRaisesRegex(versions.NotesError, "GitHub refused the lookup"):
             release_notes.write_with_model(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
                                            release_notes.Sources(self.root, self.reply, {}, refused))
         self.assertEqual(self.reply.requests, [])
@@ -1029,7 +1030,7 @@ class PublishTests(unittest.TestCase):
                 text = self.changelog(LEGACY_RECORDED, version)
                 self.assertEqual(release_notes.Changelog.parse(text).require_bundled().text(), text)
         for version in ("1.5.7", "1.5.8", "1.6.0", "2.0.0"):
-            with self.subTest(version=version), self.assertRaisesRegex(release_notes.NotesError, "Korean"):
+            with self.subTest(version=version), self.assertRaisesRegex(versions.NotesError, "Korean"):
                 release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED, version)).require_bundled()
         for version in ("1.5.6", "1.5.7", "1.6.0"):
             with self.subTest(version=version):
@@ -1039,7 +1040,7 @@ class PublishTests(unittest.TestCase):
     def test_recorded_new_notes_without_korean_fail_before_any_request(self):
         transport = Transport(model_reply(trilingual(fixed=[LAYERS])))
         text = self.changelog(LEGACY_RECORDED, "1.5.7")
-        with self.assertRaisesRegex(release_notes.NotesError, "Korean"):
+        with self.assertRaisesRegex(versions.NotesError, "Korean"):
             release_notes.published_notes(
                 release_notes.Release("1.5.7", "v1.5.6", "missing-revision", REPOSITORY), text, "2026-09-29",
                 ai=True, sources=release_notes.Sources(transport=transport, environ={}))
@@ -1081,7 +1082,7 @@ class PublishTests(unittest.TestCase):
             TRILINGUAL_RECORDED.replace("레이어가 제자리에 유지됨", "Layers stay in place"),
         )
         for body in malformed:
-            with self.subTest(body=body), self.assertRaises(release_notes.NotesError):
+            with self.subTest(body=body), self.assertRaises(versions.NotesError):
                 release_notes.require_localized_notes(body, "1.5.7")
 
     def test_localized_notes_carry_the_language_blocks_their_version_needs(self):
@@ -1090,20 +1091,20 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(list(release_notes.localized_blocks(bilingual, "1.5.6")), ["english", "chinese"])
         self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.6")), ["english", "chinese", "korean"])
         self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.7")), ["english", "chinese", "korean"])
-        with self.assertRaisesRegex(release_notes.NotesError, r"^Release notes for 1\.5\.7 are missing Korean"):
+        with self.assertRaisesRegex(versions.NotesError, r"^Release notes for 1\.5\.7 are missing Korean"):
             release_notes.localized_blocks(bilingual, "1.5.7")
-        with self.assertRaisesRegex(release_notes.NotesError, r"^Release notes must be ### English then"):
+        with self.assertRaisesRegex(versions.NotesError, r"^Release notes must be ### English then"):
             release_notes.localized_blocks("### 简体中文\n\n- 图层保持原位\n\n### English\n\n- Layers stay in place\n", "1.5.6")
 
     def test_english_only_history_is_not_published(self):
         listed = "### Fixed\n\n- Something\n"
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.published_notes(
                 release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), self.changelog(listed), "2026-01-01", ai=True)
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.published_notes(
                 release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), release_notes.CHANGELOG_PREAMBLE, "2026-01-01", ai=False)
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.require_localized_notes(listed, "0.2.0")
 
     def test_headings_and_links_cannot_stand_in_for_translated_notes(self):
@@ -1112,7 +1113,7 @@ class PublishTests(unittest.TestCase):
             "### English\n- Fixed a crash\n### 简体中文\n#### 修复\n**Full changelog**: https://example.com\n",
             "### English\n- Fixed a crash\n- Added a filter\n### 简体中文\n- 修复崩溃\n",
         ):
-            with self.subTest(body=body), self.assertRaises(release_notes.NotesError):
+            with self.subTest(body=body), self.assertRaises(versions.NotesError):
                 release_notes.require_localized_notes(body, "0.2.0")
 
     def test_a_banner_names_its_own_version(self):
@@ -1121,7 +1122,7 @@ class PublishTests(unittest.TestCase):
                                   .replace("### English\n", f"### English\n\n![WallpaperMachine]({english})\n")
                                   .replace("### 简体中文\n", f"### 简体中文\n\n![WallpaperMachine]({chinese})\n"))
         stolen = with_banner("Resources/ReleaseBanners/0.2.0.jpg", "Resources/ReleaseBanners/0.1.0.zh-Hans.jpg")
-        with self.assertRaisesRegex(release_notes.NotesError, "banner of 0.2.0"):
+        with self.assertRaisesRegex(versions.NotesError, "banner of 0.2.0"):
             release_notes.Changelog.parse(stolen).require_bundled()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -1134,7 +1135,7 @@ class PublishTests(unittest.TestCase):
             "Resources/ReleaseBanners/0.2.0.png", "Resources/ReleaseBanners/0.2.0.zh-Hans.jpg")).require_bundled(root=root)
 
     def test_a_banner_cannot_stand_in_for_a_translation(self):
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.require_localized_notes(
                 "### English\n\n- Fixed a crash\n\n### 简体中文\n\n![壁纸](Resources/ReleaseBanners/0.2.0.zh-Hans.jpg)\n", "0.2.0")
 
@@ -1144,7 +1145,7 @@ class PublishTests(unittest.TestCase):
         root = Path(directory.name)
         for path in ("Resources/ReleaseBanners/1.5.6.ko.jpg", "Resources/ReleaseBanners/1.5.7.ko.jpg", ""):
             body = TRILINGUAL_RECORDED.replace("### 한국어\n", f"### 한국어\n\n![배경화면]({path})\n")
-            with self.subTest(path=path), self.assertRaises(release_notes.NotesError):
+            with self.subTest(path=path), self.assertRaises(versions.NotesError):
                 release_notes.Changelog.parse(self.changelog(body, "1.5.7")).require_bundled(root=root)
         banners = root / release_notes.BANNERS
         banners.mkdir(parents=True)
@@ -1165,7 +1166,7 @@ class PublishTests(unittest.TestCase):
     def test_missing_historical_translation_blocks_publication(self):
         text = release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED)).with_section(
             "0.1.0", release_notes.Release("0.1.0").section("2026-01-01", "### English\n- Added a filter\n")).text()
-        with self.assertRaises(release_notes.NotesError):
+        with self.assertRaises(versions.NotesError):
             release_notes.published_notes(
                 release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), text, "2026-09-29", ai=True)
 
@@ -1192,7 +1193,7 @@ class PublishTests(unittest.TestCase):
         )
         for name, text, needle in cases:
             with self.subTest(heading=name):
-                with self.assertRaises(release_notes.NotesError) as raised:
+                with self.assertRaises(versions.NotesError) as raised:
                     release_notes.published_notes(
                         release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), text, "2026-09-29", ai=True)
                 self.assertIn(needle, str(raised.exception))
@@ -1210,7 +1211,7 @@ class PublishTests(unittest.TestCase):
             "## Unreleased\n\n### English\n\nUpcoming work.\n\n### 简体中文\n\n即将发布。\n\n"
             + self.changelog(LEGACY_RECORDED)
         )
-        with self.assertRaises(release_notes.NotesError) as raised:
+        with self.assertRaises(versions.NotesError) as raised:
             release_notes.rebuild_changelog(REPOSITORY, recorded=recorded)
         self.assertIn("Unreleased", str(raised.exception))
 
@@ -1218,12 +1219,12 @@ class PublishTests(unittest.TestCase):
         listed = "## 0.3.0 — 2026-02-01\n\n### Fixed\n\n- Something\n\n"
         unreleased = "## Unreleased\n\n" + LEGACY_RECORDED + "\n"
         for text, needle in ((listed + unreleased, "must be ### English"), (unreleased + listed, "Unreleased")):
-            with self.subTest(needle=needle), self.assertRaisesRegex(release_notes.NotesError, needle):
+            with self.subTest(needle=needle), self.assertRaisesRegex(versions.NotesError, needle):
                 release_notes.Changelog.parse(text).require_bundled()
 
     def test_a_heading_inside_an_inserted_section_is_refused_like_any_other(self):
         entry = release_notes.Release("0.2.0").section("2026-01-01", LEGACY_RECORDED + "\n## Also see\n\n" + LEGACY_RECORDED)
-        with self.assertRaisesRegex(release_notes.NotesError, "Also see"):
+        with self.assertRaisesRegex(versions.NotesError, "Also see"):
             release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("0.2.0", entry).require_bundled()
 
     def test_cli_release_body_reuses_the_section_and_its_heading_link(self):
@@ -1260,7 +1261,7 @@ class PublishTests(unittest.TestCase):
                 ["--tag", "0.2.0", "--release-body"],
             ):
                 with self.subTest(argv=argv):
-                    with self.assertRaises(release_notes.NotesError) as raised:
+                    with self.assertRaises(versions.NotesError) as raised:
                         release_notes.main(argv)
                     self.assertIn("Unreleased", str(raised.exception))
                     self.assertEqual(path.read_text(encoding="utf-8"), malformed)
@@ -1520,7 +1521,7 @@ class GitHubAuthorTests(unittest.TestCase):
     def test_any_other_refusal_stops_the_run(self):
         sha = "d" * 40
         GitHubCommits.replies[f"/repos/{REPOSITORY}/commits/{sha}"] = (401, {"message": "Bad credentials"})
-        with self.assertRaisesRegex(release_notes.NotesError, "HTTP 401"):
+        with self.assertRaisesRegex(versions.NotesError, "HTTP 401"):
             release_notes.github_author(REPOSITORY, sha, "token")
 
 

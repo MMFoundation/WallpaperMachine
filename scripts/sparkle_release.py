@@ -21,6 +21,7 @@ import zipfile
 
 import bump_version
 from lib.bundle_contract import APP_IDENTIFIER
+from lib.notes.versions import NotesError
 from lib.paths import BUILD, PROJECT_YML
 import release_notes
 
@@ -230,5 +231,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, ExpatError, ET.ParseError, zipfile.BadZipFile,
-            release_notes.NotesError, bump_version.VersionError) as error:
+            NotesError, bump_version.VersionError) as error:
         sys.exit(f"Sparkle update failed: {error}")

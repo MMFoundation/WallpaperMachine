@@ -43,8 +43,8 @@ from zipfile import BadZipFile
 
 import bump_version
 from lib.glyphs import markers
+from lib.notes.versions import NotesError
 from lib.paths import PROJECT_YML
-import release_notes
 import sparkle_release
 
 MARK = markers()
@@ -169,7 +169,7 @@ def validate_assets(tag, notes, assets, build, sparkle_public_key):
                                    sparkle_release.descriptions(manifest.get("changelog", ""), tag))
         return paths
     except (OSError, ValueError, TypeError, AttributeError, ParseError, ExpatError, BadZipFile,
-            bump_version.VersionError, release_notes.NotesError) as error:
+            bump_version.VersionError, NotesError) as error:
         raise PublishError(f"Cannot validate release assets: {error}") from error
 
 
