@@ -834,6 +834,12 @@ class PromptBudgetTests(unittest.TestCase):
         self.assertEqual([body[:3] for body in long if f"    {body[:release_notes.BODY_LIMIT]}…\n" in prompt],
                          [body[:3] for body in long[:exactly]], "Each body costs its cut length, so the budget ends exactly there")
 
+    def test_a_budget_reads_bodies_until_it_is_spent(self):
+        budget = release_notes.BodyBudget(4)
+        self.assertEqual(budget.lines("first\nbody", "  "), ["  first", "  body"],
+                         "A body that starts inside the budget is read whole")
+        self.assertEqual(budget.lines("second", "  "), [])
+
     def test_a_squash_merge_and_the_commits_after_it_share_one_budget(self):
         size = release_notes.BODY_LIMIT - 1
         started = -(-release_notes.BODIES_BUDGET // size)

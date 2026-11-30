@@ -659,12 +659,25 @@ def banner_names(version):
             for language in LANGUAGES for kind in BANNER_TYPES}
 
 
+def plain_paragraphs(path, root):
+    """A developer's note as its paragraphs, each on one line with a blank line between them.
+
+    The note is prose, so it may not open a heading, a list, a picture or the boundary
+    marker, any of which would change how the section is read.
+    """
+    paragraphs = [" ".join(chunk.split()) for chunk in re.split(r"\n[ \t]*\n", path.read_text(encoding="utf-8"))]
+    paragraphs = [paragraph for paragraph in paragraphs if paragraph]
+    for paragraph in paragraphs:
+        if paragraph.startswith(("#", "- ", "* ", "![", "**Full changelog**")) or "<!--" in paragraph:
+            raise NotesError(f"The developer's note {path.relative_to(root).as_posix()} must be plain "
+                             f"paragraphs, not {paragraph[:40]!r}")
+    return "\n\n".join(paragraphs)
+
+
 def developer_notes(version, root=ROOT):
     """The version's note from the developer in every language, one paragraph per line, or None.
 
     The note is all three files or none: a language without its own would read another's.
-    It is prose, so it may not open a heading, a list, a picture or the boundary marker,
-    any of which would change how the section is read.
     """
     number = display_version(version)
     paths = {language.code: Path(root) / DEVELOPER_NOTES / f"{number}{language.suffix}.md" for language in LANGUAGES}
@@ -674,15 +687,7 @@ def developer_notes(version, root=ROOT):
     if len(present) != len(paths):
         missing = ", ".join(paths[code].relative_to(root).as_posix() for code in paths if code not in present)
         raise NotesError(f"The developer's note of {number} is missing {missing}")
-    notes = {}
-    for code, path in paths.items():
-        paragraphs = [" ".join(chunk.split()) for chunk in re.split(r"\n[ \t]*\n", path.read_text(encoding="utf-8"))]
-        paragraphs = [paragraph for paragraph in paragraphs if paragraph]
-        for paragraph in paragraphs:
-            if paragraph.startswith(("#", "- ", "* ", "![", "**Full changelog**")) or "<!--" in paragraph:
-                raise NotesError(f"The developer's note {path.relative_to(root).as_posix()} must be plain "
-                                 f"paragraphs, not {paragraph[:40]!r}")
-        notes[code] = "\n\n".join(paragraphs)
+    notes = {code: plain_paragraphs(path, root) for code, path in paths.items()}
     require_translations(notes, f"developer's note of {number}")
     return notes
 
@@ -822,6 +827,42 @@ def is_feature_release(version, previous=None):
     return previous is not None and version_key(previous)[:2] < (major, minor)
 
 
+class BodyBudget:
+    """The room one prompt has left for commit bodies.
+
+    A body is cut at BODY_LIMIT before it is charged, and one that starts while any room
+    is left is read whole, so the bodies of a prompt can pass BODIES_BUDGET by one body.
+    """
+
+    def __init__(self, remaining):
+        self.remaining = remaining
+
+    def lines(self, text, indent):
+        """The rows of a body behind `indent`; none for an empty body or a spent budget."""
+        if not text or self.remaining <= 0:
+            return []
+        if len(text) > BODY_LIMIT:
+            text = text[:BODY_LIMIT].rstrip() + "…"
+        self.remaining -= len(text)
+        return [f"{indent}{row}".rstrip() for row in text.splitlines()]
+
+
+def commit_lines(entry, budget):
+    """One commit of the prompt: its hash and subject, then its body, or the commits a
+    squash merge lists, each with its own body. Internal work brings its subject only."""
+    sha, subject, body, internal = entry
+    lines = [f"* {sha} {subject}"]
+    if internal:
+        return lines
+    text, squashed = body_parts(body)
+    lines += budget.lines(text, "    ")
+    for part_subject, part_body, part_internal in squashed:
+        lines.append(f"    * {part_subject}")
+        if not part_internal:
+            lines += budget.lines(part_body, "      ")
+    return lines
+
+
 def model_prompt(version, previous, entries):
     """The user turn: the release, then its commits newest first.
 
@@ -839,27 +880,19 @@ def model_prompt(version, previous, entries):
     else:
         lines.append("This is a patch release: leave highlights empty.")
     lines.append("")
-    budget = BODIES_BUDGET
-
-    def add(text, indent):
-        nonlocal budget
-        if text and budget > 0:
-            if len(text) > BODY_LIMIT:
-                text = text[:BODY_LIMIT].rstrip() + "…"
-            budget -= len(text)
-            lines.extend(f"{indent}{row}".rstrip() for row in text.splitlines())
-
-    for sha, subject, body, internal in entries:
-        lines.append(f"* {sha} {subject}")
-        if not internal:
-            text, squashed = body_parts(body)
-            add(text, "    ")
-            for part_subject, part_body, part_internal in squashed:
-                lines.append(f"    * {part_subject}")
-                if not part_internal:
-                    add(part_body, "      ")
-        lines.append("")
+    budget = BodyBudget(BODIES_BUDGET)
+    for entry in entries:
+        lines += [*commit_lines(entry, budget), ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def refusal(error):
+    """What the gateway answered a refused request with: its own message, or the start of the body."""
+    detail = error.read().decode("utf-8", errors="replace").strip()
+    try:
+        return json.loads(detail)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        return detail[:300]
 
 
 def stream(url, key, payload):
@@ -879,21 +912,13 @@ def stream(url, key, payload):
                     raise NotesError(f"The release-notes model had not finished after {DEADLINE} seconds")
                 yield raw.decode("utf-8", errors="replace").rstrip("\r\n")
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace").strip()
-        try:
-            detail = json.loads(detail)["error"]["message"]
-        except (ValueError, KeyError, TypeError):
-            detail = detail[:300]
-        raise NotesError(f"The release-notes model refused the request (HTTP {error.code}): {detail}") from None
+        raise NotesError(f"The release-notes model refused the request (HTTP {error.code}): {refusal(error)}") from None
     except (urllib.error.URLError, OSError) as error:
         raise NotesError(f"Could not reach the release-notes model at {url}: {getattr(error, 'reason', error)}") from None
 
 
-def streamed_text(lines):
-    """The text of a streamed Messages API reply. Thinking blocks and pings are skipped;
-    an error event or a reply cut off at the token limit stops the run."""
-    text = []
-    stop = None
+def events(lines):
+    """The events of a server-sent reply: the JSON of every `data:` line but the closing `[DONE]`."""
     for line in lines:
         if not line.startswith("data:"):
             continue
@@ -904,6 +929,15 @@ def streamed_text(lines):
             event = json.loads(data)
         except ValueError:
             raise NotesError(f"The release-notes model sent an unreadable event: {data[:120]!r}") from None
+        yield event
+
+
+def streamed_text(lines):
+    """The text of a streamed Messages API reply. Thinking blocks and pings are skipped;
+    an error event or a reply cut off at the token limit stops the run."""
+    text = []
+    stop = None
+    for event in events(lines):
         kind = event.get("type")
         if kind == "content_block_delta" and event.get("delta", {}).get("type") == "text_delta":
             text.append(event["delta"].get("text", ""))
@@ -960,35 +994,38 @@ def parse_translations(value, label, extra=()):
     return texts
 
 
+def resolve_citation(cited, available, label):
+    """The one commit of `available` whose hash starts with `cited`; a value that is no hash,
+    or a hash that matches no commit or more than one, stops the run."""
+    prefix = cited.strip().lower() if isinstance(cited, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{4,40}", prefix):
+        raise NotesError(f"The release-notes model's {label}.commits holds {cited!r}, not a commit hash")
+    matches = [entry for entry in available if entry.sha.lower().startswith(prefix)]
+    if len(matches) != 1:
+        problem = "matches no commit of this release" if not matches else "names more than one commit"
+        raise NotesError(f"The release-notes model's {label}.commits: {cited!r} {problem}")
+    return matches[0]
+
+
 def cited_commits(value, available, label):
     """The commits a bullet names, resolved against the range, in the order given.
 
-    Each entry is a hash prefix of a commit in `available`; an empty or non-list value,
-    a hash that matches no commit or more than one stops the run.
+    Each entry is a hash prefix of a commit in `available`; an empty or non-list value
+    stops the run. A commit named twice is kept once, where it was first named.
     """
     if not isinstance(value, list) or not value:
         raise NotesError(f"The release-notes model's {label}.commits must list the commits the bullet describes")
     resolved = []
     for cited in value:
-        prefix = cited.strip().lower() if isinstance(cited, str) else ""
-        if not re.fullmatch(r"[0-9a-f]{4,40}", prefix):
-            raise NotesError(f"The release-notes model's {label}.commits holds {cited!r}, not a commit hash")
-        matches = [entry for entry in available if entry.sha.lower().startswith(prefix)]
-        if len(matches) != 1:
-            problem = "matches no commit of this release" if not matches else "names more than one commit"
-            raise NotesError(f"The release-notes model's {label}.commits: {cited!r} {problem}")
-        if matches[0] not in resolved:
-            resolved.append(matches[0])
+        commit = resolve_citation(cited, available, label)
+        if commit not in resolved:
+            resolved.append(commit)
     return tuple(resolved)
 
 
-def parse_notes(text, available=()):
-    """The model's JSON reply as language-keyed summary and section bullets, checked.
-
-    Missing sections are empty. Summary and every bullet require English, Simplified
-    Chinese and Korean strings; a missing language or incorrect script stops the run.
-    Every bullet names the commits of `available` it describes.
-    """
+def decode_reply(text):
+    """The JSON object the model replied with, in a code fence or not, holding nothing but
+    the summary and the sections."""
     reply = text.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", reply, re.DOTALL)
     if fenced:
@@ -1000,20 +1037,36 @@ def parse_notes(text, available=()):
     keys = {"summary", *(key for key, _ in MODEL_SECTIONS)}
     if not isinstance(data, dict) or set(data) - keys:
         raise NotesError(f"The release-notes model replied with unexpected fields: {text.strip()[:200]!r}")
+    return data
+
+
+def parse_bullets(key, items, available):
+    """The bullets of one section, each with the commits it cites. A bullet whose
+    translations are all empty is left out, after its citations are checked."""
+    if not isinstance(items, list):
+        raise NotesError(f"The release-notes model's {key!r} is not a list of translated bullets")
+    bullets = []
+    for index, item in enumerate(items):
+        label = f"{key}[{index}]"
+        translations = parse_translations(item, label, extra=("commits",))
+        cited = cited_commits(item["commits"], available, label)
+        if translations:
+            bullets.append(Bullet(translations, cited))
+    return bullets
+
+
+def parse_notes(text, available=()):
+    """The model's JSON reply as language-keyed summary and section bullets, checked.
+
+    Missing sections are empty. Summary and every bullet require English, Simplified
+    Chinese and Korean strings; a missing language or incorrect script stops the run.
+    Every bullet names the commits of `available` it describes.
+    """
+    data = decode_reply(text)
     parsed = parse_translations(data.get("summary"), "summary")
     notes = {"summary": parsed or {code: "" for code in BY_CODE}}
     for key, _ in MODEL_SECTIONS:
-        items = data.get(key) or []
-        if not isinstance(items, list):
-            raise NotesError(f"The release-notes model's {key!r} is not a list of translated bullets")
-        bullets = []
-        for index, item in enumerate(items):
-            label = f"{key}[{index}]"
-            translations = parse_translations(item, label, extra=("commits",))
-            cited = cited_commits(item["commits"], available, label)
-            if translations:
-                bullets.append(Bullet(translations, cited))
-        notes[key] = bullets
+        notes[key] = parse_bullets(key, data.get(key) or [], available)
     return notes
 
 
@@ -1083,6 +1136,24 @@ def language_blocks(text):
     return {language.code: body[match.end():end] for language, match, end in zip(LANGUAGES, headings, ends)}
 
 
+def require_own_banners(body, version):
+    """Every picture line of the notes is a banner of `version`."""
+    for line in body.splitlines():
+        if "![" not in line:
+            continue
+        match = BANNER.fullmatch(line)
+        if not match or match.group("path") not in banner_names(version):
+            raise NotesError(f"The banner of {display_version(version)} must name its own version in "
+                             f"{BANNERS.as_posix()}, not {line!r}.")
+
+
+def prose(block):
+    """What a language block says: headings, the compare link and banner pictures are not
+    translated content."""
+    return "\n".join(line for line in block.splitlines()
+                     if not line.startswith(("#", "**Full changelog**")) and not BANNER.fullmatch(line)).strip()
+
+
 def require_localized_notes(text, version):
     """Bundled notes: ordered language blocks with prose and matching bullet counts.
 
@@ -1099,25 +1170,35 @@ def require_localized_notes(text, version):
         )
     if version_key(version) >= KOREAN_NOTES_VERSION and KOREAN.code not in blocks:
         raise NotesError(f"Release notes for {display_version(version)} are missing Korean (### 한국어)")
-    for line in body.splitlines():
-        if "![" not in line:
-            continue
-        match = BANNER.fullmatch(line)
-        if not match or match.group("path") not in banner_names(version):
-            raise NotesError(f"The banner of {display_version(version)} must name its own version in "
-                             f"{BANNERS.as_posix()}, not {line!r}.")
-    # Headings, the compare link and banner pictures are not translated content.
-    prose = {
-        code: "\n".join(line for line in block.splitlines()
-                        if not line.startswith("#") and not line.startswith("**Full changelog**")
-                        and not BANNER.fullmatch(line)).strip()
-        for code, block in blocks.items()
-    }
-    require_translations(prose, "recorded notes")
-    counts = {len(re.findall(r"^[-*] ", block, re.MULTILINE)) for block in prose.values()}
+    require_own_banners(body, version)
+    translated = {code: prose(block) for code, block in blocks.items()}
+    require_translations(translated, "recorded notes")
+    counts = {len(re.findall(r"^[-*] ", block, re.MULTILINE)) for block in translated.values()}
     if len(counts) != 1:
         raise NotesError("Release notes have different numbers of translated changes")
     return text
+
+
+def heading_token(line):
+    """What a `##` line gives for its version: the link text of `## [x.y.z](<compare link>) (YYYY-MM-DD)`,
+    the first word of the older `## x.y.z — YYYY-MM-DD`, or None when the line is neither."""
+    if not line.startswith("## "):
+        return None
+    rest = line[3:].lstrip(" ")
+    if not rest.startswith("["):
+        return rest.split(" ", 1)[0].strip()
+    linked = LINKED_HEADING.match(rest.rstrip("\n"))
+    return linked.group("token") if linked else None
+
+
+def is_version_component(number):
+    """One of the three numbers of a version as Swift parses it: ASCII digits, no leading
+    zero, within a signed 64-bit integer."""
+    if not number.isascii() or not number.isdigit():
+        return False
+    if len(number) > 1 and number.startswith("0"):
+        return False
+    return len(number) <= 19 and int(number) <= (1 << 63) - 1
 
 
 def bundled_heading_version(line):
@@ -1128,23 +1209,12 @@ def bundled_heading_version(line):
     semantic version: optional `v`/`V`, three numeric components, no leading zeros.
     `## Unreleased` and a `## ` line inside notes are not versions.
     """
-    if not line.startswith("## "):
+    token = heading_token(line)
+    if token is None:
         return None
-    rest = line[3:].lstrip(" ")
-    if rest.startswith("["):
-        linked = LINKED_HEADING.match(rest.rstrip("\n"))
-        if not linked:
-            return None
-        token = linked.group("token")
-    else:
-        token = rest.split(" ", 1)[0].strip()
     token = token[1:] if token[:1] in "vV" else token
     numbers = token.split(".")
-    if len(numbers) != 3 or any(
-        not number.isascii() or not number.isdigit() or (len(number) > 1 and number.startswith("0"))
-        or len(number) > 19 or int(number) > (1 << 63) - 1
-        for number in numbers
-    ):
+    if len(numbers) != 3 or not all(is_version_component(number) for number in numbers):
         return None
     return tuple(int(number) for number in numbers)
 
