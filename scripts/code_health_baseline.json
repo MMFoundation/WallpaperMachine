@@ -183,7 +183,7 @@
   "Renderer/Engine/src/Scene/Particle/WPParticleRawGener.cpp": 6.1,
   "Renderer/Engine/src/Scene/RenderCommon/CopyElision.cpp": 8.5,
   "Renderer/Engine/src/Scene/RenderCommon/SceneToRenderGraph.cpp": 2.2,
-  "Renderer/Engine/src/Scene/RenderCommon/StaticSubgraphCache.cpp": 4.9,
+  "Renderer/Engine/src/Scene/RenderCommon/StaticSubgraphCache.cpp": 5.9,
   "Renderer/Engine/src/Scene/RenderCommon/include/RenderCommon/SceneRaster.hpp": 5.3,
   "Renderer/Engine/src/Scene/RenderGraph/DependencyGraph.cpp": 8.5,
   "Renderer/Engine/src/Scene/RenderGraph/RenderGraph.cpp": 5.4,
