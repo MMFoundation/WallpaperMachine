@@ -556,6 +556,20 @@ class ModelReplyTests(unittest.TestCase):
         with self.assertRaisesRegex(release_notes.NotesError, "Overloaded"):
             release_notes.streamed_text(lines)
 
+    def test_an_error_event_says_its_message_else_its_type_else_itself(self):
+        said = {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+        typed = {"type": "error", "error": {"type": "overloaded_error"}}
+        bare = {"type": "error", "error": {}}
+        empty = {"type": "error", "error": None}
+        self.assertEqual([release_notes.failure(event) for event in (said, typed, bare, empty)],
+                         ["Overloaded", "overloaded_error", bare, empty])
+
+    def test_the_stream_passes_events_on_until_an_error_event_ends_it(self):
+        stream = release_notes.events(['data: {"type": "ping"}', 'data: {"type": "error", "error": {"type": "overloaded_error"}}'])
+        self.assertEqual(next(stream), {"type": "ping"})
+        with self.assertRaisesRegex(release_notes.NotesError, r"^The release-notes model failed: overloaded_error$"):
+            next(stream)
+
     def test_the_gateway_base_may_name_its_api_version(self):
         self.assertEqual(release_notes.model_settings(KEY)[0], "https://sub2api.moraxcheng.me/v1/messages")
         with_version = dict(KEY, RELEASE_NOTES_API_BASE="https://gateway.example/v1/")
@@ -1069,6 +1083,17 @@ class PublishTests(unittest.TestCase):
         for body in malformed:
             with self.subTest(body=body), self.assertRaises(release_notes.NotesError):
                 release_notes.require_localized_notes(body, "1.5.7")
+
+    def test_localized_notes_carry_the_language_blocks_their_version_needs(self):
+        bilingual = "### English\n\n- Layers stay in place\n\n### 简体中文\n\n- 图层保持原位\n"
+        trilingual = bilingual + "\n### 한국어\n\n- 레이어가 제자리에 유지됨\n"
+        self.assertEqual(list(release_notes.localized_blocks(bilingual, "1.5.6")), ["english", "chinese"])
+        self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.6")), ["english", "chinese", "korean"])
+        self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.7")), ["english", "chinese", "korean"])
+        with self.assertRaisesRegex(release_notes.NotesError, r"^Release notes for 1\.5\.7 are missing Korean"):
+            release_notes.localized_blocks(bilingual, "1.5.7")
+        with self.assertRaisesRegex(release_notes.NotesError, r"^Release notes must be ### English then"):
+            release_notes.localized_blocks("### 简体中文\n\n- 图层保持原位\n\n### English\n\n- Layers stay in place\n", "1.5.6")
 
     def test_english_only_history_is_not_published(self):
         listed = "### Fixed\n\n- Something\n"
