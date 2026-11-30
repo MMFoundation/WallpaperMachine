@@ -31,6 +31,7 @@ use wallpaper_core::{
     render::RendererSurfaceCounters,
 };
 
+use super::SceneControl;
 use super::facade_readiness::FirstFrameReadiness;
 use super::audio_requests::{CaptureAssembly, CaptureEvents, CaptureMailbox, audio_capture_error, start_capture_lane};
 
@@ -61,8 +62,59 @@ pub struct AudioCaptureDemand {
 /// does not switch renderer counting on.
 pub use wallpaper_core::SceneRuntimeReport;
 
+/// What the bridge needs from the scene engine.
+///
+/// A live change to one open scene is a [`SceneControl`], applied by
+/// [`control_scene`](Self::control_scene). The named setters for those changes,
+/// [`set_audio_volume`](Self::set_audio_volume) and the sixteen like it, send
+/// their control through it. An implementation overrides `control_scene` or
+/// every named setter: each default calls the other, so one that overrides
+/// neither recurses until the stack overflows. Both are offered because one
+/// implementation, the independently authored `ControlledEngine` of the
+/// mounted tests, keeps its named setters and reaches them through the default
+/// `control_scene`.
 pub trait EngineFacade: Send + Sync + 'static {
-    fn update_media(&self, handle: SceneHandle, enabled: bool, state: wallpaper_core::media::MediaPollResult) -> EngineFuture<()>;
+    /// Applies one live change to one open scene. The default hands it to the
+    /// named setter for its kind.
+    fn control_scene(&self, handle: SceneHandle, control: SceneControl) -> EngineFuture<()> {
+        match control {
+            SceneControl::Media { enabled, state } => self.update_media(handle, enabled, state),
+            SceneControl::Volume(volume) => self.set_audio_volume(handle, volume),
+            SceneControl::Muted(muted) => self.set_audio_muted(handle, muted),
+            SceneControl::AudioResponse(enabled) => {
+                self.set_audio_response_enabled(handle, enabled)
+            }
+            SceneControl::MediaIntegration(enabled) => {
+                self.set_media_integration_enabled(handle, enabled)
+            }
+            SceneControl::MediaEvent(json) => self.submit_media_event_json(handle, json),
+            SceneControl::MediaArtwork {
+                width,
+                height,
+                rgba,
+            } => self.apply_system_media_artwork(handle, width, height, rgba),
+            SceneControl::AudioCapture(enabled) => self.set_audio_capture_enabled(handle, enabled),
+            SceneControl::ScalingMode(mode) => self.set_scaling_mode(handle, mode),
+            SceneControl::ScalingFactor(factor) => self.set_scaling_factor(handle, factor),
+            SceneControl::Framing(framing) => self.set_framing(handle, framing),
+            SceneControl::PreviewFraming(framing) => self.preview_framing(handle, framing),
+            SceneControl::Fps(fps) => self.set_fps(handle, fps),
+            SceneControl::RenderScale(scale) => self.set_render_scale(handle, scale),
+            SceneControl::MousePosition { x, y } => self.set_mouse_position(handle, x, y),
+            SceneControl::MouseButton { button, pressed } => {
+                self.set_mouse_button(handle, button, pressed)
+            }
+            SceneControl::MouseEntered(entered) => self.set_mouse_entered(handle, entered),
+        }
+    }
+    fn update_media(
+        &self,
+        handle: SceneHandle,
+        enabled: bool,
+        state: wallpaper_core::media::MediaPollResult,
+    ) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::Media { enabled, state })
+    }
     fn reconcile_scenes(&self, scenes: Vec<SceneDesc>) -> EngineFuture<Vec<SceneResult>>;
     fn refresh_displays(&self) -> EngineFuture<()>;
     fn display_snapshot(&self) -> Vec<DisplaySnapshotEntry>;
@@ -93,13 +145,24 @@ pub trait EngineFacade: Send + Sync + 'static {
     /// must not stop a visible one, so occlusion is applied here rather than
     /// through `set_all_paused`.
     fn set_display_paused(&self, display_id: u32, paused: bool) -> EngineFuture<()>;
-    fn set_audio_volume(&self, handle: SceneHandle, volume: AudioVolume) -> EngineFuture<()>;
-    fn set_audio_muted(&self, handle: SceneHandle, muted: bool) -> EngineFuture<()>;
-    fn set_audio_response_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()>;
-    fn set_media_integration_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()>;
+    fn set_audio_volume(&self, handle: SceneHandle, volume: AudioVolume) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::Volume(volume))
+    }
+    fn set_audio_muted(&self, handle: SceneHandle, muted: bool) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::Muted(muted))
+    }
+    fn set_audio_response_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::AudioResponse(enabled))
+    }
+    fn set_media_integration_enabled(
+        &self,
+        handle: SceneHandle,
+        enabled: bool,
+    ) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::MediaIntegration(enabled))
+    }
     fn submit_media_event_json(&self, handle: SceneHandle, json: String) -> EngineFuture<()> {
-        let _ = (handle, json);
-        async move { Ok(()) }.boxed()
+        self.control_scene(handle, SceneControl::MediaEvent(json))
     }
     fn apply_system_media_artwork(
         &self,
@@ -108,24 +171,40 @@ pub trait EngineFacade: Send + Sync + 'static {
         height: u32,
         rgba: Vec<u8>,
     ) -> EngineFuture<()> {
-        let _ = (handle, width, height, rgba);
-        async move { Ok(()) }.boxed()
+        self.control_scene(
+            handle,
+            SceneControl::MediaArtwork {
+                width,
+                height,
+                rgba,
+            },
+        )
     }
     /// Registers or releases one scene as a system-audio capture consumer.
     /// The scene's own audio-response switch is `set_audio_response_enabled`.
-    fn set_audio_capture_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()>;
+    fn set_audio_capture_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::AudioCapture(enabled))
+    }
     fn audio_capture_registered(&self, handle: SceneHandle) -> EngineFuture<bool>;
-    fn set_scaling_mode(&self, handle: SceneHandle, mode: ScalingMode) -> EngineFuture<()>;
-    fn set_scaling_factor(&self, handle: SceneHandle, factor: f64) -> EngineFuture<()>;
+    fn set_scaling_mode(&self, handle: SceneHandle, mode: ScalingMode) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::ScalingMode(mode))
+    }
+    fn set_scaling_factor(&self, handle: SceneHandle, factor: f64) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::ScalingFactor(factor))
+    }
     /// Live-moves the presented wallpaper inside the room its display leaves
     /// around it. Nothing is rebuilt, and the engine refuses a position that
     /// is not a fraction between 0 and 1.
-    fn set_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()>;
+    fn set_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::Framing(framing))
+    }
     /// Shows a scene at a position while a drag is under way, without making it
     /// the scene's position: the renderer follows, the engine's stored state
     /// does not, and a later `set_framing` commits it. The engine refuses a
     /// position that is not a fraction between 0 and 1.
-    fn preview_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()>;
+    fn preview_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::PreviewFraming(framing))
+    }
     /// Shows a scene a whole property document while an edit is under way,
     /// without making it the scene's look: the renderer follows, the engine's
     /// stored state does not, so the next time the scene is loaded it shows
@@ -167,10 +246,14 @@ pub trait EngineFacade: Send + Sync + 'static {
         &self,
         project_json: &std::path::Path,
     ) -> Result<wallpaper_core::SceneTraits, EngineError>;
-    fn set_fps(&self, handle: SceneHandle, fps: u32) -> EngineFuture<()>;
+    fn set_fps(&self, handle: SceneHandle, fps: u32) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::Fps(fps))
+    }
     /// Live-updates one scene's internal rasterization scale. Resizes render
     /// targets in place; it must not reparse the project or reopen video.
-    fn set_render_scale(&self, handle: SceneHandle, scale: f32) -> EngineFuture<()>;
+    fn set_render_scale(&self, handle: SceneHandle, scale: f32) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::RenderScale(scale))
+    }
     /// Samples the system pointer once and hands the result to the scenes.
     /// The bridge's mouse poller calls it repeatedly while
     /// polling is enabled.
@@ -178,15 +261,26 @@ pub trait EngineFacade: Send + Sync + 'static {
     /// Tells one scene where the pointer is.
     /// The position is relative to the scene, not to the screen,
     /// so a caller that reads a global point converts it first.
-    fn set_mouse_position(&self, handle: SceneHandle, x: f64, y: f64) -> EngineFuture<()>;
+    fn set_mouse_position(&self, handle: SceneHandle, x: f64, y: f64) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::MousePosition { x, y })
+    }
     /// Delivers a button edge to one scene: `pressed` is true when the button
     /// goes down and false when it is released.
     /// `button` is the system's number for the button.
-    fn set_mouse_button(&self, handle: SceneHandle, button: u32, pressed: bool) -> EngineFuture<()>;
+    fn set_mouse_button(
+        &self,
+        handle: SceneHandle,
+        button: u32,
+        pressed: bool,
+    ) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::MouseButton { button, pressed })
+    }
     /// Reports that the pointer entered or left the scene's display.
     /// It is separate from the position updates so that a scene is told when
     /// the pointer has gone, not only where it was last seen.
-    fn set_mouse_entered(&self, handle: SceneHandle, entered: bool) -> EngineFuture<()>;
+    fn set_mouse_entered(&self, handle: SceneHandle, entered: bool) -> EngineFuture<()> {
+        self.control_scene(handle, SceneControl::MouseEntered(entered))
+    }
     /// Opens a window on the display the selector names and returns its
     /// scene handle, or `None` when no connected display matches.
     /// What the window shows is decided by the assignment of its display.

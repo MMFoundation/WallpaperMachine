@@ -11,6 +11,7 @@ pub mod lut_catalog;
 mod render_settings;
 pub(crate) use render_settings::select_render_setting;
 pub(crate) mod revalidate;
+mod scene_control;
 pub mod scene_traits;
 
 pub use activation::{ActivationInputs, AudioGain, RenderBackendSurvey, VideoBackendRouting};
@@ -25,6 +26,7 @@ pub(crate) use facade::{
     handle_audio_restart_retry, handle_output_device_change, handle_tap_stall_check,
 };
 pub use live_overlay::LiveOverlay;
+pub use scene_control::SceneControl;
 
 #[cfg(test)]
 pub(crate) mod mounted_readiness {

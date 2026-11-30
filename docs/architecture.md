@@ -739,6 +739,10 @@ display-save failure and no-reconcile Apply retain their separate publication ru
 targets, through the facade's existing serialized turn, audio exclusion and prune
 ordering. `engine/audio_requests.rs` owns serialized capture requests; permission,
 live-demand sampling, retry/watch policy and capture-owner lifetime remain distinct.
+`engine/scene_control.rs` holds `SceneControl`, one live change to one open scene such
+as a volume, a position or a pointer edge. `EngineFacade::control_scene` applies it and
+the trait's seventeen named setters (`set_audio_volume` and the rest) are written once
+in terms of it, so an engine implements either `control_scene` or every named setter.
 `actor/state_values.rs` prepares draft/configuration values without owning engine
 completion or persistence. `actor/projection_values.rs` filters and annotates the
 library in one pass and measures filesystem sizes; the bounded shader-cache size
