@@ -1254,7 +1254,7 @@ class ThanksTests(unittest.TestCase):
     """Who a release thanks, and the line every language block ends with."""
 
     def thanked(self, *entries, lookup=None):
-        return release_notes.outside_contributors(entries, REPOSITORY, {}, lookup)
+        return release_notes.outside_contributors(entries, release_notes.AuthorDirectory.for_repository(REPOSITORY, {}, lookup))
 
     def test_outside_authors_are_thanked_by_login_oldest_first(self):
         newest_first = (
@@ -1330,6 +1330,21 @@ class ThanksTests(unittest.TestCase):
                 with self.subTest(code=code, count=count):
                     self.assertEqual(release_notes.BY_CODE[code].thanks_line(logins[:count]), line)
 
+    def test_a_directory_finds_each_address_once_a_bot_and_nobody_included(self):
+        asked = []
+
+        def lookup(sha):
+            asked.append(sha)
+            return {"a" * 40: ("Person", "User"), "b" * 40: ("Maker[bot]", "Bot")}.get(sha)
+
+        directory = release_notes.AuthorDirectory(lookup)
+        commits = (authored("Person@example.com", "a" * 40), authored("maker@example.com", "b" * 40),
+                   authored("nobody@example.com", "c" * 40), authored("PERSON@example.com", "d" * 40),
+                   authored("Maker@example.com", "e" * 40), authored("nobody@example.com", "f" * 40),
+                   authored("9+helper@users.noreply.github.com", "0" * 40))
+        self.assertEqual([directory.login(commit) for commit in commits], ["Person", None, None, "Person", None, None, "helper"])
+        self.assertEqual(asked, ["a" * 40, "b" * 40, "c" * 40], "A noreply address names its login without a lookup")
+
     def test_github_is_asked_once_for_each_address_oldest_commit_first(self):
         asked = []
 
@@ -1386,7 +1401,8 @@ class GitHubAuthorTests(unittest.TestCase):
         sha = "a" * 40
         GitHubCommits.replies[f"/repos/{REPOSITORY}/commits/{sha}"] = (200, {"author": {"login": "person", "type": "User"}})
         thanked = release_notes.outside_contributors(
-            [authored("person@example.com", sha)], REPOSITORY, {release_notes.GITHUB_TOKEN_VARIABLE: "token"})
+            [authored("person@example.com", sha)],
+            release_notes.AuthorDirectory.for_repository(REPOSITORY, {release_notes.GITHUB_TOKEN_VARIABLE: "token"}))
         self.assertEqual(thanked, ("person",))
         self.assertEqual(GitHubCommits.requests[0][1]["authorization"], "Bearer token")
 

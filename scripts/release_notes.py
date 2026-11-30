@@ -589,38 +589,68 @@ def github_author(repo, sha, token):
     return (author["login"], author.get("type")) if author.get("login") else None
 
 
-def outside_contributors(entries, repo=None, environ=None, lookup=None):
+class AuthorDirectory:
+    """The GitHub login behind each author address of a range, found once per address.
+
+    A GitHub noreply address names its login. Any other address is looked up with
+    `lookup(sha)`, GitHub's record of a commit, when there is a lookup; a bot or an address
+    GitHub links to no account gives None. The answer for an address's first commit stands
+    for every later commit from it, whatever the case of the address.
+    """
+
+    def __init__(self, lookup=None):
+        self.lookup = lookup
+        self.logins = {}
+
+    @classmethod
+    def for_repository(cls, repo, environ=None, lookup=None):
+        """The directory of a run: `lookup` when one is given, else GitHub's record when
+        RELEASE_NOTES_GITHUB_TOKEN is set and the repository is known, else none."""
+        if lookup is not None:
+            return cls(lookup)
+        environ = os.environ if environ is None else environ
+        token = environ.get(GITHUB_TOKEN_VARIABLE, "").strip()
+        if not (token and repo):
+            return cls()
+        return cls(lambda sha: github_author(repo, sha, token))
+
+    def login(self, entry):
+        """The login of `entry`'s author, or None."""
+        address = entry.email.strip()
+        if address.lower() not in self.logins:
+            self.logins[address.lower()] = self.find(address, entry.sha)
+        return self.logins[address.lower()]
+
+    def find(self, address, sha):
+        """The login a noreply `address` names, else the one GitHub records for the commit `sha`."""
+        noreply = NOREPLY.match(address)
+        if noreply:
+            return noreply.group("login")
+        if not (self.lookup and address):
+            return None
+        author = self.lookup(sha)
+        return author[0] if author and author[1] != "Bot" else None
+
+
+def is_outside(login):
+    """A login a release thanks: a GitHub account name that is not a maintainer's."""
+    return bool(login and LOGIN.match(login)) and login.lower() not in MAINTAINERS
+
+
+def outside_contributors(entries, directory):
     """The GitHub logins a release thanks, in the order of their first commit (oldest first).
 
-    A commit's author counts by the login in a GitHub noreply address, else by what
-    `lookup(sha)` answers (GitHub's record, asked once per address, when
-    RELEASE_NOTES_GITHUB_TOKEN is set); a co-author only by a noreply address. Maintainers
-    and bots are left out, and so is anyone without a login.
+    A commit's author counts by the login `directory` finds for its address; a co-author
+    only by a noreply address. Maintainers and bots are left out, and so is anyone
+    without a login. A login is thanked once, as it was first written.
     """
-    environ = os.environ if environ is None else environ
-    token = environ.get(GITHUB_TOKEN_VARIABLE, "").strip()
-    if lookup is None and token and repo:
-        lookup = lambda sha: github_author(repo, sha, token)  # noqa: E731
-    logins = {}
-    thanked = {}
-
-    def credit(login):
-        if login and LOGIN.match(login) and login.lower() not in MAINTAINERS:
-            thanked.setdefault(login.lower(), login)
-
+    logins = []
     for entry in reversed(list(entries)):
-        address = entry.email.strip()
-        if address.lower() not in logins:
-            noreply = NOREPLY.match(address)
-            author = None if noreply or not (lookup and address) else lookup(entry.sha)
-            if noreply:
-                logins[address.lower()] = noreply.group("login")
-            else:
-                logins[address.lower()] = author[0] if author and author[1] != "Bot" else None
-        credit(logins[address.lower()])
-        for match in CO_AUTHOR.finditer(entry.body or ""):
-            noreply = NOREPLY.match(match.group("email").strip())
-            credit(noreply and noreply.group("login"))
+        co_authors = (NOREPLY.match(match.group("email").strip()) for match in CO_AUTHOR.finditer(entry.body or ""))
+        logins += [directory.login(entry), *(noreply.group("login") for noreply in co_authors if noreply)]
+    thanked = {}
+    for login in filter(is_outside, logins):
+        thanked.setdefault(login.lower(), login)
     return tuple(thanked.values())
 
 
@@ -1261,7 +1291,7 @@ def write_with_model(version, previous, revision, repo=None, cwd=ROOT, transport
     developer = developer_notes(version, cwd)
     if not entries:
         return render_model_notes(version, empty_notes(), previous, repo, banners, developer=developer)
-    thanks = outside_contributors(available, repo, environ, lookup)
+    thanks = outside_contributors(available, AuthorDirectory.for_repository(repo, environ, lookup))
     url, model, key = model_settings(environ)
     payload = {
         "model": model,
@@ -1278,7 +1308,7 @@ def notes_for(version, previous, revision, repo=None, ai=False, cwd=ROOT, transp
     if ai:
         return write_with_model(version, previous, revision, repo, cwd, transport, environ, lookup)
     pairs = list(release_commits(previous, revision, cwd))
-    thanks = outside_contributors([entry for entry, _ in pairs], repo, environ, lookup)
+    thanks = outside_contributors([entry for entry, _ in pairs], AuthorDirectory.for_repository(repo, environ, lookup))
     return render(version, [change for _, change in pairs], previous, repo, thanks=thanks)
 
 
