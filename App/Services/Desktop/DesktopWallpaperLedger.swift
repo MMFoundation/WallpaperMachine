@@ -611,31 +611,30 @@ final class DesktopWallpaperLedger {
     /// lock screen's journal still names, with its entry: that journal puts the
     /// poster back when it restores, and only this entry knows what was under it.
     private func removeUnreferencedPosters(targets: [DesktopPictureTarget]) throws {
-        var census = PosterCensus()
+        var facts = PosterRetention.Facts(
+            posters: entries.mapValues(\.display), keep: Self.retainedPostersPerIncompleteDisplay)
         // A native-provider shutdown reloads WallpaperAgent asynchronously.
         // Its persisted poster is still in use even while the legacy API sees
         // an empty selection or an already-updated cache. Keep its original.
         for url in try workspace.referencedPictureURLs(targets: targets) where entry(for: url) != nil {
-            census.referenced.insert(url.lastPathComponent)
+            facts.referenced.insert(url.lastPathComponent)
         }
         // WallpaperAgent copies a poster some time after the write; deleting it
         // first makes the write fail as "no such file".
         for url in Set(inFlight.keys).union(unconfirmed.values.map(\.url)) where entry(for: url) != nil {
-            census.referenced.insert(url.lastPathComponent)
+            facts.referenced.insert(url.lastPathComponent)
         }
         for target in targets {
-            census.targeted.insert(target.display)
+            facts.targeted.insert(target.display)
             // The public-API fallback sees only the current Space.
-            if target.space == nil { census.incomplete.insert(target.display) }
+            if target.space == nil { facts.incomplete.insert(target.display) }
             guard let current = try? workspace.currentPicture(target: target) else {
-                census.incomplete.insert(target.display)
+                facts.incomplete.insert(target.display)
                 continue
             }
-            if entry(for: current.url) != nil { census.referenced.insert(current.url.lastPathComponent) }
+            if entry(for: current.url) != nil { facts.referenced.insert(current.url.lastPathComponent) }
         }
-        var obsolete = PosterRetention.obsolete(
-            posters: entries.mapValues(\.display), census: census,
-            keep: Self.retainedPostersPerIncompleteDisplay, date: modificationDate(of:))
+        var obsolete = PosterRetention.obsolete(facts, date: modificationDate(of:))
         if !obsolete.isEmpty {
             guard let journaled = journaledPictureURLs() else { return }
             let kept = Set(journaled.filter { entry(for: $0) != nil }.map(\.lastPathComponent))

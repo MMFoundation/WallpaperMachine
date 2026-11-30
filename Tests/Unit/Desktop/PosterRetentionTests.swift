@@ -81,10 +81,11 @@ final class PosterRetentionTests: XCTestCase {
     func testEveryCombinationDeletesOnlyThePostersNoDesktopCanStillShow() {
         for row in Self.rows {
             let name = "\(row.sight), referenced \(row.referenced.map(\.rawValue).sorted()), same second \(row.sameSecond)"
-            let census = PosterCensus(targeted: row.sight.targeted, incomplete: row.sight.incomplete,
-                                      referenced: Set(row.referenced.map(\.rawValue)))
+            let facts = PosterRetention.Facts(posters: Self.posters, keep: Self.keep, targeted: row.sight.targeted,
+                                              incomplete: row.sight.incomplete,
+                                              referenced: Set(row.referenced.map(\.rawValue)))
             var asked: [String] = []
-            let obsolete = PosterRetention.obsolete(posters: Self.posters, census: census, keep: Self.keep) { poster in
+            let obsolete = PosterRetention.obsolete(facts) { poster in
                 asked.append(poster)
                 let seconds: [String: Double] = [
                     Poster.newest.rawValue: 3, Poster.middle.rawValue: row.sameSecond ? 1 : 2, Poster.oldest.rawValue: 1,
