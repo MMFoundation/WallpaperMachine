@@ -175,8 +175,9 @@ the engine's CMake adds it (the readers' standalone build stays pure C++).
   mapping even when the bitstream carries no SEI messages.
   It refuses, with a message that starts "format not supported: ", VP8, AV1 without
   hardware decoding, 4:2:2 and 4:4:4 chroma, bit depths other than 8 and 10 and
-  unknown codecs; a damaged record is a different message. VP9 registers
-  VideoToolbox's supplemental decoder once.
+  unknown codecs (`ChooseCodec` makes that choice and picks the decoder and bit depth);
+  a damaged record is a different message. VP9 registers VideoToolbox's supplemental
+  decoder once.
 - `VtFrameDecoder.hpp/.mm`: a `VTDecompressionSession` that takes compressed samples and
   returns IOSurface-backed, Metal-compatible pixel buffers in display order (a scene's video
   import makes its plane textures on that IOSurface for as long as it uses the frame, not

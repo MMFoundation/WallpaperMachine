@@ -1428,5 +1428,90 @@ TEST_F(VtFrameDecoderTest, EachKeyFrameCarryingItsParameterSetsComesOutWithItsCo
     });
 }
 
+/// A stream as ChooseCodec reads it: the sample entry, its record if any and the
+/// depth the container states (0 for none).
+VideoStreamInfo SampleEntry(const char* codec, const char* config = "", std::vector<std::uint8_t> record = {},
+                            std::uint8_t bitDepth = 0)
+{
+    const auto code = [](const char* name) {
+        return std::strlen(name) == 4 ? FourCC(name[0], name[1], name[2], name[3]) : 0U;
+    };
+    VideoStreamInfo info;
+    info.codecFourcc  = code(codec);
+    info.configFourcc = code(config);
+    info.codecConfig  = std::move(record);
+    info.bitDepth     = bitDepth;
+    return info;
+}
+
+/// An hvcC record that lists no parameter sets and states `chromaFormatIdc`.
+std::vector<std::uint8_t> HvcCStating(std::uint8_t chromaFormatIdc)
+{
+    std::vector<std::uint8_t> record(23, 0);
+    record[0]  = 1;
+    record[16] = static_cast<std::uint8_t>(0xFC | chromaFormatIdc);
+    return record;
+}
+
+Vp9FrameHeader Vp9KeyFrame(std::uint8_t bitDepth, std::uint8_t subsampling)
+{
+    Vp9FrameHeader header;
+    header.keyFrame        = true;
+    header.hasColourConfig = true;
+    header.bitDepth        = bitDepth;
+    header.subsamplingX    = subsampling;
+    header.subsamplingY    = subsampling;
+    return header;
+}
+
+TEST(ChooseCodec, EachSampleEntryGetsItsDecoderAndDepthOrTheFirstReasonThisMacCannotDecodeIt)
+{
+    const auto refused = [](const char* reason) { return CodecChoice { 0, 0, reason }; };
+    const std::vector<std::uint8_t> baseline { 1, 66, 0, 30, 0xFF, 0xE0, 0 };
+    const std::vector<std::uint8_t> high422 { 1, 122, 0, 30, 0xFF, 0xE0, 0, 0xFC | 2, 0xF8, 0xF8, 0 };
+    const std::vector<std::uint8_t> av1C420 { 0x81, 0x00, 0x0C, 0x00 };
+    const std::vector<std::uint8_t> av1C444 { 0x81, 0x20, 0x00, 0x00 };
+    const CodecChoice av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+                                ? CodecChoice { kCMVideoCodecType_AV1, 8, {} }
+                                : refused("AV1 video needs a Mac with an AV1 hardware decoder (M3 or later)");
+    const struct {
+        const char*                   name;
+        VideoStreamInfo               info;
+        std::optional<Vp9FrameHeader> vp9;
+        CodecChoice                   expected;
+    } rows[] = {
+        { "avc1 stating no depth", SampleEntry("avc1", "avcC", baseline), {}, { kCMVideoCodecType_H264, 8, {} } },
+        { "avc3", SampleEntry("avc3", "avcC", baseline), {}, { kCMVideoCodecType_H264, 8, {} } },
+        { "hvc1 Main10", SampleEntry("hvc1", "hvcC", HvcCStating(1), 10), {}, { kCMVideoCodecType_HEVC, 10, {} } },
+        { "hev1", SampleEntry("hev1", "hvcC", HvcCStating(1)), {}, { kCMVideoCodecType_HEVC, 8, {} } },
+        { "vp09 from WebM, 10-bit by its key frame header", SampleEntry("vp09"), Vp9KeyFrame(10, 1),
+          { kCMVideoCodecType_VP9, 10, {} } },
+        { "vp09 whose container states a depth over the key frame header's", SampleEntry("vp09", "", {}, 8),
+          Vp9KeyFrame(10, 1), { kCMVideoCodecType_VP9, 8, {} } },
+        { "av01 4:2:0", SampleEntry("av01", "av1C", av1C420), {}, av1 },
+        { "VP8", SampleEntry("vp08"), {}, refused("VP8 video") },
+        { "an unknown sample entry", SampleEntry("mp4v"), {}, refused("video codec 'mp4v'") },
+        { "VP8 is refused before its depth", SampleEntry("vp08", "", {}, 12), {}, refused("VP8 video") },
+        { "High 4:2:2 H.264", SampleEntry("avc1", "avcC", high422), {}, refused("4:2:2 chroma video") },
+        { "4:4:4 HEVC", SampleEntry("hvc1", "hvcC", HvcCStating(3)), {}, refused("4:4:4 chroma video") },
+        { "4:4:4 AV1", SampleEntry("av01", "av1C", av1C444), {}, refused("4:4:4 chroma video") },
+        { "4:4:4 VP9 by its key frame header", SampleEntry("vp09"), Vp9KeyFrame(8, 0), refused("4:4:4 chroma video") },
+        { "chroma is refused before depth", SampleEntry("hvc1", "hvcC", HvcCStating(2), 12), {},
+          refused("4:2:2 chroma video") },
+        { "12-bit H.264", SampleEntry("avc1", "avcC", baseline, 12), {}, refused("12-bit video") },
+        { "12-bit VP9 by its key frame header", SampleEntry("vp09"), Vp9KeyFrame(12, 1), refused("12-bit video") },
+        { "depth is refused before the decoder is asked", SampleEntry("av01", "av1C", av1C420, 12), {},
+          refused("12-bit video") },
+    };
+    for (const auto& row : rows) {
+        SCOPED_TRACE(row.name);
+        const CodecChoice choice = ChooseCodec(row.info, row.vp9 ? &*row.vp9 : nullptr);
+        EXPECT_EQ(choice.refusal, row.expected.refusal);
+        if (! row.expected.refusal.empty()) continue;
+        EXPECT_EQ(choice.codecType, row.expected.codecType);
+        EXPECT_EQ(choice.bitDepth, row.expected.bitDepth);
+    }
+}
+
 } // namespace
 } // namespace wallpaper::media::apple

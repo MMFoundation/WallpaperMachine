@@ -32,6 +32,26 @@ enum class ChromaSubsampling : std::uint8_t { Unknown, Yuv420, Yuv422, Yuv444, M
 /// which callers treat as 4:2:0.
 ChromaSubsampling ChromaSubsamplingOf(const VideoStreamInfo& info, const Vp9FrameHeader* vp9);
 
+/// How a stream is decoded: its decoder and bit depth, or why this Mac cannot
+/// decode it.
+struct CodecChoice {
+    /// The CMVideoCodecType ('avc1', 'hvc1', 'av01', 'vp09').
+    std::uint32_t codecType { 0 };
+    /// 8 or 10.
+    std::uint8_t bitDepth { 8 };
+    /// Empty when this Mac can decode the stream. Otherwise what it cannot decode
+    /// ("VP8 video", "4:2:2 chroma video"), reported after `kFormatNotSupported`;
+    /// the other fields then say nothing.
+    std::string refusal;
+};
+
+/// The decoder the stream's sample entry names, the chroma layout and bit depth
+/// it states (`vp9` as for ChromaSubsamplingOf), and whether this Mac has the
+/// decoder, refused in that order: VP8 or an unknown codec, 4:2:2 or 4:4:4
+/// chroma, a depth other than 8 and 10, no decoder (VP9 registers VideoToolbox's
+/// supplemental decoder once; AV1 needs hardware decoding).
+CodecChoice ChooseCodec(const VideoStreamInfo& info, const Vp9FrameHeader* vp9);
+
 /// An owned CMVideoFormatDescriptionRef. Move only.
 class FormatDescription {
 public:
