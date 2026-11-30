@@ -69,7 +69,6 @@ impl From<BridgeBatteryMode> for crate::config::BatteryModeCfg {
 }
 use wallpaper_core::{
     DisplaySelector, FirstFrameCallback, WallpaperAssignment, WallpaperEngine,
-    media::audio::AudioVolume,
     project::{ScalingMode, SceneHandle, SceneResult},
 };
 
@@ -117,7 +116,7 @@ use crate::{
         state::BridgeActorState,
     },
     config::{ConfigStore, SceneResolutionCfg},
-    engine::{EngineFacade, LoadJournal, RealEngineFacade},
+    engine::{EngineFacade, LoadJournal, RealEngineFacade, SceneControl},
     media::SystemMediaStore,
     paths::BridgePaths,
     power::PowerWatcher,
@@ -806,10 +805,6 @@ impl ArcEngineFacade {
 }
 
 impl EngineFacade for ArcEngineFacade {
-    fn update_media(&self, handle: wallpaper_core::project::SceneHandle, enabled: bool,
-        state: wallpaper_core::media::MediaPollResult) -> futures_util::future::BoxFuture<'static, Result<(), wallpaper_core::EngineError>> {
-        self.0.update_media(handle, enabled, state)
-    }
     fn reconcile_scenes(
         &self,
         scenes: Vec<wallpaper_core::project::SceneDesc>,
@@ -984,65 +979,6 @@ impl EngineFacade for ArcEngineFacade {
         self.0.renderer_counters()
     }
 
-    fn set_audio_volume(
-        &self,
-        handle: SceneHandle,
-        volume: AudioVolume,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_audio_volume(handle, volume)
-    }
-
-    fn set_audio_muted(
-        &self,
-        handle: SceneHandle,
-        muted: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_audio_muted(handle, muted)
-    }
-
-    fn set_audio_response_enabled(
-        &self,
-        handle: SceneHandle,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_audio_response_enabled(handle, enabled)
-    }
-
-    fn set_media_integration_enabled(
-        &self,
-        handle: SceneHandle,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_media_integration_enabled(handle, enabled)
-    }
-
-    fn submit_media_event_json(
-        &self,
-        handle: SceneHandle,
-        json: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.submit_media_event_json(handle, json)
-    }
-
-    fn apply_system_media_artwork(
-        &self,
-        handle: SceneHandle,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0
-            .apply_system_media_artwork(handle, width, height, rgba)
-    }
-
-    fn set_audio_capture_enabled(
-        &self,
-        handle: SceneHandle,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_audio_capture_enabled(handle, enabled)
-    }
-
     fn set_audio_capture_demand(
         &self,
         demand: crate::engine::AudioCaptureDemand,
@@ -1055,38 +991,6 @@ impl EngineFacade for ArcEngineFacade {
         handle: SceneHandle,
     ) -> Pin<Box<dyn Future<Output = Result<bool, wallpaper_core::EngineError>> + Send>> {
         self.0.audio_capture_registered(handle)
-    }
-
-    fn set_scaling_mode(
-        &self,
-        handle: SceneHandle,
-        mode: ScalingMode,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_scaling_mode(handle, mode)
-    }
-
-    fn set_scaling_factor(
-        &self,
-        handle: SceneHandle,
-        factor: f64,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_scaling_factor(handle, factor)
-    }
-
-    fn set_framing(
-        &self,
-        handle: SceneHandle,
-        framing: wallpaper_core::project::SceneFraming,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_framing(handle, framing)
-    }
-
-    fn preview_framing(
-        &self,
-        handle: SceneHandle,
-        framing: wallpaper_core::project::SceneFraming,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.preview_framing(handle, framing)
     }
 
     fn preview_property_override(
@@ -1114,50 +1018,16 @@ impl EngineFacade for ArcEngineFacade {
         self.0.read_scene_traits(project_json)
     }
 
-    fn set_fps(
-        &self,
-        handle: SceneHandle,
-        fps: u32,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_fps(handle, fps)
-    }
-
-    fn set_render_scale(
-        &self,
-        handle: SceneHandle,
-        scale: f32,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_render_scale(handle, scale)
-    }
-
     fn poll_mouse_position(
         &self,
     ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
         self.0.poll_mouse_position()
     }
 
-    fn set_mouse_position(
-        &self,
-        handle: SceneHandle,
-        x: f64,
-        y: f64,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_mouse_position(handle, x, y)
-    }
-
-    fn set_mouse_button(
-        &self,
-        handle: SceneHandle,
-        button: u32,
-        pressed: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {
-        self.0.set_mouse_button(handle, button, pressed)
-    }
-
     // The next three calls pass straight through: the wrapped engine's future
     // is returned as it is, with no extra await, mapping or logging.
-    fn set_mouse_entered(&self, handle: SceneHandle, entered: bool) -> ForwardedUnit {
-        self.0.set_mouse_entered(handle, entered)
+    fn control_scene(&self, handle: SceneHandle, control: SceneControl) -> ForwardedUnit {
+        self.0.control_scene(handle, control)
     }
 
     fn create_window_for_display(&self, selector: DisplaySelector) -> ForwardedHandle {
