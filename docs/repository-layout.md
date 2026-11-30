@@ -136,6 +136,7 @@ scripts/                           developer command line; Python only
                                    dmg.py drag-to-install disk image, bundle_contract.py signed entitlements and
                                    Info.plist keys of the built app, notary.py Apple notarization and stapling,
                                    macho.py a Mach-O file's load commands and rpaths, read from otool listings,
+                                   spdx.py the SPDX license expression grammar and its verdict under a policy,
                                    wordmark.py logo outlines for brand.py,
                                    localization.py the language registry and string-format rules the catalog
                                    test and crowdin_sync.py share)

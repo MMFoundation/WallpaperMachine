@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Unit tests for the SPDX license expression grammar: tokens, identifiers, parse trees, errors and evaluation."""
+"""Unit tests for scripts/lib/spdx.py: the tokens, ids, parse trees and errors of the grammar, and its verdicts."""
 import sys
 import unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-import check_licenses  # noqa: E402
+from lib import spdx  # noqa: E402
+
+# The policy these tests evaluate under: the lower-case ids it accepts, as check_licenses.ALLOWED holds the project's.
+ALLOWED = frozenset({"mit", "apache-2.0", "gpl-2.0-or-later"})
 
 
 def atom(identifier, exception=None):
@@ -16,15 +19,15 @@ def atom(identifier, exception=None):
 def error_of(expression):
     """The message of the error the parser raises for an expression, or None when it parses."""
     try:
-        check_licenses.parse_expression(expression)
-    except check_licenses.ExpressionError as error:
+        spdx.parse_expression(expression)
+    except spdx.ExpressionError as error:
         return str(error)
     return None
 
 
 def evaluated(expression):
-    """(allowed, rejected atoms) of an expression under the project's policy."""
-    return check_licenses.evaluate(check_licenses.parse_expression(expression))
+    """(allowed, rejected atoms) of an expression under ALLOWED."""
+    return spdx.evaluate(spdx.parse_expression(expression), ALLOWED)
 
 
 class TokenTests(unittest.TestCase):
@@ -39,12 +42,12 @@ class TokenTests(unittest.TestCase):
             ("GPL-2.0+ WITH a/b", ["GPL-2.0+", "WITH", "a", "OR", "b"]),
         ):
             with self.subTest(expression=expression):
-                self.assertEqual(check_licenses.tokens_of(expression), tokens)
+                self.assertEqual(spdx.tokens_of(expression), tokens)
 
     def test_blanks_separate_tokens_and_each_parenthesis_is_one(self):
-        self.assertEqual(check_licenses.tokens_of("  mit   or (apache-2.0) "), ["mit", "or", "(", "apache-2.0", ")"])
-        self.assertEqual(check_licenses.tokens_of("((MIT))"), ["(", "(", "MIT", ")", ")"])
-        self.assertEqual(check_licenses.tokens_of(""), [])
+        self.assertEqual(spdx.tokens_of("  mit   or (apache-2.0) "), ["mit", "or", "(", "apache-2.0", ")"])
+        self.assertEqual(spdx.tokens_of("((MIT))"), ["(", "(", "MIT", ")", ")"])
+        self.assertEqual(spdx.tokens_of(""), [])
 
 
 class IdentifierTests(unittest.TestCase):
@@ -65,7 +68,7 @@ class IdentifierTests(unittest.TestCase):
             ("mit", "mit"),
         ):
             with self.subTest(token=token):
-                self.assertEqual(check_licenses.normalise_id(token), identifier)
+                self.assertEqual(spdx.normalise_id(token), identifier)
 
 
 class ParseTests(unittest.TestCase):
@@ -83,16 +86,16 @@ class ParseTests(unittest.TestCase):
             ("MIT/Apache-2.0 AND Zlib", ("or", [mit, ("and", [apache, zlib])])),
         ):
             with self.subTest(expression=expression):
-                self.assertEqual(check_licenses.parse_expression(expression), tree)
+                self.assertEqual(spdx.parse_expression(expression), tree)
 
     def test_operators_are_read_in_any_case_and_ids_keep_theirs(self):
-        self.assertEqual(check_licenses.parse_expression("mit or apache-2.0"), ("or", [atom("mit"), atom("apache-2.0")]))
-        self.assertEqual(check_licenses.parse_expression("MIT and Zlib"), ("and", [atom("MIT"), atom("Zlib")]))
+        self.assertEqual(spdx.parse_expression("mit or apache-2.0"), ("or", [atom("mit"), atom("apache-2.0")]))
+        self.assertEqual(spdx.parse_expression("MIT and Zlib"), ("and", [atom("MIT"), atom("Zlib")]))
 
     def test_an_exception_belongs_to_the_id_before_it_and_is_kept_as_written(self):
-        self.assertEqual(check_licenses.parse_expression("GPL-2.0-only WITH Classpath-exception-2.0"),
+        self.assertEqual(spdx.parse_expression("GPL-2.0-only WITH Classpath-exception-2.0"),
                          atom("GPL-2.0-only", "Classpath-exception-2.0"))
-        self.assertEqual(check_licenses.parse_expression("GPL-2.0+ with gpl-2.0 OR MIT"),
+        self.assertEqual(spdx.parse_expression("GPL-2.0+ with gpl-2.0 OR MIT"),
                          ("or", [atom("GPL-2.0-or-later", "gpl-2.0"), atom("MIT")]))
 
     def test_every_error_the_parser_raises_says_what_is_wrong(self):
@@ -166,6 +169,12 @@ class EvaluateTests(unittest.TestCase):
         ):
             with self.subTest(expression=expression):
                 self.assertEqual(evaluated(expression), (allowed, frozenset(rejected)))
+
+    def test_the_verdict_is_that_of_the_policy_it_is_given(self):
+        node = spdx.parse_expression("GPL-2.0-only WITH Classpath-exception-2.0 OR EPL-1.0")
+        self.assertEqual(spdx.evaluate(node, frozenset({"epl-1.0"})), (True, frozenset()))
+        self.assertEqual(spdx.evaluate(node, frozenset({"gpl-2.0-only"})), (True, frozenset()))
+        self.assertEqual(spdx.evaluate(node, ALLOWED), (False, frozenset({"GPL-2.0-only WITH Classpath-exception-2.0", "EPL-1.0"})))
 
 
 if __name__ == "__main__":

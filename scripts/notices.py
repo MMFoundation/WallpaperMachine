@@ -27,10 +27,11 @@ import re
 from types import SimpleNamespace
 
 import check_licenses
-from check_licenses import PASSING, ToolError, evaluate, merge, parse_expression
+from check_licenses import ALLOWED, PASSING, ToolError, merge
 from lib.glyphs import markers
 from lib.homebrew import KEG_LICENSE_FILE
 from lib.paths import ARTIFACTS, BUILD, ENGINE, ROOT, THIRD_PARTY, app_bundle
+from lib.spdx import evaluate, parse_expression
 
 MARK = markers()
 DEFAULT_OUTPUT = ARTIFACTS / "licenses/THIRD-PARTY-NOTICES.txt"
@@ -150,7 +151,7 @@ def chosen_ids(expression):
             return [node[1]]
         if node[0] == "and":
             return [identifier for child in node[1] for identifier in pick(child)]
-        options = [child for child in node[1] if evaluate(child)[0]] or list(node[1])
+        options = [child for child in node[1] if evaluate(child, ALLOWED)[0]] or list(node[1])
         best = min(options, key=lambda child: max((rank(identifier) for identifier in pick(child)), default=0))
         return pick(best)
 
