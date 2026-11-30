@@ -6,7 +6,7 @@
   "App/Services/Automation/WallpaperAutomationRule.swift": 8.9,
   "App/Services/Automation/WallpaperAutomationScheduler.swift": 7.9,
   "App/Services/Desktop/DesktopSpaceWallpaperAPI.swift": 8.5,
-  "App/Services/Desktop/DesktopWallpaperLedger.swift": 6.6,
+  "App/Services/Desktop/DesktopWallpaperLedger.swift": 7.4,
   "App/Services/Desktop/DesktopWallpaperStoreRestoration.swift": 8.7,
   "App/Services/Desktop/DesktopWallpaperSync.swift": 8.3,
   "App/Services/Desktop/DesktopWidget.swift": 8.4,
