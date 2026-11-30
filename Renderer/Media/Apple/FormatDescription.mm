@@ -184,40 +184,62 @@ bool Av1StatesFullRange(const VideoStreamInfo& info, const std::uint8_t* firstSa
 
 // --- Colour ---------------------------------------------------------------------
 
+/// An H.273 colour code and the Core Media name for it.
+struct ColourCodeName {
+    std::uint16_t code;
+    CFStringRef   name;
+};
+
+/// The name `names` gives `code`, or null for a code Core Media has no name for.
+template <std::size_t Count>
+CFStringRef NameOf(const ColourCodeName (&names)[Count], std::uint16_t code)
+{
+    for (const ColourCodeName& entry : names) {
+        if (entry.code == code) return entry.name;
+    }
+    return nullptr;
+}
+
 CFStringRef PrimariesString(std::uint16_t code)
 {
-    switch (code) {
-    case 1: return kCMFormatDescriptionColorPrimaries_ITU_R_709_2;
-    case 5: return kCMFormatDescriptionColorPrimaries_EBU_3213;
-    case 6: case 7: return kCMFormatDescriptionColorPrimaries_SMPTE_C;
-    case 9: return kCMFormatDescriptionColorPrimaries_ITU_R_2020;
-    case 11: return kCMFormatDescriptionColorPrimaries_DCI_P3;
-    case 12: return kCMFormatDescriptionColorPrimaries_P3_D65;
-    default: return nullptr;
-    }
+    static const ColourCodeName kPrimaries[] = {
+        { 1, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 },
+        { 5, kCMFormatDescriptionColorPrimaries_EBU_3213 },
+        { 6, kCMFormatDescriptionColorPrimaries_SMPTE_C },
+        { 7, kCMFormatDescriptionColorPrimaries_SMPTE_C },
+        { 9, kCMFormatDescriptionColorPrimaries_ITU_R_2020 },
+        { 11, kCMFormatDescriptionColorPrimaries_DCI_P3 },
+        { 12, kCMFormatDescriptionColorPrimaries_P3_D65 },
+    };
+    return NameOf(kPrimaries, code);
 }
 
 CFStringRef TransferString(std::uint16_t code)
 {
-    switch (code) {
-    case 1: case 6: case 14: case 15: return kCMFormatDescriptionTransferFunction_ITU_R_709_2;
-    case 7: return kCMFormatDescriptionTransferFunction_SMPTE_240M_1995;
-    case 8: return kCMFormatDescriptionTransferFunction_Linear;
-    case 16: return kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ;
-    case 18: return kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG;
-    default: return nullptr;
-    }
+    static const ColourCodeName kTransfers[] = {
+        { 1, kCMFormatDescriptionTransferFunction_ITU_R_709_2 },
+        { 6, kCMFormatDescriptionTransferFunction_ITU_R_709_2 },
+        { 14, kCMFormatDescriptionTransferFunction_ITU_R_709_2 },
+        { 15, kCMFormatDescriptionTransferFunction_ITU_R_709_2 },
+        { 7, kCMFormatDescriptionTransferFunction_SMPTE_240M_1995 },
+        { 8, kCMFormatDescriptionTransferFunction_Linear },
+        { 16, kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ },
+        { 18, kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG },
+    };
+    return NameOf(kTransfers, code);
 }
 
 CFStringRef MatrixString(std::uint16_t code)
 {
-    switch (code) {
-    case 1: return kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2;
-    case 5: case 6: return kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4;
-    case 7: return kCMFormatDescriptionYCbCrMatrix_SMPTE_240M_1995;
-    case 9: case 10: return kCMFormatDescriptionYCbCrMatrix_ITU_R_2020;
-    default: return nullptr;
-    }
+    static const ColourCodeName kMatrices[] = {
+        { 1, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 },
+        { 5, kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4 },
+        { 6, kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4 },
+        { 7, kCMFormatDescriptionYCbCrMatrix_SMPTE_240M_1995 },
+        { 9, kCMFormatDescriptionYCbCrMatrix_ITU_R_2020 },
+        { 10, kCMFormatDescriptionYCbCrMatrix_ITU_R_2020 },
+    };
+    return NameOf(kMatrices, code);
 }
 
 /// The colour a VP9 header's color_space code names, as H.273 codes.
