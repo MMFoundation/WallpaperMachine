@@ -26,11 +26,12 @@ struct WebWallpaperPageDemand {
     let feedsSilence: Bool
 
     static func classify(_ facts: Facts) -> WebWallpaperPageDemand {
-        WebWallpaperPageDemand(
-            audio: facts.live && !facts.userPaused && facts.audioListener && facts.audioResponse,
+        let feedsAudioListener = facts.live && !facts.userPaused && facts.audioListener
+        let listensToMedia = facts.live && facts.mediaListener
+        return WebWallpaperPageDemand(
+            audio: feedsAudioListener && facts.audioResponse,
             media: WebWallpaperPage.MediaDemand(
-                listening: facts.live && facts.mediaListener,
-                consuming: facts.live && facts.mediaListener && facts.mediaIntegration),
-            feedsSilence: facts.live && !facts.userPaused && facts.audioListener && !facts.audioResponse)
+                listening: listensToMedia, consuming: listensToMedia && facts.mediaIntegration),
+            feedsSilence: feedsAudioListener && !facts.audioResponse)
     }
 }
