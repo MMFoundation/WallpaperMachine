@@ -678,10 +678,74 @@ impl EngineFacade for RealEngineFacade {
         let engine = self.engine.clone();
         async move { engine.preload_scene(desc, render_scale).await }.boxed()
     }
-    fn update_media(&self, handle: SceneHandle, enabled: bool, state: wallpaper_core::media::MediaPollResult) -> EngineFuture<()> {
+
+    // Every control except the capture switch reaches the engine unchanged:
+    // none takes the audio-mutation lock or touches system capture, nothing is
+    // filtered, combined or coalesced on the way (the bridge sends an
+    // already-combined mute when it needs one), and the engine decides which
+    // scene and display a pointer event belongs to. The capture switch
+    // registers or releases the scene with the capture lane under the
+    // audio-mutation lock; the scene's own audio-response switch is a separate
+    // control the bridge sends next to it.
+    fn control_scene(&self, handle: SceneHandle, control: SceneControl) -> EngineFuture<()> {
+        if let SceneControl::AudioCapture(enabled) = control {
+            let audio_capture = self.audio_capture.clone();
+            let audio_mutation = self.audio_mutation.clone();
+            return async move {
+                mutate_audio(&audio_mutation, || {
+                    audio_capture.mailbox().enable_scene(handle, enabled)
+                })
+                .await
+            }
+            .boxed();
+        }
         let engine = self.engine.clone();
-        async move { engine.update_media(handle, enabled, state).await }.boxed()
+        async move {
+            match control {
+                SceneControl::Media { enabled, state } => {
+                    engine.update_media(handle, enabled, state).await
+                }
+                SceneControl::Volume(volume) => engine.set_audio_volume(handle, volume).await,
+                SceneControl::Muted(muted) => engine.set_audio_muted(handle, muted).await,
+                SceneControl::AudioResponse(enabled) => {
+                    engine.set_audio_response_enabled(handle, enabled).await
+                }
+                SceneControl::MediaIntegration(enabled) => {
+                    engine.set_media_integration_enabled(handle, enabled).await
+                }
+                SceneControl::MediaEvent(json) => {
+                    engine.submit_media_event_json(handle, json).await
+                }
+                SceneControl::MediaArtwork {
+                    width,
+                    height,
+                    rgba,
+                } => engine.apply_system_media_artwork(handle, width, height, rgba).await,
+                SceneControl::ScalingMode(mode) => engine.set_scaling_mode(handle, mode).await,
+                SceneControl::ScalingFactor(factor) => {
+                    engine.set_scaling_factor(handle, factor).await
+                }
+                SceneControl::Framing(framing) => engine.set_framing(handle, framing).await,
+                SceneControl::PreviewFraming(framing) => {
+                    engine.preview_framing(handle, framing).await
+                }
+                SceneControl::Fps(fps) => engine.set_fps(handle, fps).await,
+                SceneControl::RenderScale(scale) => engine.set_render_scale(handle, scale).await,
+                SceneControl::MousePosition { x, y } => {
+                    engine.set_mouse_position(handle, x, y).await
+                }
+                SceneControl::MouseButton { button, pressed } => {
+                    engine.set_mouse_button(handle, button, pressed).await
+                }
+                SceneControl::MouseEntered(entered) => {
+                    engine.set_mouse_entered(handle, entered).await
+                }
+                SceneControl::AudioCapture(_) => unreachable!("capture is switched above"),
+            }
+        }
+        .boxed()
     }
+
     fn reconcile_scenes(&self, scenes: Vec<SceneDesc>) -> EngineFuture<Vec<SceneResult>> {
         let engine = self.engine.clone();
         let readiness = self.readiness.clone();
@@ -859,64 +923,6 @@ impl EngineFacade for RealEngineFacade {
         async move { engine.renderer_counters().await }.boxed()
     }
 
-    // Volume, mute and audio response are passed to the engine unchanged. None
-    // of them takes the audio-mutation lock or touches system capture, which
-    // `set_audio_capture_enabled` switches separately.
-    fn set_audio_volume(&self, handle: SceneHandle, volume: AudioVolume) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_audio_volume(handle, volume).await }.boxed()
-    }
-
-    // Mute is forwarded exactly like volume.
-    // The engine keeps the two apart; nothing here combines them.
-    // The bridge passes the already-combined mute when it needs one.
-    fn set_audio_muted(&self, handle: SceneHandle, muted: bool) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_audio_muted(handle, muted).await }.boxed()
-    }
-
-    // Whether the scene reacts to audio. Only the scene's own switch is
-    // changed here; capture registration is a separate request that the
-    // bridge issues next to this one.
-    fn set_audio_response_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_audio_response_enabled(handle, enabled).await }.boxed()
-    }
-
-    fn set_media_integration_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_media_integration_enabled(handle, enabled).await }.boxed()
-    }
-
-    fn submit_media_event_json(&self, handle: SceneHandle, json: String) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.submit_media_event_json(handle, json).await }.boxed()
-    }
-
-    fn apply_system_media_artwork(
-        &self,
-        handle: SceneHandle,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    ) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move {
-            engine
-                .apply_system_media_artwork(handle, width, height, rgba)
-                .await
-        }
-        .boxed()
-    }
-
-    fn set_audio_capture_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let audio_capture = self.audio_capture.clone();
-        let audio_mutation = self.audio_mutation.clone();
-        async move {
-            mutate_audio(&audio_mutation, || audio_capture.mailbox().enable_scene(handle, enabled)).await
-        }.boxed()
-    }
-
     fn audio_capture_registered(&self, handle: SceneHandle) -> EngineFuture<bool> {
         let audio_capture = self.audio_capture.clone();
         let audio_mutation = self.audio_mutation.clone();
@@ -931,26 +937,6 @@ impl EngineFacade for RealEngineFacade {
         async move {
             mutate_audio(&audio_mutation, || audio_capture.mailbox().update_demand(demand)).await
         }.boxed()
-    }
-
-    fn set_scaling_mode(&self, handle: SceneHandle, mode: ScalingMode) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_scaling_mode(handle, mode).await }.boxed()
-    }
-
-    fn set_scaling_factor(&self, handle: SceneHandle, factor: f64) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_scaling_factor(handle, factor).await }.boxed()
-    }
-
-    fn set_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_framing(handle, framing).await }.boxed()
-    }
-
-    fn preview_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.preview_framing(handle, framing).await }.boxed()
     }
 
     fn preview_property_override(
@@ -985,39 +971,9 @@ impl EngineFacade for RealEngineFacade {
         wallpaper_core::read_scene_traits(project_json)
     }
 
-    fn set_fps(&self, handle: SceneHandle, fps: u32) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_fps(handle, fps).await }.boxed()
-    }
-
-    fn set_render_scale(&self, handle: SceneHandle, scale: f32) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_render_scale(handle, scale).await }.boxed()
-    }
-
     fn poll_mouse_position(&self) -> EngineFuture<()> {
         let engine = self.engine.clone();
         async move { engine.poll_mouse_position().await }.boxed()
-    }
-
-    fn set_mouse_position(&self, handle: SceneHandle, x: f64, y: f64) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_mouse_position(handle, x, y).await }.boxed()
-    }
-
-    // Pointer buttons and hover reach the engine as they are; the engine
-    // decides which scene and display they belong to.
-    fn set_mouse_button(&self, handle: SceneHandle, button: u32, pressed: bool) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_mouse_button(handle, button, pressed).await }.boxed()
-    }
-
-    // Entering and leaving reach the engine the same way as buttons.
-    // Nothing is filtered or coalesced on the way.
-    // The engine owns what a scene does with them.
-    fn set_mouse_entered(&self, handle: SceneHandle, entered: bool) -> EngineFuture<()> {
-        let engine = self.engine.clone();
-        async move { engine.set_mouse_entered(handle, entered).await }.boxed()
     }
 
     // The window call is forwarded as it is and the engine's answer returned
