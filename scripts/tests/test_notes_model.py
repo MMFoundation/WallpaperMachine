@@ -6,6 +6,7 @@ import http.server
 import json
 import sys
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import urllib.request
@@ -169,10 +170,17 @@ class GatewayTransportTests(unittest.TestCase):
             self.ask()
 
     def test_the_deadline_is_checked_between_the_lines_of_the_reply(self):
-        # While the reply is read, before anything decodes its events.
+        # While the reply is read, before anything decodes its events: a line read in time is
+        # passed on, and the next one, read after the deadline, stops the run.
         Gateway.reply = (200, "text/event-stream", ("\n".join(model_reply("{}")) + "\n").encode())
-        with mock.patch.object(model, "DEADLINE", -1), self.assertRaisesRegex(versions.NotesError, "had not finished"):
-            list(model.stream(self.url, self.key, {"model": model.MODEL, "stream": True}))
+        now = [0.0]
+        lines = model.stream(self.url, self.key, {"model": model.MODEL, "stream": True})
+        self.addCleanup(lines.close)
+        with mock.patch.object(model, "time", SimpleNamespace(monotonic=lambda: now[0])):
+            next(lines)
+            now[0] = model.DEADLINE + 1
+            with self.assertRaisesRegex(versions.NotesError, "had not finished"):
+                next(lines)
 
 
 class PromptBudgetTests(unittest.TestCase):
