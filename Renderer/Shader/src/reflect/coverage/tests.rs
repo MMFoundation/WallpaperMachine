@@ -376,7 +376,8 @@ fn wallpaper_engines_own_effects_are_proven_where_they_draw_the_card_as_given() 
     };
     // (effect, shader, combos, proven): the card drawn unmoved through the matrix or as given,
     // and the ones that move its corners.
-    let cases: &[(&str, &str, &[(&str, &str)], Option<bool>)] = &[
+    type EffectCase<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], Option<bool>);
+    let cases: &[EffectCase<'_>] = &[
         ("waterwaves", "effects/waterwaves", &[], Some(true)),
         ("tint", "effects/tint", &[], Some(true)),
         ("blur", "effects/blur_gaussian", &[("KERNEL", "0")], Some(false)),

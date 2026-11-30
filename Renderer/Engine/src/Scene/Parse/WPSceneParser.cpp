@@ -3712,6 +3712,12 @@ wpscene::WPMaterial MakeClippedCopy(wpscene::WPMaterial material) {
     return material;
 }
 
+TextureFormat PuppetMaskFormat(bool hdr) {
+    if (hdr) return TextureFormat::RGBA16F;
+    const char* compact = std::getenv("WALLPAPER_MACHINE_R8_PUPPET_MASKS");
+    return compact != nullptr && std::string_view(compact) == "0" ? TextureFormat::RGBA8 : TextureFormat::R8;
+}
+
 /// Loads every slot of a puppet drawn directly, in submesh order: the mesh's own material,
 /// then for each mask its mask material and its clipped copy. False abandons the whole set.
 bool LoadPuppetSlots(ParseContext& context, const wpscene::WPImageObject& image, const WPMdl& mdl,
@@ -3744,10 +3750,7 @@ bool LoadPuppetSlots(ParseContext& context, const wpscene::WPImageObject& image,
         target.allowReuse = true;
         // Only the blended red coverage is sampled. The source alpha still participates
         // in the blend. Keep the existing floating-point target in an HDR scene.
-        const char* compact = std::getenv("WALLPAPER_MACHINE_R8_PUPPET_MASKS");
-        target.format = context.scene->hdr ? TextureFormat::RGBA16F : TextureFormat::R8;
-        if (!context.scene->hdr && compact != nullptr && std::string_view(compact) == "0")
-            target.format = TextureFormat::RGBA8;
+        target.format = PuppetMaskFormat(context.scene->hdr);
         target.bind       = { .enable = true, .screen = true, .scale = 0.5 };
         context.scene->renderTargets[std::string(key)] = target;
     };
@@ -5889,6 +5892,15 @@ float RopeAverageLifetime(const wpscene::Particle& file, const wpscene::Particle
     return lifetime;
 }
 
+bool SpriteAttributeFitsCompactLayout(const metal::MetalVertexInput& input, bool thick) {
+    if (input.name == WE_IN_COLOR || input.name == WE_IN_TEXCOORDVEC4) return true;
+    if (thick && input.name == WE_IN_TEXCOORDVEC4C1) return true;
+    // A fetch of up to two words fits both shortened attributes. A three-word
+    // fetch fits position (including the fallback), but reaches beyond the angles.
+    if (input.format == "r32_sfloat" || input.format == "r32g32_sfloat") return true;
+    return input.format == "r32g32b32_sfloat" && input.name != WE_IN_TEXCOORDC2;
+}
+
 /// A custom vertex shader may fetch the zero lanes after position.xyz or the two angles.
 /// Unknown attributes bind at offset zero (the position). Decide once, at material load.
 bool SpritePaddingUnused(const SceneMaterial& material, bool thick) {
@@ -5897,19 +5909,11 @@ bool SpritePaddingUnused(const SceneMaterial& material, bool thick) {
     // A shadow variant may later replace this program with a different vertex interface.
     if (material.shadow_variants) return false;
     const auto& shader = material.customShader.shader;
+    if (!shader || !shader->rust_reflection_json) return false;
     metal::MetalShaderReflection reflection;
-    if (!shader || !shader->rust_reflection_json ||
-        !metal::ParseMetalShaderReflection(*shader->rust_reflection_json, reflection, nullptr)) return false;
-    for (const auto& input : reflection.inputs) {
-        if (input.name == WE_IN_COLOR || input.name == WE_IN_TEXCOORDVEC4 ||
-            (thick && input.name == WE_IN_TEXCOORDVEC4C1)) continue;
-        // A fetch of up to two words fits both shortened attributes. A three-word
-        // fetch fits position (including the fallback), but reaches beyond the angles.
-        if (input.format == "r32_sfloat" || input.format == "r32g32_sfloat") continue;
-        if (input.format == "r32g32b32_sfloat" && input.name != WE_IN_TEXCOORDC2) continue;
-        return false;
-    }
-    return true;
+    if (!metal::ParseMetalShaderReflection(*shader->rust_reflection_json, reflection, nullptr)) return false;
+    return std::all_of(reflection.inputs.begin(), reflection.inputs.end(),
+                       [&](const auto& input) { return SpriteAttributeFitsCompactLayout(input, thick); });
 }
 
 /// The mesh a renderer fills every frame, with room for `quads` quads: the billboard layout

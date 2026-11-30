@@ -456,6 +456,24 @@ pub fn active_slot_for_texture(name: &str) -> Result<Option<u8>, ReflectionError
     }
 }
 
+impl FramebufferFetch {
+    /// Whether a projected read is linked to a proven vertex output.
+    pub fn linked(&self, projected_outputs: &[u32]) -> bool {
+        self.projected.is_none_or(|loc| projected_outputs.contains(&loc))
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut fetch_fields = vec![("slot", self.slot.to_string()), ("msl", json::string(&self.source))];
+        if self.projected.is_some() {
+            fetch_fields.push(("projected", json::boolean(true)));
+        }
+        if let Some(extent) = self.extent {
+            fetch_fields.push(("extent", json::array(extent.iter().map(u32::to_string))));
+        }
+        json::object(&fetch_fields)
+    }
+}
+
 impl Reflection {
     /// R36 and D R61: used resources and vertex inputs must fit the model's limits, and the
     /// names of descriptors, blocks, members and inputs must be usable symbols.
@@ -557,6 +575,12 @@ impl Reflection {
             slots.extend(part.active_texture_slots.iter().copied());
         }
 
+        let projected_outputs: Vec<u32> =
+            parts.iter().flat_map(|p| p.projected_outputs.iter().copied()).collect();
+        let framebuffer_fetch = parts
+            .iter()
+            .find_map(|p| p.framebuffer_fetch.clone())
+            .filter(|f| f.linked(&projected_outputs));
         let merged = Reflection {
             descriptor_bindings: descriptors.into_values().collect(),
             uniform_blocks: blocks.into_values().cloned().collect(),
@@ -565,10 +589,8 @@ impl Reflection {
             vertex_position,
             fragment_always_writes,
             read_uniforms,
-            projected_outputs: parts.iter().flat_map(|p| p.projected_outputs.iter().copied()).collect(),
-            framebuffer_fetch: parts.iter().find_map(|p| p.framebuffer_fetch.clone()).filter(|f| {
-                f.projected.is_none_or(|location| parts.iter().any(|p| p.projected_outputs.contains(&location)))
-            }),
+            projected_outputs,
+            framebuffer_fetch,
             fragment_colour,
         };
         merged.check_limits()?;
@@ -594,17 +616,8 @@ impl Reflection {
         if let Some(read) = &self.read_uniforms {
             fields.push(("read_uniforms", json::array(read.iter().map(|name| json::string(name)))));
         }
-        if let Some(fetch) = &self.framebuffer_fetch
-            && fetch.projected.is_none_or(|loc| self.projected_outputs.contains(&loc))
-        {
-            let mut fetch_fields = vec![("slot", fetch.slot.to_string()), ("msl", json::string(&fetch.source))];
-            if fetch.projected.is_some() {
-                fetch_fields.push(("projected", json::boolean(true)));
-            }
-            if let Some(extent) = fetch.extent {
-                fetch_fields.push(("extent", json::array(extent.iter().map(u32::to_string))));
-            }
-            fields.push(("framebuffer_fetch", json::object(&fetch_fields)));
+        if let Some(fetch) = self.framebuffer_fetch.as_ref().filter(|f| f.linked(&self.projected_outputs)) {
+            fields.push(("framebuffer_fetch", fetch.to_json()));
         }
         if let Some(colour) = &self.fragment_colour {
             fields.push(("fragment_colour", colour.to_json()));

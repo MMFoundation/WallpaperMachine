@@ -186,6 +186,21 @@ PassNode* RenderGraph::createBookkeepingWriter() {
     return node;
 }
 
+void RenderGraph::applyInPlaceCopyTargetHints(
+    std::span<const NodeID> in_place_copies,
+    const std::unordered_map<std::string_view, size_t>& target_index,
+    std::vector<size_t>& target_of) const {
+    // A private snapshot read from tile memory executes on its source attachment.
+    // Giving it that target preference keeps its reader and preceding scene writers
+    // together when their layer buffers can be prepared earlier. All edges still apply.
+    for (const auto id : in_place_copies) {
+        const auto* pass = getPassNode(id);
+        if (!pass || pass->m_reads.size() != 1) continue;
+        const auto target = target_index.find(pass->m_reads.front()->key());
+        if (target != target_index.end()) target_of[id] = target->second;
+    }
+}
+
 std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_place_copies) const {
     if (in_place_copies.empty() && m_order_valid) return m_order_cache;
 
@@ -220,15 +235,7 @@ std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_pla
         target_of[id] = target_index.try_emplace(pass->m_writes.front()->key(), target_index.size())
                             .first->second;
     }
-    // A private snapshot read from tile memory executes on its source attachment.
-    // Giving it that target preference keeps its reader and preceding scene writers
-    // together when their layer buffers can be prepared earlier. All edges still apply.
-    for (const auto id : in_place_copies) {
-        const auto* pass = getPassNode(id);
-        if (!pass || pass->m_reads.size() != 1) continue;
-        const auto target = target_index.find(pass->m_reads.front()->key());
-        if (target != target_index.end()) target_of[id] = target->second;
-    }
+    applyInPlaceCopyTargetHints(in_place_copies, target_index, target_of);
     const std::vector<NodeID> order =
         PassScheduler(passes, std::move(is_pass), std::move(is_virtual), std::move(target_of)).run();
     if (in_place_copies.empty()) {

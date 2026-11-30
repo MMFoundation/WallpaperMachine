@@ -2576,7 +2576,11 @@ struct MetalRender::Impl
     };
     /// One entry per description; meaningful only for copies.
     std::vector<FeedbackSwap>   feedback_swaps;
+    bool snapshotBindingsAllowFetch(std::size_t copy_index, std::size_t reader) const;
+    bool snapshotGeometryAllowsFetch(const Scene& scene, std::size_t copy_index, std::size_t reader) const;
+    bool snapshotIsPrivateToReader(std::size_t copy_index, std::size_t reader, std::size_t slot) const;
     bool prepareFramebufferFetch(const Scene& scene, std::size_t copy, std::size_t reader);
+    bool activateFramebufferFetch(std::size_t copy_index, id<MTLTexture> target, const uint8_t* uniform_base);
     /// Copy trades whose copy step has run in this frame and whose names trade
     /// once their `trade_after` position has been encoded.
     std::vector<std::size_t>    pending_copy_trades;
@@ -2803,6 +2807,9 @@ struct MetalRender::Impl
     /// Trades the textures of copy `index`'s two names, everywhere this backend
     /// looks them up. Its own inverse.
     void tradeFeedbackTextures(std::size_t index);
+    void collapsePrivateEffectChains(const Scene& scene, std::vector<render::StaticPassDesc>& descs) const;
+    void configureSceneOpeningReuse(std::vector<render::StaticPassDesc>& descs);
+    void foldSceneOpeningSamples(const uint8_t* uniform_base);
     void compileStaticCache(Scene& scene);
     void releaseSceneOptimization();
     /// Rebuilds the copy plan, the target table and the reuse table for the
@@ -4383,6 +4390,7 @@ bool MetalRender::Impl::passOverwritesTarget(std::size_t index, id<MTLTexture> a
     // A draw that only shares its target's depth attachment tests nothing against it.
     if (index < pass_depths.size() && pass_depths[index] != nil && ! desc.shares_depth_attachment) return false;
     if (index < pass_reads_own_target.size() && pass_reads_own_target[index] != 0) return false;
+    if (pass.fetch_active) return false;
     if (index < video_plane_active.size() && video_plane_active[index] != 0) return false;
     if (proof.blends && ! HoldsOnlyFiniteValues(attachment.pixelFormat)) return false;
     // The viewport the encode loop sets is the whole image.
@@ -4904,30 +4912,37 @@ void MetalRender::Impl::abandonPooledTrades(Scene& scene)
     if (! pooled_trades.empty()) refreshPassTargets(scene);
 }
 
-// The reader must shade each covered sample at most once, or it might read a pixel
-// an earlier primitive of its own draw replaced.
-bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t copy_index, std::size_t reader)
+bool MetalRender::Impl::snapshotBindingsAllowFetch(std::size_t copy_index, std::size_t reader) const
 {
     const auto& copy = descriptions[copy_index];
     const auto& draw = descriptions[reader];
-    auto& pass = prepared[reader];
+    const auto& pass = prepared[reader];
+    if (!copy.draw_snapshot || !copy.enabled || copy.generate_mipmaps) return false;
+    if (!draw.enabled || !sorted_draws.empty() || draw.load_action != MetalLoadAction::Load) return false;
+    if (draw.samples != 1 || draw.depth_only || pass.dynamic_mesh) return false;
+    if (pass.program == nullptr || pass.program->hasVideoPlaneCandidate()) return false;
     const int slot = pass.reflection.framebuffer_slot;
-    if (!copy.draw_snapshot || !copy.enabled || !draw.enabled || !sorted_draws.empty() || copy.generate_mipmaps ||
-        draw.load_action != MetalLoadAction::Load || draw.samples != 1 || draw.depth_only ||
-        pass.dynamic_mesh || pass.program == nullptr || pass.program->hasVideoPlaneCandidate() ||
-        slot < 0 || static_cast<std::size_t>(slot) >= pass.texture_slots.size() ||
-        static_cast<std::size_t>(slot) >= draw.texture_keys.size() ||
-        draw.texture_keys[slot] != copy.target_key || pass.texture_slots[slot].vertex_texture >= 0 ||
-        pass.texture_slots[slot].vertex_sampler >= 0 ||
-        pass.texture_slots[slot].fragment_texture < 0 || pass.reflection.framebuffer_fragment.empty() ||
-        (slot < static_cast<int>(draw.cover_keys.size()) && !draw.cover_keys[slot].empty()) ||
-        (draw.light_cookie_slots & (1u << slot)) != 0) return false;
+    if (slot < 0 || pass.reflection.framebuffer_fragment.empty()) return false;
+    const auto slot_index = static_cast<std::size_t>(slot);
+    if (slot_index >= pass.texture_slots.size() || slot_index >= draw.texture_keys.size()) return false;
+    if (draw.texture_keys[slot_index] != copy.target_key) return false;
+    const auto& binding = pass.texture_slots[slot_index];
+    if (binding.vertex_texture >= 0 || binding.vertex_sampler >= 0 || binding.fragment_texture < 0) return false;
+    if (slot_index < draw.cover_keys.size() && !draw.cover_keys[slot_index].empty()) return false;
+    return (draw.light_cookie_slots & (1u << slot)) == 0;
+}
 
+bool MetalRender::Impl::snapshotGeometryAllowsFetch(const Scene& scene, std::size_t copy_index, std::size_t reader) const
+{
+    const auto& copy = descriptions[copy_index];
+    const auto& draw = descriptions[reader];
+    const auto& pass = prepared[reader];
+    const auto slot_index = static_cast<std::size_t>(pass.reflection.framebuffer_slot);
     if (pass.reflection.framebuffer_extent || pass.reflection.framebuffer_projected) {
         const auto* spec = scene.FindRenderTarget(copy.target_key);
         // Interpolating a projected UV can move a linear sample a fraction of a
         // texel. Even on UNORM8 a threshold in the fragment can amplify that to 255.
-        if (!spec || !FramebufferPointSampler(spec->sample) || pass.texture_slots[slot].comparison) return false;
+        if (!spec || !FramebufferPointSampler(spec->sample) || pass.texture_slots[slot_index].comparison) return false;
     }
     if (const auto& extent = pass.reflection.framebuffer_extent) {
         const auto target = pass_targets[reader];
@@ -4940,27 +4955,41 @@ bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t 
         count = pass.draw_ranges.empty() ? pass.index_count : pass.draw_ranges.front().indexCount;
     }
     if (count != 3 && !pass.fetch_quad) return false;
-    if (pass.reflection.framebuffer_projected) {
-        if (!pass.fetch_quad || draw.viewport != std::array<float, 4>{0, 0, 1, 1} ||
-            draw.target_width != pass_targets[reader].width || draw.target_height != pass_targets[reader].height)
-            return false;
-    }
+    if (!pass.reflection.framebuffer_projected) return true;
+    const bool full_viewport = draw.viewport == std::array<float, 4>{0, 0, 1, 1};
+    const bool matches_target =
+        draw.target_width == pass_targets[reader].width && draw.target_height == pass_targets[reader].height;
+    return pass.fetch_quad && full_viewport && matches_target;
+}
 
-    // No other slot, copy or pass may observe the private snapshot.
+bool MetalRender::Impl::snapshotIsPrivateToReader(std::size_t copy_index, std::size_t reader, std::size_t slot) const
+{
+    const auto& key = descriptions[copy_index].target_key;
     for (std::size_t j = 0; j < descriptions.size(); ++j) {
         const auto& other = descriptions[j];
-        if ((j != copy_index && other.target_key == copy.target_key) || other.source_key == copy.target_key)
-            return false;
+        if ((j != copy_index && other.target_key == key) || other.source_key == key) return false;
         for (std::size_t k = 0; k < other.texture_keys.size(); ++k) {
-            if (other.texture_keys[k] == copy.target_key && (j != reader || k != static_cast<std::size_t>(slot)))
-                return false;
+            if (other.texture_keys[k] == key && (j != reader || k != slot)) return false;
         }
     }
+    return true;
+}
+
+// The reader must shade each covered sample at most once, or it might read a pixel
+// an earlier primitive of its own draw replaced.
+bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t copy_index, std::size_t reader)
+{
+    if (!snapshotBindingsAllowFetch(copy_index, reader) || !snapshotGeometryAllowsFetch(scene, copy_index, reader))
+        return false;
+    const auto slot_index = static_cast<std::size_t>(prepared[reader].reflection.framebuffer_slot);
+    if (!snapshotIsPrivateToReader(copy_index, reader, slot_index)) return false;
     if (![device supportsFamily:MTLGPUFamilyApple1]) return false;
     const auto format = pass_targets[reader].pixelFormat;
     if (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm &&
         format != MTLPixelFormatRGBA16Float) return false;
 
+    const auto& draw = descriptions[reader];
+    auto& pass = prepared[reader];
     auto stages = pass.program->stages;
     for (auto& stage : stages)
         if (stage.kind == SceneMetalStageKind::Fragment) stage.source = pass.reflection.framebuffer_fragment;
@@ -4977,6 +5006,31 @@ bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t 
     pass.fetch_pipeline = MetalProgramCache::shared().pipelineFor(device, key, stages, pass.vertex_descriptor,
                                                                   pipeline_archive_root, &error);
     return pass.fetch_pipeline != nil;
+}
+
+bool MetalRender::Impl::activateFramebufferFetch(std::size_t copy_index, id<MTLTexture> target,
+                                                 const uint8_t* uniform_base)
+{
+    const auto& pass = prepared[copy_index];
+    if (!pass.fetch_reader) return false;
+    auto& reader = prepared[*pass.fetch_reader];
+    reader.fetch_active = true;
+    if (reader.fetch_quad) {
+        const auto& proof = reader.overwrite;
+        std::array<float, 16> matrix { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+        if (proof.matrix_offset >= 0) {
+            reader.fetch_active = uniform_base != nullptr;
+            if (uniform_base)
+                std::memcpy(matrix.data(), uniform_base + reader.uniform_offset + proof.matrix_offset,
+                            sizeof(matrix));
+        }
+        reader.fetch_active = reader.fetch_active &&
+            QuadKeepsScreenCoordinates(proof.quad, matrix, target.width, target.height);
+    }
+    if (!reader.fetch_active) return false;
+    if (copy_index < pooled_copy_at.size() && pooled_copy_at[copy_index].first >= 0)
+        pooled_skipped.push_back(pooled_copy_at[copy_index]);
+    return true;
 }
 
 void MetalRender::Impl::planFeedbackSwaps(const Scene& scene)
@@ -6758,6 +6812,87 @@ bool MetalRender::Impl::applySceneOptimizationSetting(Scene& scene, id<MTLComman
     return true;
 }
 
+void MetalRender::Impl::collapsePrivateEffectChains(
+    const Scene& scene, std::vector<render::StaticPassDesc>& descs) const
+{
+    static const bool reuse_private_chains = [] {
+        const char* value = std::getenv("WALLPAPER_MACHINE_PRIVATE_CHAIN_REUSE");
+        return value == nullptr || std::string_view(value) != "0";
+    }();
+    if (!reuse_private_chains) return;
+    const auto eligible = [&](std::size_t i) {
+        const auto& pass = descriptions[i];
+        const auto* target = scene.FindRenderTarget(pass.target_key);
+        if (target == nullptr || !target->allowReuse || target->carriesPreviousFrame) return false;
+        if (pass.target_key == scene_output_key || prepared[i].unproduced_input) return false;
+        return descs[i].dynamic_reasons == 0 && pass.samples == 1 && !pass.depth_only &&
+               !pass.reads_scene_depth && pass_depths[i] == nil;
+    };
+    for (const auto& [first, last] : PrivateEffectChains(descriptions, eligible)) {
+        const auto& a = descriptions[first].target_key;
+        const auto& b = descriptions[first + 1].target_key;
+        // Only the cache sees one logical target. Actual draws keep their attachments,
+        // inputs and order. Every writer still contributes its full per-frame sample.
+        for (std::size_t j = first; j <= last; ++j) {
+            descs[j].target = descriptions[last].target_key;
+            std::erase_if(descs[j].inputs, [&](const auto& input) { return input == a || input == b; });
+        }
+    }
+}
+
+void MetalRender::Impl::configureSceneOpeningReuse(std::vector<render::StaticPassDesc>& descs)
+{
+    if (!SceneOpeningReuseSwitch().load(std::memory_order_relaxed)) return;
+    auto opening = SceneOpeningReaders(descriptions, scene_output_key);
+    if (!opening) return;
+    // A dynamic scene must replay its opening each frame. If the whole scene can be
+    // retained, an independently invalidated reader would instead see the final image.
+    const bool dynamic_scene = std::any_of(
+        descs.begin() + opening->writer + 1, descs.end(), [&](const auto& pass) {
+            return pass.target == scene_output_key && pass.dynamic_reasons != 0;
+        });
+    const auto writer = opening->writer;
+    if (!dynamic_scene || !passClears(writer) || descs[writer].dynamic_reasons != 0 ||
+        prepared[writer].dynamic_mesh || !prepared[writer].reflection.active_texture_slots.empty() ||
+        pass_depths[writer] != nil) {
+        return;
+    }
+    const auto reject_reader = [&](std::size_t i) {
+        const auto& pass = descriptions[i];
+        // Layer composites already have exclusive storage for graph rebuilds.
+        // Restrict reuse to a fully initialized, single-sample colour image.
+        if (!std::string_view(pass.target_key).starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) return true;
+        if (descs[i].dynamic_reasons != 0 || !passClears(i) || pass.samples != 1) return true;
+        if (pass.depth_only || pass.reads_scene_depth || pass_depths[i] != nil) return true;
+        const auto writers = std::count_if(descs.begin(), descs.end(), [&](const auto& w) {
+            return w.target == pass.target_key;
+        });
+        return writers != 1 || std::erase(descs[i].inputs, scene_output_key) == 0;
+    };
+    std::erase_if(opening->readers, reject_reader);
+    if (!opening->readers.empty()) scene_opening = std::move(opening);
+}
+
+void MetalRender::Impl::foldSceneOpeningSamples(const uint8_t* uniform_base)
+{
+    if (!scene_opening) return;
+    const auto writer = scene_opening->writer;
+    const auto& pass = prepared[writer];
+    const auto& clear = descriptions[writer].clear_color;
+    const bool draws = passDraws(writer);
+    uint64_t opening_hash = render::StaticHashBytes(0xcbf29ce484222325ULL, clear.data(), sizeof(clear));
+    opening_hash = render::StaticHashMix(opening_hash, draws);
+    // Geometry is static for this graph. The clear, visibility and bytes bound to
+    // the textureless draw describe the pixels its readers actually sampled.
+    if (draws && pass.uniform_size != 0) {
+        opening_hash = render::StaticHashBytes(opening_hash, uniform_base + pass.uniform_offset, pass.uniform_size);
+    }
+    for (auto reader : scene_opening->readers) {
+        auto& sample = static_samples[reader];
+        sample.hash = render::StaticHashMix(sample.hash, opening_hash);
+    }
+}
+
 void MetalRender::Impl::compileStaticCache(Scene& scene)
 {
     static_cache.Reset();
@@ -6897,56 +7032,9 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         descs.push_back(std::move(out));
     }
 
-    static const bool reuse_private_chains = [] {
-        const char* value = std::getenv("WALLPAPER_MACHINE_PRIVATE_CHAIN_REUSE");
-        return value == nullptr || std::string_view(value) != "0";
-    }();
-    if (reuse_private_chains && render::SceneOptimizationEnabled() && !scene.transparent_sorting) {
-        const auto eligible = [&](std::size_t i) {
-            const auto& pass = descriptions[i];
-            const auto* target = scene.FindRenderTarget(pass.target_key);
-            return target != nullptr && target->allowReuse && !target->carriesPreviousFrame &&
-                   pass.target_key != scene_output_key && !prepared[i].unproduced_input &&
-                   descs[i].dynamic_reasons == 0 && pass.samples == 1 &&
-                   !pass.depth_only && !pass.reads_scene_depth && pass_depths[i] == nil;
-        };
-        for (const auto& [first, last] : PrivateEffectChains(descriptions, eligible)) {
-            const auto& a = descriptions[first].target_key;
-            const auto& b = descriptions[first + 1].target_key;
-            // Only the cache sees one logical target. Actual draws keep their attachments,
-            // inputs and order. Every writer still contributes its full per-frame sample.
-            for (std::size_t j = first; j <= last; ++j) {
-                descs[j].target = descriptions[last].target_key;
-                std::erase_if(descs[j].inputs, [&](const auto& input) { return input == a || input == b; });
-            }
-        }
-    }
-    if (SceneOpeningReuseSwitch().load(std::memory_order_relaxed) &&
-        render::SceneOptimizationEnabled() && !scene.transparent_sorting) {
-        auto opening = SceneOpeningReaders(descriptions, scene_output_key);
-        // A dynamic scene must replay its opening each frame. If the whole scene can be
-        // retained, an independently invalidated reader would instead see the final image.
-        const bool dynamic_scene = opening && std::any_of(
-            descs.begin() + opening->writer + 1, descs.end(), [&](const auto& pass) {
-                return pass.target == scene_output_key && pass.dynamic_reasons != 0;
-            });
-        if (dynamic_scene && passClears(opening->writer) && descs[opening->writer].dynamic_reasons == 0 &&
-            !prepared[opening->writer].dynamic_mesh && prepared[opening->writer].reflection.active_texture_slots.empty() &&
-            pass_depths[opening->writer] == nil) {
-            std::erase_if(opening->readers, [&](std::size_t i) {
-                const auto& pass = descriptions[i];
-                // Layer composites already have exclusive storage for graph rebuilds.
-                // Restrict reuse to a fully initialized, single-sample colour image.
-                if (!std::string_view(pass.target_key).starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX) ||
-                    descs[i].dynamic_reasons != 0 || !passClears(i) || pass.samples != 1 ||
-                    pass.depth_only || pass.reads_scene_depth || pass_depths[i] != nil) return true;
-                if (std::count_if(descs.begin(), descs.end(), [&](const auto& writer) {
-                        return writer.target == pass.target_key;
-                    }) != 1) return true;
-                return std::erase(descs[i].inputs, scene_output_key) == 0;
-            });
-            if (!opening->readers.empty()) scene_opening = std::move(opening);
-        }
+    if (render::SceneOptimizationEnabled() && !scene.transparent_sorting) {
+        collapsePrivateEffectChains(scene, descs);
+        configureSceneOpeningReuse(descs);
     }
     static_cache.Compile(descs);
     if (!execution_order.empty()) static_cache.SetExecutionOrder(execution_order);
@@ -7234,23 +7322,7 @@ bool MetalRender::Impl::planStaticSkips(Scene& scene, const uint8_t* uniform_bas
         if (desc.reads_scene_depth) sample.hash = render::StaticHashMix(sample.hash, scene_depth_hash);
         static_samples[i] = sample;
     }
-    if (scene_opening) {
-        const auto writer = scene_opening->writer;
-        const auto& pass = prepared[writer];
-        const auto& clear = descriptions[writer].clear_color;
-        const bool draws = passDraws(writer);
-        uint64_t opening_hash = render::StaticHashBytes(0xcbf29ce484222325ULL, clear.data(), sizeof(clear));
-        opening_hash = render::StaticHashMix(opening_hash, draws);
-        // Geometry is static for this graph. The clear, visibility and bytes bound to
-        // the textureless draw describe the pixels its readers actually sampled.
-        if (draws && pass.uniform_size != 0) {
-            opening_hash = render::StaticHashBytes(opening_hash, uniform_base + pass.uniform_offset, pass.uniform_size);
-        }
-        for (auto reader : scene_opening->readers) {
-            auto& sample = static_samples[reader];
-            sample.hash = render::StaticHashMix(sample.hash, opening_hash);
-        }
-    }
+    foldSceneOpeningSamples(uniform_base);
     static_cache.Plan(static_samples, static_skip);
 
     uint64_t skipped  = 0;
@@ -7317,8 +7389,13 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     // Lowered before the targets are allocated: a copy's destination may be a
     // name only the graph knows, and lowering is what declares it.
     std::string error;
-    if (! BuildScenePassDescriptions(scene, graph, descriptions, &error,
-            render::SceneOptimizationEnabled() && ProgrammableBlendingSwitch().load(std::memory_order_relaxed))) {
+    if (! BuildScenePassDescriptions(
+            scene, graph, descriptions,
+            ScenePassBuildOptions {
+                .error      = &error,
+                .tile_reads = render::SceneOptimizationEnabled() &&
+                              ProgrammableBlendingSwitch().load(std::memory_order_relaxed),
+            })) {
         return fail(std::move(error));
     }
 
@@ -8706,27 +8783,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             if (target == nil) continue;
 
             if (pass.kind == MetalPassKind::Copy) {
-                if (pass.fetch_reader) {
-                    auto& reader = impl.prepared[*pass.fetch_reader];
-                    reader.fetch_active = true;
-                    if (reader.fetch_quad) {
-                        const auto& proof = reader.overwrite;
-                        std::array<float, 16> matrix { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-                        if (proof.matrix_offset >= 0) {
-                            reader.fetch_active = uniform_base != nullptr;
-                            if (uniform_base)
-                                std::memcpy(matrix.data(), uniform_base + reader.uniform_offset + proof.matrix_offset,
-                                            sizeof(matrix));
-                        }
-                        reader.fetch_active = reader.fetch_active &&
-                            QuadKeepsScreenCoordinates(proof.quad, matrix, target.width, target.height);
-                    }
-                    if (reader.fetch_active) {
-                        if (i < impl.pooled_copy_at.size() && impl.pooled_copy_at[i].first >= 0)
-                            impl.pooled_skipped.push_back(impl.pooled_copy_at[i]);
-                        continue;
-                    }
-                }
+                if (impl.activateFramebufferFetch(i, target, uniform_base)) continue;
                 // A copy the plan removed produces nothing: either its result
                 // has no consumer, or the destination now shares the source's
                 // texture and a byte-for-byte duplicate would change nothing.

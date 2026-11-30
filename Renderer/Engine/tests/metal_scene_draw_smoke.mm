@@ -20866,6 +20866,7 @@ InvisibleWorkRun DrawWithInvisibleWorkSwitches(const std::filesystem::path& proj
                 (void)tests::ApplyRuntimeSceneChanges(render, scene, graph, false, &change_error);
                 EXPECT_TRUE(change_error.empty()) << change_error;
             }
+            if (scene.paritileSys != nullptr) scene.paritileSys->RebuildVisibleMeshes();
             if (frame == rebuild_at) {
                 EXPECT_TRUE(render.clearLastRenderGraphForRebuild());
                 graph = sceneToRenderGraph(scene);
@@ -21340,13 +21341,60 @@ TEST_F(MetalSceneDraw, FramebufferFetchPreservesTheCopiedPixelAndFallsBackForOve
         const auto on = DrawWithCopyTrades(project, directory / "candidate", true, 2, {}, adjust, {}, mode == "hdr" || mode == "projected HDR");
         ExpectSameFrames(off, on, 2);
         ASSERT_EQ(on.counts.size(), 2u);
-        if (mode == "offset" || mode == "overdraw" || mode == "msaa" || mode == "wrong extent" || mode == "anisotropic" || mode == "overlapping pair" || mode == "rotated quad" || mode == "large linear quad") {
+        static const std::unordered_set<std::string_view> fallback_modes {
+            "offset", "overdraw", "msaa", "wrong extent", "anisotropic",
+            "overlapping pair", "rotated quad", "large linear quad",
+        };
+        if (fallback_modes.contains(mode)) {
             EXPECT_EQ(off.counts.back().scene_output_passes, on.counts.back().scene_output_passes);
         } else {
             EXPECT_GT(off.counts.back().scene_output_passes, on.counts.back().scene_output_passes);
             EXPECT_EQ(on.counts.back().traded_copies, 0u);
         }
     }
+}
+
+TEST_F(MetalSceneDraw, FullscreenFramebufferFetchPreservesBackgroundAcrossSplitPasses)
+{
+    const auto directory = root_ / "fetch_split";
+    const auto project = WriteFeedbackFixture(directory);
+    std::ofstream(directory / "shaders/metal_probe.frag")
+        << "uniform float g_Time;\nvarying vec2 v_TexCoord;\n"
+           "void main(){gl_FragColor = vec4(v_TexCoord.x, frac(v_TexCoord.y + g_Time), 0.25, 1.0);}";
+    std::ofstream(directory / "models/lens.json")
+        << R"({"width":2,"height":2,"material":"materials/lens.json"})";
+    auto layout = nlohmann::json::parse(std::ifstream(directory / "layout.json"));
+    layout["general"]["bloom"] = false;
+    layout["objects"].erase(layout["objects"].size() - 1);
+    std::ofstream(directory / "layout.json") << layout;
+    auto material = nlohmann::json::parse(std::ifstream(directory / "materials/lens.json"));
+    material["passes"][0]["blending"]     = "normal";
+    material["passes"][0]["alphawriting"] = "enabled";
+    std::ofstream(directory / "materials/lens.json") << material;
+    std::ofstream(directory / "shaders/feedback_lens.vert")
+        << "attribute vec3 a_Position;\nattribute vec2 a_TexCoord;\nvarying vec2 v_TexCoord;\n"
+           "void main() { gl_Position = vec4(a_Position, 1.0); v_TexCoord = a_TexCoord; }";
+    std::ofstream(directory / "shaders/feedback_lens.frag")
+        << "uniform sampler2D g_Texture0;\nvarying vec2 v_TexCoord;\n"
+           "void main() { vec4 c = texLoad2D(g_Texture0, gl_FragCoord.xy, vec2(1.0, 1.0)); "
+           "gl_FragColor = vec4(1.0 - c.r, c.g, 1.0 - c.b, 1.0); }";
+
+    struct Restore {
+        bool blending = MetalRender::SetProgrammableBlendingForTests(false);
+        ~Restore()
+        {
+            MetalRender::SetProgrammableBlendingForTests(blending);
+            MetalRender::SetGpuLabelsForTests(0);
+        }
+    } restore;
+    MetalRender::SetGpuLabelsForTests(2);
+    const auto off = DrawWithCopyTrades(project, directory / "reference", true, 2);
+    MetalRender::SetProgrammableBlendingForTests(true);
+    const auto on = DrawWithCopyTrades(project, directory / "candidate", true, 2);
+    ExpectSameFrames(off, on, 2);
+    ASSERT_EQ(on.counts.size(), 2u);
+    EXPECT_EQ(on.counts.back().traded_copies, 0u);
+    EXPECT_EQ(on.counts.back().blit_passes, 0u);
 }
 
 TEST_F(MetalSceneDraw, AnEmptyParticleLensNeedsNoSceneSnapshotUntilItEmits)

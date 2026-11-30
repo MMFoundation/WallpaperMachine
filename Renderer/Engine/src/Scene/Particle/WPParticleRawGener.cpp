@@ -538,6 +538,58 @@ void GenerateRopeTrails(std::span<const std::unique_ptr<ParticleInstance>> insta
 
 } // namespace
 
+namespace {
+
+void GenerateParticlePrimitives(std::span<const std::unique_ptr<ParticleInstance>> instances,
+                                Target& target, ParticleRawGenSpecOp& specOp,
+                                ParticleRenderScale render_scale, bool rope_trail, bool rope,
+                                bool packed, bool thick) {
+    if (rope_trail) {
+        GenerateRopeTrails(instances, target, render_scale);
+        return;
+    }
+    if (rope) {
+        GenerateRopes(instances, target, render_scale);
+        return;
+    }
+    if (packed) {
+        if (thick) GeneratePackedSprites<true>(instances, target, specOp, render_scale);
+        else GeneratePackedSprites<false>(instances, target, specOp, render_scale);
+        return;
+    }
+    GenerateSprites(instances, target, specOp, render_scale,
+                    [&](const Particle& p, const Vector3d& anchor, float animation) {
+                        WriteSprite(target, p, anchor, animation);
+                    });
+}
+
+void UpdateParticleOverflow(bool rope, const Target& target, ParticleOverflowFlags& overflow_flags) {
+    // What did not fit is dropped and said once; the latch clears when the
+    // count fits again.
+    if (target.wanted > target.capacity) {
+        if (rope) {
+            if (! overflow_flags.rope_capacity) {
+                overflow_flags.rope_capacity = true;
+                LOG_ERROR("rope needs %llu pieces but its mesh holds %llu; the rest are not drawn",
+                          static_cast<unsigned long long>(target.wanted),
+                          static_cast<unsigned long long>(target.capacity));
+            }
+            return;
+        }
+        if (! overflow_flags.index) {
+            overflow_flags.index = true;
+            LOG_ERROR("particles need %llu quads but the mesh holds %llu; the rest are not drawn",
+                      static_cast<unsigned long long>(target.wanted),
+                      static_cast<unsigned long long>(target.capacity));
+        }
+        return;
+    }
+    if (rope && target.wanted < target.capacity) overflow_flags.rope_capacity = false;
+    if (! rope) overflow_flags.index = false;
+}
+
+} // namespace
+
 void WPParticleRawGener::GenGLData(std::span<const std::unique_ptr<ParticleInstance>> instances,
                                    SceneMesh& mesh, ParticleRawGenSpecOp& specOp,
                                    ParticleRenderScale render_scale,
@@ -549,7 +601,7 @@ void WPParticleRawGener::GenGLData(std::span<const std::unique_ptr<ParticleInsta
     const bool rope_trail = vertices.GetOption(WE_PRENDER_ROPETRAIL);
     const bool rope       = rope_trail || vertices.GetOption(WE_PRENDER_ROPE);
     const bool thick      = vertices.GetOption(WE_CB_THICK_FORMAT);
-    const bool packed = !rope && !vertices.Attributes().empty() && !vertices.Attributes()[0].padding;
+    const bool packed     = !rope && !vertices.Attributes().empty() && !vertices.Attributes()[0].padding;
     const std::size_t expected = rope ? (thick ? kRopeThick : kRopeThin)
                                       : (thick ? kSpriteThick : kSpriteThin) - (packed ? 3 : 0);
     if (vertices.OneSize() != expected) {
@@ -577,38 +629,8 @@ void WPParticleRawGener::GenGLData(std::span<const std::unique_ptr<ParticleInsta
                                              vertices.CapacitySize() / (expected * target.strip));
     }
 
-    if (rope_trail) GenerateRopeTrails(instances, target, render_scale);
-    else if (rope) GenerateRopes(instances, target, render_scale);
-    else if (packed) {
-        if (thick) GeneratePackedSprites<true>(instances, target, specOp, render_scale);
-        else GeneratePackedSprites<false>(instances, target, specOp, render_scale);
-    } else {
-        GenerateSprites(instances, target, specOp, render_scale,
-                        [&](const Particle& p, const Vector3d& anchor, float animation) {
-                            WriteSprite(target, p, anchor, animation);
-                        });
-    }
-
-    // What did not fit is dropped and said once; the latch clears when the
-    // count fits again.
-    if (target.wanted > target.capacity) {
-        if (rope) {
-            if (! overflow_flags.rope_capacity) {
-                overflow_flags.rope_capacity = true;
-                LOG_ERROR("rope needs %llu pieces but its mesh holds %llu; the rest are not drawn",
-                          static_cast<unsigned long long>(target.wanted),
-                          static_cast<unsigned long long>(target.capacity));
-            }
-        } else if (! overflow_flags.index) {
-            overflow_flags.index = true;
-            LOG_ERROR("particles need %llu quads but the mesh holds %llu; the rest are not drawn",
-                      static_cast<unsigned long long>(target.wanted),
-                      static_cast<unsigned long long>(target.capacity));
-        }
-    } else {
-        if (rope && target.wanted < target.capacity) overflow_flags.rope_capacity = false;
-        if (! rope) overflow_flags.index = false;
-    }
+    GenerateParticlePrimitives(instances, target, specOp, render_scale, rope_trail, rope, packed, thick);
+    UpdateParticleOverflow(rope, target, overflow_flags);
 
     uint64_t draw = 0;
     const uint64_t per_unit = target.strip != 0 ? 3ull * (target.strip - 2) : 6ull;

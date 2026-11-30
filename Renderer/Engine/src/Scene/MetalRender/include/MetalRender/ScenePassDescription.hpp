@@ -312,8 +312,16 @@ struct MetalPipelineKeyHash
 /// break a read-while-write are named by the graph builder. They are
 /// registered in `Scene::renderTargets` from their source when the copy is
 /// described, so every pass finds its images at the sizes the graph implies.
+struct ScenePassBuildOptions
+{
+    std::string* error { nullptr };
+    bool         tile_reads { false };
+};
+
 bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
-                                std::vector<ScenePassDescription>& out, std::string* error, bool tile_reads = false);
+                                std::vector<ScenePassDescription>& out, ScenePassBuildOptions options);
+bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
+                                std::vector<ScenePassDescription>& out, std::string* error = nullptr);
 
 } // namespace metal
 } // namespace wallpaper

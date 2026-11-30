@@ -112,6 +112,9 @@ private:
     void      attachPayload(NodeID, std::unique_ptr<Pass>);
     void      connect(NodeID from, NodeID to);
     PassNode* createBookkeepingWriter();
+    void      applyInPlaceCopyTargetHints(std::span<const NodeID> in_place_copies,
+                                          const std::unordered_map<std::string_view, size_t>& target_index,
+                                          std::vector<size_t>& target_of) const;
 
     DependencyGraph                    m_dg;
     // Indexed by node id: the pass node / texture node / payload of that id, or null.
