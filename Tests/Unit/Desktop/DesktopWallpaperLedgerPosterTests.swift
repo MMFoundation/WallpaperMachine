@@ -48,10 +48,10 @@ final class DesktopWallpaperLedgerPosterTests: XCTestCase {
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
 
     /// A user wallpaper whose file exists, outside every ledger's folder.
-    private func picture(_ name: String) -> DesktopPicture {
+    private func picture(_ name: String) throws -> DesktopPicture {
         let url = root.appendingPathComponent("User Pictures/" + name + ".heic")
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data([0]).write(to: url)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: url)
         return DesktopPicture(url: url, scaling: Int(NSImageScaling.scaleProportionallyDown.rawValue),
                               allowClipping: true, fill: [0.1, 0.2, 0.3, 1])
     }
@@ -155,7 +155,7 @@ final class DesktopWallpaperLedgerPosterTests: XCTestCase {
             let legacy = try writeLegacyJournal(in: folder)
             let desktops = LaidOutDesktops()
             desktops.listed = row.layout.desktops
-            for desktop in desktops.listed { desktops.pictures[desktop] = picture("before") }
+            for desktop in desktops.listed { desktops.pictures[desktop] = try picture("before") }
             let dated = desktops.listed[0]
             let ledger = try DesktopWallpaperLedger(folder: folder, workspace: desktops)
             var posters: [URL] = []
@@ -241,7 +241,7 @@ final class DesktopWallpaperLedgerPosterTests: XCTestCase {
             let closed = DesktopPictureTarget(display: "1", space: "c")
             if row.journaled {
                 desktops.listed = [closed]
-                desktops.pictures = [closed: picture("journaled")]
+                desktops.pictures = try [closed: picture("journaled")]
                 try await ledger.synchronize(posters: ["1": Data([1])], liveDisplays: ["1"])
             }
             let inheriting = DesktopPictureTarget(display: "1", space: "a")
@@ -251,13 +251,13 @@ final class DesktopWallpaperLedgerPosterTests: XCTestCase {
                 (DesktopPictureTarget(display: "1", space: "b"), "desktop", row.desktop),
             ]
             desktops.listed = laidOut.filter(\.present).map(\.desktop) + [inheriting]
-            for item in laidOut where item.present { desktops.pictures[item.desktop] = picture(item.picture) }
+            for item in laidOut where item.present { desktops.pictures[item.desktop] = try picture(item.picture) }
             desktops.pictures[inheriting] = inherited
-            if row.visible { desktops.visible["1"] = picture("visible") }
+            if row.visible { desktops.visible["1"] = try picture("visible") }
             do {
                 try await ledger.synchronize(posters: ["1": Data([2])], liveDisplays: ["1"])
                 try await ledger.restoreAll()
-                XCTAssertEqual(desktops.pictures[inheriting], row.back.map(picture), name)
+                XCTAssertEqual(desktops.pictures[inheriting], try row.back.map(picture), name)
             } catch {
                 XCTAssertNil(row.back, "\(name): \(error)")
                 XCTAssertEqual(desktops.pictures[inheriting], inherited, name)
