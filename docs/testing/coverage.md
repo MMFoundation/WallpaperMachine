@@ -954,7 +954,8 @@ or depend on a second physical monitor.
   publishes the fields it uses; a project's checks run in order and its first defect is the
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
-  The suites share `LockScreenServiceFixture`, a copy of the service suite's setup.
+  Only this suite uses `LockScreenServiceFixture`, a copy of the service suite's setup;
+  `LockScreenWallpaperServiceTests` keeps its own.
 - `LockScreenRevisionStoreTests`, `LockScreenProjectTests` and `LockScreenUserAssetsTests` — the
   types staging goes through: a revision is filled only when it is missing, and a fill that fails
   leaves nothing behind; a folder's revision follows the folder's layout and stays the one staged
