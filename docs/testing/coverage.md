@@ -1727,6 +1727,8 @@ change twice in that pass, and whether a display is out of sight asked only when
 decides it; and, for each reason against everything its turn can find, whether a change that
 waited for its turn is still made; kept apart from `PlaylistSchedulerTests`, which CodeScene
 already flags for its number of functions),
+`PlaylistRotationStepTests` (the step one evaluation takes for a timed rotation: every deadline
+against every state, and when it asks whether the display is out of sight),
 and in Panel `PanelPlaylistActionsTests` and `PanelPlanActionsTests` (settings reach the
 named display's playlist, values no control offers are refused, button and drag sorting
 with a stale drag refused, Resume, Change now, clearing only the named display's history,

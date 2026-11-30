@@ -380,30 +380,25 @@ final class PlaylistScheduler {
                 let revision = store.revisions[display] ?? 0
                 // Showing again ends the stretch out of sight a change was made in.
                 let changedOutOfSight = (running ? changedUnseen.removeValue(forKey: display) : changedUnseen[display]) == revision
-                let interval = Self.seconds(playlist.interval)
-                guard let due = store.nextChange[display] else {
-                    let next = date.addingTimeInterval(interval)
+                let facts = PlaylistRotationStep.Facts(
+                    now: date, interval: Self.seconds(playlist.interval), due: store.nextChange[display],
+                    playing: running, changeUnderWay: inFlight.contains(display), changedOutOfSight: changedOutOfSight)
+                switch PlaylistRotationStep(facts, isOutOfSight: { isUnseen(display) }) {
+                case .date(let next):
                     store.schedule(display, at: next)
                     earliest = min(earliest ?? next, next)
-                    continue
-                }
-                if running, changedOutOfSight {
-                    // What the user sees now is new to them: it gets a whole interval.
-                    let next = date.addingTimeInterval(interval)
-                    store.schedule(display, at: next)
-                    earliest = min(earliest ?? next, next)
-                } else if due > date {
+                case .wait(let due):
                     earliest = min(earliest ?? due, due)
-                } else if inFlight.contains(display) {
-                    // The change under way dates the next one.
-                } else if running {
+                case .changeUnderWay, .waitForDisplay:
+                    break
+                case .dueWhilePlaying(let due):
                     if let until = clipWait(on: display, playlist: playlist, due: due, revision: revision, at: date) {
                         waitingForClip.insert(display)
                         earliest = min(earliest ?? until, until)
                     } else {
                         rotate(display, playlist: playlist)
                     }
-                } else if !changedOutOfSight, isUnseen(display) {
+                case .dueOutOfSight:
                     AppLog.info("playlist: display \(display) is out of sight, so it changes behind the windows")
                     rotate(display, playlist: playlist)
                 }

@@ -410,7 +410,7 @@ left out of a backup too.
 | Model | `App/Services/Playlist/WallpaperPlaylist.swift`, `App/Services/Library/WallpaperMetadataStore.swift` |
 | Candidates, next pick, day and night | `App/Services/Playlist/PlaylistPlanner.swift`, `App/Services/Playlist/SmartPlaylistManifestCache.swift` |
 | Persistence and dates | `App/Services/Playlist/PlaylistStore.swift` |
-| Timer and switching | `App/Services/Playlist/PlaylistScheduler.swift`, wired in `AppDelegate.startPlaylistScheduler` |
+| Timer and switching | `App/Services/Playlist/PlaylistScheduler.swift`, wired in `AppDelegate.startPlaylistScheduler`; what one evaluation does for a timed rotation in `PlaylistRotationStep.swift` |
 | The end of a video's pass | `NativeVideoWallpaperHost.watchClipEnd`, and `watchNextLoop` in `NativeVideoPlayer.swift` and `Shared/WebMPlayer.swift` |
 | Panel actions | `editPlaylist`, `playPlaylist`, `addToPlaylist`, `removeFromPlaylist`, `reorderPlaylist`, `clearPlaylistFailures`, `skipPlaylist`, `resumePlaylist`, `setSleepTimer` in `App/Views/ControlPanel/Model/PanelController+Playlists.swift`; metadata actions in `Model/PanelController+Metadata.swift`; the menus' rules in `Model/PlaylistEdit.swift` |
 | Panel | Settings → Displays in `App/Views/ControlPanel/Settings/Sections/DisplaysPlaylistRows.swift` and `DisplaysSmartPlaylistRows.swift`, with drag and button ordering in `DisplaysOrderEditor.swift` and the page state in `Settings/DisplaysSettingsModel.swift`; the inspector's **Rating & tags** card in `Inspector/MetadataCard.swift` and playlist item / Installed's **Add to playlist** in `Inspector/` and `Library/`; Installed's Play and its order menu in `Library/InstalledScopeBar.swift`, the collection's Play and Shuffle in `Library/CollectionsFilterGroup.swift`; Now Playing's playlist and Sleep Timer in `Shell/NowPlayingPlaylist.swift` |
@@ -452,7 +452,9 @@ display filled, and a source with nothing that can play refused) with `PanelLibr
 `PlaylistSchedulerRotationTests` drives one evaluation of a timed rotation through the real
 scheduler with a command slot the test holds, two displays due in the same pass included, and
 checks, for every reason a change is made against everything its turn can find, whether a change
-that waited for its turn is still made. `WallpaperPresentationPolicyTests` checks the unlock edge: once per unlock, also
+that waited for its turn is still made. `PlaylistRotationStepTests` takes the step itself through
+every deadline and state, and asks whether a display is out of sight only when the answer decides
+it. `WallpaperPresentationPolicyTests` checks the unlock edge: once per unlock, also
 when the notification was missed, after a wake or a user switch, and never at start or
 stop. `WallpaperBackupTests` checks that a backup carries the trigger and the video option and
 rejects an unknown trigger or an option that is not a yes or no. `NativeVideoWallpaperHostTests`
