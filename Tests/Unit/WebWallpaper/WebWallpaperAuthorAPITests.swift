@@ -297,6 +297,7 @@ final class WebWallpaperAuthorAPITests: XCTestCase {
   func testDemandFollowsEachChangeAndIsReportedOnlyWhenItChanges() async throws {
     let page = WebWallpaperPage(
       projectURL: project, entryFile: "index.html", wait: { _ in try await Task.sleep(for: .seconds(3600)) })
+    defer { page.stop() }
     var events: [DemandEvent] = []
     page.onAudioDemandChanged = { events.append(.audio($0)) }
     page.onMediaDemandChanged = { events.append(.media(listening: $0.listening, consuming: $0.consuming)) }
@@ -310,7 +311,6 @@ final class WebWallpaperAuthorAPITests: XCTestCase {
       XCTAssertEqual(events, step.events, step.name)
       XCTAssertEqual(silences(heard), started, "\(step.name): times the silence started")
     }
-    page.stop()
   }
 
   private enum DemandEvent: Equatable {
