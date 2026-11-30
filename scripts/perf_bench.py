@@ -527,6 +527,22 @@ def wait_until_cool(limit: float = 300.0, poll: float = 10.0) -> dict:
         time.sleep(poll)
 
 
+def power_snapshot() -> dict:
+    """Power source (AC vs battery) and Low Power Mode state at one instant."""
+    from power_benchmark import command_output
+
+    ps = command_output(["pmset", "-g", "ps"]) or ""
+    if "AC Power" in ps:
+        source = "ac"
+    elif "Battery Power" in ps:
+        source = "battery"
+    else:
+        source = None
+    live = command_output(["pmset", "-g", "live"]) or ""
+    low_power = bool(re.search(r"^\s*(?:lowpowermode|powermode)\s+1\b", live, re.MULTILINE))
+    return {"source": source, "low_power_mode": low_power}
+
+
 # --- statistics ------------------------------------------------------------------
 
 def median(values: list[float]) -> float | None:
@@ -612,8 +628,11 @@ def energy_metrics(record: dict) -> dict[str, float | None]:
     def rate(value, scale=1.0):
         return None if value is None else value * scale / seconds
 
+    cpu_mw = rate(cpu.get("energy_mj"))
+    gpu_coalition_mw = None if gpu.get("coalition_shared") else rate(gpu.get("coalition_energy_mj"))
+    coalition_cpu_mw = None if gpu.get("coalition_shared") else rate(gpu.get("coalition_cpu_energy_mj"))
     metrics = {
-        "cpu_mw": rate(cpu.get("energy_mj")),
+        "cpu_mw": cpu_mw,
         "cpu_p_mw": rate(cpu.get("p_energy_mj")),
         "cpu_ms_per_s": rate(cpu.get("seconds"), 1000.0),
         "idle_wakeups_per_s": cpu.get("idle_wakeups_per_s"),
@@ -621,7 +640,11 @@ def energy_metrics(record: dict) -> dict[str, float | None]:
         "gpu_own_busy_pct": rate(gpu.get("own_busy_s"), 100.0),
         "gpu_ms_per_frame": gpu.get("ms_per_frame"),
         "cb_ms_p95": gpu.get("cb_ms_p95"),
-        "gpu_coalition_mw": None if gpu.get("coalition_shared") else rate(gpu.get("coalition_energy_mj")),
+        "gpu_coalition_mw": gpu_coalition_mw,
+        "coalition_cpu_mw": coalition_cpu_mw,
+        "total_mw": cpu_mw + gpu_coalition_mw if cpu_mw is not None and gpu_coalition_mw is not None else None,
+        "coalition_total_mw": coalition_cpu_mw + gpu_coalition_mw
+        if coalition_cpu_mw is not None and gpu_coalition_mw is not None else None,
         "gpu_all_mw": rate(gpu.get("all_energy_mj")),
         "footprint_mb_peak": memory.get("footprint_mb_peak"),
         "footprint_mb_end": memory.get("footprint_mb_end"),
@@ -645,6 +668,13 @@ def reject_runs(runs: list[dict]) -> None:
         # which the process's own thermal state does not always show.
         if (run.get("thermal_wait") or {}).get("throttled"):
             reasons.append("CPU still thermally limited after the cooling wait")
+        power = run.get("power") or {}
+        power_before = power.get("before") or {}
+        power_after = power.get("after") or {}
+        if power_before.get("low_power_mode") or power_after.get("low_power_mode"):
+            reasons.append("Low Power Mode was active")
+        if power_before.get("source") and power_after.get("source") and power_before["source"] != power_after["source"]:
+            reasons.append(f"power source changed during run ({power_before['source']} -> {power_after['source']})")
         if record is not None:
             if any(surface["failed_frames"] for surface in record["surfaces"]):
                 reasons.append("failed frames")
@@ -656,6 +686,14 @@ def reject_runs(runs: list[dict]) -> None:
                 reasons.append(f"thermal state {record['thermal']['after']}")
         run["reasons"] = reasons
         run["accepted"] = not reasons
+    for pair in sorted({run["pair"] for run in runs if "pair" in run}):
+        pair_runs = [run for run in runs if run.get("pair") == pair and run["accepted"]]
+        sources = {((run.get("power") or {}).get("before") or {}).get("source") for run in pair_runs}
+        sources.discard(None)
+        if len(sources) > 1:
+            for run in pair_runs:
+                run["reasons"].append(f"pair power source mismatch ({', '.join(sorted(sources))})")
+                run["accepted"] = False
     for label in {run["condition"] for run in runs}:
         frames = [run["metrics"]["frames_per_s"] for run in runs
                   if run["condition"] == label and run["accepted"] and run["metrics"].get("frames_per_s")]
@@ -851,7 +889,8 @@ def run_identity(args) -> int:
     if not results:
         print(f"{MARK.missing} No wallpaper was compared", file=sys.stderr)
         return 1
-    return 0 if all(entry["verdict"] in ("identical", "nondeterministic") for entry in results.values()) else 1
+    accepted = ("identical",) if getattr(args, "require_comparable", False) else ("identical", "nondeterministic")
+    return 0 if all(entry["verdict"] in accepted for entry in results.values()) else 1
 
 
 def judge_identity(first_a: dict[int, str], first_b: dict[int, str], second: dict[int, str]) -> dict:
@@ -920,9 +959,11 @@ def saturated_env(session: Session, settings: dict, surface: dict, condition: st
     env = {
         "WE_TEST_METAL_PROJECTS": settings["project"], "WE_TEST_ASSETS": str(session.assets),
         "WE_TEST_RANDOM_SEED": "1", "WE_TEST_METAL_FRAMES": str(session.args.saturated_frames),
+        "WE_TEST_METAL_FRAME_STEP": repr(1.0 / settings["fps"]),
         "WE_TEST_METAL_SURFACE": f"{surface['width']}x{surface['height']}",
         "WE_TEST_METAL_SCALE_FACTOR": f"{surface['scale']:g}",
         "WE_TEST_METAL_RESOLUTION": session.config["resolution"],
+        "WE_TEST_METAL_SCALING": surface["scaling"],
         "WE_TEST_METAL_RENDER_SCALE": repr(session.config["render_scale"]),
         "WE_TEST_METAL_TIMING": "1", **quality_env(session.config),
     }
@@ -938,6 +979,7 @@ def cost_run(session: Session, settings: dict, condition: str, name: str, warm: 
     record_path.unlink(missing_ok=True)
     timeout = 240 + (4 if warm else session.args.warmup + session.args.window)
     cool = {"waited_s": 0.0, "throttled": False} if warm else wait_until_cool()
+    power_before = None if warm else power_snapshot()
     wrapped = session.binary(condition, ENERGY_BINARY)
     arguments = [f"--gtest_filter={ENERGY_TEST}"]
     env = energy_env(session, settings, condition, record_path, warm)
@@ -946,7 +988,9 @@ def cost_run(session: Session, settings: dict, condition: str, name: str, warm: 
         launch = run_as_app(wrapped, arguments, env, log, timeout)
     else:
         launch = {"method": "direct", "status": run_direct(wrapped["executable"], arguments, env, log, timeout)}
+    power_after = None if warm else power_snapshot()
     run = {"name": name, "condition": condition, "launch": launch, "thermal_wait": cool,
+           "power": None if warm else {"before": power_before, "after": power_after},
            "log": str(session.out / "logs" / f"{name}.log"), "record": None, "metrics": {}, "reasons": []}
     try:
         run["record"] = read_energy_record(record_path)
@@ -968,7 +1012,8 @@ def cost_run(session: Session, settings: dict, condition: str, name: str, warm: 
                 continue
             suffix = "@" + surface_name(surface)
             for metric in ("gpu_ms_p50", "gpu_ms_p95", "gpu_ms_mean", "gpu_busy_ms_mean", "cpu_ms_mean",
-                           "render_passes_per_draw", "blits_per_draw", "render_target_bytes"):
+                           "render_passes_per_draw", "scene_output_passes_per_draw", "blits_per_draw",
+                           "copied_bytes_per_draw", "render_target_bytes"):
                 run["metrics"][f"sat_{metric}{suffix}"] = cost.get(metric)
     return run
 
@@ -999,7 +1044,7 @@ def run_cost_pair(session: Session, first: str, second: str, pairs: int, floors:
             "order": "".join("A" if condition == first else "B" for condition in order),
             "first": first, "second": second,
             "runs": [{key_: run[key_] for key_ in ("name", "condition", "pair", "accepted", "reasons", "launch",
-                                                     "log", "metrics", "record")} for run in runs],
+                                                     "power", "log", "metrics", "record")} for run in runs],
             "metrics": {metric: summarize(metric, runs, first, second, floor.get(metric)) for metric in metrics},
         }
         session.report["rejected_runs"] += [{"key": key, "name": run["name"], "reasons": run["reasons"]}
@@ -1092,6 +1137,9 @@ def print_report(report: dict) -> None:
             print(f"    {metric:<34} {format_value(summary[first]['median']):>12} "
                   f"{format_value(summary[second]['median']):>12} "
                   f"{format_value(summary['paired_delta']['median']):>10} {interval:>22}  {summary['verdict']}")
+        fps = entry["metrics"].get("frames_per_s")
+        if fps and fps["verdict"].startswith("throughput down"):
+            print(f"{MARK.warn} {key}: frames_per_s dropped ({fps['verdict']}); power deltas are not equal-throughput")
     for skip in report.get("skips", []):
         print(f"{MARK.warn} skipped {skip['id']}: {skip['reason']}")
     for run in report.get("rejected_runs", []):
@@ -1172,6 +1220,8 @@ def main(argv=None) -> int:
     identity.add_argument("--frames", type=int, default=600, help="Draws per run (default 600)")
     identity.add_argument("--hash-every", type=int, default=60, help="Hash every k-th draw (default 60)")
     identity.add_argument("--no-diff", action="store_true", help="Do not count the differing pixels")
+    identity.add_argument("--require-comparable", action="store_true",
+                          help="Fail when a wallpaper has zero deterministic frames to compare")
     identity.set_defaults(handler=run_identity)
 
     cost = commands.add_parser("cost", help="What does B cost against A?")

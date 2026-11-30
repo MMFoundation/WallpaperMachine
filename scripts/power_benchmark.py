@@ -176,8 +176,15 @@ def power_state():
     state = {"pmset_ps": command_output(["pmset", "-g", "ps"])}
     raw = command_output(["pmset", "-g", "live"])
     if raw:
-        state["lowpowermode"] = next(
-            (line.strip() for line in raw.splitlines() if "lowpowermode" in line), None)
+        lowpower = next((line.strip() for line in raw.splitlines() if "lowpowermode" in line), None)
+        powermode = next(
+            (line.strip() for line in raw.splitlines() if re.match(r"^\s*powermode\s+\d+\b", line)), None)
+        if powermode is not None:
+            state["powermode"] = powermode
+        if lowpower is None and powermode is not None:
+            mode = powermode.split()[-1]
+            lowpower = f"lowpowermode {1 if mode == '1' else 0} (from {powermode})"
+        state["lowpowermode"] = lowpower
     return state
 
 
