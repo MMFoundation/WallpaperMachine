@@ -25,8 +25,9 @@ import threading
 from typing import NamedTuple
 import unittest
 
+from test_notes_commits import REPOSITORY
 from test_release_notes import (
-    Gateway, History, LAYERS, REPOSITORY, SCRIPTS, TRILINGUAL_RECORDED, model_reply, release_notes, suffix, translations,
+    Gateway, History, LAYERS, SCRIPTS, TRILINGUAL_RECORDED, model_reply, release_notes, suffix, translations,
     trilingual)
 
 # A changelog the app cannot read: its only heading names no version.
