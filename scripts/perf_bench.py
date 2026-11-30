@@ -688,16 +688,15 @@ def _record_rejection_reasons(record: dict) -> list[str]:
     return reasons
 
 
-def _run_power_source(run: dict) -> str | None:
-    power = run.get("power") or {}
-    return (power.get("before") or {}).get("source") or (power.get("after") or {}).get("source")
-
-
 def _reject_power_source_mismatches(runs: list[dict]) -> None:
     pairs = sorted({run["pair"] for run in runs if "pair" in run})
     for pair in pairs:
         pair_runs = [run for run in runs if run.get("pair") == pair and run["accepted"]]
-        sources = {_run_power_source(run) for run in pair_runs}
+        sources = {
+            ((run.get("power") or {}).get("before") or {}).get("source")
+            or ((run.get("power") or {}).get("after") or {}).get("source")
+            for run in pair_runs
+        }
         sources.discard(None)
         if len(sources) <= 1:
             continue
@@ -719,12 +718,6 @@ def _reject_condition_frame_rate_outliers(accepted: list[dict]) -> None:
             run["accepted"] = False
 
 
-def _reject_frame_rate_outliers(runs: list[dict]) -> None:
-    for label in {run["condition"] for run in runs}:
-        accepted = [run for run in runs if run["condition"] == label and run["accepted"]]
-        _reject_condition_frame_rate_outliers(accepted)
-
-
 def reject_runs(runs: list[dict]) -> None:
     """Mark runs whose window is not comparable: a failed test or frames, a GPU
     contended by others, a hot machine, or a frame count off its condition's median."""
@@ -741,7 +734,8 @@ def reject_runs(runs: list[dict]) -> None:
         run["reasons"] = reasons
         run["accepted"] = not reasons
     _reject_power_source_mismatches(runs)
-    _reject_frame_rate_outliers(runs)
+    for label in {run["condition"] for run in runs}:
+        _reject_condition_frame_rate_outliers([run for run in runs if run["condition"] == label and run["accepted"]])
 
 
 def noise_floor(results: dict) -> dict[str, dict[str, float]]:
@@ -1163,16 +1157,6 @@ def write_csv(report: dict, path: Path) -> None:
         writer.writerows(report_rows(report))
 
 
-def _print_identity_entry(key: str, entry: dict) -> None:
-    extra = ""
-    if entry.get("first_diff"):
-        diff = entry["first_diff"]
-        extra = f"; frame {diff['frame']}: {diff.get('differing_pixels', '?')} pixels differ, " \
-                f"max channel {diff.get('max_channel_diff', '?')}"
-    print(f"{MARK.step} identity {key}: {entry['verdict']}, frames {entry['comparable_frames']} "
-          f"compared, {entry['nondeterministic_frames']} nondeterministic{extra}")
-
-
 def _print_cost_entry(key: str, entry: dict) -> None:
     first, second = entry["first"], entry["second"]
     print(f"{MARK.step} cost {key} ({entry['order']}):")
@@ -1190,7 +1174,13 @@ def _print_cost_entry(key: str, entry: dict) -> None:
 
 def print_report(report: dict) -> None:
     for key, entry in report.get("identity", {}).items():
-        _print_identity_entry(key, entry)
+        extra = ""
+        if entry.get("first_diff"):
+            diff = entry["first_diff"]
+            extra = f"; frame {diff['frame']}: {diff.get('differing_pixels', '?')} pixels differ, " \
+                    f"max channel {diff.get('max_channel_diff', '?')}"
+        print(f"{MARK.step} identity {key}: {entry['verdict']}, frames {entry['comparable_frames']} "
+              f"compared, {entry['nondeterministic_frames']} nondeterministic{extra}")
     for key, entry in report.get("cost", {}).items():
         _print_cost_entry(key, entry)
     for skip in report.get("skips", []):
