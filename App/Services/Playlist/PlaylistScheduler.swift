@@ -383,7 +383,7 @@ final class PlaylistScheduler {
                 let facts = PlaylistRotationStep.Facts(
                     now: date, interval: Self.seconds(playlist.interval), due: store.nextChange[display],
                     playing: running, changeUnderWay: inFlight.contains(display), changedOutOfSight: changedOutOfSight)
-                switch PlaylistRotationStep(facts, isOutOfSight: { isUnseen(display) }) {
+                switch PlaylistRotationStep.classify(facts, isOutOfSight: { isUnseen(display) }) {
                 case .date(let next):
                     store.schedule(display, at: next)
                     earliest = min(earliest ?? next, next)

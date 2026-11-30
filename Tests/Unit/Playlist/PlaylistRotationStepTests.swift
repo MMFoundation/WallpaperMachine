@@ -101,7 +101,7 @@ final class PlaylistRotationStepTests: XCTestCase {
         XCTAssertEqual(Set(Self.rows.map(Self.name)).count, 3 * 16, "every row, once")
         for row in Self.rows {
             var asked = 0
-            let step = PlaylistRotationStep(Self.facts(due: row.due, state: row.state)) {
+            let step = PlaylistRotationStep.classify(Self.facts(due: row.due, state: row.state)) {
                 asked += 1
                 return row.state.contains(.outOfSight)
             }
@@ -115,14 +115,14 @@ final class PlaylistRotationStepTests: XCTestCase {
     func testADeadlineIsDueFromTheMomentItIsReached() {
         let longAgo = Self.now.addingTimeInterval(-7 * 24 * 60 * 60)
         let farOff = Self.now.addingTimeInterval(7 * 24 * 60 * 60)
-        XCTAssertEqual(PlaylistRotationStep(Self.facts(due: longAgo)) { false }, .dueWhilePlaying(longAgo))
-        XCTAssertEqual(PlaylistRotationStep(Self.facts(due: farOff)) { false }, .wait(until: farOff))
+        XCTAssertEqual(PlaylistRotationStep.classify(Self.facts(due: longAgo)) { false }, .dueWhilePlaying(longAgo))
+        XCTAssertEqual(PlaylistRotationStep.classify(Self.facts(due: farOff)) { false }, .wait(until: farOff))
     }
 
     /// The whole interval is the playlist's own, counted from now.
     func testTheNextChangeIsDatedThePlaylistsIntervalFromNow() {
         var facts = Self.facts(due: nil)
         facts.interval = 60
-        XCTAssertEqual(PlaylistRotationStep(facts) { false }, .date(Self.now.addingTimeInterval(60)))
+        XCTAssertEqual(PlaylistRotationStep.classify(facts) { false }, .date(Self.now.addingTimeInterval(60)))
     }
 }

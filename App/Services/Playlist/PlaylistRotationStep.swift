@@ -42,23 +42,13 @@ enum PlaylistRotationStep: Equatable {
     /// The step for `facts`. `isOutOfSight` answers whether the display is paused only because
     /// nobody can see it. It is asked only when the answer decides the step: the change is due,
     /// none is under way, the display does not play and it has not changed out of sight already.
-    init(_ facts: Facts, isOutOfSight: () -> Bool) {
-        guard let due = facts.due else {
-            self = .date(facts.now.addingTimeInterval(facts.interval))
-            return
-        }
-        if facts.playing, facts.changedOutOfSight {
-            self = .date(facts.now.addingTimeInterval(facts.interval))
-        } else if due > facts.now {
-            self = .wait(until: due)
-        } else if facts.changeUnderWay {
-            self = .changeUnderWay
-        } else if facts.playing {
-            self = .dueWhilePlaying(due)
-        } else if !facts.changedOutOfSight, isOutOfSight() {
-            self = .dueOutOfSight
-        } else {
-            self = .waitForDisplay
-        }
+    static func classify(_ facts: Facts, isOutOfSight: () -> Bool) -> PlaylistRotationStep {
+        guard let due = facts.due else { return .date(facts.now.addingTimeInterval(facts.interval)) }
+        if facts.playing, facts.changedOutOfSight { return .date(facts.now.addingTimeInterval(facts.interval)) }
+        if due > facts.now { return .wait(until: due) }
+        if facts.changeUnderWay { return .changeUnderWay }
+        if facts.playing { return .dueWhilePlaying(due) }
+        if !facts.changedOutOfSight, isOutOfSight() { return .dueOutOfSight }
+        return .waitForDisplay
     }
 }
