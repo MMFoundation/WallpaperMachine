@@ -49,7 +49,7 @@
   "App/Services/SystemMedia/SceneMediaSink.swift": 8.5,
   "App/Services/WebWallpaper/WebWallpaperHost.swift": 6.7,
   "App/Services/WebWallpaper/WebWallpaperWindow.swift": 7.4,
-  "App/Services/Workshop/WorkshopDownloader.swift": 4.0,
+  "App/Services/Workshop/WorkshopDownloader.swift": 6.3,
   "App/Services/Workshop/WorkshopStore.swift": 7.8,
   "App/ViewModels/BridgeStore.swift": 5.8,
   "App/Views/ControlPanel/Components/SeasonHorizon.swift": 8.7,
