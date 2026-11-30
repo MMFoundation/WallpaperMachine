@@ -11,6 +11,8 @@ pub(crate) mod operation_contract_test_support;
 #[cfg(test)]
 mod operation_contract_tests;
 #[cfg(test)]
+mod renderer_switch_tests;
+#[cfg(test)]
 mod scene_control_tests;
 #[cfg(test)]
 mod small_library_contract_tests;
@@ -869,39 +871,12 @@ impl EngineFacade for ArcEngineFacade {
         self.0.set_renderer_counters_enabled(enabled)
     }
 
-    fn set_scene_optimization_enabled(
+    fn set_renderer_switch(
         &self,
+        switch: wallpaper_core::RendererSwitch,
         enabled: bool,
     ) -> Result<(), wallpaper_core::EngineError> {
-        self.0.set_scene_optimization_enabled(enabled)
-    }
-
-    fn set_scene_on_demand_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<(), wallpaper_core::EngineError> {
-        self.0.set_scene_on_demand_enabled(enabled)
-    }
-
-    fn set_scene_video_plane_sampling_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<(), wallpaper_core::EngineError> {
-        self.0.set_scene_video_plane_sampling_enabled(enabled)
-    }
-
-    fn set_scene_display_framing_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<(), wallpaper_core::EngineError> {
-        self.0.set_scene_display_framing_enabled(enabled)
-    }
-
-    fn set_metalfx_upscaling_enabled(
-        &self,
-        enabled: bool,
-    ) -> Result<(), wallpaper_core::EngineError> {
-        self.0.set_metalfx_upscaling_enabled(enabled)
+        self.0.set_renderer_switch(switch, enabled)
     }
 
     fn set_audio_response_tuning(
