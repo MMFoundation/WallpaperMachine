@@ -316,6 +316,17 @@ impl FragmentColour {
     }
 }
 
+/// An alternative fragment stage reading its own attachment pixel. A normalized sample
+/// from the fragment position carries its required extent. A projected one carries
+/// the varying location that the vertex stage must supply from its final clip position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FramebufferFetch {
+    pub slot: u8,
+    pub extent: Option<[u32; 2]>,
+    pub projected: Option<u32>,
+    pub source: String,
+}
+
 /// What the engine has to supply for a program, or for one of its stages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reflection {
@@ -339,6 +350,10 @@ pub struct Reflection {
     /// Fragment stage: the proven channels of colour 0 (`"fragment_colour"`, written only when
     /// its alpha is proven).
     pub fragment_colour: Option<FragmentColour>,
+    /// Fragment resource slot and the validated Metal variant reading colour attachment zero.
+    pub framebuffer_fetch: Option<FramebufferFetch>,
+    /// Vertex varying locations proven to hold (clip.x, -clip.y, clip.w).
+    pub projected_outputs: Vec<u32>,
 }
 
 /// A problem found while building or merging reflection.
@@ -550,6 +565,10 @@ impl Reflection {
             vertex_position,
             fragment_always_writes,
             read_uniforms,
+            projected_outputs: parts.iter().flat_map(|p| p.projected_outputs.iter().copied()).collect(),
+            framebuffer_fetch: parts.iter().find_map(|p| p.framebuffer_fetch.clone()).filter(|f| {
+                f.projected.is_none_or(|location| parts.iter().any(|p| p.projected_outputs.contains(&location)))
+            }),
             fragment_colour,
         };
         merged.check_limits()?;
@@ -574,6 +593,18 @@ impl Reflection {
         }
         if let Some(read) = &self.read_uniforms {
             fields.push(("read_uniforms", json::array(read.iter().map(|name| json::string(name)))));
+        }
+        if let Some(fetch) = &self.framebuffer_fetch
+            && fetch.projected.is_none_or(|loc| self.projected_outputs.contains(&loc))
+        {
+            let mut fetch_fields = vec![("slot", fetch.slot.to_string()), ("msl", json::string(&fetch.source))];
+            if fetch.projected.is_some() {
+                fetch_fields.push(("projected", json::boolean(true)));
+            }
+            if let Some(extent) = fetch.extent {
+                fetch_fields.push(("extent", json::array(extent.iter().map(u32::to_string))));
+            }
+            fields.push(("framebuffer_fetch", json::object(&fetch_fields)));
         }
         if let Some(colour) = &self.fragment_colour {
             fields.push(("fragment_colour", colour.to_json()));

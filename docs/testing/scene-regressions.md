@@ -3016,8 +3016,8 @@ texture entrances are not decoded-image or native-rendering evidence.
   `PuppetSlots.ANestedMaskIsMultipliedIntoItsEnclosingMask`,
   `RenderGraph.aMaskSubmeshThatClearsItsTargetIsDrawnOntoAClearedTarget`). WE's masks are R8
   (`sub_1401AADB0` format 9), so the multiply's sample reads alpha 1 and the mask becomes
-  mask.r × intermediate.r, 0 wherever either is empty; our four-channel masks get the same by
-  the multiply pass writing (red, 0, 0, 1). On the GPU, a nested mask over two half-red masks
+  mask.r × intermediate.r, 0 wherever either is empty. Native SDR masks use R8. The
+  multiply pass supplies the same sample alpha for four-channel mask targets. On the GPU, a nested mask over two half-red masks
   leaves 64/255 where both cover and nothing elsewhere, and a second unnested mask keeps none of
   the first one's shape (`MetalSceneDraw.ANestedPuppetMaskIsTheProductOfItsMasks`,
   `MetalSceneDraw.EachPuppetMaskStartsFromAClearedTarget`).

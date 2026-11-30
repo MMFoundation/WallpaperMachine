@@ -186,8 +186,8 @@ PassNode* RenderGraph::createBookkeepingWriter() {
     return node;
 }
 
-std::vector<NodeID> RenderGraph::topologicalOrder() const {
-    if (m_order_valid) return m_order_cache;
+std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_place_copies) const {
+    if (in_place_copies.empty() && m_order_valid) return m_order_cache;
 
     // Order the passes alone: a texture node is only a hand-over point, so a pass
     // that writes a version precedes every pass that reads it, and the ids of texture
@@ -220,10 +220,21 @@ std::vector<NodeID> RenderGraph::topologicalOrder() const {
         target_of[id] = target_index.try_emplace(pass->m_writes.front()->key(), target_index.size())
                             .first->second;
     }
+    // A private snapshot read from tile memory executes on its source attachment.
+    // Giving it that target preference keeps its reader and preceding scene writers
+    // together when their layer buffers can be prepared earlier. All edges still apply.
+    for (const auto id : in_place_copies) {
+        const auto* pass = getPassNode(id);
+        if (!pass || pass->m_reads.size() != 1) continue;
+        const auto target = target_index.find(pass->m_reads.front()->key());
+        if (target != target_index.end()) target_of[id] = target->second;
+    }
     const std::vector<NodeID> order =
         PassScheduler(passes, std::move(is_pass), std::move(is_virtual), std::move(target_of)).run();
-    m_order_cache = order;
-    m_order_valid = true;
+    if (in_place_copies.empty()) {
+        m_order_cache = order;
+        m_order_valid = true;
+    }
     return order;
 }
 

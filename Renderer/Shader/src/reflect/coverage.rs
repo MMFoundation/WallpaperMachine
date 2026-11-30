@@ -34,6 +34,9 @@ use naga::{
     LocalVariable, Module, ScalarKind, Statement, TypeInner, VectorSize,
 };
 
+mod framebuffer;
+pub(crate) use framebuffer::{framebuffer_fetch, projected_outputs};
+
 use super::InputNames;
 use crate::reflection::{ColourFactor, FragmentColour, PositionSource};
 

@@ -274,6 +274,17 @@ device.
   model's `applyData`) renews the revision, so the slot is copied whole, and any vertex
   write forgets the drawn size, so a writer other than the particle generator copies
   everything it filled.
+  Sprite meshes write quads directly into a packed 52-byte (thin) or 68-byte (thick)
+  vertex when the reflected inputs fit. A shader that reads the zero padding after
+  position or rotation keeps the padded layout, including an unmatched input bound at
+  position. `SpriteGeometry.PacksThinAndThickSpritesOnlyWhenPaddingCannotBeFetched`
+  exercises both layouts. Set `WALLPAPER_MACHINE_COMPACT_SPRITES=0` before loading a
+  scene to compare the padded writer and upload byte counts on the same binary.
+  Packed sprites keep one CPU record per quad until Metal writes the four corners into
+  its upload slot. Requesting a raw vertex pointer expands the records and preserves that
+  view on later rewrites. `SceneVertexArray.QuadUploadsKeepTheUndrawnTailAndExistingRawViews`
+  covers the retained prefix and raw views. Set `WALLPAPER_MACHINE_SPRITE_UPLOAD_EXPANSION=0`
+  to expand the four corners during emission.
 - **Skinning** — `MetalSceneDraw.APuppetIsSkinnedByItsOwnShaderFromThePoseTheRuntimeProduces`:
   a 64-byte reflected bone stride, the skinned quad translating by the distance
   its bone did with its width unchanged (what rules out a transposed matrix), the
@@ -595,6 +606,15 @@ device.
   material's `customShader.constValues` only gains keys or is updated in place (a
   runtime erase would have to invalidate the memo), and `RuntimeImageSource`
   never removes a name (`NamesGeneration()` moves when one is added).
+- **Metal color passes** can reuse one descriptor within a frame. Each encoder captures
+  its target, clear color and load action when it starts. Single-sample color passes
+  without depth qualify. `WALLPAPER_MACHINE_COLOR_DESCRIPTOR_REUSE=0` selects fresh
+  descriptors. `MetalSceneDraw.AReusedColorDescriptorFollowsTheTargetAndLoadActionOfEachPass`
+  checks an animated effect chain with partial coverage.
+- **SceneScript vectors** assign numeric components by name during construction.
+  Set `WALLPAPER_MACHINE_SCRIPT_VECTOR_FIELDS=0` to compare the indexed constructor.
+  `ScriptRuntimeCompat.NumericVectorConstructionPreservesLanesAndInheritedSetters`
+  checks lane defaults, signed zero, NaN and observable assignment order.
 - **Uniform delivery** borrows read-only float spans for the duration of each
   synchronous callback; a consumer copies before returning and neither retains the
   view nor re-enters the updater. Stored material/default values and matrix helpers

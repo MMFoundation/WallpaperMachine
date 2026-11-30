@@ -1,5 +1,7 @@
 #include "MetalRender/ScenePassDescription.hpp"
 
+#include "MetalRender/MetalShaderReflection.hpp"
+#include "MetalRender/SceneMetalProgram.hpp"
 #include "RenderCommon/ScenePass.hpp"
 #include "RenderCommon/SceneToRenderGraph.hpp"
 #include "RenderGraph/Pass.hpp"
@@ -8,6 +10,7 @@
 #include "SpecTexs.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <unordered_map>
@@ -149,6 +152,74 @@ std::vector<std::optional<std::vector<std::size_t>>> PlanUnreadCopies(
         if (alone && ! readers.empty()) plan[i] = std::move(readers);
     }
     return plan;
+}
+
+bool FramebufferPointSampler(const TextureSample& sampler)
+{
+    return sampler.magFilter == TextureFilter::NEAREST && sampler.minFilter == TextureFilter::NEAREST &&
+           sampler.maxAnisotropy <= 1 && sampler.compare == TextureSample::Compare::None;
+}
+
+bool IsRectangleSplitOnDiagonal(const MetalQuad& quad)
+{
+    // The corners are the actual vertices read by the two submitted triangles, in
+    // index-buffer order. Each triangle must contain a different half of the box.
+    const auto& corners = quad.corners;
+    float xmin = corners[0][0], xmax = xmin, ymin = corners[0][1], ymax = ymin;
+    for (const auto& p : corners) {
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) || p[2] != corners[0][2])
+            return false;
+        xmin = std::min(xmin, p[0]);
+        xmax = std::max(xmax, p[0]);
+        ymin = std::min(ymin, p[1]);
+        ymax = std::max(ymax, p[1]);
+    }
+    if (xmin == xmax || ymin == ymax) return false;
+    unsigned masks[2] {};
+    for (unsigned t = 0; t < 2; ++t) {
+        for (const auto index : quad.triangles[t]) {
+            if (index >= corners.size()) return false;
+            const auto& p = corners[index];
+            if ((p[0] != xmin && p[0] != xmax) || (p[1] != ymin && p[1] != ymax)) return false;
+            const unsigned corner = unsigned(p[0] == xmax) + 2 * unsigned(p[1] == ymax);
+            masks[t] |= 1u << corner;
+        }
+        if (std::popcount(masks[t]) != 3) return false;
+    }
+    const auto shared = masks[0] & masks[1];
+    return shared == 0b1001 || shared == 0b0110;
+}
+
+bool QuadKeepsScreenCoordinates(const MetalQuad& quad, const std::array<float, 16>& m,
+                                uint32_t width, uint32_t height)
+{
+    // Both axes stay independent and all four corners have exactly the same depth and W.
+    // Reuse the snapshot if clipping, a near-singular projection or a subpixel primitive
+    // would make screen-coordinate interpolation sensitive to vertex rounding.
+    if (width == 0 || height == 0 || width > 4096 || height > 4096 ||
+        m[1] != 0 || m[4] != 0 || m[2] != 0 || m[6] != 0 || m[3] != 0 || m[7] != 0 ||
+        !std::all_of(m.begin(), m.end(), [](float v) { return std::isfinite(v); })) return false;
+    const double z = quad.corners.front()[2];
+    const double w = m[11] * z + m[15];
+    const double depth = m[10] * z + m[14];
+    // Avoid cancellation in W and underflow/overflow in the perspective interpolation.
+    if (!(w >= 1.0 / 65536 && w <= 65536 && std::abs(m[11] * z) + std::abs(m[15]) <= 2 * w &&
+          depth >= 0 && depth <= w)) return false;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        double lo = 1, hi = -1;
+        for (const auto& p : quad.corners) {
+            const double scaled = double(m[axis * 5]) * p[axis];
+            const double offset = m[8 + axis] * z;
+            const double translation = m[12 + axis];
+            if (std::abs(scaled) + std::abs(offset) + std::abs(translation) > 2 * w) return false;
+            const double ndc = (scaled + offset + translation) / w;
+            if (!(ndc >= -1 && ndc <= 1)) return false;
+            lo = std::min(lo, ndc);
+            hi = std::max(hi, ndc);
+        }
+        if ((hi - lo) * (axis == 0 ? width : height) < 4) return false;
+    }
+    return true;
 }
 
 bool QuadCoversViewport(const MetalQuad& quad, const std::array<float, 16>& matrix, uint32_t width,
@@ -366,6 +437,92 @@ void PlaceMipmapGeneration(const Scene& scene, std::vector<ScenePassDescription>
 
 } // namespace
 
+std::optional<SceneOpening> SceneOpeningReaders(
+    const std::vector<ScenePassDescription>& passes, const std::string& output)
+{
+    std::optional<SceneOpening> opening;
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        const auto& pass = passes[i];
+        if (!pass.enabled || pass.kind == MetalPassKind::Virtual) continue;
+        if (pass.target_key == output) {
+            if (opening) break;
+            if (pass.kind != MetalPassKind::CustomShader || pass.load_action != MetalLoadAction::Clear ||
+                pass.samples != 1 || pass.depth_only || pass.scene_depth_attachment || pass.reads_scene_depth ||
+                std::any_of(pass.texture_keys.begin(), pass.texture_keys.end(),
+                            [](const auto& key) { return !key.empty(); })) return std::nullopt;
+            opening = SceneOpening {i, {}};
+        } else {
+            bool reads = false;
+            ForEachRead(pass, [&](const auto& key) { reads |= key == output; });
+            if (!reads) continue;
+            if (!opening) return std::nullopt;
+            if (pass.kind == MetalPassKind::CustomShader) opening->readers.push_back(i);
+        }
+    }
+    if (opening && !opening->readers.empty()) return opening;
+    return std::nullopt;
+}
+
+std::vector<std::pair<std::size_t, std::size_t>> PrivateEffectChains(
+    const std::vector<ScenePassDescription>& passes, const std::function<bool(std::size_t)>& eligible)
+{
+    struct Uses
+    {
+        std::size_t first_write = SIZE_MAX, first_read = SIZE_MAX;
+        std::size_t last_write = 0, last_read = 0;
+    };
+    std::unordered_map<std::string, Uses> uses;
+    for (std::size_t i = 0; i < passes.size(); ++i) {
+        const auto& pass = passes[i];
+        if (!pass.target_key.empty()) {
+            auto& target = uses[pass.target_key];
+            target.first_write = std::min(target.first_write, i);
+            target.last_write = i;
+        }
+        ForEachRead(pass, [&](const std::string& key) {
+            auto& source = uses[key];
+            source.first_read = std::min(source.first_read, i);
+            source.last_read = i;
+        });
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> chains;
+    for (std::size_t i = 0; i + 2 < passes.size(); ++i) {
+        const auto& a = passes[i].target_key;
+        const auto& b = passes[i + 1].target_key;
+        if (a.empty() || b.empty() || a == b || passes[i + 2].target_key != a) continue;
+        if (passes[i].load_action != MetalLoadAction::Clear ||
+            passes[i + 1].load_action != MetalLoadAction::Clear) continue;
+        const Uses& first = uses.at(a);
+        const Uses& second = uses.at(b);
+        if (first.first_write != i || second.first_write != i + 1 ||
+            first.first_read <= i || second.first_read <= i + 1) continue;
+
+        const auto last = std::max(first.last_write, second.last_write);
+        const bool ends_on_a = passes[last].target_key == a;
+        if ((ends_on_a ? second : first).last_read > last ||
+            (ends_on_a ? first : second).last_read <= last) continue;
+        bool closed = true;
+        for (std::size_t j = i; j <= last; ++j) {
+            const auto& draw = passes[j];
+            const bool writes_a = (j - i) % 2 == 0;
+            const auto reads = [&](const std::string& key) {
+                return std::find(draw.texture_keys.begin(), draw.texture_keys.end(), key) != draw.texture_keys.end();
+            };
+            if (draw.kind != MetalPassKind::CustomShader || !draw.enabled || !eligible(j) ||
+                draw.target_key != (writes_a ? a : b) || reads(draw.target_key) ||
+                (j > i && !reads(writes_a ? b : a))) {
+                closed = false;
+                break;
+            }
+        }
+        if (closed) {
+            chains.emplace_back(i, last);
+            i = last;
+        }
+    }
+    return chains;
+}
+
 std::size_t MetalPipelineKeyHash::operator()(const MetalPipelineKey& key) const noexcept
 {
     uint64_t hash = 0xcbf29ce484222325ULL;
@@ -389,8 +546,50 @@ std::size_t MetalPipelineKeyHash::operator()(const MetalPipelineKey& key) const 
     return static_cast<std::size_t>(hash);
 }
 
+// Only the scheduler's target preference changes. The ordinary graph order continues
+// to define carried inputs and all reads, writes and authored ordering boundaries.
+static std::vector<rg::NodeID> MetalPassOrder(const Scene& scene, const rg::RenderGraph& graph, bool tile_reads)
+{
+    auto order = graph.topologicalOrder();
+    if (!tile_reads || !ScenePassMergeEnabled() || scene.transparent_sorting || scene.reflection.requested ||
+        !scene.layer_texture_sources.empty()) return order;
+    std::unordered_map<std::string, rg::NodeID> snapshots;
+    std::vector<rg::NodeID> in_place;
+    for (const auto id : order) {
+        const auto* pass = graph.getPass(id);
+        if (const auto* copy = dynamic_cast<const rg::CopyPass*>(pass)) {
+            if (copy->desc().draw_snapshot) snapshots.emplace(copy->desc().dst, id);
+            continue;
+        }
+        if (snapshots.empty()) continue;
+        const auto* draw = dynamic_cast<const rg::DrawPass*>(pass);
+        if (!draw) continue;
+        const auto& d = draw->desc();
+        if (!d.node || !d.node->Mesh() || d.node->Mesh()->Dynamic()) continue;
+        for (std::size_t slot = 0; slot < d.textures.size(); ++slot) {
+            const auto copy = snapshots.find(d.textures[slot]);
+            if (copy == snapshots.end()) continue;
+            const auto* material = d.node->Mesh()->MaterialForSlot(d.material_slot);
+            if (!material || !material->customShader.shader) continue;
+            const auto& program = material->customShader.shader->metal_program;
+            MetalShaderReflection reflection;
+            if (!program || !ParseMetalShaderReflection(program->reflection_json, reflection, nullptr) ||
+                reflection.framebuffer_slot != static_cast<int>(slot) || !reflection.vertex_position) continue;
+            if (reflection.framebuffer_projected || reflection.framebuffer_extent) {
+                // EnsureCopyDestination inherits its source sampler when this private target
+                // is first declared. A filtered snapshot must keep its own scheduling key.
+                const auto* snapshot = static_cast<const rg::CopyPass*>(graph.getPass(copy->second));
+                const auto* target = scene.FindRenderTarget(scene.ResolveRenderTargetName(snapshot->desc().src));
+                if (!target || !FramebufferPointSampler(target->sample)) continue;
+            }
+            in_place.push_back(copy->second);
+        }
+    }
+    return in_place.empty() ? order : graph.topologicalOrder(in_place);
+}
+
 bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
-                                std::vector<ScenePassDescription>& out, std::string* error)
+                                std::vector<ScenePassDescription>& out, std::string* error, bool tile_reads)
 {
     out.clear();
     const auto set_error = [error](std::string message) {
@@ -398,7 +597,7 @@ bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
         return false;
     };
 
-    for (const auto node_id : graph.topologicalOrder()) {
+    for (const auto node_id : MetalPassOrder(scene, graph, tile_reads)) {
         const auto* pass_node = graph.getPassNode(node_id);
         auto*       pass      = graph.getPass(node_id);
         if (pass_node == nullptr || pass == nullptr) {
@@ -447,6 +646,7 @@ bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
             desc.sort_owner  = copy.sort_owner;
             desc.reflection_pass = copy.reflection_pass;
             desc.name        = std::string(pass_node->name());
+            desc.draw_snapshot = copy.draw_snapshot;
             desc.source_key  = scene.ResolveRenderTargetName(copy.src);
             desc.target_key  = scene.ResolveRenderTargetName(copy.dst);
             desc.load_action = MetalLoadAction::DontCare;

@@ -9,6 +9,12 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-29 — Linked-folder recovery across storage moves and removals
+
+- The linked-folder, import, storage and panel suites passed 182 focused tests; the final coordinator, move and panel run passed 53 after the last retry changes.
+- python3 scripts/test.py: all 37 Python test modules passed. The native suite passed 5,517 tests, failed none and skipped 70.
+- The storage tests simulate a volume change with temporary directories and injected volume identities. No physical drive move or desktop/UI run was performed; no Release app was rebuilt.
+
 ## 2026-11-28 — Update handover and lock-screen poster recovery
 
 - Local focused run: `python3 scripts/test.py --only DesktopWallpaperTests --only LockScreenWallpaperTests --only QuitReasonTests --only QuitSupervisorTests --only QuitRequestAnswerTests --only PixivDeepBrowsingTests` — exit 0; 274 passed.

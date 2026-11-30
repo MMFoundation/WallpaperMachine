@@ -875,7 +875,7 @@ private:
         // A target is never read while it is drawn into: the draw reads a copy of it.
         if (samples_own_output) {
             const std::string snapshot = snapshotKey(route.dest);
-            addCopy(route.dest, snapshot);
+            addCopy(route.dest, snapshot, nullptr, nullptr, true);
             for (auto& key : desc.textures) {
                 if (key == route.dest) key = snapshot;
             }
@@ -919,7 +919,7 @@ private:
 
     // A copy of `source` (its latest version, or the given one) into `destination`.
     PassNode* addCopy(const std::string& source, const std::string& destination,
-                      TexNode* source_version = nullptr, TexNode** written = nullptr) {
+                      TexNode* source_version = nullptr, TexNode** written = nullptr, bool draw_snapshot = false) {
         PassNode* node = m_graph->addPass<CopyPass>(
             "copy", PassNode::Type::Copy, [&](rg::RenderGraphBuilder& b, CopyPass::Desc& desc) {
                 TexNode* in = source_version != nullptr
@@ -930,6 +930,7 @@ private:
                 b.write(out);
                 desc.sort_owner = m_sort_owner;
                 desc.reflection_pass=m_reflection_pass;
+                desc.draw_snapshot = draw_snapshot;
                 desc.src = source;
                 desc.dst = destination;
                 if (written != nullptr) *written = out;

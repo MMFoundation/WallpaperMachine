@@ -65,7 +65,7 @@ public:
     // work; passes free to run in either order stay together by the target they write
     // (fewer render passes for a backend) and otherwise keep the order they were added
     // in. The order is the same on every call and every run.
-    std::vector<NodeID>                topologicalOrder() const;
+    std::vector<NodeID>                topologicalOrder(std::span<const NodeID> in_place_copies = {}) const;
     std::vector<std::vector<TexNode*>> getLastReadTexs(std::span<const NodeID>) const;
     std::vector<std::string>           getCarriedOverKeys(std::span<const NodeID>) const;
 

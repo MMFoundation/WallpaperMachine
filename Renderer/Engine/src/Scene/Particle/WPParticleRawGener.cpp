@@ -156,8 +156,51 @@ void WriteSprite(Target& t, const Particle& p, const Vector3d& anchor, float ani
     StoreQuad(t, quad.data());
 }
 
+template<bool thick>
+auto PackedSpriteRecord(const Particle& p, const Vector3d& anchor, float animation) {
+    constexpr std::size_t angles = thick ? 15 : 11;
+    std::array<float, angles + 2> vertex {
+        static_cast<float>(p.position.x() + anchor.x()),
+        static_cast<float>(p.position.y() + anchor.y()),
+        static_cast<float>(p.position.z() + anchor.z()),
+        0.0f, 0.0f, p.rotation.z(), p.size / kParticleSizeOverEngine,
+        p.color.x(), p.color.y(), p.color.z(), p.alpha,
+    };
+    if constexpr (thick) {
+        vertex[11] = p.velocity.x();
+        vertex[12] = p.velocity.y();
+        vertex[13] = p.velocity.z();
+        vertex[14] = animation;
+    }
+    vertex[angles] = p.rotation.x();
+    vertex[angles + 1] = p.rotation.y();
+    return vertex;
+}
+
+template<std::size_t words>
+void WriteSpriteCorners(float* out, std::array<float, words> vertex) {
+    for (const auto& corner : kCorners) {
+        vertex[3] = corner[0];
+        vertex[4] = corner[1];
+        out = std::copy(vertex.begin(), vertex.end(), out);
+    }
+}
+
+template<std::size_t words>
+void ExpandSpriteRecords(const float* records, float* output, std::size_t count) {
+    // Work backwards for an in-place readback so no unexpanded record is lost.
+    const bool in_place = records == output;
+    for (std::size_t step = 0; step < count; ++step) {
+        const auto index = in_place ? count - step - 1 : step;
+        std::array<float, words> vertex;
+        std::copy_n(records + index * words, words, vertex.begin());
+        WriteSpriteCorners(output + index * words * 4, vertex);
+    }
+}
+
+template<typename Write>
 void GenerateSprites(std::span<const std::unique_ptr<ParticleInstance>> instances, Target& t,
-                     ParticleRawGenSpecOp& spec, const ParticleRenderScale& scale) {
+                     ParticleRawGenSpecOp& spec, const ParticleRenderScale& scale, Write write) {
     for (const auto& instance : instances) {
         if (! instance || instance->IsNoLiveParticle()) continue;
         const auto& bound  = instance->GetBoundedData();
@@ -168,9 +211,37 @@ void GenerateSprites(std::span<const std::unique_ptr<ParticleInstance>> instance
             if (t.quads >= t.capacity) continue;
             float animation = p.lifetime;
             if (spec) spec(p, ParticleRawGenSpec { &animation });
-            WriteSprite(t, p, anchor, animation);
+            write(p, anchor, animation);
         }
     }
+}
+
+template<bool thick>
+void GeneratePackedSprites(std::span<const std::unique_ptr<ParticleInstance>> instances,
+                           Target& target, ParticleRawGenSpecOp& spec, const ParticleRenderScale& scale) {
+    constexpr std::size_t words_per_quad = 4 * ((thick ? kSpriteThick : kSpriteThin) - 3);
+    if (target.vertices->CanDeferQuadExpansion()) {
+        constexpr std::size_t words = words_per_quad / 4;
+        target.vertices->RewriteQuadRecords(ExpandSpriteRecords<words>, [&](std::span<float> storage) {
+            GenerateSprites(instances, target, spec, scale,
+                            [&](const Particle& p, const Vector3d& anchor, float animation) {
+                                const auto record = PackedSpriteRecord<thick>(p, anchor, animation);
+                                std::copy(record.begin(), record.end(), storage.data() + target.quads * words);
+                                ++target.quads;
+                            });
+            return target.quads;
+        });
+        return;
+    }
+    target.vertices->RewritePrefix([&](std::span<float> storage) {
+        GenerateSprites(instances, target, spec, scale,
+                        [&](const Particle& p, const Vector3d& anchor, float animation) {
+                            WriteSpriteCorners(storage.data() + target.quads * words_per_quad,
+                                               PackedSpriteRecord<thick>(p, anchor, animation));
+                            ++target.quads;
+                        });
+        return target.quads * words_per_quad;
+    });
 }
 
 // --- ropes -------------------------------------------------------------------------
@@ -478,8 +549,9 @@ void WPParticleRawGener::GenGLData(std::span<const std::unique_ptr<ParticleInsta
     const bool rope_trail = vertices.GetOption(WE_PRENDER_ROPETRAIL);
     const bool rope       = rope_trail || vertices.GetOption(WE_PRENDER_ROPE);
     const bool thick      = vertices.GetOption(WE_CB_THICK_FORMAT);
+    const bool packed = !rope && !vertices.Attributes().empty() && !vertices.Attributes()[0].padding;
     const std::size_t expected = rope ? (thick ? kRopeThick : kRopeThin)
-                                      : (thick ? kSpriteThick : kSpriteThin);
+                                      : (thick ? kSpriteThick : kSpriteThin) - (packed ? 3 : 0);
     if (vertices.OneSize() != expected) {
         LOG_ERROR("particle mesh has %zu floats per vertex where its renderer writes %zu; nothing "
                   "is drawn",
@@ -507,7 +579,15 @@ void WPParticleRawGener::GenGLData(std::span<const std::unique_ptr<ParticleInsta
 
     if (rope_trail) GenerateRopeTrails(instances, target, render_scale);
     else if (rope) GenerateRopes(instances, target, render_scale);
-    else GenerateSprites(instances, target, specOp, render_scale);
+    else if (packed) {
+        if (thick) GeneratePackedSprites<true>(instances, target, specOp, render_scale);
+        else GeneratePackedSprites<false>(instances, target, specOp, render_scale);
+    } else {
+        GenerateSprites(instances, target, specOp, render_scale,
+                        [&](const Particle& p, const Vector3d& anchor, float animation) {
+                            WriteSprite(target, p, anchor, animation);
+                        });
+    }
 
     // What did not fit is dropped and said once; the latch clears when the
     // count fits again.

@@ -5140,6 +5140,27 @@ export function update(value) {
     EXPECT_SCRIPT_PASSES(run);
 }
 
+TEST(ScriptRuntimeCompat, NumericVectorConstructionPreservesLanesAndInheritedSetters) {
+    const auto run = RunUpdateOnce(std::string(kCheckHelpers) + R"JS(
+export function update() {
+  var v = new Vec4(-0, 2, NaN);
+  check('lanes', Object.is(v.x, -0) && v.y === 2 && Number.isNaN(v.z) && Number.isNaN(v.w));
+  check('two numbers', new Vec4(1, 2).toString() === '1 2 0 0');
+  check('missing argument', new Vec4(undefined, 2, 3, 4).toString() === '0 0 0 0');
+  var writes = [];
+  class Derived extends Vec3 {}
+  for (const key of ['x', 'y', 'z']) {
+    Object.defineProperty(Derived.prototype, key, { set(v) { writes.push(key, v); } });
+  }
+  new Derived(2, 3);
+  new Derived();
+  check('order', writes.join(' ') === 'x 2 y 3 z 0 x 0 y 0 z 0');
+  return 1;
+}
+)JS");
+    EXPECT_SCRIPT_PASSES(run);
+}
+
 TEST(ScriptRuntimeCompat, VectorsTheHostHandsOutAreTheGlobalClasses) {
     auto runtime = CreateSceneRuntimeContext(SceneRuntimeBootstrap { .canvas_width = 1920, .canvas_height = 1080 });
     auto node    = std::make_shared<SceneNode>();

@@ -378,6 +378,7 @@ public:
     /// Whether depth and multisampled colour attachments are left unstored when nothing
     /// reads them again, from the next frame on. On unless
     /// `WALLPAPER_MACHINE_ATTACHMENT_STORE_ELISION=0`; process-wide, test-only.
+    static bool SetColorDescriptorReuseForTests(bool enabled);
     static void SetAttachmentStoreElisionForTests(bool enabled);
     /// GPU labels (`WALLPAPER_MACHINE_GPU_LABELS`) for pass tables built and frames drawn from
     /// now on: 0 off, 1 on, 2 on with every pass in a render pass of its own (`split`).
@@ -389,6 +390,7 @@ public:
     /// way to a trade of textures after its last reader, for graphs compiled from now on. On
     /// unless `WALLPAPER_MACHINE_COPY_TRADES=0`; process-wide, test-only.
     static void SetCopyTradesForTests(bool enabled);
+    static bool SetProgrammableBlendingForTests(bool enabled);
     /// Whether a pass that samples a scene video is reused while the video shows the
     /// frame it drew, and a frame that imported no video frame may skip its present, for
     /// graphs compiled from now on. On unless `WALLPAPER_MACHINE_VIDEO_REUSE=0`;
@@ -412,6 +414,10 @@ public:
     /// from the next frame on. On unless `WALLPAPER_MACHINE_SKIP_NOOP_DRAWS=0`; process-wide,
     /// test-only.
     static void SetSkipNoopDrawsForTests(bool enabled);
+    /// Whether a graph can retain a composite that sampled just its opening draw.
+    static bool SetSceneOpeningReuseForTests(bool enabled);
+    /// Whether a dynamic mesh with no geometry is omitted from the encoder.
+    static bool SetSkipEmptyDrawsForTests(bool enabled);
     /// Whether a clear or copy nothing drawn reads is left out, for graphs compiled from now on.
     /// On unless `WALLPAPER_MACHINE_HIDDEN_LAYER_WORK=0`; process-wide, test-only.
     static void SetHiddenLayerWorkForTests(bool enabled);

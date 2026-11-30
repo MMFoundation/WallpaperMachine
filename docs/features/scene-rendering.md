@@ -2294,11 +2294,33 @@ without sharing (`WALLPAPER_MACHINE_METAL_TARGET_SHARING=0`).
 `WALLPAPER_MACHINE_SCENE_PASS_MERGE=0` restores the order and the attachments as they were
 ([A/B switches](../testing/power-benchmark.md#ab-comparison-entry-points)).
 
-What still splits the scene's image is mostly a draw that reads it: a blend mode or a lens
-that samples the picture under it through a copy. Where such a draw reads only its own
-pixel, an Apple GPU could read the destination inside the same render pass (programmable
-blending) with no copy and no split, once the shader compiler can prove the read is of
-the fragment's own texel.
+A draw that samples its own output normally needs a snapshot. On Apple GPUs, Native
+Metal can read the destination through a fragment `[[color(0)]]` input when the
+program reads its own texel and the draw shades each covered pixel at most once.
+The shader compiler recognizes integer texel loads and point samples that divide
+the fragment position by the exact power-of-two attachment dimensions. It also
+links a fragment's projected screen UV to a vertex varying written from the final
+clip position, including the Metal Y orientation. Independent material lookups
+remain ordinary texture samples.
+
+The draw can submit one triangle or a static rectangle made from two triangles
+sharing a diagonal. For projected reads, Metal checks the full viewport, a
+single-sample target and the current position matrix. The rectangle must remain
+axis-aligned, unclipped and at constant positive W on a raster up to 4096 pixels
+per axis. Point sampling and integer loads support RGBA8, BGRA8 and RGBA16Float.
+A projected linear lookup keeps the original sampler and snapshot because even a
+subtexel interpolation difference can cross a threshold in the fragment shader. The material
+keeps its blend state, write mask and discard behavior. Displaced reads, explicit
+derivatives, overlapping primitives and skinned draws keep their snapshots.
+The scheduler can group a private snapshot with its source while preserving the
+graph's ordering dependencies. A matrix that falls outside the accepted range
+uses the draw's original snapshot or texture trade.
+
+A snapshot that must survive a pass split can still use a texture trade when its
+allocations are exclusive and the reuse cache has pinned neither target. The cache may
+track the signature of an image that a delayed consumer reads, even when the renderer
+redraws that image each frame. Such a trade lets the reader open with a copy and lets
+successive snapshots reuse allocations.
 
 ### 2D scene resolution
 

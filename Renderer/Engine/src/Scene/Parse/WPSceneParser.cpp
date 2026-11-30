@@ -46,6 +46,7 @@
 
 #include "Fs/VFS.h"
 #include "MetalRender/MetalCapability.hpp"
+#include "MetalRender/MetalShaderReflection.hpp"
 #include "MetalRender/MetalVideoSupport.hpp"
 #include "MetalRender/SceneMetalProgram.hpp"
 #include "Scene/SceneBackendSelection.hpp"
@@ -54,6 +55,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -3677,8 +3679,8 @@ wpscene::WPMaterial MakeClippingMaskMaterial(const std::string& piece_texture,
 /// `materials/util/flattexture.json` (`minimalalpha`, translucent, g_Alpha 1) over the whole
 /// target with device flag 0x100, DEST_COLOR / INV_SRC_ALPHA (`sub_14020D6A0`). Its masks
 /// are R8 (`sub_1401AADB0` format 9), so the sample reads (r, 0, 0, 1) and the blend is
-/// mask.r * intermediate.r; our masks keep four channels, so the pass reads only red and
-/// writes alpha 1 the way the R8 sample does. Drawn as a quad already in clip space.
+/// mask.r * intermediate.r. Read red and supply alpha 1 also for a four-channel target.
+/// Drawn as a quad already in clip space.
 bool LoadMaskMultiplyMaterial(ParseContext& context, SceneMaterial& material, LoadedMaterial& loaded) {
     wpscene::WPMaterial authored;
     authored.shader     = "puppet_mask_multiply";
@@ -3740,7 +3742,12 @@ bool LoadPuppetSlots(ParseContext& context, const wpscene::WPImageObject& image,
         target.width      = std::max(1, (frame != nullptr ? frame->width : context.ortho_w) / 2);
         target.height     = std::max(1, (frame != nullptr ? frame->height : context.ortho_h) / 2);
         target.allowReuse = true;
-        target.format     = context.scene->hdr ? TextureFormat::RGBA16F : TextureFormat::RGBA8;
+        // Only the blended red coverage is sampled. The source alpha still participates
+        // in the blend. Keep the existing floating-point target in an HDR scene.
+        const char* compact = std::getenv("WALLPAPER_MACHINE_R8_PUPPET_MASKS");
+        target.format = context.scene->hdr ? TextureFormat::RGBA16F : TextureFormat::R8;
+        if (!context.scene->hdr && compact != nullptr && std::string_view(compact) == "0")
+            target.format = TextureFormat::RGBA8;
         target.bind       = { .enable = true, .screen = true, .scale = 0.5 };
         context.scene->renderTargets[std::string(key)] = target;
     };
@@ -5882,12 +5889,35 @@ float RopeAverageLifetime(const wpscene::Particle& file, const wpscene::Particle
     return lifetime;
 }
 
+/// A custom vertex shader may fetch the zero lanes after position.xyz or the two angles.
+/// Unknown attributes bind at offset zero (the position). Decide once, at material load.
+bool SpritePaddingUnused(const SceneMaterial& material, bool thick) {
+    const char* setting = std::getenv("WALLPAPER_MACHINE_COMPACT_SPRITES");
+    if (setting && std::string_view(setting) == "0") return false;
+    // A shadow variant may later replace this program with a different vertex interface.
+    if (material.shadow_variants) return false;
+    const auto& shader = material.customShader.shader;
+    metal::MetalShaderReflection reflection;
+    if (!shader || !shader->rust_reflection_json ||
+        !metal::ParseMetalShaderReflection(*shader->rust_reflection_json, reflection, nullptr)) return false;
+    for (const auto& input : reflection.inputs) {
+        if (input.name == WE_IN_COLOR || input.name == WE_IN_TEXCOORDVEC4 ||
+            (thick && input.name == WE_IN_TEXCOORDVEC4C1)) continue;
+        // A fetch of up to two words fits both shortened attributes. A three-word
+        // fetch fits position (including the fallback), but reaches beyond the angles.
+        if (input.format == "r32_sfloat" || input.format == "r32g32_sfloat") continue;
+        if (input.format == "r32g32b32_sfloat" && input.name != WE_IN_TEXCOORDC2) continue;
+        return false;
+    }
+    return true;
+}
+
 /// The mesh a renderer fills every frame, with room for `quads` quads: the billboard layout
 /// of a sprite (position, the corner and size record, colour, the thick record for sheets and
 /// trails, the two other angles) or the thin/thick groups of a rope piece. A rope drawn
 /// through its geometry stage has the strip vertex where the quad corner would be.
 std::shared_ptr<SceneMesh> MakeParticleMesh(ParticleRendererKind kind, bool thick, uint32_t quads,
-                                            bool geometry_stage = false) {
+                                            bool geometry_stage, const SceneMaterial& material) {
     using Attribute = SceneVertexArray::SceneVertexAttribute;
     std::vector<Attribute> attributes;
     if (IsRopeKind(kind)) {
@@ -5906,14 +5936,18 @@ std::shared_ptr<SceneMesh> MakeParticleMesh(ParticleRendererKind kind, bool thic
         attributes.push_back({std::string(corner), VertexType::FLOAT4});
         attributes.push_back({std::string(WE_IN_COLOR), VertexType::FLOAT4});
     } else {
-        attributes = { { std::string(WE_IN_POSITION), VertexType::FLOAT3 },
+        const bool pad = !SpritePaddingUnused(material, thick);
+        attributes = { { std::string(WE_IN_POSITION), VertexType::FLOAT3, pad },
                        { std::string(WE_IN_TEXCOORDVEC4), VertexType::FLOAT4 },
                        { std::string(WE_IN_COLOR), VertexType::FLOAT4 } };
         if (thick) attributes.push_back({ std::string(WE_IN_TEXCOORDVEC4C1), VertexType::FLOAT4 });
-        attributes.push_back({ std::string(WE_IN_TEXCOORDC2), VertexType::FLOAT2 });
+        attributes.push_back({ std::string(WE_IN_TEXCOORDC2), VertexType::FLOAT2, pad });
     }
+    const char* expansion = std::getenv("WALLPAPER_MACHINE_SPRITE_UPLOAD_EXPANSION");
+    const bool quad_records = !IsRopeKind(kind) && !attributes.front().padding &&
+                              (!expansion || std::string_view(expansion) != "0");
     auto mesh = std::make_shared<SceneMesh>(MeshUpdate::PerFrame);
-    mesh->AddVertexArray(SceneVertexArray(attributes, static_cast<std::size_t>(quads) * 4));
+    mesh->AddVertexArray(SceneVertexArray(attributes, static_cast<std::size_t>(quads) * 4, quad_records));
     AddParticleIndexArray(*mesh, quads);
     auto& vertices = mesh->GetVertexArray(0);
     vertices.SetOption(WE_CB_THICK_FORMAT, thick);
@@ -6053,7 +6087,7 @@ bool PrepareParticleSystem(ParseContext& context, const wpscene::Particle& file,
             return false;
         }
         item.mesh = MakeParticleMesh(item.kind, thick, static_cast<uint32_t>(std::max<uint64_t>(quads, 1)),
-                                     item.loaded.info.point_geometry != nullptr);
+                                     item.loaded.info.point_geometry != nullptr, item.material);
         if (item.kind == ParticleRendererKind::SpriteTrail) {
             constants["g_RenderVar0"] = ShaderValue(std::array<float, 4> {
                 render.length, render.maxlength, render.minlength,

@@ -193,6 +193,8 @@ pub fn reflect_module(
         vertex_position: if kind == StageKind::Vertex { coverage::vertex_position(module, index, names) } else { None },
         fragment_always_writes: kind == StageKind::Fragment && coverage::fragment_always_writes(module, index),
         read_uniforms: reads::read_members(module, index),
+        projected_outputs: if kind == StageKind::Vertex { coverage::projected_outputs(module, index) } else { Vec::new() },
+        framebuffer_fetch: if kind == StageKind::Fragment { coverage::framebuffer_fetch(module, index) } else { None },
         fragment_colour: if kind == StageKind::Fragment { coverage::fragment_colour(module, info, index) } else { None },
     };
     reflection.check_limits()?;

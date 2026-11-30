@@ -37,7 +37,7 @@ namespace wallpaper
 namespace
 {
 constexpr char kVectorBootstrap[] = R"JS(
-(function() {
+(function(directVectorFields) {
   var EPSILON = 0.00001;
   var DEG2RAD = Math.PI / 180;
   var RAD2DEG = 180 / Math.PI;
@@ -115,20 +115,29 @@ constexpr char kVectorBootstrap[] = R"JS(
             var source = a[fields[j]];
             this[fields[j]] = isVector ? (source === undefined ? 0 : source) : lenient(source);
           }
-        } else if (a === undefined) {
+        } else if (a === undefined && !directVectorFields) {
           for (var k = 0; k < size; ++k) this[fields[k]] = 0;
         } else {
           // A lone number fills every component. With a second number, the
           // components the call does not name are zero, and a Vec4 given three
           // numbers repeats the third as its fourth.
+          if (a === undefined) a = b = c = d = 0;
+          var second = typeof b === 'number' ? b : a;
           var third = a;
           if (typeof c === 'number') third = c;
           else if (typeof b === 'number') third = 0;
-          var set = [a,
-                     typeof b === 'number' ? b : a,
-                     third,
-                     typeof d === 'number' ? d : third];
-          for (var m = 0; m < size; ++m) this[fields[m]] = set[m];
+          var fourth = typeof d === 'number' ? d : third;
+          if (directVectorFields) {
+            // QuickJS embeds the property atoms for named writes. Ordinary
+            // assignments still call inherited setters, including on subclasses.
+            this.x = a;
+            this.y = second;
+            if (size >= 3) this.z = third;
+            if (size === 4) this.w = fourth;
+          } else {
+            var set = [a, second, third, fourth];
+            for (var m = 0; m < size; ++m) this[fields[m]] = set[m];
+          }
         }
       }
     };
@@ -643,7 +652,7 @@ constexpr char kVectorBootstrap[] = R"JS(
   Object.keys(exposed).forEach(function(key) {
     if (typeof globalThis[key] !== 'function') globalThis[key] = exposed[key];
   });
-})();
+})
 )JS";
 
 
@@ -1808,8 +1817,13 @@ bool ScriptEngineContext::EnsureReady() {
         return false;
     };
     {
-        JSValue vectors = JS_Eval(ctx, kVectorBootstrap, std::strlen(kVectorBootstrap), "<vectors>",
+        JSValue install = JS_Eval(ctx, kVectorBootstrap, std::strlen(kVectorBootstrap), "<vectors>",
                                   JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsException(install)) return fail("vector classes");
+        const char* setting = std::getenv("WALLPAPER_MACHINE_SCRIPT_VECTOR_FIELDS");
+        JSValue direct = JS_NewBool(ctx, !setting || std::string_view(setting) != "0");
+        JSValue vectors = JS_Call(ctx, install, JS_UNDEFINED, 1, &direct);
+        JS_FreeValue(ctx, install);
         if (JS_IsException(vectors)) return fail("vector classes");
         JS_FreeValue(ctx, vectors);
     }
