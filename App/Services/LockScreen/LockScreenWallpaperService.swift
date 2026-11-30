@@ -79,8 +79,7 @@ final class LockScreenWallpaperService {
   @ObservationIgnored private let notifyConfigurationChanged: () -> Void
   @ObservationIgnored private let prepareExtension: () async throws -> Void
   @ObservationIgnored private let enableExtension: () async throws -> Void
-  @ObservationIgnored private let expectedExtensionBundle: URL
-  @ObservationIgnored private let runningExtensionBundles: () -> [URL]
+  @ObservationIgnored private let readinessReader: LockScreenReadinessReader
   @ObservationIgnored private let readinessTimeout: TimeInterval
   @ObservationIgnored private var work: Task<Void, Never>?
   @ObservationIgnored private var extensionPreparation: Task<Void, Error>?
@@ -118,31 +117,9 @@ final class LockScreenWallpaperService {
   /// The next update publishes a new revision even with unchanged scenes: the renderer that drew
   /// the committed one is gone, or that publication failed part way.
   @ObservationIgnored private var forceRepublish = false
-  /// Consecutive transient failures that kept a committed selection, and the monitor ticks to
-  /// let pass before the next attempt.
-  private struct TransientRetryTarget: Equatable {
-    var inputs: [LockScreenPublishInput]
-    var contentRevision: UInt64
-    var lockScreenRequested: Bool
-    var screenSaverRequested: Bool
-  }
-  @ObservationIgnored private var transientFailures = 0
-  @ObservationIgnored private var retrySkipsRemaining = 0
-  @ObservationIgnored private var transientRetryTarget: TransientRetryTarget?
-  /// True after a transient failure defers to the monitor's back-off so unrelated snapshot
-  /// refreshes with the same target cannot burn retries ahead of schedule.
-  @ObservationIgnored private var awaitingMonitorRetry = false
-  /// Exit watches on the extension processes that acknowledged the committed lock screen. macOS
-  /// keeps a renderer whose process died as its wallpaper and shows nothing, never reloading it.
-  @ObservationIgnored private var rendererWatches: [Int32: () -> Void] = [:]
-  @ObservationIgnored private var handledRendererExits: (revision: String, processes: Set<Int32>) = ("", [])
-  /// A new publication reloads WallpaperAgent asynchronously. These processes may acknowledge
-  /// the new manifest before that reload ends them; only their replacements can confirm it.
-  @ObservationIgnored private var retiringRendererProcesses: Set<Int32> = []
-  @ObservationIgnored private var rendererLosses: [ContinuousClock.Instant] = []
-  @ObservationIgnored private var rendererReleases: [ContinuousClock.Instant] = []
+  @ObservationIgnored private var transientRetry: LockScreenTransientRetry
+  @ObservationIgnored private let rendererWatch: LockScreenRendererWatch
   @ObservationIgnored private var rendererFailure: String?
-  @ObservationIgnored private let watchProcessExit: (Int32, @escaping @MainActor () -> Void) -> () -> Void
   @ObservationIgnored private let displaysAreAway: () -> Bool
 
   convenience init(
@@ -249,14 +226,23 @@ final class LockScreenWallpaperService {
     self.notifyConfigurationChanged = notifyConfigurationChanged
     self.prepareExtension = prepareExtension
     self.enableExtension = enableExtension
-    self.expectedExtensionBundle = expectedExtensionBundle
-    self.runningExtensionBundles = runningExtensionBundles
+    let readinessReader = LockScreenReadinessReader(
+      exchange: exchange, expectedExtensionBundle: expectedExtensionBundle,
+      runningExtensionBundles: runningExtensionBundles, readinessTimeout: readinessTimeout)
+    self.readinessReader = readinessReader
     self.readinessTimeout = readinessTimeout
-    self.watchProcessExit = watchProcessExit
+    transientRetry = LockScreenTransientRetry(skips: Self.transientRetrySkips)
+    rendererWatch = LockScreenRendererWatch(
+      reader: readinessReader,
+      limits: LockScreenRendererWatch.Limits(
+        losses: Self.rendererRecoveryLimit, releases: Self.rendererReleaseLimit, window: Self.rendererRecoveryWindow),
+      watchProcessExit: watchProcessExit,
+      takeHostRelease: { Self.takeHostRelease(exchange: exchange, processID: $0) })
     self.displaysAreAway = displaysAreAway
     self.contentRevision = contentRevision
     self.renderScale = renderScale
     self.language = language ?? { AppLanguageStore.shared.effective.generalPropertyLanguage }
+    rendererWatch.onExit = { [weak self] in self?.rendererExited($0) }
   }
 
   nonisolated private static func loadSources(
@@ -573,12 +559,8 @@ final class LockScreenWallpaperService {
   /// A switch or a Retry click starts over: no retry back-off, renderer loss count or pending
   /// renderer failure carries into it.
   private func resetAutomaticRecovery() {
-    transientFailures = 0
-    retrySkipsRemaining = 0
-    transientRetryTarget = nil
-    awaitingMonitorRetry = false
-    rendererLosses.removeAll()
-    rendererReleases.removeAll()
+    transientRetry.reset()
+    rendererWatch.forgetExits()
     rendererFailure = nil
   }
 
@@ -598,7 +580,7 @@ final class LockScreenWallpaperService {
       if lockScreenActivationError != nil { lastLockScreenRequested = nil }
       lockScreenActivationError = nil
       errorMessage = nil
-      awaitingMonitorRetry = false
+      transientRetry.runNow()
     }
     generation &+= 1
     let revision = generation
@@ -623,11 +605,7 @@ final class LockScreenWallpaperService {
       guard let self, self.canRefreshAutomatically, !self.stopping, !self.isBusy
       else { return }
       // A transient failure is retried after a growing number of ticks.
-      if self.retrySkipsRemaining > 0 {
-        self.retrySkipsRemaining -= 1
-        return
-      }
-      self.awaitingMonitorRetry = false
+      guard self.transientRetry.tick() else { return }
       // The bridge applies battery policy without opening the control panel.
       self.refresh()
     }
@@ -659,7 +637,7 @@ final class LockScreenWallpaperService {
     stopping = true
     updateMonitor()
     stopRotationObservers()
-    cancelRendererWatches()
+    rendererWatch.cancel()
     generation &+= 1
     cancelExtensionPreparation()
     work?.cancel()
@@ -696,7 +674,7 @@ final class LockScreenWallpaperService {
     // a disable before this update replaces the manifest, including during that wait.
     var disablingPublishedMode = (published?.lockScreenEnabled == true && !isRequested)
       || (published?.screenSaverEnabled == true && !screenSaverRequested)
-    var currentRetryTarget: TransientRetryTarget?
+    var currentRetryTarget: LockScreenPublishTarget?
     defer {
       if generation == revision {
         isBusy = false
@@ -952,28 +930,18 @@ final class LockScreenWallpaperService {
       }
       inputs.sort { ($0.content.rawValue, $0.displayID) < ($1.content.rawValue, $1.displayID) }
       let currentContentRevision = contentRevision()
-      let retryTarget = TransientRetryTarget(
+      let retryTarget = LockScreenPublishTarget(
         inputs: inputs, contentRevision: currentContentRevision,
         lockScreenRequested: isRequested, screenSaverRequested: screenSaverRequested)
       currentRetryTarget = retryTarget
-      if let failedTarget = transientRetryTarget {
-        if retryTarget != failedTarget {
-          // A newer selection supersedes any pending retry for an earlier one.
-          transientFailures = 0
-          retrySkipsRemaining = 0
-          transientRetryTarget = nil
-          awaitingMonitorRetry = false
-        } else if awaitingMonitorRetry {
-          return
-        }
-      }
+      if transientRetry.defers(retryTarget) { return }
       if inputs == lastInputs, !forceRepublish, let published,
         unconfirmed?.revision != published.revision,
         lastContentRevision == currentContentRevision,
         lastLockScreenRequested == isRequested,
         lastScreenSaverRequested == screenSaverRequested
       {
-        try checkReadinessFailures(published)
+        try readinessReader.checkFailures(published, retiring: rendererWatch.retiring)
         // New Spaces and choices made in System Settings change only the system store.
         // The selection takes over the former and reports the latter, rereading the
         // store only after something wrote it.
@@ -1045,7 +1013,7 @@ final class LockScreenWallpaperService {
          published.screenSaverScenes == configuration.screenSaverScenes,
          published.lockScreenEnabled == configuration.lockScreenEnabled,
          published.screenSaverEnabled == configuration.screenSaverEnabled {
-        try checkReadinessFailures(published)
+        try readinessReader.checkFailures(published, retiring: rendererWatch.retiring)
         try await applySelection(published, inputs: inputs)
         guard unconfirmed?.revision == published.revision else {
           lastInputs = inputs
@@ -1066,7 +1034,7 @@ final class LockScreenWallpaperService {
         }
         // Publishing notifies the old renderer before WallpaperAgent's reload ends it. Remember
         // those processes before the notification can replace their readiness files.
-        retireRendererWatches()
+        rendererWatch.retire(published)
         try publish(configuration)
         unconfirmed = configuration.lockScreenEnabled ? (configuration.revision, nil) : nil
         extensionPreparation = nil
@@ -1084,7 +1052,7 @@ final class LockScreenWallpaperService {
         status = String(localized: "Waiting for the system wallpaper renderer…")
         do {
           try await awaitReadiness(configuration)
-        } catch let error as RendererUnavailable
+        } catch let error as LockScreenReadinessReader.RendererUnavailable
           where configuration.screenSaverEnabled
             && !mayRetryTransient(error, disablingPublishedMode: disablingPublishedMode)
         {
@@ -1096,7 +1064,7 @@ final class LockScreenWallpaperService {
           try publish(configuration)
           try await applySelection(configuration, inputs: inputs)
           ownsDesktopProvider = false
-          cancelRendererWatches()
+          rendererWatch.cancel()
           try afterDeactivation?()
           lockScreenActivationError = error.localizedDescription
           AppLog.error("Native lock screen: \(error.localizedDescription)")
@@ -1112,13 +1080,10 @@ final class LockScreenWallpaperService {
       copyRecoveryAttempted = false
       electionRepairOffered = false
       forceRepublish = false
-      transientFailures = 0
-      retrySkipsRemaining = 0
-      transientRetryTarget = nil
-      awaitingMonitorRetry = false
+      transientRetry.reset()
       if !configuration.lockScreenEnabled {
-        cancelRendererWatches()
-        retiringRendererProcesses.removeAll()
+        rendererWatch.cancel()
+        rendererWatch.forgetRetiring()
       }
     } catch is CancellationError {
       // A newer request owns the next publication; keep the committed surfaces.
@@ -1155,10 +1120,7 @@ final class LockScreenWallpaperService {
       if mayRetryTransient(failure, disablingPublishedMode: disablingPublishedMode) {
         // The committed selection stays: the lock screen keeps what it shows while a later
         // attempt publishes again, instead of falling back to macOS's wallpaper.
-        transientFailures += 1
-        retrySkipsRemaining = Self.transientRetrySkips[transientFailures - 1]
-        transientRetryTarget = currentRetryTarget
-        awaitingMonitorRetry = true
+        transientRetry.fail(currentRetryTarget)
         forceRepublish = true
         // The attempt covered every requested mode, so earlier errors are stale; left set, they
         // would stop the monitor that runs the next attempt.
@@ -1166,13 +1128,10 @@ final class LockScreenWallpaperService {
         screenSaverError = nil
         AppLog.error(
           "Native wallpaper: \(failure.localizedDescription) Keeping the committed selection; "
-            + "attempt \(transientFailures) of \(Self.transientRetrySkips.count)")
+            + "attempt \(transientRetry.failures) of \(Self.transientRetrySkips.count)")
         return
       }
-      transientFailures = 0
-      retrySkipsRemaining = 0
-      transientRetryTarget = nil
-      awaitingMonitorRetry = false
+      transientRetry.reset()
       lockScreenActivationError = nil
       electionRepairOffered = (failure as? LockScreenWallpaperFailure)?.reason == .extensionTurnedOff
       var message = failure.localizedDescription
@@ -1224,7 +1183,7 @@ final class LockScreenWallpaperService {
     }
     try await applySelection(committed, inputs: publishedInputs)
     if !committed.lockScreenEnabled {
-      cancelRendererWatches()
+      rendererWatch.cancel()
       if ownsDesktopProvider {
         ownsDesktopProvider = false
         try afterDeactivation?()
@@ -1270,36 +1229,13 @@ final class LockScreenWallpaperService {
     return configuration.scenes(for: .lockScreen).lazy.compactMap { notices[$0.displayID] }.first
   }
 
-  private func checkReadinessFailures(_ configuration: LockScreenConfiguration) throws {
-    try checkExtensionFailure(configuration)
-    for content in [LockScreenContent.desktop, .lockScreen, .screenSaver] {
-      for scene in configuration.scenes(for: content) {
-        if let state = readiness(displayID: scene.displayID, revision: configuration.revision, content: content),
-          !retiringRendererProcesses.contains(state.processID ?? 0), let error = state.error
-        {
-          throw LockScreenWallpaperFailure(message: error)
-        }
-      }
-    }
-  }
-
-  private func checkExtensionFailure(_ configuration: LockScreenConfiguration) throws {
-    guard let data = try? Data(contentsOf: exchange.appendingPathComponent(LockScreenExtensionStatus.fileName)),
-      let status = try? JSONDecoder().decode(LockScreenExtensionStatus.self, from: data),
-      let failure = LockScreenExtensionDiagnostics.failure(
-        status: status, revision: configuration.revision, expectedBundle: expectedExtensionBundle)
-    else { return }
-    AppLog.error("Native extension: bundle=\(status.bundlePath) configurationVersion=\(status.supportedVersion) error=\(status.error ?? "none")")
-    throw failure
-  }
-
   /// Hand the desktop back only after restoring the native selection. A failed
   /// restore can leave our extension selected; the picture API's stand-in for
   /// it must never be journaled by the poster provider as the user's original.
   private func deactivate() async throws {
     cancelExtensionPreparation()
-    cancelRendererWatches()
-    retiringRendererProcesses.removeAll()
+    rendererWatch.cancel()
+    rendererWatch.forgetRetiring()
     forceRepublish = false
     isEnabled = false
     screenSaverEnabled = false
@@ -1317,122 +1253,38 @@ final class LockScreenWallpaperService {
     extensionPreparation = nil
   }
 
-  /// Whether a failure may keep the committed selection and be tried again: one a later attempt
-  /// can get past, of an update that keeps modes already committed as they are. A transient
-  /// failure leaves the journal able to restore everything, so an activation that turns no
-  /// committed mode off (a launch, a switch, Retry) tries it again too: WallpaperAgent rewrites
-  /// its store in bursts. A restore clears the manifest first, so it still reports at once.
+  /// Whether `error` may keep the committed selection and be tried again
+  /// (`LockScreenTransientRetry.mayRetry`).
   private func mayRetryTransient(_ error: Error, disablingPublishedMode: Bool) -> Bool {
-    guard !disablingPublishedMode, transientFailures < Self.transientRetrySkips.count
-    else { return false }
-    let transient = (error as? LockScreenWallpaperFailure)?.reason == .transient
-    if lastInputs != nil, lastLockScreenRequested == isRequested,
-      lastScreenSaverRequested == screenSaverRequested
-    {
-      return transient || error is RendererUnavailable
-    }
-    return transient && recovered
-      && (published?.lockScreenEnabled == true || published?.screenSaverEnabled == true)
-      && (lastInputs == nil
-        || ((isRequested || lastLockScreenRequested != true)
-          && (screenSaverRequested || !lastScreenSaverRequested)))
-  }
-
-  private func readiness(
-    displayID: UInt32, revision: String, content: LockScreenContent = .desktop
-  ) -> LockScreenReadiness? {
-    let file = exchange.appendingPathComponent(LockScreenReadiness.fileName(displayID: displayID, content: content))
-    let legacy = exchange.appendingPathComponent(LockScreenReadiness.fileName(displayID: displayID))
-    guard let data = (try? Data(contentsOf: file)) ?? (try? Data(contentsOf: legacy)),
-      let state = try? JSONDecoder().decode(LockScreenReadiness.self, from: data),
-      state.revision == revision, state.displayID == displayID,
-      state.content == nil || state.content == content
-    else { return nil }
-    return state
-  }
-
-  /// Watches the processes that acknowledged `configuration`'s lock-screen scenes, and only
-  /// those. An extension copy that does not report its process is not watched.
-  private func armRendererWatches(_ configuration: LockScreenConfiguration) {
-    if handledRendererExits.revision != configuration.revision {
-      handledRendererExits = (configuration.revision, [])
-    }
-    let processes = Set(
-      [LockScreenContent.desktop, .lockScreen].flatMap { content in
-        configuration.scenes(for: content).compactMap {
-          self.readiness(displayID: $0.displayID, revision: configuration.revision, content: content)?.processID
-        }
-      }.filter { $0 > 0 && !handledRendererExits.processes.contains($0) })
-    for pid in rendererWatches.keys where !processes.contains(pid) {
-      rendererWatches.removeValue(forKey: pid)?()
-    }
-    for pid in processes where rendererWatches[pid] == nil {
-      rendererWatches[pid] = watchProcessExit(pid) { [weak self] in self?.rendererExited(pid) }
-    }
-  }
-
-  private func retireRendererWatches() {
-    retiringRendererProcesses.formUnion(rendererWatches.keys)
-    if let published {
-      retiringRendererProcesses.formUnion([LockScreenContent.desktop, .lockScreen].flatMap { content in
-        published.scenes(for: content).compactMap {
-          readiness(displayID: $0.displayID, revision: published.revision, content: content)?.processID
-        }
-      }.filter { $0 > 0 })
-    }
-    cancelRendererWatches()
-  }
-
-  private func cancelRendererWatches() {
-    rendererWatches.values.forEach { $0() }
-    rendererWatches.removeAll()
+    LockScreenTransientRetry.mayRetry(LockScreenTransientRetry.Facts(
+      failure: LockScreenTransientRetry.Failure(error), disablingPublishedMode: disablingPublishedMode,
+      exhausted: transientRetry.exhausted, recovered: recovered,
+      publishesAMode: published?.lockScreenEnabled == true || published?.screenSaverEnabled == true,
+      committed: lastInputs != nil,
+      lockScreen: LockScreenTransientRetry.Request(now: isRequested, last: lastLockScreenRequested),
+      screenSaver: LockScreenTransientRetry.Request(now: screenSaverRequested, last: lastScreenSaverRequested)))
   }
 
   private func rendererExited(_ pid: Int32) {
-    guard let cancel = rendererWatches.removeValue(forKey: pid) else { return }
-    cancel()
     guard !stopping, isEnabled, let published, published.lockScreenEnabled else { return }
-    if handledRendererExits.revision != published.revision { handledRendererExits = (published.revision, []) }
-    handledRendererExits.processes.insert(pid)
-    let lockScenes = published.scenes(for: .lockScreen)
-    let serving = lockScenes.compactMap { scene in
-      let states = [LockScreenContent.desktop, .lockScreen].compactMap { content in
-        readiness(displayID: scene.displayID, revision: published.revision, content: content)?.processID
-      }
-      return states.first { $0 != pid && (kill($0, 0) == 0 || errno == EPERM) }
-    }
-    // macOS can start another process that has already drawn the committed revision.
-    if serving.count == lockScenes.count, !serving.contains(pid),
-      serving.allSatisfy({ kill($0, 0) == 0 || errno == EPERM })
-    {
-      armRendererWatches(published)
+    switch rendererWatch.outcome(ofExit: pid, committed: published) {
+    case .replaced:
       return
-    }
-    let now = ContinuousClock.now
-    rendererReleases = rendererReleases.filter { now - $0 < Self.rendererRecoveryWindow }
-    if Self.takeHostRelease(exchange: exchange, processID: pid),
-      rendererReleases.count < Self.rendererReleaseLimit
-    {
+    case .released:
       // macOS closed its connections first, which it does while the Mac is unlocked. That is
       // not the renderer failing, so it does not count towards restoring the system wallpaper.
-      rendererReleases.append(now)
       AppLog.info(
         "Native lock screen: macOS ended the renderer process \(pid) after closing its connections; "
           + "publishing again so macOS reloads it")
       forceRepublish = true
-      if !isBusy { refresh() }
-      return
-    }
-    rendererLosses = rendererLosses.filter { now - $0 < Self.rendererRecoveryWindow } + [now]
-    if rendererLosses.count > Self.rendererRecoveryLimit {
-      rendererLosses.removeAll()
+    case .lost:
+      AppLog.info("Native lock screen: the renderer process \(pid) exited; publishing again so macOS reloads it")
+      forceRepublish = true
+    case .failed:
       AppLog.error(
         "Native lock screen: the renderer process \(pid) exited after \(Self.rendererRecoveryLimit) "
           + "recoveries in \(Self.rendererRecoveryWindow); restoring the system wallpaper")
       rendererFailure = String(localized: "The lock-screen renderer stopped repeatedly. The original wallpaper has been restored.")
-    } else {
-      AppLog.info("Native lock screen: the renderer process \(pid) exited; publishing again so macOS reloads it")
-      forceRepublish = true
     }
     // A running update leaves either for the monitor's next tick.
     if !isBusy { refresh() }
@@ -1453,12 +1305,6 @@ final class LockScreenWallpaperService {
     return released
   }
 
-  private struct RendererUnavailable: LocalizedError {
-    var errorDescription: String? {
-      String(localized: "macOS did not load the lock-screen renderer. The original wallpaper has been restored. Check for another wallpaper app or a conflicting system-wide wallpaper selection.")
-    }
-  }
-
   /// Waits for every lock-screen display to report a frame of `configuration`. Cancelled, the
   /// wait stays owed and keeps its deadline, so refreshes can neither skip nor postpone it.
   private func awaitReadiness(_ configuration: LockScreenConfiguration) async throws {
@@ -1466,12 +1312,14 @@ final class LockScreenWallpaperService {
       ?? Date().addingTimeInterval(readinessTimeout)
     unconfirmed = (configuration.revision, deadline)
     do {
-      try await awaitFrames(configuration, until: deadline)
+      let noted = try await readinessReader.awaitFrames(
+        configuration, until: deadline, retiring: rendererWatch.retiring)
+      heldNotices = (configuration.revision, noted)
       unconfirmed = nil
-      armRendererWatches(configuration)
-      retiringRendererProcesses.removeAll()
+      rendererWatch.arm(configuration)
+      rendererWatch.forgetRetiring()
       AppLog.info(
-        "Native lock screen: first frame acknowledged after \(waited(until: deadline)) s "
+        "Native lock screen: first frame acknowledged after \(readinessReader.waited(until: deadline)) s "
           + "(waited from selection reload)")
     } catch is CancellationError {
       throw CancellationError()
@@ -1479,54 +1327,6 @@ final class LockScreenWallpaperService {
       unconfirmed = nil
       throw error
     }
-  }
-
-  /// Seconds since this activation began waiting, which includes the time an interrupted wait
-  /// already spent: a wait ends `readinessTimeout` after it began, whichever refresh resumes it.
-  private func waited(until deadline: Date) -> String {
-    let began = deadline.addingTimeInterval(-readinessTimeout)
-    return LockScreenFirstFrameTiming.seconds(.seconds(max(0, Date().timeIntervalSince(began))))
-  }
-
-  private func awaitFrames(_ configuration: LockScreenConfiguration, until deadline: Date) async throws {
-    while Date() < deadline {
-      try Task.checkCancellation()
-      try checkExtensionFailure(configuration)
-      var ready = true
-      var noted: [UInt32: String] = [:]
-      for scene in configuration.scenes(for: .lockScreen) {
-        let states = [LockScreenContent.desktop, .lockScreen].compactMap { content in
-          readiness(displayID: scene.displayID, revision: configuration.revision, content: content)
-        }.filter { !retiringRendererProcesses.contains($0.processID ?? 0) }
-        guard !states.isEmpty else {
-          ready = false
-          continue
-        }
-        for state in states {
-          if let error = state.error { throw LockScreenWallpaperFailure(message: error) }
-          if let held = state.held { noted[scene.displayID] = held }
-        }
-      }
-      if ready {
-        heldNotices = (configuration.revision, noted)
-        return
-      }
-      try await Task.sleep(for: .milliseconds(100))
-    }
-    try Task.checkCancellation()
-    try checkExtensionFailure(configuration)
-    let expected = expectedExtensionBundle.resolvingSymlinksInPath().standardizedFileURL
-    if let other = runningExtensionBundles().first(where: {
-      !FileLocation.isSame($0, expected)
-    }) {
-      AppLog.error(
-        "Native extension timeout: running bundle=\(other.path), expected=\(expected.path), "
-          + "waited \(waited(until: deadline)) s")
-      throw LockScreenWallpaperFailure(
-        message: LockScreenExtensionDiagnostics.differentCopyMessage, reason: .differentExtensionCopy)
-    }
-    AppLog.error("Native lock screen: no first frame acknowledged after \(waited(until: deadline)) s")
-    throw RendererUnavailable()
   }
 
   private func restoreNativeSelection() async throws {
