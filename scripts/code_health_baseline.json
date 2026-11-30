@@ -101,7 +101,7 @@
   "Renderer/Bridge/src/engine/audio_requests.rs": 5.9,
   "Renderer/Bridge/src/engine/audio_requests/tests/policy_tests.rs": 8.6,
   "Renderer/Bridge/src/engine/controlled_support.rs": 8.2,
-  "Renderer/Bridge/src/engine/facade.rs": 5.3,
+  "Renderer/Bridge/src/engine/facade.rs": 6.2,
   "Renderer/Bridge/src/engine/facade/mount_tests.rs": 8.0,
   "Renderer/Bridge/src/engine/render_settings.rs": 8.5,
   "Renderer/Bridge/src/engine/revalidate.rs": 8.9,
