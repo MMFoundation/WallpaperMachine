@@ -487,6 +487,28 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(perf_bench.compare_ppm(first, second),
                          {"same_size": True, "differing_pixels": 1, "max_channel_diff": 1})
 
+    def test_require_comparable_fails_closed_when_a_requested_wallpaper_is_skipped(self):
+        class FakeSession:
+            def __init__(self, skips):
+                self.report = {"skips": list(skips)}
+
+            def require(self, *_labels):
+                pass
+
+            def wallpapers(self):
+                return [{"id": "111", "surfaces": [{"width": 64, "height": 64, "scale": 1.0, "scaling": "fill"}]}]
+
+            def write(self):
+                pass
+
+        args = mock.Mock(a="base", b="cand", frames=60, no_diff=True, require_comparable=True)
+        fake_run = {"status": 0, "log": "log", "hashes": {59: "aaa"}}
+        with mock.patch.object(perf_bench, "identity_run", return_value=fake_run):
+            with mock.patch.object(perf_bench, "Session", return_value=FakeSession([{"id": "222", "reason": "missing"}])):
+                self.assertEqual(perf_bench.run_identity(args), 1)
+            with mock.patch.object(perf_bench, "Session", return_value=FakeSession([])):
+                self.assertEqual(perf_bench.run_identity(args), 0)
+
 
 class ReportTests(unittest.TestCase):
     @mock.patch.object(perf_bench, "MIN_PAIRS", 3)

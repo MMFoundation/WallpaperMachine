@@ -620,6 +620,10 @@ def summarize(metric: str, runs: list[dict], first: str, second: str, floor: flo
     }
 
 
+def _sum_optional(first: float | None, second: float | None) -> float | None:
+    return first + second if first is not None and second is not None else None
+
+
 def energy_metrics(record: dict) -> dict[str, float | None]:
     """The per-run figures compared between conditions, from one schema-2 record."""
     seconds = record["window"]["seconds"]
@@ -628,9 +632,10 @@ def energy_metrics(record: dict) -> dict[str, float | None]:
     def rate(value, scale=1.0):
         return None if value is None else value * scale / seconds
 
+    shared = bool(gpu.get("coalition_shared"))
     cpu_mw = rate(cpu.get("energy_mj"))
-    gpu_coalition_mw = None if gpu.get("coalition_shared") else rate(gpu.get("coalition_energy_mj"))
-    coalition_cpu_mw = None if gpu.get("coalition_shared") else rate(gpu.get("coalition_cpu_energy_mj"))
+    gpu_coalition_mw = None if shared else rate(gpu.get("coalition_energy_mj"))
+    coalition_cpu_mw = None if shared else rate(gpu.get("coalition_cpu_energy_mj"))
     metrics = {
         "cpu_mw": cpu_mw,
         "cpu_p_mw": rate(cpu.get("p_energy_mj")),
@@ -642,9 +647,8 @@ def energy_metrics(record: dict) -> dict[str, float | None]:
         "cb_ms_p95": gpu.get("cb_ms_p95"),
         "gpu_coalition_mw": gpu_coalition_mw,
         "coalition_cpu_mw": coalition_cpu_mw,
-        "total_mw": cpu_mw + gpu_coalition_mw if cpu_mw is not None and gpu_coalition_mw is not None else None,
-        "coalition_total_mw": coalition_cpu_mw + gpu_coalition_mw
-        if coalition_cpu_mw is not None and gpu_coalition_mw is not None else None,
+        "total_mw": _sum_optional(cpu_mw, gpu_coalition_mw),
+        "coalition_total_mw": _sum_optional(coalition_cpu_mw, gpu_coalition_mw),
         "gpu_all_mw": rate(gpu.get("all_energy_mj")),
         "footprint_mb_peak": memory.get("footprint_mb_peak"),
         "footprint_mb_end": memory.get("footprint_mb_end"),
@@ -658,52 +662,82 @@ def energy_metrics(record: dict) -> dict[str, float | None]:
     return metrics
 
 
+def _power_rejection_reasons(power: dict) -> list[str]:
+    before, after = power.get("before") or {}, power.get("after") or {}
+    reasons = []
+    if before.get("low_power_mode") or after.get("low_power_mode"):
+        reasons.append("Low Power Mode was active")
+    source_before, source_after = before.get("source"), after.get("source")
+    if source_before and source_after and source_before != source_after:
+        reasons.append(f"power source changed during run ({source_before} -> {source_after})")
+    return reasons
+
+
+def _record_rejection_reasons(record: dict) -> list[str]:
+    reasons = []
+    if any(surface["failed_frames"] for surface in record["surfaces"]):
+        reasons.append("failed frames")
+    if any(surface["backend"] != "native" for surface in record["surfaces"]):
+        reasons.append("scene held, not drawn")
+    other_busy = record["gpu"].get("other_busy_share") or 0.0
+    if other_busy > CONTENTION_SHARE:
+        reasons.append(f"GPU contended ({other_busy:.0%} by others)")
+    thermal_after = record["thermal"].get("after")
+    if thermal_after not in ("nominal", None):
+        reasons.append(f"thermal state {thermal_after}")
+    return reasons
+
+
+def _run_power_source(run: dict) -> str | None:
+    power = run.get("power") or {}
+    return (power.get("before") or {}).get("source") or (power.get("after") or {}).get("source")
+
+
+def _reject_power_source_mismatches(runs: list[dict]) -> None:
+    pairs = sorted({run["pair"] for run in runs if "pair" in run})
+    for pair in pairs:
+        pair_runs = [run for run in runs if run.get("pair") == pair and run["accepted"]]
+        sources = {_run_power_source(run) for run in pair_runs}
+        sources.discard(None)
+        if len(sources) <= 1:
+            continue
+        reason = f"pair power source mismatch ({', '.join(sorted(sources))})"
+        for run in pair_runs:
+            run["reasons"].append(reason)
+            run["accepted"] = False
+
+
+def _reject_frame_rate_outliers(runs: list[dict]) -> None:
+    for label in {run["condition"] for run in runs}:
+        accepted = [run for run in runs if run["condition"] == label and run["accepted"]]
+        frames = [run["metrics"]["frames_per_s"] for run in accepted if run["metrics"].get("frames_per_s")]
+        middle = median(frames)
+        if not middle:
+            continue
+        for run in accepted:
+            value = run["metrics"].get("frames_per_s")
+            if value is not None and abs(value - middle) > FRAME_TOLERANCE * middle:
+                run["reasons"].append(f"frame rate {value:.2f}/s is off its median {middle:.2f}/s")
+                run["accepted"] = False
+
+
 def reject_runs(runs: list[dict]) -> None:
     """Mark runs whose window is not comparable: a failed test or frames, a GPU
     contended by others, a hot machine, or a frame count off its condition's median."""
     for run in runs:
-        record = run.get("record")
         reasons = list(run.get("reasons", []))
         # The thermal wait gave up: the window would be measured on a speed-limited CPU,
         # which the process's own thermal state does not always show.
         if (run.get("thermal_wait") or {}).get("throttled"):
             reasons.append("CPU still thermally limited after the cooling wait")
-        power = run.get("power") or {}
-        power_before = power.get("before") or {}
-        power_after = power.get("after") or {}
-        if power_before.get("low_power_mode") or power_after.get("low_power_mode"):
-            reasons.append("Low Power Mode was active")
-        if power_before.get("source") and power_after.get("source") and power_before["source"] != power_after["source"]:
-            reasons.append(f"power source changed during run ({power_before['source']} -> {power_after['source']})")
+        reasons.extend(_power_rejection_reasons(run.get("power") or {}))
+        record = run.get("record")
         if record is not None:
-            if any(surface["failed_frames"] for surface in record["surfaces"]):
-                reasons.append("failed frames")
-            if any(surface["backend"] != "native" for surface in record["surfaces"]):
-                reasons.append("scene held, not drawn")
-            if (record["gpu"].get("other_busy_share") or 0.0) > CONTENTION_SHARE:
-                reasons.append(f"GPU contended ({record['gpu']['other_busy_share']:.0%} by others)")
-            if record["thermal"].get("after") not in ("nominal", None):
-                reasons.append(f"thermal state {record['thermal']['after']}")
+            reasons.extend(_record_rejection_reasons(record))
         run["reasons"] = reasons
         run["accepted"] = not reasons
-    for pair in sorted({run["pair"] for run in runs if "pair" in run}):
-        pair_runs = [run for run in runs if run.get("pair") == pair and run["accepted"]]
-        sources = {((run.get("power") or {}).get("before") or {}).get("source") for run in pair_runs}
-        sources.discard(None)
-        if len(sources) > 1:
-            for run in pair_runs:
-                run["reasons"].append(f"pair power source mismatch ({', '.join(sorted(sources))})")
-                run["accepted"] = False
-    for label in {run["condition"] for run in runs}:
-        frames = [run["metrics"]["frames_per_s"] for run in runs
-                  if run["condition"] == label and run["accepted"] and run["metrics"].get("frames_per_s")]
-        middle = median(frames)
-        for run in runs:
-            value = run["metrics"].get("frames_per_s")
-            if run["condition"] == label and run["accepted"] and middle and value is not None \
-                    and abs(value - middle) > FRAME_TOLERANCE * middle:
-                run["reasons"].append(f"frame rate {value:.2f}/s is off its median {middle:.2f}/s")
-                run["accepted"] = False
+    _reject_power_source_mismatches(runs)
+    _reject_frame_rate_outliers(runs)
 
 
 def noise_floor(results: dict) -> dict[str, dict[str, float]]:
@@ -889,7 +923,10 @@ def run_identity(args) -> int:
     if not results:
         print(f"{MARK.missing} No wallpaper was compared", file=sys.stderr)
         return 1
-    accepted = ("identical",) if getattr(args, "require_comparable", False) else ("identical", "nondeterministic")
+    require_comparable = getattr(args, "require_comparable", False)
+    if require_comparable and session.report.get("skips"):
+        return 1
+    accepted = ("identical",) if require_comparable else ("identical", "nondeterministic")
     return 0 if all(entry["verdict"] in accepted for entry in results.values()) else 1
 
 
@@ -1118,28 +1155,36 @@ def write_csv(report: dict, path: Path) -> None:
         writer.writerows(report_rows(report))
 
 
+def _print_identity_entry(key: str, entry: dict) -> None:
+    extra = ""
+    if entry.get("first_diff"):
+        diff = entry["first_diff"]
+        extra = f"; frame {diff['frame']}: {diff.get('differing_pixels', '?')} pixels differ, " \
+                f"max channel {diff.get('max_channel_diff', '?')}"
+    print(f"{MARK.step} identity {key}: {entry['verdict']}, frames {entry['comparable_frames']} "
+          f"compared, {entry['nondeterministic_frames']} nondeterministic{extra}")
+
+
+def _print_cost_entry(key: str, entry: dict) -> None:
+    first, second = entry["first"], entry["second"]
+    print(f"{MARK.step} cost {key} ({entry['order']}):")
+    print(f"    {'metric':<34} {first:>12} {second:>12} {'delta':>10} {'ci95':>22}  verdict")
+    for metric, summary in entry["metrics"].items():
+        ci = summary["paired_delta"]["ci95"]
+        interval = f"[{format_value(ci[0])}, {format_value(ci[1])}]" if ci else "-"
+        print(f"    {metric:<34} {format_value(summary[first]['median']):>12} "
+              f"{format_value(summary[second]['median']):>12} "
+              f"{format_value(summary['paired_delta']['median']):>10} {interval:>22}  {summary['verdict']}")
+    fps = entry["metrics"].get("frames_per_s")
+    if fps and fps["verdict"].startswith("throughput down"):
+        print(f"{MARK.warn} {key}: frames_per_s dropped ({fps['verdict']}); power deltas are not equal-throughput")
+
+
 def print_report(report: dict) -> None:
     for key, entry in report.get("identity", {}).items():
-        extra = ""
-        if entry.get("first_diff"):
-            diff = entry["first_diff"]
-            extra = f"; frame {diff['frame']}: {diff.get('differing_pixels', '?')} pixels differ, " \
-                    f"max channel {diff.get('max_channel_diff', '?')}"
-        print(f"{MARK.step} identity {key}: {entry['verdict']}, frames {entry['comparable_frames']} "
-              f"compared, {entry['nondeterministic_frames']} nondeterministic{extra}")
+        _print_identity_entry(key, entry)
     for key, entry in report.get("cost", {}).items():
-        first, second = entry["first"], entry["second"]
-        print(f"{MARK.step} cost {key} ({entry['order']}):")
-        print(f"    {'metric':<34} {first:>12} {second:>12} {'delta':>10} {'ci95':>22}  verdict")
-        for metric, summary in entry["metrics"].items():
-            ci = summary["paired_delta"]["ci95"]
-            interval = f"[{format_value(ci[0])}, {format_value(ci[1])}]" if ci else "-"
-            print(f"    {metric:<34} {format_value(summary[first]['median']):>12} "
-                  f"{format_value(summary[second]['median']):>12} "
-                  f"{format_value(summary['paired_delta']['median']):>10} {interval:>22}  {summary['verdict']}")
-        fps = entry["metrics"].get("frames_per_s")
-        if fps and fps["verdict"].startswith("throughput down"):
-            print(f"{MARK.warn} {key}: frames_per_s dropped ({fps['verdict']}); power deltas are not equal-throughput")
+        _print_cost_entry(key, entry)
     for skip in report.get("skips", []):
         print(f"{MARK.warn} skipped {skip['id']}: {skip['reason']}")
     for run in report.get("rejected_runs", []):
