@@ -98,18 +98,8 @@ final class HotKeyPreferences {
     /// Sets or, with nil, clears the shortcut for `action`. A combination another action or
     /// display layout already uses is refused rather than silently moved.
     func set(_ hotKey: HotKey?, for action: HotKeyAction, layoutTitles: [String: String] = [:]) throws {
-        if let hotKey {
-            if let other = bindings.first(where: {
-                $0.key != action && $0.value.keyCode == hotKey.keyCode && $0.value.modifiers == hotKey.modifiers
-            })?.key {
-                throw AutomationError(message: String(localized: "That shortcut is already used for “\(other.title)”."))
-            }
-            if let layoutID = layoutBindings.first(where: {
-                $0.value.keyCode == hotKey.keyCode && $0.value.modifiers == hotKey.modifiers
-            })?.key {
-                let title = layoutTitles[layoutID] ?? String(localized: "Display layout")
-                throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
-            }
+        if let hotKey, let title = conflict(for: hotKey, excluding: .action(action), layoutTitles: layoutTitles) {
+            throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
         }
         guard bindings[action] != hotKey else { return }
         bindings[action] = hotKey
@@ -122,18 +112,8 @@ final class HotKeyPreferences {
     /// Sets or, with nil, clears the shortcut for a saved display layout. Refuses combinations
     /// already claimed by an action or another layout.
     func set(_ hotKey: HotKey?, forLayout layoutID: String, layoutTitles: [String: String] = [:]) throws {
-        if let hotKey {
-            if let other = bindings.first(where: {
-                $0.value.keyCode == hotKey.keyCode && $0.value.modifiers == hotKey.modifiers
-            })?.key {
-                throw AutomationError(message: String(localized: "That shortcut is already used for “\(other.title)”."))
-            }
-            if let otherID = layoutBindings.first(where: {
-                $0.key != layoutID && $0.value.keyCode == hotKey.keyCode && $0.value.modifiers == hotKey.modifiers
-            })?.key {
-                let title = layoutTitles[otherID] ?? String(localized: "Display layout")
-                throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
-            }
+        if let hotKey, let title = conflict(for: hotKey, excluding: .layout(layoutID), layoutTitles: layoutTitles) {
+            throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
         }
         guard layoutBindings[layoutID] != hotKey else { return }
         layoutBindings[layoutID] = hotKey
@@ -180,5 +160,26 @@ final class HotKeyPreferences {
         } else if let data = try? JSONEncoder().encode(layoutBindings) {
             defaults.set(data, forKey: Self.layoutBindingsKey)
         }
+    }
+
+    /// Who holds a shortcut: an action, or a saved display layout by its ID.
+    private enum Owner: Equatable {
+        case action(HotKeyAction)
+        case layout(String)
+    }
+
+    /// The title of whoever other than `owner` already uses the combination of `hotKey`, or nil
+    /// when nobody does. A combination is the key code and the modifiers, whatever the label. An
+    /// action that uses it is named before a layout, which is named by its title in
+    /// `layoutTitles`, or as a display layout when it has none there.
+    private func conflict(for hotKey: HotKey, excluding owner: Owner, layoutTitles: [String: String]) -> String? {
+        let isSame = { (other: HotKey) in other.keyCode == hotKey.keyCode && other.modifiers == hotKey.modifiers }
+        if let action = bindings.first(where: { Owner.action($0.key) != owner && isSame($0.value) })?.key {
+            return action.title
+        }
+        if let layoutID = layoutBindings.first(where: { Owner.layout($0.key) != owner && isSame($0.value) })?.key {
+            return layoutTitles[layoutID] ?? String(localized: "Display layout")
+        }
+        return nil
     }
 }

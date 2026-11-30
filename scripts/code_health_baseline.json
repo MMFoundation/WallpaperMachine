@@ -2,7 +2,6 @@
   "App/AppDelegate+DesktopPosters.swift": 7.1,
   "App/AppDelegate+Menus.swift": 8.4,
   "App/AppDelegate.swift": 4.6,
-  "App/Services/Automation/HotKeyPreferences.swift": 8.3,
   "App/Services/Automation/StatusMenuModel.swift": 8.7,
   "App/Services/Automation/WallpaperAutomationRule.swift": 8.9,
   "App/Services/Automation/WallpaperAutomationScheduler.swift": 7.9,
