@@ -226,7 +226,7 @@ feature release, which decides whether it writes highlights. Places in
 the app are named the way the panel labels them, in English and in the zh-Hans
 and ko catalogs' words (`Settings` / `设置` / `설정`); the prompt lists those names,
 so renaming a tab or a Settings section changes the list in
-`scripts/release_notes.py` in the same commit.
+`scripts/lib/notes/model.py` in the same commit.
 
 The prompt lists each commit as `* <short hash> <subject>`, so the model can cite it.
 The model answers with JSON. `summary` is `{"english", "chinese", "korean"}`. Each of
@@ -272,7 +272,7 @@ it to. A `Co-authored-by` trailer counts only with a noreply address. Nobody is
 credited by name or address alone: an address GitHub links to no account, a commit
 it does not know yet (404/422) and every address in a run without the token are
 left out, so a maintainer's new address is never thanked. Any other API failure
-stops the run. `MAINTAINERS` in `scripts/release_notes.py` (`bobbyhuang-dev`,
+stops the run. `MAINTAINERS` in `scripts/lib/notes/contributors.py` (`bobbyhuang-dev`,
 `fzlzjerry` and the `t3code` agent account) and every bot (`[bot]` logins, GitHub's
 `Bot` type) are never thanked; add a new maintainer there. AI co-authors such as
 `noreply@anthropic.com` have no login and drop out on their own. The commit listing
@@ -365,16 +365,22 @@ and refuses `--ai`. `CHANGELOG.md` is written with `--apply`, and also when
 `--release-body` has to generate the current section. With `--changelog`, nothing
 is generated unless `--apply` or `--output` is given, so that dry run never calls
 the model; a plain `--ai` run prints the model's section, heading included, and does
-make the request. `scripts/tests/test_release_notes.py` covers classification,
-closing references, rendering and links, the changelog headings, range resolution
-against a throwaway repository, the model path and its commit citations against a
-fake gateway, who is thanked (noreply logins, GitHub's commit record against a fake
-API, maintainers and bots left out) and the thanks line in every language, the publish path and the committed `CHANGELOG.md` itself;
-`scripts/tests/test_release_notes_cli.py` runs a copy of the script as a child process in
-a throwaway repository and covers what each command prints, how it exits, what it writes
-to `CHANGELOG.md` and whether it asks the model, the two commands the workflows run
-among them; `scripts/tests/test_update_manifest.py` covers the manifest. All three run as
-part of `python3 scripts/test.py`.
+make the request. The script's parts live in `scripts/lib/notes/`, one module per
+collaborator (git, the model, GitHub, the `CHANGELOG.md` format), and each has its own
+tests: `scripts/tests/test_notes_commits.py` covers classification and range resolution
+against a throwaway repository, `test_notes_model.py` the prompt's body budget and the
+streamed request and reply against a fake gateway, `test_notes_contributors.py` who is thanked
+(noreply logins, GitHub's commit record against a fake API, maintainers and bots left
+out), `test_notes_languages.py` the thanks line in every language and
+`test_notes_changelog.py` the changelog headings and the language blocks and banners a
+section needs. `scripts/tests/test_release_notes.py` covers what the script itself does:
+closing references, rendering and links, the model path and its commit citations, the
+publish path and the committed `CHANGELOG.md` itself;
+`scripts/tests/test_release_notes_cli.py` runs a copy of the script and `scripts/lib/` as
+a child process in a throwaway repository and covers what each command prints, how it
+exits, what it writes to `CHANGELOG.md` and whether it asks the model, the two commands
+the workflows run among them; `scripts/tests/test_update_manifest.py` covers the
+manifest. All of them run as part of `python3 scripts/test.py`.
 
 ## Hotfix releases
 

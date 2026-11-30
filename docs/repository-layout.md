@@ -138,6 +138,10 @@ scripts/                           developer command line; Python only
                                    wordmark.py logo outlines for brand.py,
                                    localization.py the language registry and string-format rules the catalog
                                    test and crowdin_sync.py share)
+    notes/                         the parts of release_notes.py, one module per collaborator: commits (git),
+                                   model (the release-notes gateway), contributors (GitHub's REST API), changelog
+                                   (the CHANGELOG.md format the app parses, which sparkle_release.py reads too),
+                                   and versions and languages, which talk to nothing
   tests/                           unit tests for the scripts, run by scripts/test.py
   code_health_baseline.json        the code health ratchet: every file CodeScene scores below 9.0, with the score it
                                    may not fall under; written by check_code_health.py --update-baseline
