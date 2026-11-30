@@ -837,6 +837,15 @@ class ModelRangeTests(unittest.TestCase):
             self.write(environ={})
         self.assertEqual(self.reply.requests, [])
 
+    def test_a_github_failure_is_reported_before_a_missing_key(self):
+        def refused(sha):
+            raise release_notes.NotesError("GitHub refused the lookup")
+
+        with self.assertRaisesRegex(release_notes.NotesError, "GitHub refused the lookup"):
+            release_notes.write_with_model(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
+                                           release_notes.Sources(self.root, self.reply, {}, refused))
+        self.assertEqual(self.reply.requests, [])
+
     def test_the_release_page_keeps_only_english_notes_and_links_without_raw_commit_messages(self):
         original = self.write()
         compare = release_notes.compare_url("v0.1.0", "v0.2.0", REPOSITORY)
