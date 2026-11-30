@@ -11,6 +11,8 @@ pub(crate) mod operation_contract_test_support;
 #[cfg(test)]
 mod operation_contract_tests;
 #[cfg(test)]
+mod scene_control_tests;
+#[cfg(test)]
 mod small_library_contract_tests;
 mod types;
 
