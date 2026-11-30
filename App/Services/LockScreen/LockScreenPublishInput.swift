@@ -29,3 +29,26 @@ struct LockScreenPublishInput: Equatable, Sendable {
   var renderScale: Double = 1.0
   var language: String = "en-us"
 }
+
+extension LockScreenPublishInput {
+  /// The input that publishes the bridge's `record` as `content` on the display `displayUUID`
+  /// names: every setting the scene carries, in the units the published scene uses, at the default
+  /// render scale and language.
+  init(record: BridgeLockScreenScene, content: LockScreenContent, followsDesktop: Bool, displayUUID: String) {
+    self.init(
+      content: content,
+      followsDesktop: followsDesktop,
+      displayID: record.displayId,
+      displayUUID: displayUUID,
+      wallpaperID: record.wallpaperId, title: record.title,
+      projectPath: record.projectPath, assetsPath: record.assetsPath, fps: record.fps,
+      scalingMode: record.scalingMode.rendererValue, scalingFactor: record.scalingFactor,
+      framing: LockScreenFraming(panX: record.framing.panX, panY: record.framing.panY),
+      propertiesJSON: record.propertiesJson, paused: record.paused,
+      engineOptions: record.engineOptions.map(WallpaperEngineOptions.init),
+      sceneQuality: record.sceneQuality.map(SceneQualitySettings.init),
+      borderColor: record.borderColor.map { [Double($0.red), Double($0.green), Double($0.blue)] },
+      mediaIntegrationEnabled: record.mediaIntegrationEnabled,
+      audioResponseEnabled: record.audioResponseEnabled)
+  }
+}

@@ -1030,6 +1030,16 @@ or depend on a second physical monitor.
   on every display; a screen saver showing wallpapers of its own alone stages nothing of the
   desktop; and an update fetches each wallpaper once, and the desktop's scenes only when a mode
   can follow the desktop.
+- `LockScreenSceneResolverTests` — the type those scenes come from: the lock screen shows its own
+  choice only on the desktop's displays, and nothing without one, while the screen saver shows its
+  choice for every display wherever that has a scene and, with a choice per display, finds its
+  displays (the desktop's, then each online one, else those its own wallpapers name, probed only
+  then); a display takes the choice in force on its UUID, whatever its case, else the choice for
+  every display; a resolution fetches each wallpaper once and the desktop only when a mode may
+  follow it, keeps a failure as the failing mode's error beside what that mode found before it,
+  drops the desktop's own scenes beside a screen saver of its own unless the lock screen shows
+  them, throws a cancellation on, and asks for the requests again after each wait, so a mode
+  switched off or a source changed meanwhile counts at once.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
