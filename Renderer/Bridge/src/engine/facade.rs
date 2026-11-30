@@ -1472,7 +1472,6 @@ impl CaptureAssembly for PlatformCaptureAssembly {
 #[derive(Clone)]
 pub struct FakeEngineFacade {
     audio_capture_demands: Observation<AudioCaptureDemand>,
-    media_calls: Observation<(SceneHandle, bool, wallpaper_core::media::MediaPollResult)>,
     calls: Observation<Vec<SceneDesc>>,
     rendered_scenes: Arc<ArcSwap<Vec<SceneDesc>>>,
     snapshot: Arc<ArcSwap<Vec<DisplaySnapshotEntry>>>,
@@ -1497,19 +1496,12 @@ pub struct FakeEngineFacade {
     /// order the fake applied them. A global resume that briefly restarts a
     /// still-hidden display shows up here as a `false` for that display.
     scene_pause_log: Observation<(u32, bool)>,
-    audio_volume_calls: Observation<(SceneHandle, f32)>,
-    audio_muted_calls: Observation<(SceneHandle, bool)>,
-    audio_response_calls: Observation<(SceneHandle, bool)>,
-    media_integration_calls: Observation<(SceneHandle, bool)>,
-    media_event_calls: Observation<(SceneHandle, String)>,
-    media_artwork_calls: Observation<(SceneHandle, u32, u32, usize)>,
-    audio_capture_calls: Observation<(SceneHandle, bool)>,
+    /// Every live control the fake applied to a scene, in order. Each per-kind
+    /// accessor (`audio_volume_calls`, `framing_calls` and the rest) reads its
+    /// own kind from it.
+    scene_controls: Observation<(SceneHandle, SceneControl)>,
     audio_capture_suspend_calls: Observation<bool>,
     audio_capture_suspended: Reading<bool>,
-    scaling_mode_calls: Observation<(SceneHandle, ScalingMode)>,
-    scaling_factor_calls: Observation<(SceneHandle, f64)>,
-    framing_calls: Observation<(SceneHandle, SceneFraming)>,
-    preview_framing_calls: Observation<(SceneHandle, SceneFraming)>,
     preview_property_calls: Observation<(SceneHandle, String)>,
     /// Property previews the fake engine declined because the scene on the
     /// handle draws another wallpaper: the handle and the project file the
@@ -1527,8 +1519,6 @@ pub struct FakeEngineFacade {
     /// not listed.
     scene_traits: Reading<std::collections::BTreeMap<std::path::PathBuf, wallpaper_core::SceneTraits>>,
     scene_traits_reads: Observation<std::path::PathBuf>,
-    fps_calls: Observation<(SceneHandle, u32)>,
-    render_scale_calls: Observation<(SceneHandle, f32)>,
     scene_optimization_calls: Observation<bool>,
     scene_on_demand_calls: Observation<bool>,
     scene_video_plane_sampling_calls: Observation<bool>,
@@ -1555,9 +1545,6 @@ pub struct FakeEngineFacade {
     pointer_probe_count: Arc<std::sync::atomic::AtomicUsize>,
     mouse_input: Reading<(f64, f64)>,
     mouse_samples: Observation<(f64, f64)>,
-    mouse_position_calls: Observation<(SceneHandle, f64, f64)>,
-    mouse_button_calls: Observation<(SceneHandle, u32, bool)>,
-    mouse_entered_calls: Observation<(SceneHandle, bool)>,
     window_create_calls: Observation<DisplaySelector>,
     wallpaper_calls: Observation<(DisplaySelector, WallpaperAssignment)>,
     first_frame_callback: Callable<FirstFrameCallback>,
@@ -1705,7 +1692,6 @@ impl Default for FakeEngineFacade {
     fn default() -> Self {
         Self {
             audio_capture_demands: Observation::new(),
-            media_calls: Observation::new(),
             calls: Observation::new(),
             rendered_scenes: Default::default(),
             snapshot: Default::default(),
@@ -1719,27 +1705,15 @@ impl Default for FakeEngineFacade {
             preloaded_scene_calls: Observation::new(),
             scene_windows: Default::default(),
             scene_pause_log: Observation::new(),
-            audio_volume_calls: Observation::new(),
-            audio_muted_calls: Observation::new(),
-            audio_response_calls: Observation::new(),
-            media_integration_calls: Observation::new(),
-            media_event_calls: Observation::new(),
-            media_artwork_calls: Observation::new(),
-            audio_capture_calls: Observation::new(),
+            scene_controls: Observation::new(),
             audio_capture_suspend_calls: Observation::new(),
             audio_capture_suspended: Reading::new(Default::default()),
-            scaling_mode_calls: Observation::new(),
-            scaling_factor_calls: Observation::new(),
-            framing_calls: Observation::new(),
-            preview_framing_calls: Observation::new(),
             preview_property_calls: Observation::new(),
             declined_property_previews: Observation::new(),
             shown_property_documents: Default::default(),
             preview_user_options_calls: Observation::new(),
             scene_traits: Reading::new(Default::default()),
             scene_traits_reads: Observation::new(),
-            fps_calls: Observation::new(),
-            render_scale_calls: Observation::new(),
             scene_optimization_calls: Observation::new(),
             scene_on_demand_calls: Observation::new(),
             scene_video_plane_sampling_calls: Observation::new(),
@@ -1763,9 +1737,6 @@ impl Default for FakeEngineFacade {
             pointer_probe_count: Default::default(),
             mouse_input: Reading::new(Default::default()),
             mouse_samples: Observation::new(),
-            mouse_position_calls: Observation::new(),
-            mouse_button_calls: Observation::new(),
-            mouse_entered_calls: Observation::new(),
             window_create_calls: Observation::new(),
             wallpaper_calls: Observation::new(),
             first_frame_callback: Callable::new(),
@@ -1908,8 +1879,24 @@ impl FakeEngineFacade {
         }
     }
 
+    /// The live controls `pick` reads a value from, in the order the fake
+    /// applied them.
+    fn scene_controls_of<T>(
+        &self,
+        pick: impl Fn(SceneHandle, SceneControl) -> Option<T>,
+    ) -> Vec<T> {
+        self.scene_controls
+            .snapshot()
+            .into_iter()
+            .filter_map(|(handle, control)| pick(handle, control))
+            .collect()
+    }
+
     pub fn media_calls(&self) -> Vec<(SceneHandle, bool, wallpaper_core::media::MediaPollResult)> {
-        self.media_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::Media { enabled, state } => Some((handle, enabled, state)),
+            _ => None,
+        })
     }
     #[must_use]
     pub fn calls(&self) -> Vec<Vec<SceneDesc>> {
@@ -2099,37 +2086,62 @@ impl FakeEngineFacade {
 
     #[must_use]
     pub fn audio_volume_calls(&self) -> Vec<(SceneHandle, f32)> {
-        self.audio_volume_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::Volume(volume) => Some((handle, f32::from(volume))),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn audio_muted_calls(&self) -> Vec<(SceneHandle, bool)> {
-        self.audio_muted_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::Muted(muted) => Some((handle, muted)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn audio_response_calls(&self) -> Vec<(SceneHandle, bool)> {
-        self.audio_response_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::AudioResponse(enabled) => Some((handle, enabled)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn media_integration_calls(&self) -> Vec<(SceneHandle, bool)> {
-        self.media_integration_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MediaIntegration(enabled) => Some((handle, enabled)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn media_event_calls(&self) -> Vec<(SceneHandle, String)> {
-        self.media_event_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MediaEvent(json) => Some((handle, json)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn media_artwork_calls(&self) -> Vec<(SceneHandle, u32, u32, usize)> {
-        self.media_artwork_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MediaArtwork {
+                width,
+                height,
+                rgba,
+            } => Some((handle, width, height, rgba.len())),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn audio_capture_calls(&self) -> Vec<(SceneHandle, bool)> {
-        self.audio_capture_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::AudioCapture(enabled) => Some((handle, enabled)),
+            _ => None,
+        })
     }
 
     #[must_use]
@@ -2241,19 +2253,28 @@ impl FakeEngineFacade {
 
     #[must_use]
     pub fn scaling_mode_calls(&self) -> Vec<(SceneHandle, ScalingMode)> {
-        self.scaling_mode_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::ScalingMode(mode) => Some((handle, mode)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn scaling_factor_calls(&self) -> Vec<(SceneHandle, f64)> {
-        self.scaling_factor_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::ScalingFactor(factor) => Some((handle, factor)),
+            _ => None,
+        })
     }
 
     /// Every position the fake was asked to apply live, in order. A call that
     /// was refused is in here too: it is what the bridge asked for.
     #[must_use]
     pub fn framing_calls(&self) -> Vec<(SceneHandle, SceneFraming)> {
-        self.framing_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::Framing(framing) => Some((handle, framing)),
+            _ => None,
+        })
     }
 
     /// Every position the fake was asked to show for a drag in progress, in
@@ -2261,7 +2282,10 @@ impl FakeEngineFacade {
     /// is a call the bridge makes, not a change of the scene's position.
     #[must_use]
     pub fn preview_framing_calls(&self) -> Vec<(SceneHandle, SceneFraming)> {
-        self.preview_framing_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::PreviewFraming(framing) => Some((handle, framing)),
+            _ => None,
+        })
     }
 
     /// Every property document the fake renderers were told to show while an
@@ -2307,12 +2331,18 @@ impl FakeEngineFacade {
 
     #[must_use]
     pub fn fps_calls(&self) -> Vec<(SceneHandle, u32)> {
-        self.fps_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::Fps(fps) => Some((handle, fps)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn render_scale_calls(&self) -> Vec<(SceneHandle, f32)> {
-        self.render_scale_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::RenderScale(scale) => Some((handle, scale)),
+            _ => None,
+        })
     }
 
     #[must_use]
@@ -2418,17 +2448,26 @@ impl FakeEngineFacade {
 
     #[must_use]
     pub fn mouse_position_calls(&self) -> Vec<(SceneHandle, f64, f64)> {
-        self.mouse_position_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MousePosition { x, y } => Some((handle, x, y)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn mouse_button_calls(&self) -> Vec<(SceneHandle, u32, bool)> {
-        self.mouse_button_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MouseButton { button, pressed } => Some((handle, button, pressed)),
+            _ => None,
+        })
     }
 
     #[must_use]
     pub fn mouse_entered_calls(&self) -> Vec<(SceneHandle, bool)> {
-        self.mouse_entered_calls.snapshot()
+        self.scene_controls_of(|handle, control| match control {
+            SceneControl::MouseEntered(entered) => Some((handle, entered)),
+            _ => None,
+        })
     }
 
     #[must_use]
@@ -2484,6 +2523,54 @@ impl FakeEngineFacade {
         }
     }
 
+    /// Registers or releases a scene as a capture consumer once a test's hold
+    /// on the capture lane lets the call through. An armed fault refuses its
+    /// own direction, and a refused call is not recorded.
+    async fn switch_audio_capture(
+        &self,
+        handle: SceneHandle,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        self.control.enter(ControlledOperation::Capture).wait().await;
+        let refusal = if enabled {
+            ControlledOperation::Capture
+        } else {
+            ControlledOperation::DisableCapture
+        };
+        let result = self.failures.check(refusal).map_err(engine_fault);
+        if result.is_ok() {
+            self.scene_controls.record((handle, SceneControl::AudioCapture(enabled)));
+        }
+        self.control.finish(ControlledOperation::Capture);
+        result
+    }
+
+    /// Writes a live control the scene's assignment carries into its remembered
+    /// Direct assignment. A control the assignment does not carry leaves the
+    /// stored rows alone.
+    fn remember_control(&self, handle: SceneHandle, control: &SceneControl) {
+        let remember = |update: &dyn Fn(&mut SceneTemplate)| {
+            self.update_direct_assignment(handle, update);
+        };
+        match *control {
+            SceneControl::Volume(volume) => remember(&|template| template.audio_volume = volume),
+            SceneControl::Muted(muted) => remember(&|template| template.audio_muted = muted),
+            SceneControl::AudioResponse(enabled) => {
+                remember(&|template| template.audio_response_enabled = enabled)
+            }
+            SceneControl::MediaIntegration(enabled) => {
+                remember(&|template| template.media_integration_enabled = enabled)
+            }
+            SceneControl::ScalingMode(mode) => remember(&|template| template.scaling_mode = mode),
+            SceneControl::ScalingFactor(factor) => {
+                remember(&|template| template.scaling_factor = factor)
+            }
+            SceneControl::Framing(framing) => remember(&|template| template.framing = framing),
+            SceneControl::Fps(fps) => remember(&|template| template.fps = fps),
+            _ => {}
+        }
+    }
+
     fn update_direct_assignment(&self, handle: SceneHandle, update: impl Fn(&mut SceneTemplate)) {
         let _mutation = self.snapshot_mutation.lock().unwrap_or_else(|error| error.into_inner());
         let mut current = self.snapshot.load_full().as_ref().clone();
@@ -2510,10 +2597,27 @@ impl FakeEngineFacade {
 
 #[cfg(test)]
 impl EngineFacade for FakeEngineFacade {
-    fn update_media(&self, handle: SceneHandle, enabled: bool, state: wallpaper_core::media::MediaPollResult) -> EngineFuture<()> {
+    fn control_scene(&self, handle: SceneHandle, control: SceneControl) -> EngineFuture<()> {
         let fake = self.clone();
-        async move { fake.media_calls.record((handle, enabled, state)); Ok(()) }.boxed()
+        async move {
+            if let SceneControl::AudioCapture(enabled) = control {
+                return fake.switch_audio_capture(handle, enabled).await;
+            }
+            fake.scene_controls.record((handle, control.clone()));
+            let refusal = match control {
+                SceneControl::Framing(_) => Some(ControlledOperation::Framing),
+                SceneControl::RenderScale(_) => Some(ControlledOperation::RenderScale),
+                _ => None,
+            };
+            if let Some(operation) = refusal {
+                fake.failures.check(operation).map_err(engine_fault)?;
+            }
+            fake.remember_control(handle, &control);
+            Ok(())
+        }
+        .boxed()
     }
+
     fn reconcile_scenes(&self, scenes: Vec<SceneDesc>) -> EngineFuture<Vec<SceneResult>> {
         let fake = self.clone();
         async move {
@@ -2628,102 +2732,10 @@ impl EngineFacade for FakeEngineFacade {
         .boxed()
     }
 
-    fn set_audio_volume(&self, handle: SceneHandle, volume: AudioVolume) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.audio_volume_calls.record((handle, f32::from(volume)));
-            fake.update_direct_assignment(handle, |template| {
-                template.audio_volume = volume;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_audio_muted(&self, handle: SceneHandle, muted: bool) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.audio_muted_calls.record((handle, muted));
-            fake.update_direct_assignment(handle, |template| {
-                template.audio_muted = muted;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_audio_response_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.audio_response_calls.record((handle, enabled));
-            fake.update_direct_assignment(handle, |template| {
-                template.audio_response_enabled = enabled;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_media_integration_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.media_integration_calls.record((handle, enabled));
-            fake.update_direct_assignment(handle, |template| {
-                template.media_integration_enabled = enabled;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn submit_media_event_json(&self, handle: SceneHandle, json: String) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.media_event_calls.record((handle, json));
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn apply_system_media_artwork(
-        &self,
-        handle: SceneHandle,
-        width: u32,
-        height: u32,
-        rgba: Vec<u8>,
-    ) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.media_artwork_calls.record((handle, width, height, rgba.len()));
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_audio_capture_enabled(&self, handle: SceneHandle, enabled: bool) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.control.enter(ControlledOperation::Capture).wait().await;
-            let result = (|| {
-                if !enabled {
-                    fake.failures.check(ControlledOperation::DisableCapture).map_err(engine_fault)?;
-                }
-                if enabled {
-                    fake.failures.check(ControlledOperation::Capture).map_err(engine_fault)?;
-                }
-                fake.audio_capture_calls.record((handle, enabled));
-                Ok(())
-            })();
-            fake.control.finish(ControlledOperation::Capture);
-            result
-        }
-        .boxed()
-    }
-
     fn audio_capture_registered(&self, handle: SceneHandle) -> EngineFuture<bool> {
         let fake = self.clone();
         async move {
-            Ok(fake.audio_capture_calls.snapshot().iter().rev()
+            Ok(fake.audio_capture_calls().iter().rev()
                 .find(|(registered, _)| *registered == handle)
                 .is_some_and(|(_, enabled)| *enabled))
         }.boxed()
@@ -2744,54 +2756,6 @@ impl EngineFacade for FakeEngineFacade {
                 }
             }
             fake.audio_capture_suspended.set(suspended);
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_scaling_mode(&self, handle: SceneHandle, mode: ScalingMode) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.scaling_mode_calls.record((handle, mode));
-            fake.update_direct_assignment(handle, |template| {
-                template.scaling_mode = mode;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_scaling_factor(&self, handle: SceneHandle, factor: f64) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.scaling_factor_calls.record((handle, factor));
-            fake.update_direct_assignment(handle, |template| {
-                template.scaling_factor = factor;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.framing_calls.record((handle, framing));
-            if let Err(fault) = fake.failures.check(ControlledOperation::Framing) {
-                return Err(engine_fault(fault));
-            }
-            fake.update_direct_assignment(handle, |template| {
-                template.framing = framing;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn preview_framing(&self, handle: SceneHandle, framing: SceneFraming) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.preview_framing_calls.record((handle, framing));
             Ok(())
         }
         .boxed()
@@ -2868,30 +2832,6 @@ impl EngineFacade for FakeEngineFacade {
     ) -> Result<wallpaper_core::SceneTraits, EngineError> {
         self.scene_traits_reads.record(project_json.to_path_buf());
         Ok(self.scene_traits.read().get(project_json).copied().unwrap_or_default())
-    }
-
-    fn set_fps(&self, handle: SceneHandle, fps: u32) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.fps_calls.record((handle, fps));
-            fake.update_direct_assignment(handle, |template| {
-                template.fps = fps;
-            });
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_render_scale(&self, handle: SceneHandle, scale: f32) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.render_scale_calls.record((handle, scale));
-            if let Err(fault) = fake.failures.check(ControlledOperation::RenderScale) {
-                return Err(engine_fault(fault));
-            }
-            Ok(())
-        }
-        .boxed()
     }
 
     fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
@@ -2987,38 +2927,6 @@ impl EngineFacade for FakeEngineFacade {
             fake.control.finish(ControlledOperation::Mouse);
             result
         }.boxed()
-    }
-
-    fn set_mouse_position(&self, handle: SceneHandle, x: f64, y: f64) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.mouse_position_calls.record((handle, x, y));
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_mouse_button(
-        &self,
-        handle: SceneHandle,
-        button: u32,
-        pressed: bool,
-    ) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.mouse_button_calls.record((handle, button, pressed));
-            Ok(())
-        }
-        .boxed()
-    }
-
-    fn set_mouse_entered(&self, handle: SceneHandle, entered: bool) -> EngineFuture<()> {
-        let fake = self.clone();
-        async move {
-            fake.mouse_entered_calls.record((handle, entered));
-            Ok(())
-        }
-        .boxed()
     }
 
     fn create_window_for_display(
