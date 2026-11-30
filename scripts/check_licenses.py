@@ -38,6 +38,7 @@ import subprocess
 from build import cargo_environment
 from lib.glyphs import markers
 from lib.homebrew import keg_of
+from lib.macho import is_system, parse_otool
 from lib.paths import ARTIFACTS, ENGINE, RENDERER, ROOT, THIRD_PARTY, app_bundle
 
 MARK = markers()
@@ -315,23 +316,9 @@ def run_command(command, cwd=None, env=None):
         return subprocess.CompletedProcess(command, 127, "", str(error))
 
 
-def parse_otool(text, *, strong_only=False):
-    """The unique load commands from every architecture in an `otool -L` listing."""
-    return list(dict.fromkeys(line.strip().split(" (compatibility version ", 1)[0] for line in text.splitlines()
-                              if " (compatibility version " in line and not (strong_only and line.rstrip().endswith(", weak)"))))
-
-
 # ---------------------------------------------------------------------------
 # 1. The built app's Mach-O closure
 # ---------------------------------------------------------------------------
-SYSTEM_PREFIXES = ("/usr/lib/", "/System/", "/Library/Apple/")
-
-
-def is_system(dependency):
-    # Swift's runtime libraries are loaded from the OS through @rpath, as package.py also assumes.
-    return dependency.startswith(SYSTEM_PREFIXES) or dependency.startswith("@rpath/libswift")
-
-
 def app_roots(app):
     """(file, directory `@executable_path` means for it) for everything the app loads by itself."""
     contents = app / "Contents"

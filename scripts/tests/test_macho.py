@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""Unit tests for reading Mach-O load commands from otool listings: what a file loads, its rpaths, and what is Apple's."""
+"""Unit tests for scripts/lib/macho.py: what a Mach-O file loads, its rpaths, and what is Apple's, read from otool listings."""
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-import check_licenses  # noqa: E402
-import package  # noqa: E402
+from lib import macho  # noqa: E402
 
 FILE = Path("/products/WallpaperMachine.app/Contents/Frameworks/libfreetype.6.dylib")
 # What `otool -l` prints for a library load command and three LC_RPATH entries, one of them twice.
@@ -40,24 +38,31 @@ def loads(*lines):
     return "\n".join([f"{FILE}:", *(f"\t{line}" for line in lines)]) + "\n"
 
 
-def rpaths(listing):
-    """The rpaths read from FILE when this is its `otool -l` listing."""
-    with mock.patch.object(package, "output", lambda args: {("otool", "-l", FILE): listing}[tuple(args)]):
-        return package.rpaths(FILE)
-
-
 class LoadCommandTests(unittest.TestCase):
+    def test_otool_unions_load_commands_across_architectures_without_treating_headers_as_dependencies(self):
+        listing = """Example.framework/Example (architecture x86_64):
+	@rpath/Example.framework/Example (compatibility version 1.0.0, current version 2.0.0)
+	/usr/lib/libone.dylib (compatibility version 1.0.0, current version 2.0.0)
+Example.framework/Example (architecture arm64):
+	@rpath/Example.framework/Example (compatibility version 1.0.0, current version 2.0.0)
+	/usr/lib/libtwo.dylib (compatibility version 1.0.0, current version 2.0.0, weak)
+"""
+        self.assertEqual(macho.parse_otool(listing), [
+            "@rpath/Example.framework/Example", "/usr/lib/libone.dylib", "/usr/lib/libtwo.dylib"])
+        self.assertEqual(macho.parse_otool(listing, strong_only=True), [
+            "@rpath/Example.framework/Example", "/usr/lib/libone.dylib"])
+
     def test_a_path_with_blanks_and_parentheses_is_one_load_command(self):
         listing = loads("/opt/My App (beta)/libone.dylib (compatibility version 1.0.0, current version 2.0.0)")
-        self.assertEqual(check_licenses.parse_otool(listing), ["/opt/My App (beta)/libone.dylib"])
+        self.assertEqual(macho.parse_otool(listing), ["/opt/My App (beta)/libone.dylib"])
 
     def test_only_a_weak_load_is_left_out_of_the_unconditional_ones(self):
         listing = loads("/usr/lib/libweak.dylib (compatibility version 1.0.0, current version 1.0.0, weak)  ",
                         "/usr/lib/libreexport.dylib (compatibility version 1.0.0, current version 1.0.0, reexport)",
                         "/usr/lib/libupward.dylib (compatibility version 1.0.0, current version 1.0.0, upward)")
-        self.assertEqual(check_licenses.parse_otool(listing),
+        self.assertEqual(macho.parse_otool(listing),
                          ["/usr/lib/libweak.dylib", "/usr/lib/libreexport.dylib", "/usr/lib/libupward.dylib"])
-        self.assertEqual(check_licenses.parse_otool(listing, strong_only=True),
+        self.assertEqual(macho.parse_otool(listing, strong_only=True),
                          ["/usr/lib/libreexport.dylib", "/usr/lib/libupward.dylib"])
 
     def test_a_library_weak_in_one_architecture_and_not_in_another_is_loaded_unconditionally(self):
@@ -66,21 +71,21 @@ class LoadCommandTests(unittest.TestCase):
                    "\t/usr/lib/libtwo.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
                    f"{FILE} (architecture arm64):\n"
                    "\t/usr/lib/libone.dylib (compatibility version 1.0.0, current version 1.0.0)\n")
-        self.assertEqual(check_licenses.parse_otool(listing), ["/usr/lib/libone.dylib", "/usr/lib/libtwo.dylib"])
-        self.assertEqual(check_licenses.parse_otool(listing, strong_only=True), ["/usr/lib/libtwo.dylib", "/usr/lib/libone.dylib"])
+        self.assertEqual(macho.parse_otool(listing), ["/usr/lib/libone.dylib", "/usr/lib/libtwo.dylib"])
+        self.assertEqual(macho.parse_otool(listing, strong_only=True), ["/usr/lib/libtwo.dylib", "/usr/lib/libone.dylib"])
 
     def test_a_listing_of_headers_alone_has_no_load_commands(self):
         for listing in ("", f"{FILE}:\n", f"{FILE} (architecture arm64):\n"):
             with self.subTest(listing=listing):
-                self.assertEqual(check_licenses.parse_otool(listing), [])
+                self.assertEqual(macho.parse_otool(listing), [])
 
 
 class RpathTests(unittest.TestCase):
     def test_every_lc_rpath_entry_in_load_command_order_and_nothing_else(self):
-        self.assertEqual(rpaths(LOAD_COMMANDS), ["/usr/lib/swift", "/Users/me/My Builds (arm64)/lib", "/usr/lib/swift"])
+        self.assertEqual(macho.parse_rpaths(LOAD_COMMANDS), ["/usr/lib/swift", "/Users/me/My Builds (arm64)/lib", "/usr/lib/swift"])
 
     def test_a_file_without_lc_rpath_has_none(self):
-        self.assertEqual(rpaths(f"{FILE}:\nLoad command 0\n      cmd LC_SEGMENT_64\n  cmdsize 72\n  segname __PAGEZERO\n"), [])
+        self.assertEqual(macho.parse_rpaths(f"{FILE}:\nLoad command 0\n      cmd LC_SEGMENT_64\n  cmdsize 72\n  segname __PAGEZERO\n"), [])
 
 
 class SystemDependencyTests(unittest.TestCase):
@@ -102,7 +107,7 @@ class SystemDependencyTests(unittest.TestCase):
             ("@loader_path/libswiftCore.dylib", False),
         ):
             with self.subTest(dependency=dependency):
-                self.assertEqual(check_licenses.is_system(dependency), system)
+                self.assertEqual(macho.is_system(dependency), system)
 
 
 if __name__ == "__main__":
