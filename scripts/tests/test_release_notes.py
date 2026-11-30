@@ -737,6 +737,26 @@ class ModelRangeTests(unittest.TestCase):
         with self.assertRaisesRegex(release_notes.NotesError, "not english|repeat a language"):
             self.write()
 
+    def test_the_additions_of_a_version_are_its_banners_and_its_developers_note(self):
+        self.assertEqual(release_notes.Additions.read("0.2.0", self.root),
+                         release_notes.Additions({"english": None, "chinese": None, "korean": None}, {}))
+        banners = self.root / release_notes.BANNERS
+        banners.mkdir(parents=True)
+        (banners / "0.2.0.jpg").write_bytes(b"jpeg")
+        (banners / "0.2.0.ko.png").write_bytes(b"png")
+        notes_dir = self.root / release_notes.DEVELOPER_NOTES
+        notes_dir.mkdir(parents=True)
+        for suffix, note in ((".md", "Sorry."), (".zh-Hans.md", "抱歉。"), (".ko.md", "죄송합니다.")):
+            (notes_dir / f"0.2.0{suffix}").write_text(f"{note}\n", encoding="utf-8")
+        additions = release_notes.Additions.read("v0.2.0", self.root)
+        self.assertEqual(additions.banners, {
+            "english": "![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.jpg)",
+            "chinese": "![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.jpg)",
+            "korean": "![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.ko.png)",
+        })
+        self.assertEqual(additions.developer, {"english": "Sorry.", "chinese": "抱歉。", "korean": "죄송합니다."})
+        self.assertEqual(additions.thanks, (), "Nobody is thanked before the range is read")
+
     def test_each_language_opens_with_its_own_banner(self):
         self.assertNotIn("![", self.write(), "No picture, no banner line")
         banners = self.root / "Resources" / "ReleaseBanners"
@@ -1253,6 +1273,12 @@ class RepositoryRangeTests(unittest.TestCase):
         collected = release_notes.changes("v0.2.0", "HEAD", self.root)
         self.assertEqual([change.subject for change in collected], ["Third feature"])
 
+    def test_the_sources_of_a_run_list_its_range_newest_first_without_the_bump(self):
+        commit(self.root, "chore: bump version to 0.3.0")
+        listed = release_notes.Sources(self.root).commits(release_notes.Release("0.3.0", "v0.1.0", "HEAD"))
+        self.assertEqual([entry.subject for entry, _ in listed], ["feat(media): third feature", "fix(scene): second fix"])
+        self.assertEqual([change.subject for _, change in listed], ["Third feature", "Second fix"])
+
     def test_a_rebuilt_changelog_covers_every_tag_newest_first(self):
         text = release_notes.rebuild_changelog(REPOSITORY, self.root)
         self.assertIn("\n## [0.2.0](https://github.com/owner/repo/compare/v0.1.0...v0.2.0) (", text)
@@ -1323,6 +1349,18 @@ class ThanksTests(unittest.TestCase):
             authored("unknown@example.com", "e" * 40), lookup=lookup), ("Person",))
         self.assertEqual(sorted(asked), ["a" * 40, "b" * 40, "c" * 40, "e" * 40],
                          "Asked once per address; GitHub's answer for the oldest commit stands for the rest")
+
+    def test_the_sources_of_a_run_ask_their_lookup_for_any_other_address(self):
+        asked = []
+
+        def lookup(sha):
+            asked.append(sha)
+            return ("Person", "User")
+
+        release = release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY)
+        sources = release_notes.Sources(environ={}, lookup=lookup)
+        self.assertEqual(sources.thanks(release, [authored("person@example.com", "a" * 40)]), ("Person",))
+        self.assertEqual(asked, ["a" * 40])
 
     def test_every_language_thanks_the_same_logins(self):
         names = ("[@one](https://github.com/one)", "[@two](https://github.com/two)", "[@three](https://github.com/three)")
@@ -1430,6 +1468,14 @@ class GitHubAuthorTests(unittest.TestCase):
             release_notes.AuthorDirectory.for_repository(REPOSITORY, {release_notes.GITHUB_TOKEN_VARIABLE: "token"}))
         self.assertEqual(thanked, ("person",))
         self.assertEqual(GitHubCommits.requests[0][1]["authorization"], "Bearer token")
+
+    def test_the_sources_of_a_run_ask_github_with_the_token_in_their_environment(self):
+        sha = "e" * 40
+        GitHubCommits.replies[f"/repos/{REPOSITORY}/commits/{sha}"] = (200, {"author": {"login": "person", "type": "User"}})
+        release = release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY)
+        sources = release_notes.Sources(environ={release_notes.GITHUB_TOKEN_VARIABLE: "token"})
+        self.assertEqual(sources.thanks(release, [authored("person@example.com", sha)]), ("person",))
+        self.assertEqual([path for path, _ in GitHubCommits.requests], [f"/repos/{REPOSITORY}/commits/{sha}"])
 
     def test_an_unknown_commit_or_unlinked_address_credits_nobody(self):
         sha = "b" * 40
