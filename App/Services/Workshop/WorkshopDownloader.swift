@@ -991,32 +991,6 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         consumeLine(run.recentOutput, complete: false)
     }
 
-    #if DEBUG
-    /// Temporary: only the characterization of `consumeLine` calls this, and it is removed again
-    /// once SteamCMD's output is read by a value with tests of its own; release builds never
-    /// contain it. It starts a run of `kind` without SteamCMD, as if Steam had already accepted the
-    /// sign-in unless `authenticating`, hands it `chunks` as the terminal would, and returns how
-    /// the pass failed and the run's private facts that output can change.
-    func consumeOutputForTesting(_ chunks: [String], kind: RunKind, authenticating: Bool) -> [String: String] {
-        resetRunState(kind: kind, expectedBytes: nil)
-        if !authenticating { markAuthenticated() }
-        chunks.forEach(consume)
-        return [
-            "failure": run.failure.map { String("\($0)".prefix { $0 != "(" }) } ?? "-",
-            "failureMessage": run.failure?.message ?? "-",
-            "authFailed": "\(authenticationFailed)",
-            "accepted": "\(run.signInAccepted)",
-            "cached": "\(run.cachedCredentialsRejected)",
-            "method": run.steamGuardMethod.map { "\($0)" } ?? "-",
-            "itemDone": "\(run.workshopDownloadCompleted)",
-            "depotDone": "\(run.assetsDownloadCompleted)",
-            "depotFolder": run.reportedDepotPath ?? "-",
-            "network": "\(run.receivesNetwork)",
-            "expected": run.expectedBytes.map { "\($0)" } ?? "-",
-        ]
-    }
-    #endif
-
     /// Adds output to the run's tail, a line at a time once its end has arrived.
     private func keepOutput(_ text: String) {
         run.outputTailPartial += text
