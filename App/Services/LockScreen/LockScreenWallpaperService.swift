@@ -56,25 +56,13 @@ final class LockScreenWallpaperService {
   @ObservationIgnored private let wallpaperScenes: (String) async throws -> [BridgeLockScreenScene]
   @ObservationIgnored private let selection: LockScreenWallpaperSelection
   @ObservationIgnored private let exchange: URL
-  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private let lockScreenPreferences: LockScreenModePreferences
+  @ObservationIgnored private let screenSaverPreferences: LockScreenModePreferences
   @ObservationIgnored private let scheduleMonitor: (@escaping @MainActor () -> Void) -> Timer
   @ObservationIgnored private let displayUUID: (UInt32) -> String?
   @ObservationIgnored private let onlineDisplayIDs: (() -> [UInt32])?
   @ObservationIgnored private let playlistResolver: LockScreenPlaylistResolver?
-  @ObservationIgnored nonisolated(unsafe) private let distributedCenter: NotificationCenter?
-  @ObservationIgnored private let rotationSettleDelay: Duration
-  @ObservationIgnored private let rotationSleep: @Sendable (Duration) async throws -> Void
-  @ObservationIgnored nonisolated(unsafe) private var rotationObservers: [NSObjectProtocol] = []
-  @ObservationIgnored nonisolated(unsafe) private var lockScreenRotationTask: Task<Void, Never>?
-  @ObservationIgnored nonisolated(unsafe) private var screenSaverRotationTask: Task<Void, Never>?
-
-  deinit {
-    if let center = distributedCenter {
-      for token in rotationObservers { center.removeObserver(token) }
-    }
-    lockScreenRotationTask?.cancel()
-    screenSaverRotationTask?.cancel()
-  }
+  @ObservationIgnored private let rotation: LockScreenPlaylistRotation
   @ObservationIgnored private let persistConfiguration: (URL, Data) throws -> Void
   @ObservationIgnored private let notifyConfigurationChanged: () -> Void
   @ObservationIgnored private let prepareExtension: () async throws -> Void
@@ -202,15 +190,18 @@ final class LockScreenWallpaperService {
     self.wallpaperScenes = wallpaperScenes
     self.selection = selection
     self.exchange = exchange
-    self.defaults = defaults
-    let loadedLock = Self.loadSources(
+    lockScreenPreferences = LockScreenModePreferences(
       defaults: defaults,
-      sourcesKey: Self.lockScreenSourcesPreference,
-      legacyKey: Self.lockScreenWallpaperPreference)
-    let loadedSaver = Self.loadSources(
+      keys: LockScreenModePreferences.Keys(
+        requested: Self.preference, sources: Self.lockScreenSourcesPreference,
+        wallpaperID: Self.lockScreenWallpaperPreference))
+    screenSaverPreferences = LockScreenModePreferences(
       defaults: defaults,
-      sourcesKey: Self.screenSaverSourcesPreference,
-      legacyKey: Self.screenSaverWallpaperPreference)
+      keys: LockScreenModePreferences.Keys(
+        requested: Self.screenSaverPreference, sources: Self.screenSaverSourcesPreference,
+        wallpaperID: Self.screenSaverWallpaperPreference))
+    let loadedLock = lockScreenPreferences.sources
+    let loadedSaver = screenSaverPreferences.sources
     lockScreenSources = loadedLock
     screenSaverSources = loadedSaver
     lockScreenWallpaperID = loadedLock.allDisplays.wallpaperID
@@ -219,9 +210,10 @@ final class LockScreenWallpaperService {
     self.displayUUID = displayUUID
     self.onlineDisplayIDs = onlineDisplayIDs
     self.playlistResolver = playlistResolver
-    self.distributedCenter = distributedCenter
-    self.rotationSettleDelay = rotationSettleDelay
-    self.rotationSleep = rotationSleep
+    rotation = LockScreenPlaylistRotation(
+      center: distributedCenter, unlocked: Self.screenUnlockedNotification,
+      screenSaverStopped: Self.screenSaverDidStopNotification,
+      settle: { try await rotationSleep(rotationSettleDelay) })
     self.persistConfiguration = persistConfiguration
     self.notifyConfigurationChanged = notifyConfigurationChanged
     self.prepareExtension = prepareExtension
@@ -243,20 +235,7 @@ final class LockScreenWallpaperService {
     self.renderScale = renderScale
     self.language = language ?? { AppLanguageStore.shared.effective.generalPropertyLanguage }
     rendererWatch.onExit = { [weak self] in self?.rendererExited($0) }
-  }
-
-  nonisolated private static func loadSources(
-    defaults: UserDefaults, sourcesKey: String, legacyKey: String
-  ) -> LockScreenModeSources {
-    if let data = defaults.data(forKey: sourcesKey),
-      let decoded = try? LockScreenModeSources.decode(data)
-    {
-      return decoded
-    }
-    if let legacy = defaults.string(forKey: legacyKey), !legacy.isEmpty {
-      return LockScreenModeSources(allDisplays: .wallpaper(legacy))
-    }
-    return LockScreenModeSources()
+    rotation.onNotification = { [weak self] in self?.schedulePlaylistRotation(lockScreen: $0) }
   }
 
   nonisolated private static func onlineDisplays() -> [UInt32] {
@@ -295,9 +274,9 @@ final class LockScreenWallpaperService {
   /// Always recover before either native or PNG providers are allowed to start.
   func start() async throws {
     defer { updateMonitor() }
-    isRequested = defaults.bool(forKey: Self.preference)
-    screenSaverRequested = defaults.bool(forKey: Self.screenSaverPreference)
-    startRotationObservers()
+    isRequested = lockScreenPreferences.isKeptOn
+    screenSaverRequested = screenSaverPreferences.isKeptOn
+    rotation.start()
     do {
       try await selection.recover()
       recovered = true
@@ -316,36 +295,6 @@ final class LockScreenWallpaperService {
     }
   }
 
-  /// Subscribes to `com.apple.screenIsUnlocked` (lock screen) and `com.apple.screensaver.didstop`
-  /// (screen saver) so bound Saved Playlists rotate at `.utility` priority after a brief settle
-  /// debounce without blocking unlock.
-  func startRotationObservers() {
-    guard let center = distributedCenter, rotationObservers.isEmpty else { return }
-    rotationObservers.append(
-      center.addObserver(
-        forName: Self.screenUnlockedNotification, object: nil, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.schedulePlaylistRotation(lockScreen: true) }
-      })
-    rotationObservers.append(
-      center.addObserver(
-        forName: Self.screenSaverDidStopNotification, object: nil, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.schedulePlaylistRotation(lockScreen: false) }
-      })
-  }
-
-  func stopRotationObservers() {
-    if let center = distributedCenter {
-      for token in rotationObservers { center.removeObserver(token) }
-    }
-    rotationObservers.removeAll()
-    lockScreenRotationTask?.cancel()
-    lockScreenRotationTask = nil
-    screenSaverRotationTask?.cancel()
-    screenSaverRotationTask = nil
-  }
-
   /// Schedules a debounced, low-priority (`.utility`) rotation of any Saved Playlist bound to
   /// `lockScreen` (or screen saver when `false`). Returns immediately on the calling actor so
   /// unlock / screensaver-dismissal never stalls on `LockScreenExchange` publishing.
@@ -354,73 +303,30 @@ final class LockScreenWallpaperService {
     let requested = lockScreen ? isRequested : screenSaverRequested
     let sources = lockScreen ? lockScreenSources : screenSaverSources
     guard requested, sources.hasAnyPlaylistChoice else { return }
-    let delay = rotationSettleDelay
-    let sleep = rotationSleep
-    if lockScreen {
-      lockScreenRotationTask?.cancel()
-      lockScreenRotationTask = Task.detached(priority: .utility) { [weak self] in
-        do { try await sleep(delay) } catch { return }
-        guard !Task.isCancelled else { return }
-        await self?.performDeferredPlaylistRotation(lockScreen: true)
-      }
-    } else {
-      screenSaverRotationTask?.cancel()
-      screenSaverRotationTask = Task.detached(priority: .utility) { [weak self] in
-        do { try await sleep(delay) } catch { return }
-        guard !Task.isCancelled else { return }
-        await self?.performDeferredPlaylistRotation(lockScreen: false)
-      }
+    rotation.schedule(lockScreen: lockScreen) { [weak self] in
+      await self?.performDeferredPlaylistRotation(lockScreen: lockScreen)
     }
   }
 
   private func performDeferredPlaylistRotation(lockScreen: Bool) async {
-    guard !stopping, !Task.isCancelled else { return }
-    if lockScreen {
-      guard isRequested, !displaysAreAway() else { return }
-    } else {
-      guard screenSaverRequested else { return }
-    }
+    guard !stopping, !Task.isCancelled, lockScreen ? isRequested : screenSaverRequested else { return }
+    if lockScreen, displaysAreAway() { return }
     let sources = lockScreen ? lockScreenSources : screenSaverSources
     guard sources.hasAnyPlaylistChoice, let resolver = playlistResolver else { return }
+    let scopes = LockScreenPlaylistRotation.scopes(LockScreenPlaylistRotation.Facts(
+      sources: sources, content: lockScreen ? .lockScreen : .screenSaver, published: publishedInputs ?? [],
+      online: { [onlineDisplayIDs, displayUUID] in onlineDisplayIDs?().compactMap(displayUUID) ?? [] }))
     var advancedAny = false
-    if !sources.usesPerDisplay {
-      if case .playlist(let planID) = sources.allDisplays {
+    for scope in scopes {
+      guard !Task.isCancelled else { return }
+      do {
+        _ = try await resolver.resolveWallpaperID(
+          planID: scope.planID, lockScreen: lockScreen, scope: scope.display ?? "all", advance: true)
         guard !Task.isCancelled else { return }
-        do {
-          _ = try await resolver.resolveWallpaperID(
-            planID: planID, lockScreen: lockScreen, scope: "all", advance: true)
-          guard !Task.isCancelled else { return }
-          advancedAny = true
-        } catch {
-          AppLog.warn("Native wallpaper playlist rotation skipped: \(error.localizedDescription)")
-        }
-      }
-    } else {
-      let targetContent: LockScreenContent = lockScreen ? .lockScreen : .screenSaver
-      var activeUUIDs = Set(
-        (publishedInputs ?? []).filter { $0.content == targetContent || $0.content == .desktop }
-          .map(\.displayUUID))
-      if let online = onlineDisplayIDs?() {
-        for id in online {
-          if let uuid = displayUUID(id) { activeUUIDs.insert(uuid) }
-        }
-      }
-      if activeUUIDs.isEmpty {
-        activeUUIDs.formUnion(sources.perDisplay.keys)
-      }
-      var seenScopes = Set<String>()
-      for uuid in activeUUIDs.sorted() where seenScopes.insert(uuid.lowercased()).inserted {
-        guard !Task.isCancelled else { return }
-        if case .playlist(let planID) = sources.effectiveChoice(for: uuid) {
-          do {
-            _ = try await resolver.resolveWallpaperID(
-              planID: planID, lockScreen: lockScreen, scope: uuid, advance: true)
-            guard !Task.isCancelled else { return }
-            advancedAny = true
-          } catch {
-            AppLog.warn("Native wallpaper playlist rotation skipped for display \(uuid): \(error.localizedDescription)")
-          }
-        }
+        advancedAny = true
+      } catch {
+        let display = scope.display.map { " for display \($0)" } ?? ""
+        AppLog.warn("Native wallpaper playlist rotation skipped\(display): \(error.localizedDescription)")
       }
     }
     guard advancedAny, !stopping, !Task.isCancelled else { return }
@@ -435,9 +341,8 @@ final class LockScreenWallpaperService {
     dropRepairOfferIfNothingIsRequested()
     updateMonitor()
     if !enabled {
-      lockScreenRotationTask?.cancel()
-      lockScreenRotationTask = nil
-      defaults.set(false, forKey: Self.preference)
+      rotation.cancel(lockScreen: true)
+      lockScreenPreferences.switchOff()
     }
     onAvailabilityChanged?()
     refresh(retryingLockScreen: true)
@@ -452,9 +357,8 @@ final class LockScreenWallpaperService {
     dropRepairOfferIfNothingIsRequested()
     updateMonitor()
     if !enabled {
-      screenSaverRotationTask?.cancel()
-      screenSaverRotationTask = nil
-      defaults.set(false, forKey: Self.screenSaverPreference)
+      rotation.cancel(lockScreen: false)
+      screenSaverPreferences.switchOff()
     }
     onAvailabilityChanged?()
     refresh()
@@ -510,13 +414,11 @@ final class LockScreenWallpaperService {
     if lockScreen {
       lockScreenSources = empty
       lockScreenWallpaperID = nil
-      defaults.removeObject(forKey: Self.lockScreenSourcesPreference)
-      defaults.removeObject(forKey: Self.lockScreenWallpaperPreference)
+      lockScreenPreferences.removeSources()
     } else {
       screenSaverSources = empty
       screenSaverWallpaperID = nil
-      defaults.removeObject(forKey: Self.screenSaverSourcesPreference)
-      defaults.removeObject(forKey: Self.screenSaverWallpaperPreference)
+      screenSaverPreferences.removeSources()
     }
     guard changed, lockScreen ? isRequested : screenSaverRequested else { return }
     resetAutomaticRecovery()
@@ -528,17 +430,11 @@ final class LockScreenWallpaperService {
     if lockScreen {
       lockScreenSources = sources
       lockScreenWallpaperID = sources.allDisplays.wallpaperID
-      defaults.set(sources.allDisplays.wallpaperID, forKey: Self.lockScreenWallpaperPreference)
-      if let data = try? JSONEncoder().encode(sources) {
-        defaults.set(data, forKey: Self.lockScreenSourcesPreference)
-      }
+      lockScreenPreferences.store(sources)
     } else {
       screenSaverSources = sources
       screenSaverWallpaperID = sources.allDisplays.wallpaperID
-      defaults.set(sources.allDisplays.wallpaperID, forKey: Self.screenSaverWallpaperPreference)
-      if let data = try? JSONEncoder().encode(sources) {
-        defaults.set(data, forKey: Self.screenSaverSourcesPreference)
-      }
+      screenSaverPreferences.store(sources)
     }
     guard lockScreen ? isRequested : screenSaverRequested else { return }
     resetAutomaticRecovery()
@@ -636,7 +532,7 @@ final class LockScreenWallpaperService {
   func shutdown(restoringDesktop: () async throws -> Void = {}) async throws {
     stopping = true
     updateMonitor()
-    stopRotationObservers()
+    rotation.stop()
     rendererWatch.cancel()
     generation &+= 1
     cancelExtensionPreparation()
@@ -1161,8 +1057,8 @@ final class LockScreenWallpaperService {
       desktopDisplays: Set(inputs.lazy.filter { desktopIDs.contains($0.displayID) }.map(\.displayUUID)),
       screenSaverDisplays: saverDisplays,
       revision: configuration.revision)
-    if screenSaverRequested && !saverDisplays.isEmpty && !defaults.bool(forKey: Self.screenSaverPreference) {
-      defaults.set(true, forKey: Self.screenSaverPreference)
+    if screenSaverRequested && !saverDisplays.isEmpty {
+      screenSaverPreferences.keepOn()
     }
     try Task.checkCancellation()
   }
@@ -1193,33 +1089,39 @@ final class LockScreenWallpaperService {
   }
 
   private func updateStatuses(_ configuration: LockScreenConfiguration) {
-    let lockCount = configuration.scenes(for: .lockScreen).count
-    isEnabled = isRequested && configuration.lockScreenEnabled && lockCount > 0
-      && unconfirmed?.revision != configuration.revision
-    screenSaverEnabled = screenSaverRequested && configuration.screenSaverEnabled
-      && !configuration.scenes(for: .screenSaver).isEmpty
+    let lockScreenError = isRequested ? (lockScreenSourceError ?? lockScreenActivationError) : nil
+    let saverError = screenSaverRequested ? screenSaverSourceError : nil
+    let lockScreen = LockScreenModeStatus.LockScreenFacts(
+      requested: isRequested, published: configuration.lockScreenEnabled,
+      displays: configuration.scenes(for: .lockScreen).count,
+      awaitingFirstFrame: unconfirmed?.revision == configuration.revision, failed: lockScreenError != nil)
+    let screenSaver = LockScreenModeStatus.ScreenSaverFacts(
+      requested: screenSaverRequested, published: configuration.screenSaverEnabled,
+      displays: configuration.scenes(for: .screenSaver).count, failed: saverError != nil, sources: screenSaverSources)
+    isEnabled = lockScreen.enabled
+    screenSaverEnabled = screenSaver.enabled
     onAvailabilityChanged?()
-    if isEnabled && !defaults.bool(forKey: Self.preference) {
-      defaults.set(true, forKey: Self.preference)
-    }
-    errorMessage = isRequested ? (lockScreenSourceError ?? lockScreenActivationError) : nil
-    status = !isRequested ? String(localized: "Off") : errorMessage != nil
-      ? String(localized: "Not enabled — action required") : isEnabled
-        ? String(localized: "Enabled for \(lockCount) display(s)")
-        : unconfirmed?.revision == configuration.revision
-          ? String(localized: "Waiting for the system wallpaper renderer…")
-          : String(localized: "Waiting for an applied wallpaper on a connected display")
+    if isEnabled { lockScreenPreferences.keepOn() }
+    errorMessage = lockScreenError
+    status = Self.statusLine(LockScreenModeStatus.lockScreen(lockScreen))
     if isEnabled, errorMessage == nil, let held = heldNotice(for: configuration) {
       status += " — " + held
     }
-    let count = configuration.scenes(for: .screenSaver).count
-    screenSaverError = screenSaverRequested ? screenSaverSourceError : nil
-    screenSaverStatus = !screenSaverRequested ? String(localized: "Off") : screenSaverError != nil
-      ? String(localized: "Not enabled — action required") : screenSaverEnabled
-      ? String(localized: "Selected for \(count) display(s) — starts when macOS is idle")
-      : screenSaverSources.alwaysFollowsDesktop
-        ? String(localized: "Waiting for an applied wallpaper on a connected display")
-        : String(localized: "No compatible display available.")
+    screenSaverError = saverError
+    screenSaverStatus = Self.statusLine(LockScreenModeStatus.screenSaver(screenSaver))
+  }
+
+  /// The words a mode's row shows for `status`, as the panel has always shown them.
+  private static func statusLine(_ status: LockScreenModeStatus) -> String {
+    switch status {
+    case .off: String(localized: "Off")
+    case .actionRequired: String(localized: "Not enabled — action required")
+    case .enabled(let displays): String(localized: "Enabled for \(displays) display(s)")
+    case .waitingForRenderer: String(localized: "Waiting for the system wallpaper renderer…")
+    case .waitingForWallpaper: String(localized: "Waiting for an applied wallpaper on a connected display")
+    case .selected(let displays): String(localized: "Selected for \(displays) display(s) — starts when macOS is idle")
+    case .noCompatibleDisplay: String(localized: "No compatible display available.")
+    }
   }
 
   /// The first note a display of `configuration` is held with, in display order, when the extension wrote one.
