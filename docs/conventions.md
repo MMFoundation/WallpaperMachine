@@ -71,7 +71,12 @@ Adding a new target, source directory, resource or build setting means editing
   touches no store computes the outcome, and a table test covers it:
   `NativeVideoStoragePolicy.classify(_:)` over its `Facts`, and
   `WallpaperPresentationAuthority.suspensionReasons(for:)` over the struct it
-  calls `Request`. The caller applies the outcome at once and per item, because
+  calls `Request`. A fact that is observed state, and that the caller reads only
+  on some paths, reaches the function as a closure, so it is still read only when
+  it decides the outcome; the table test records which closures each row asked:
+  `PlaylistRotationStep.classify(_:isOutOfSight:)` and
+  `WorkshopDownloadStage.classify(_:needsSetup:needsResources:)`. The caller
+  applies the outcome at once and per item, because
   several of these passes are re-entered or overtaken while they run: a store
   write inside `PlaylistScheduler.evaluate()` posts
   `PlaylistStore.didChangeNotification`, which runs `evaluate()` again before the
