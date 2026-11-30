@@ -1034,6 +1034,7 @@
 		C73DA84AE02A3731099B3AF4 /* WorkshopUpdatesState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6A38C904D9D1824EF746243 /* WorkshopUpdatesState.swift */; };
 		C74203DA7A0C630BB9235E9A /* LockScreenAssetPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69A4D5ABCD2EEC805A782EF /* LockScreenAssetPublisher.swift */; };
 		C74FA5B8E700B4DC0DA44933 /* GlobalHotKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE09959F484237BC54310087 /* GlobalHotKeys.swift */; };
+		C75491586A586843DE4F63F5 /* LockScreenUpdatePhasesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBCD3F19FC00200C97A6B5C5 /* LockScreenUpdatePhasesTests.swift */; };
 		C75E43476C0611A26408D120 /* PreservedJSONTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E43ACF53B594E0CF365BE1 /* PreservedJSONTests.swift */; };
 		C7A8CE26A2A58BEF3A782C7B /* WallpaperDisplayTransferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA1B631539B5696ED9692C0 /* WallpaperDisplayTransferTests.swift */; };
 		C7BF5839D913CAC799772563 /* LockScreenProjectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40F309B1B842ABEB1A1BCB12 /* LockScreenProjectTests.swift */; };
@@ -2708,6 +2709,7 @@
 		FADFC4BD3837D265CB11644B /* LockScreenSceneLayerExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenSceneLayerExchange.swift; sourceTree = "<group>"; };
 		FB21FA7F73D0415DD8387CA1 /* LockScreenExtensionDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenExtensionDiagnosticsTests.swift; sourceTree = "<group>"; };
 		FB971B62174C5F9F826731BB /* WebWallpaperPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPageTests.swift; sourceTree = "<group>"; };
+		FBCD3F19FC00200C97A6B5C5 /* LockScreenUpdatePhasesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenUpdatePhasesTests.swift; sourceTree = "<group>"; };
 		FBE0315752A5DA3DE32E5637 /* LockScreenSceneLayerHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenSceneLayerHandoffTests.swift; sourceTree = "<group>"; };
 		FC2C082112659DE7BD5FCE67 /* WebMVideoWallpaperWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMVideoWallpaperWindow.swift; sourceTree = "<group>"; };
 		FC37DCAA8AC6813526B41AD5 /* DesktopPosterNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopPosterNotification.swift; sourceTree = "<group>"; };
@@ -4593,6 +4595,7 @@
 				2ADC5186C37C18F3056253C8 /* LockScreenStagingTests.swift */,
 				BCD061AF1336692BE07F669F /* LockScreenSurfaceRegistryTests.swift */,
 				30553FAAFAC52779817975B5 /* LockScreenTransientRetryTests.swift */,
+				FBCD3F19FC00200C97A6B5C5 /* LockScreenUpdatePhasesTests.swift */,
 				20CD89436550BE3D207AB633 /* LockScreenUserAssetsTests.swift */,
 				090D277C6D848CCFB7B173D7 /* LockScreenVideoPlannerTests.swift */,
 				8A9757D0416CA268E63594FB /* LockScreenWallpaperServiceTests.swift */,
@@ -5249,6 +5252,7 @@
 				32661E480169B2EBFF228112 /* LockScreenStagingTests.swift in Sources */,
 				3C5C95604F44C19E3744CFB2 /* LockScreenSurfaceRegistryTests.swift in Sources */,
 				2A3FA01E55FFB1D3CA3F99D7 /* LockScreenTransientRetryTests.swift in Sources */,
+				C75491586A586843DE4F63F5 /* LockScreenUpdatePhasesTests.swift in Sources */,
 				C184449D1F2363C31C239D96 /* LockScreenUserAssetsTests.swift in Sources */,
 				CE50F048C465ABAD4EADC938 /* LockScreenVideoPlannerTests.swift in Sources */,
 				09EDD3C0BC1579840AEF7689 /* LockScreenWallpaperServiceTests.swift in Sources */,
