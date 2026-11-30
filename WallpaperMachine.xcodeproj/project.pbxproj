@@ -451,6 +451,7 @@
 		59811DB536713829636E2526 /* WallpaperSpaceReplicas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F13FEC3843C621EFCC16070 /* WallpaperSpaceReplicas.swift */; };
 		598FDC3D3D9556811A34D293 /* keys.h in Headers */ = {isa = PBXBuildFile; fileRef = 950C6E82A3CFA807985C9A78 /* keys.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		59AE89AC30801A34B0A3F29B /* WebMPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CF9DDB91D9FF55EB5BB5062 /* WebMPlayer.swift */; };
+		59B6888F0AAB3E2CEBD56EE4 /* DownloaderOutputCharacterizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB6D203537AF6D8EF0CBF0B /* DownloaderOutputCharacterizationTests.swift */; };
 		59CEB52CAB2C9EFF2185A69A /* LockScreenContentSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3680BBAEE839342F3B225016 /* LockScreenContentSelectionTests.swift */; };
 		5A0B791D77D9AA4324392178 /* WorkshopBrowserTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F083063161F70C4C0CCFD9A3 /* WorkshopBrowserTestSupport.swift */; };
 		5A3CF87812E5710CD8F77E32 /* WallpaperEngineColor.ci.metal in Sources */ = {isa = PBXBuildFile; fileRef = C33C432BED77B8FAE61053AA /* WallpaperEngineColor.ci.metal */; };
@@ -2605,6 +2606,7 @@
 		FADFC4BD3837D265CB11644B /* LockScreenSceneLayerExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenSceneLayerExchange.swift; sourceTree = "<group>"; };
 		FB21FA7F73D0415DD8387CA1 /* LockScreenExtensionDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenExtensionDiagnosticsTests.swift; sourceTree = "<group>"; };
 		FB971B62174C5F9F826731BB /* WebWallpaperPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPageTests.swift; sourceTree = "<group>"; };
+		FBB6D203537AF6D8EF0CBF0B /* DownloaderOutputCharacterizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloaderOutputCharacterizationTests.swift; sourceTree = "<group>"; };
 		FBE0315752A5DA3DE32E5637 /* LockScreenSceneLayerHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenSceneLayerHandoffTests.swift; sourceTree = "<group>"; };
 		FC2C082112659DE7BD5FCE67 /* WebMVideoWallpaperWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMVideoWallpaperWindow.swift; sourceTree = "<group>"; };
 		FC37DCAA8AC6813526B41AD5 /* DesktopPosterNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopPosterNotification.swift; sourceTree = "<group>"; };
@@ -3425,6 +3427,7 @@
 			children = (
 				1A49FDA44DF615AFC78D96C3 /* DownloaderFailureOutputTests.swift */,
 				078014A1ECC04882D93A38E1 /* DownloaderLifecycleTests.swift */,
+				FBB6D203537AF6D8EF0CBF0B /* DownloaderOutputCharacterizationTests.swift */,
 				11E4B72FE4E56FDD33127110 /* DownloaderRetryTests.swift */,
 				3F714FB5E9A5B1F0185D8210 /* DownloaderSessionTests.swift */,
 				CAAA03F35AD033ED6125D491 /* DownloaderStorageTests.swift */,
@@ -4996,6 +4999,7 @@
 				6C91554BC724D0B00FF3D083 /* DownloadTransportTests.swift in Sources */,
 				C2657038854806BDD47D3DA4 /* DownloaderFailureOutputTests.swift in Sources */,
 				F185946AF68BD8D3A2DBDDB5 /* DownloaderLifecycleTests.swift in Sources */,
+				59B6888F0AAB3E2CEBD56EE4 /* DownloaderOutputCharacterizationTests.swift in Sources */,
 				CCFB0C1A623B284417C94A1F /* DownloaderRetryTests.swift in Sources */,
 				6EE0A64A953485D6518090AF /* DownloaderSessionTests.swift in Sources */,
 				8A6D4CD2D7184B370D4906C9 /* DownloaderStorageTests.swift in Sources */,
