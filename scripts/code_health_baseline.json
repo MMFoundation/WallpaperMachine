@@ -377,7 +377,7 @@
   "scripts/power_benchmark.py": 4.7,
   "scripts/project_triage.py": 6.7,
   "scripts/publish_release.py": 7.0,
-  "scripts/release_notes.py": 7.7,
+  "scripts/release_notes.py": 8.4,
   "scripts/source_times.py": 8.6,
   "scripts/sparkle_release.py": 7.0,
   "scripts/steamcmd_canary.py": 6.5,
