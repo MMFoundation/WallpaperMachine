@@ -264,7 +264,7 @@ final class LockScreenModeSettingsTests: XCTestCase {
       try await withRig(readinessTimeout: 2) { rig in
         let defaults = rig.fixture.defaults
         rig.answering = row.answering
-        rig.answer = { configuration in
+        rig.answer = { [unowned rig] configuration in
           XCTAssertEqual(Self.switches(in: defaults), [nil, nil], row.name + ", when announced")
           try rig.acknowledge(configuration)
         }
