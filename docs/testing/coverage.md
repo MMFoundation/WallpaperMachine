@@ -2129,6 +2129,13 @@ and `WorkshopDownloadPersistenceTests`:
   an item Steam no longer serves (the installed folder untouched), an Application,
   the current version queued through the ordinary queue, and a repeat while a
   download runs or waits for setup doing nothing.
+- `WorkshopDownloadStageTests` — which prerequisite a download request waits for:
+  every combination of a QR sign-in, SteamCMD missing or busy, a refused request, an
+  account name, consent to the shared assets and a request that needs them, and which
+  of SteamCMD's state and the need for the shared assets the decision asked about, in
+  order. `NativeWorkshopDownloadTests` asks a real store the same for every
+  combination, as one store is brought from no QR sign-in and no SteamCMD to SteamCMD
+  being checked again.
 - `WorkshopApplyOnArrivalTests` — Download and apply with the two-display test
   bridge and `finishInstall` standing in for the arrival: the wallpaper applied once
   and only on the asked display; the person's own choice for that display, made

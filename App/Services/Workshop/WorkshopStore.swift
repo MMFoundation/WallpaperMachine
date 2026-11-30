@@ -26,11 +26,6 @@ struct WorkshopRequest: Hashable, Sendable {
   let page: Int
 }
 
-/// Prerequisites are resolved in this order; a request reports the first one it still needs.
-enum WorkshopDownloadStage: String, Sendable {
-  case setup, account, resources, ready
-}
-
 /// A retained download intent. One click keeps the wallpaper the user asked for while
 /// the runtime, the Steam account, and shared scene assets are resolved in turn.
 struct WorkshopDownloadRequest: Identifiable, Codable, Sendable {
@@ -510,16 +505,12 @@ final class WorkshopStore {
   }
 
   func stage(for request: WorkshopDownloadRequest) -> WorkshopDownloadStage {
-    // Signed in with a QR code: no SteamCMD to set up and no account name to type.
-    if nativeEngine(for: request) != nil {
-      // A request the queue refused waits on the dialog, whose account stage continues it.
-      if request.refused { return .account }
-      return !request.includesResources && needsResources(request) ? .resources : .ready
-    }
-    if steamCMDSetup.isBusy || steamCMDSetup.selectedRuntime == nil { return .setup }
-    if request.refused || Self.normalizedAccount(request.account).isEmpty { return .account }
-    if !request.includesResources, needsResources(request) { return .resources }
-    return .ready
+    let facts = WorkshopDownloadStage.Facts(
+      signedInWithQR: nativeEngine(for: request) != nil, refused: request.refused,
+      hasAccount: !Self.normalizedAccount(request.account).isEmpty, includesResources: request.includesResources)
+    return WorkshopDownloadStage.classify(
+      facts, needsSetup: { steamCMDSetup.isBusy || steamCMDSetup.selectedRuntime == nil },
+      needsResources: { needsResources(request) })
   }
 
   /// Resolves an item id against browsing results, the retained selection, retained requests,
