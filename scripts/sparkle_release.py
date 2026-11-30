@@ -21,9 +21,9 @@ import zipfile
 
 import bump_version
 from lib.bundle_contract import APP_IDENTIFIER
+from lib.notes.changelog import BANNER, language_blocks, recorded_notes, require_localized_notes
 from lib.notes.versions import NotesError
 from lib.paths import BUILD, PROJECT_YML
-import release_notes
 
 PUBLIC_KEY = "WALLPAPER_MACHINE_SPARKLE_PUBLIC_KEY"
 PRIVATE_KEY = "WALLPAPER_MACHINE_SPARKLE_PRIVATE_KEY"
@@ -110,14 +110,14 @@ def archive_info(archive, tag, build, public_key):
 
 
 def descriptions(changelog, tag):
-    body = release_notes.recorded_notes(changelog, tag)
+    body = recorded_notes(changelog, tag)
     if body is None:
         raise SparkleError(f"No release notes for {tag}.")
-    release_notes.require_localized_notes(body, tag)
+    require_localized_notes(body, tag)
     result = {}
-    for language, block in release_notes.language_blocks(body).items():
+    for language, block in language_blocks(body).items():
         lines = [line.removeprefix("#### ") for line in block.splitlines()
-                 if not release_notes.BANNER.fullmatch(line) and not line.startswith("**Full changelog**")]
+                 if not BANNER.fullmatch(line) and not line.startswith("**Full changelog**")]
         text = re.sub(r"\[([^]\n]+)\]\([^()\n]+\)", r"\1", "\n".join(lines)).strip()
         result[LANGUAGES[language]] = text
     return result

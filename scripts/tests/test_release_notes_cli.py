@@ -25,9 +25,11 @@ import threading
 from typing import NamedTuple
 import unittest
 
+from test_notes_changelog import TRILINGUAL_RECORDED
 from test_notes_commits import REPOSITORY
 from test_notes_model import Gateway, model_reply, translations, trilingual
-from test_release_notes import History, LAYERS, SCRIPTS, TRILINGUAL_RECORDED, release_notes, suffix
+from test_release_notes import History, LAYERS, SCRIPTS, release_notes, suffix
+from lib.notes import changelog
 
 # A changelog the app cannot read: its only heading names no version.
 UNRELEASED = "## Unreleased\n\n### English\n\nUpcoming work.\n\n### 简体中文\n\n即将发布。\n\n"
@@ -163,7 +165,7 @@ class CommandLineTests(unittest.TestCase):
         """A changelog that already holds translated notes for each of `numbers`, in that order."""
         sections = (f"## [{number}](https://github.com/{REPOSITORY}/compare/v0.0.1...v{number}) (2026-01-01)\n\n"
                     f"{TRILINGUAL_RECORDED}\n" for number in numbers)
-        text = (release_notes.CHANGELOG_PREAMBLE + "".join(sections)).rstrip("\n") + "\n"
+        text = (changelog.CHANGELOG_PREAMBLE + "".join(sections)).rstrip("\n") + "\n"
         self.changelog.write_text(text, encoding="utf-8")
         return text
 
@@ -221,8 +223,8 @@ class CommandLineTests(unittest.TestCase):
         notes = self.model_writes(self.later)
         run = self.script(["--tag", "v0.3.0", "--to", "HEAD", "--ai", "--changelog", "--apply"], asks=[ASKED_FOR_NEXT])
         self.assertEqual(run, Run(0, f"OK CHANGELOG.md: 0.3.0 — {self.today}\n"))
-        earlier = recorded[len(release_notes.CHANGELOG_PREAMBLE):]
-        self.assertEqual(self.written(), release_notes.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.2.0", self.today)
+        earlier = recorded[len(changelog.CHANGELOG_PREAMBLE):]
+        self.assertEqual(self.written(), changelog.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.2.0", self.today)
                          + notes + "\n" + earlier)
         path, headers, payload = Gateway.requests[0]
         self.assertEqual((path, headers["x-api-key"], payload["stream"]), ("/v1/messages", "test-key", True))
@@ -232,14 +234,14 @@ class CommandLineTests(unittest.TestCase):
         run = self.script(["--tag", "v0.3.0", "--to", "HEAD", "--ai", "--changelog", "--apply", "--previous", "v0.1.0"],
                           asks=["WallpaperMachine 0.3.0: 3 commits since v0.1.0, newest first."])
         self.assertEqual(run, Run(0, f"OK CHANGELOG.md: 0.3.0 — {self.today}\n"))
-        self.assertEqual(self.written(), release_notes.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.1.0", self.today) + notes)
+        self.assertEqual(self.written(), changelog.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.1.0", self.today) + notes)
 
     def test_an_empty_changelog_gets_the_preamble_above_its_first_section(self):
         self.changelog.write_text("", encoding="utf-8")
         notes = self.model_writes(self.later)
         run = self.script(["--tag", "v0.3.0", "--to", "HEAD", "--ai", "--changelog", "--apply"], asks=[ASKED_FOR_NEXT])
         self.assertEqual(run, Run(0, f"OK CHANGELOG.md: 0.3.0 — {self.today}\n"))
-        self.assertEqual(self.written(), release_notes.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.2.0", self.today) + notes)
+        self.assertEqual(self.written(), changelog.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.2.0", self.today) + notes)
 
     def test_a_section_for_review_goes_to_the_output_and_nowhere_else(self):
         notes = self.model_writes(self.fix, 41)
@@ -259,7 +261,7 @@ class CommandLineTests(unittest.TestCase):
     def test_the_build_workflow_writes_a_missing_section_once_and_then_reuses_it(self):
         notes = self.model_writes(self.fix, 41)
         argv = ["--tag", "v0.2.0", "--release-body", "--ai", "--built-from", self.bump, "--output", str(self.output)]
-        left = (release_notes.CHANGELOG_PREAMBLE + self.heading("0.2.0", "v0.1.0", History.DAY) + notes,
+        left = (changelog.CHANGELOG_PREAMBLE + self.heading("0.2.0", "v0.1.0", History.DAY) + notes,
                 self.page(notes, f"https://github.com/{REPOSITORY}/compare/v0.1.0...v0.2.0", self.bump))
         first = self.script(argv, asks=[ASKED_FOR_TAGGED])
         self.assertEqual(first, Run(0, f"OK Notes for 0.2.0 (v0.1.0..v0.2.0, written once into CHANGELOG.md): {self.output}\n",

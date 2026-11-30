@@ -16,7 +16,8 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from lib.notes import commits, contributors, model, versions  # noqa: E402
+from lib.notes import changelog, commits, contributors, model, versions  # noqa: E402
+from test_notes_changelog import LEGACY_RECORDED, OneSectionChangelog, TRILINGUAL_RECORDED  # noqa: E402
 from test_notes_commits import REPOSITORY, TaggedRepository, commit, git  # noqa: E402
 from test_notes_contributors import GitHubCommits, GitHubLoopback, authored  # noqa: E402
 from test_notes_model import COMMITS, FIX_SHA, KEY, WAKE, model_reply, translations, trilingual  # noqa: E402
@@ -127,109 +128,36 @@ class RenderTests(unittest.TestCase):
 
     def test_the_install_footer_names_the_image_the_updater_selects(self):
         footer = release_notes.install_footer("0.6.0", "26.0")
-        self.assertLess(footer.index(release_notes.NOTES_END), footer.index("### Install"))
+        self.assertLess(footer.index(changelog.NOTES_END), footer.index("### Install"))
         self.assertIn("`WallpaperMachine-0.6.0-arm64.dmg`", footer)
         self.assertIn("shasum -a 256 -c WallpaperMachine-0.6.0-arm64.dmg.sha256", footer)
         self.assertIn("macOS 26.0 or later", footer)
 
 
 class ChangelogTests(unittest.TestCase):
-    def section(self, version, body="### Fixed\n\n- Something\n"):
-        return commits.Release(version).section("2026-01-01", body)
-
-    def test_newest_version_lands_first(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.5.0", self.section("0.5.0")).text()
-        text = release_notes.Changelog.parse(text).with_section("0.6.0", self.section("0.6.0")).text()
-        self.assertLess(text.index("## [0.6.0]"), text.index("## [0.5.0]"))
-
-    def test_an_older_version_lands_below_a_newer_one(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.6.0", self.section("0.6.0")).text()
-        text = release_notes.Changelog.parse(text).with_section("0.5.0", self.section("0.5.0")).text()
-        self.assertLess(text.index("## [0.6.0]"), text.index("## [0.5.0]"))
-
-    def test_the_heading_links_the_comparison_and_dates_the_version(self):
-        self.assertEqual(commits.Release("1.6.2", "v1.6.1", repo=REPOSITORY).heading("2026-10-24"),
-                         "## [1.6.2](https://github.com/owner/repo/compare/v1.6.1...v1.6.2) (2026-10-24)")
-        self.assertEqual(commits.Release("v1.6.2").heading("2026-10-24"),
-                         "## [1.6.2](https://github.com/WallpaperMachine/WallpaperMachine/commits/v1.6.2) (2026-10-24)")
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("1.6.2", commits.Release(
-            "1.6.2", "v1.6.1", repo=REPOSITORY).section("2026-10-24", "### Fixed\n\n- Something\n")).text()
-        self.assertEqual(release_notes.Changelog.parse(text).compare_link("1.6.2"),
-                         "https://github.com/owner/repo/compare/v1.6.1...v1.6.2")
-        self.assertIsNone(release_notes.Changelog.parse("## 1.6.1 — 2026-10-24\n\n- Old\n").compare_link("1.6.1"))
-
-    def test_both_heading_forms_name_their_version(self):
-        for line, version in (
-            ("## [1.6.2](https://github.com/owner/repo/compare/v1.6.1...v1.6.2) (2026-10-24)", (1, 6, 2)),
-            ("## [0.1.0](https://github.com/owner/repo/commits/v0.1.0) (2026-09-15)", (0, 1, 0)),
-            ("## 1.6.1 — 2026-10-24", (1, 6, 1)),
-            ("## [1.6.2](https://example.com/x) (2026-10-24) trailing", None),
-            ("## [1.6.2] (2026-10-24)", None),
-            ("## [1.6.2](https://example.com/x with space) (2026-10-24)", None),
-            ("## [1.6.2-beta](https://example.com/x) (2026-10-24)", None),
-            ("## [Unreleased](https://example.com/x)", None),
-        ):
-            with self.subTest(line=line):
-                self.assertEqual(release_notes.bundled_heading_version(line), version)
-
-    def test_rerunning_replaces_rather_than_duplicates(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.6.0", self.section("0.6.0")).text()
-        text = release_notes.Changelog.parse(text).with_section(
-            "0.6.0", self.section("0.6.0", "### New\n\n- Rewritten\n")).text()
-        self.assertEqual(text.count("## [0.6.0]"), 1)
-        self.assertIn("Rewritten", text)
-        self.assertNotIn("Something", text)
-
-    def test_the_preamble_survives(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.6.0", self.section("0.6.0")).text()
-        self.assertTrue(text.startswith("# Changelog"))
-
-    def test_a_recorded_section_is_read_back_without_its_heading(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.5.0", self.section("0.5.0")).text()
-        text = release_notes.Changelog.parse(text).with_section(
-            "0.6.0", self.section("0.6.0", "### New\n\n- Recorded\n")).text()
-        self.assertEqual(release_notes.recorded_notes(text, "v0.6.0"), "### New\n\n- Recorded\n")
-        self.assertEqual(release_notes.recorded_notes(text, "0.5.0"), "### Fixed\n\n- Something\n")
-
-    def test_a_version_without_a_section_has_no_recorded_notes(self):
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.5.0", self.section("0.5.0")).text()
-        self.assertIsNone(release_notes.recorded_notes(text, "0.6.0"))
-
-    def test_an_older_heading_is_still_read_and_replaced_by_the_new_form(self):
-        text = release_notes.CHANGELOG_PREAMBLE + "## 0.5.0 — 2026-01-01\n\n### Fixed\n\n- Old\n"
-        self.assertEqual(release_notes.recorded_notes(text, "0.5.0"), "### Fixed\n\n- Old\n")
-        text = release_notes.Changelog.parse(text).with_section("0.5.0", self.section("0.5.0", "### Fixed\n\n- New\n")).text()
-        self.assertNotIn("## 0.5.0 —", text)
-        self.assertEqual(text.count("## [0.5.0]"), 1)
 
     def test_the_committed_changelog_is_valid_history(self):
         text = release_notes.CHANGELOG.read_text(encoding="utf-8")
-        self.assertEqual(release_notes.Changelog.parse(text).require_bundled().text(), text)
-        self.assertTrue(text.startswith(release_notes.CHANGELOG_PREAMBLE))
+        self.assertEqual(changelog.Changelog.parse(text).require_bundled().text(), text)
+        self.assertTrue(text.startswith(changelog.CHANGELOG_PREAMBLE))
         for line in text.splitlines():
             if line.startswith("## "):
-                self.assertRegex(line, release_notes.LINKED_HEADING.pattern.replace("^", "^## ", 1))
+                self.assertRegex(line, changelog.LINKED_HEADING.pattern.replace("^", "^## ", 1))
 
     def test_a_changelog_is_read_into_its_sections_and_back_byte_for_byte(self):
         text = "# Changelog\n\n## [0.2.0](https://example.com/c) (2026-01-01)\n\n- a\n## Unreleased\n\n- b"
-        self.assertEqual([section.version for section in release_notes.Changelog.parse(text).sections], [(0, 2, 0), None])
+        self.assertEqual([section.version for section in changelog.Changelog.parse(text).sections], [(0, 2, 0), None])
         for written in (text, "", "# Changelog\n", "## 0.1.0 — 2026-01-01",
                         release_notes.CHANGELOG.read_text(encoding="utf-8")):
             with self.subTest(written=written[:40]):
-                self.assertEqual(release_notes.Changelog.parse(written).text(), written)
+                self.assertEqual(changelog.Changelog.parse(written).text(), written)
 
     def test_putting_a_recorded_section_back_leaves_the_committed_changelog_as_it_is(self):
         text = release_notes.CHANGELOG.read_text(encoding="utf-8")
         for entry in re.split(r"^(?=## )", text, flags=re.MULTILINE)[1:]:
             number = re.match(r"## \[([\d.]+)\]", entry).group(1)
             with self.subTest(version=number):
-                self.assertTrue(release_notes.Changelog.parse(text).with_section(number, entry).text() == text,
+                self.assertTrue(changelog.Changelog.parse(text).with_section(number, entry).text() == text,
                                 "The changelog came back with different bytes")
 
     def test_a_rebuild_over_its_own_versions_leaves_the_committed_changelog_as_it_is(self):
@@ -272,7 +200,7 @@ class ModelReplyTests(unittest.TestCase):
             new=[translations("- Choose how many downloads run at once", "可以选择同时进行的下载数量", "동시 다운로드 수를 선택할 수 있음")],
             breaking=[translations("Old presets are no longer read", "不再读取旧的预设", "이전 사전 설정을 더 이상 읽지 않음")],
         )))
-        blocks = release_notes.language_blocks(body)
+        blocks = changelog.language_blocks(body)
         english, chinese, korean = (blocks[code] for code in ("english", "chinese", "korean"))
         links = suffix(FIX_SHA, 3, 12)
         self.assertTrue(body.startswith("### English\n\nMusic wallpapers work again\n"))
@@ -290,7 +218,7 @@ class ModelReplyTests(unittest.TestCase):
         self.assertIn(f"- 앨범 표지가 다시 표시됨{links}\n", korean)
         self.assertLess(body.index("### 简体中文"), body.index("### 한국어"))
         self.assertNotIn("Full changelog", body, "The section heading carries the compare link")
-        release_notes.require_localized_notes(body, "0.6.0")
+        changelog.require_localized_notes(body, "0.6.0")
 
     def test_a_bullet_links_every_commit_it_names(self):
         body = self.notes(model_reply(trilingual(commits=("A1B2C9", "a1b2c3d4", "a1b2c3d"), fixed=[WAKE])))
@@ -324,7 +252,7 @@ class ModelReplyTests(unittest.TestCase):
             new=[translations("Choose how many downloads run at once", "可以选择同时进行的下载数量", "동시 다운로드 수를 선택할 수 있음")],
             improved=[translations("Faster searches", "搜索更快", "더 빠른 검색")],
         )))
-        blocks = release_notes.language_blocks(body)
+        blocks = changelog.language_blocks(body)
         english, chinese, korean = (blocks[code] for code in ("english", "chinese", "korean"))
         links = suffix(FIX_SHA, 3, 12)
         self.assertLess(english.index(f"#### Highlights\n\n- A rebuilt control panel{links}\n"), english.index("#### Features"))
@@ -333,7 +261,7 @@ class ModelReplyTests(unittest.TestCase):
         self.assertLess(chinese.index("#### 新功能"), chinese.index("#### 改进"))
         self.assertLess(korean.index(f"#### 주요 변경 사항\n\n- 새롭게 설계된 제어 패널{links}\n"), korean.index("#### 새로운 기능"))
         self.assertLess(korean.index("#### 새로운 기능"), korean.index("#### 개선 사항"))
-        release_notes.require_localized_notes(body, "0.6.0")
+        changelog.require_localized_notes(body, "0.6.0")
 
     def test_a_reply_in_a_code_fence_is_still_read(self):
         body = self.notes(model_reply("```json\n" + trilingual(fixed=[WAKE]) + "\n```"))
@@ -352,7 +280,7 @@ class ModelReplyTests(unittest.TestCase):
         self.assertIn("### English\n\nNo user-visible changes in this history.", body)
         self.assertIn("### 简体中文\n\n这段历史里没有用户能察觉的变化。", body)
         self.assertIn("### 한국어\n\n이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.", body)
-        release_notes.require_localized_notes(body, "1.5.7")
+        changelog.require_localized_notes(body, "1.5.7")
 
     def test_empty_notes_are_one_sentence_in_each_language_block(self):
         self.assertEqual(
@@ -371,7 +299,7 @@ class ModelReplyTests(unittest.TestCase):
             summary=translations("## 9.9.9\nSurprise", "意外的摘要不会另起一节", "요약이 새 절을 열지 않음"),
             fixed=[translations("One\n## 9.9.9 heading", "一行里的标题不会另起一节", "제목이 새 절을 열지 않음")],
         )))
-        self.assertEqual(len(release_notes.Changelog.parse("# Changelog\n\n## 0.6.0 — day\n\n" + body).sections), 1)
+        self.assertEqual(len(changelog.Changelog.parse("# Changelog\n\n## 0.6.0 — day\n\n" + body).sections), 1)
 
     def test_the_release_notes_boundary_is_refused(self):
         with self.assertRaises(versions.NotesError):
@@ -509,8 +437,8 @@ class ModelRangeTests(unittest.TestCase):
         self.assertIn("### 简体中文\n\n#### 开发者的话\n\n抱歉。\n\n我们会多测试。\n\n#### 问题修复", notes)
         self.assertIn("### 한국어\n\n#### 개발자의 말\n\n죄송합니다.\n\n더 많이 테스트하겠습니다.\n\n#### 버그 수정", notes)
         self.assertNotIn("Sorry", self.reply.requests[-1][2]["messages"][0]["content"], "The model never sees the note")
-        release_notes.Changelog.parse(commits.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
-        page = release_notes.release_body(notes, commits.Release("0.2.0", repo=REPOSITORY)).split(release_notes.NOTES_END)[0]
+        changelog.Changelog.parse(commits.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
+        page = release_notes.release_body(notes, commits.Release("0.2.0", repo=REPOSITORY)).split(changelog.NOTES_END)[0]
         self.assertIn("#### A note from the developer\n\nSorry about this bug.", page)
         self.assertNotIn("抱歉", page)
 
@@ -540,7 +468,7 @@ class ModelRangeTests(unittest.TestCase):
     def test_the_additions_of_a_version_are_its_banners_and_its_developers_note(self):
         self.assertEqual(release_notes.Additions.read("0.2.0", self.root),
                          release_notes.Additions({"english": None, "chinese": None, "korean": None}, {}))
-        banners = self.root / release_notes.BANNERS
+        banners = self.root / changelog.BANNERS
         banners.mkdir(parents=True)
         (banners / "0.2.0.jpg").write_bytes(b"jpeg")
         (banners / "0.2.0.ko.png").write_bytes(b"png")
@@ -576,10 +504,10 @@ class ModelRangeTests(unittest.TestCase):
         notes = self.write()
         self.assertIn("### 简体中文\n\n![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.zh-Hans.png)\n", notes)
         self.assertIn("### 한국어\n\n![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.ko.jpg)\n", notes)
-        release_notes.Changelog.parse(commits.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
+        changelog.Changelog.parse(commits.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
         compare = commits.compare_url("v0.1.0", "v0.2.0", REPOSITORY)
         page = release_notes.release_body(notes, commits.Release("0.2.0", repo=REPOSITORY),
-                                          compare=compare).split(release_notes.NOTES_END)[0]
+                                          compare=compare).split(changelog.NOTES_END)[0]
         self.assertTrue(page.startswith(
             f"### English\n\n![WallpaperMachine 0.2.0](https://raw.githubusercontent.com/{REPOSITORY}/v0.2.0/"
             "Resources/ReleaseBanners/0.2.0.jpg)\n\n#### Bug Fixes"))
@@ -620,7 +548,7 @@ class ModelRangeTests(unittest.TestCase):
         self.assertIn("### English\n\nNo user-visible changes since `v0.2.0`.", body)
         self.assertIn("### 简体中文\n\n自 `v0.2.0` 以来没有用户能察觉的变化。", body)
         self.assertIn("### 한국어\n\n`v0.2.0` 이후 사용자에게 표시되는 변경 사항이 없습니다.", body)
-        release_notes.require_localized_notes(body, "1.5.7")
+        changelog.require_localized_notes(body, "1.5.7")
         self.assertEqual(self.reply.requests, [])
 
     def test_a_bump_only_range_needs_no_request(self):
@@ -650,7 +578,7 @@ class ModelRangeTests(unittest.TestCase):
         original = self.write()
         compare = commits.compare_url("v0.1.0", "v0.2.0", REPOSITORY)
         body = release_notes.release_body(original, commits.Release("0.2.0"), "abc1234", compare=compare)
-        notes, page = body.split(release_notes.NOTES_END)
+        notes, page = body.split(changelog.NOTES_END)
         self.assertIn(f"### English\n\n#### Bug Fixes\n\n- Layers stay in place{self.links}\n", notes)
         self.assertNotIn("### 简体中文", notes)
         self.assertNotIn("图层保持原位", notes)
@@ -664,60 +592,8 @@ class ModelRangeTests(unittest.TestCase):
         self.assertNotIn("<details>", body)
 
 
-LEGACY_RECORDED = """\
-### English
-
-Layers stay in place.
-
-#### Fixed
-
-- Layers stay in place
-
-### 简体中文
-
-图层保持原位。
-
-#### 修复
-
-- 图层保持原位
-
-**Full changelog**: https://github.com/owner/repo/compare/v0.1.0...v0.2.0
-"""
-
-
-TRILINGUAL_RECORDED = """\
-### English
-
-Layers stay in place.
-
-#### Bug Fixes
-
-- Layers stay in place (closes [#41](https://github.com/owner/repo/issues/41)) ([abcdef1](https://github.com/owner/repo/commit/abcdef1234))
-
-### 简体中文
-
-图层保持原位。
-
-#### 问题修复
-
-- 图层保持原位 (closes [#41](https://github.com/owner/repo/issues/41)) ([abcdef1](https://github.com/owner/repo/commit/abcdef1234))
-
-### 한국어
-
-레이어가 제자리에 유지됨.
-
-#### 버그 수정
-
-- 레이어가 제자리에 유지됨 (closes [#41](https://github.com/owner/repo/issues/41)) ([abcdef1](https://github.com/owner/repo/commit/abcdef1234))
-"""
-
-
-class PublishTests(unittest.TestCase):
+class PublishTests(OneSectionChangelog, unittest.TestCase):
     """Localized source notes are stored once; GitHub shows only their English part."""
-
-    def changelog(self, body, version="0.2.0", previous=None):
-        return release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            version, commits.Release(version, previous, repo=REPOSITORY).section("2026-01-01", body)).text()
 
     def test_recorded_bilingual_notes_are_reused_exactly(self):
         text = self.changelog(LEGACY_RECORDED)
@@ -727,7 +603,7 @@ class PublishTests(unittest.TestCase):
             sources=release_notes.Sources(transport=transport))
         self.assertFalse(generated)
         self.assertEqual(updated, text)
-        self.assertEqual(notes, release_notes.recorded_notes(text, "0.2.0"))
+        self.assertEqual(notes, changelog.recorded_notes(text, "0.2.0"))
         self.assertEqual(transport.requests, [])
         page = release_notes.release_body(notes, commits.Release("0.2.0"))
         self.assertIn("Layers stay in place.", page)
@@ -748,7 +624,7 @@ class PublishTests(unittest.TestCase):
             ai=True, sources=release_notes.Sources(cwd=root, transport=transport, environ=KEY))
         self.assertTrue(generated)
         self.assertEqual(len(transport.requests), 1)
-        self.assertEqual(notes, release_notes.recorded_notes(updated, "1.5.7"))
+        self.assertEqual(notes, changelog.recorded_notes(updated, "1.5.7"))
         self.assertIn("\n## [1.5.7](https://github.com/owner/repo/commits/v1.5.7) (2026-01-01)\n\n### English\n", updated)
         self.assertIn(f"- 레이어가 제자리에 유지됨{suffix(head(root), 41)}\n", notes)
         self.assertIn("### English", notes)
@@ -757,30 +633,17 @@ class PublishTests(unittest.TestCase):
         self.assertIn("- Layers stay in place", notes)
         self.assertIn("- 图层保持原位", notes)
         self.assertIn("- 레이어가 제자리에 유지됨", notes)
-        self.assertEqual(release_notes.Changelog.parse(updated).sections[1].text,
-                         release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED, "1.5.6")).sections[0].text)
+        self.assertEqual(changelog.Changelog.parse(updated).sections[1].text,
+                         changelog.Changelog.parse(self.changelog(LEGACY_RECORDED, "1.5.6")).sections[0].text)
         reused, untouched, regenerated = release_notes.published_notes(
             commits.Release("1.5.7", None, "HEAD", REPOSITORY), updated, "2026-09-29", ai=True,
             sources=release_notes.Sources(cwd=root, transport=transport, environ={}))
         self.assertEqual((reused, untouched, regenerated), (notes, updated, False))
         self.assertEqual(len(transport.requests), 1)
         page = release_notes.release_body(notes, commits.Release("1.5.7"))
-        self.assertIn("- Layers stay in place", page.split(release_notes.NOTES_END, 1)[0])
+        self.assertIn("- Layers stay in place", page.split(changelog.NOTES_END, 1)[0])
         self.assertNotIn("图层保持原位", page)
         self.assertNotIn("레이어", page)
-
-    def test_korean_boundary_validates_the_section_version(self):
-        for version in ("0.2.0", "1.5.6"):
-            with self.subTest(version=version):
-                text = self.changelog(LEGACY_RECORDED, version)
-                self.assertEqual(release_notes.Changelog.parse(text).require_bundled().text(), text)
-        for version in ("1.5.7", "1.5.8", "1.6.0", "2.0.0"):
-            with self.subTest(version=version), self.assertRaisesRegex(versions.NotesError, "Korean"):
-                release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED, version)).require_bundled()
-        for version in ("1.5.6", "1.5.7", "1.6.0"):
-            with self.subTest(version=version):
-                text = self.changelog(TRILINGUAL_RECORDED, version)
-                self.assertEqual(release_notes.Changelog.parse(text).require_bundled().text(), text)
 
     def test_recorded_new_notes_without_korean_fail_before_any_request(self):
         transport = Transport(model_reply(trilingual(fixed=[LAYERS])))
@@ -800,8 +663,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((notes, updated, generated), (TRILINGUAL_RECORDED, text, False))
         self.assertEqual(transport.requests, [])
         page = release_notes.release_body(notes, commits.Release("1.5.7"),
-                                          compare=release_notes.Changelog.parse(text).compare_link("1.5.7"))
-        page = page.split(release_notes.NOTES_END, 1)[0]
+                                          compare=changelog.Changelog.parse(text).compare_link("1.5.7"))
+        page = page.split(changelog.NOTES_END, 1)[0]
         self.assertIn("Layers stay in place.", page)
         self.assertIn("- Layers stay in place (closes [#41](https://github.com/owner/repo/issues/41)) ([abcdef1]", page)
         self.assertIn("**Full changelog**: https://github.com/owner/repo/compare/v1.5.6...v1.5.7", page)
@@ -810,37 +673,6 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("레이어", page)
         self.assertNotIn("### 한국어", page)
 
-    def test_trilingual_notes_reject_invalid_language_blocks(self):
-        blocks = release_notes.language_blocks(TRILINGUAL_RECORDED)
-        malformed = (
-            TRILINGUAL_RECORDED + "\n### 한국어\n\n중복됨\n",
-            TRILINGUAL_RECORDED + "\n### Japanese\n\n翻訳\n",
-            TRILINGUAL_RECORDED + "\n###Unknown\n",
-            TRILINGUAL_RECORDED + "\n###\n",
-            TRILINGUAL_RECORDED + "\n### \n",
-            "### English" + blocks["english"] + "### 한국어" + blocks["korean"] + "### 简体中文" + blocks["chinese"],
-            TRILINGUAL_RECORDED.replace("### 한국어", "### 수정됨"),
-            TRILINGUAL_RECORDED.replace("레이어가 제자리에 유지됨.", "").replace("- 레이어가 제자리에 유지됨", ""),
-            TRILINGUAL_RECORDED.replace("### 한국어" + blocks["korean"],
-                                         "### 한국어\n\n![배경화면](Resources/ReleaseBanners/1.5.7.ko.jpg)\n"),
-            TRILINGUAL_RECORDED.replace("- 레이어가 제자리에 유지됨", ""),
-            TRILINGUAL_RECORDED.replace("레이어가 제자리에 유지됨", "Layers stay in place"),
-        )
-        for body in malformed:
-            with self.subTest(body=body), self.assertRaises(versions.NotesError):
-                release_notes.require_localized_notes(body, "1.5.7")
-
-    def test_localized_notes_carry_the_language_blocks_their_version_needs(self):
-        bilingual = "### English\n\n- Layers stay in place\n\n### 简体中文\n\n- 图层保持原位\n"
-        trilingual = bilingual + "\n### 한국어\n\n- 레이어가 제자리에 유지됨\n"
-        self.assertEqual(list(release_notes.localized_blocks(bilingual, "1.5.6")), ["english", "chinese"])
-        self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.6")), ["english", "chinese", "korean"])
-        self.assertEqual(list(release_notes.localized_blocks(trilingual, "1.5.7")), ["english", "chinese", "korean"])
-        with self.assertRaisesRegex(versions.NotesError, r"^Release notes for 1\.5\.7 are missing Korean"):
-            release_notes.localized_blocks(bilingual, "1.5.7")
-        with self.assertRaisesRegex(versions.NotesError, r"^Release notes must be ### English then"):
-            release_notes.localized_blocks("### 简体中文\n\n- 图层保持原位\n\n### English\n\n- Layers stay in place\n", "1.5.6")
-
     def test_english_only_history_is_not_published(self):
         listed = "### Fixed\n\n- Something\n"
         with self.assertRaises(versions.NotesError):
@@ -848,41 +680,9 @@ class PublishTests(unittest.TestCase):
                 commits.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), self.changelog(listed), "2026-01-01", ai=True)
         with self.assertRaises(versions.NotesError):
             release_notes.published_notes(
-                commits.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), release_notes.CHANGELOG_PREAMBLE, "2026-01-01", ai=False)
+                commits.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), changelog.CHANGELOG_PREAMBLE, "2026-01-01", ai=False)
         with self.assertRaises(versions.NotesError):
-            release_notes.require_localized_notes(listed, "0.2.0")
-
-    def test_headings_and_links_cannot_stand_in_for_translated_notes(self):
-        for body in (
-            "### English\n#### Fixed\n### 简体中文\n#### 修复\n",
-            "### English\n- Fixed a crash\n### 简体中文\n#### 修复\n**Full changelog**: https://example.com\n",
-            "### English\n- Fixed a crash\n- Added a filter\n### 简体中文\n- 修复崩溃\n",
-        ):
-            with self.subTest(body=body), self.assertRaises(versions.NotesError):
-                release_notes.require_localized_notes(body, "0.2.0")
-
-    def test_a_banner_names_its_own_version(self):
-        def with_banner(english, chinese):
-            return self.changelog(LEGACY_RECORDED
-                                  .replace("### English\n", f"### English\n\n![WallpaperMachine]({english})\n")
-                                  .replace("### 简体中文\n", f"### 简体中文\n\n![WallpaperMachine]({chinese})\n"))
-        stolen = with_banner("Resources/ReleaseBanners/0.2.0.jpg", "Resources/ReleaseBanners/0.1.0.zh-Hans.jpg")
-        with self.assertRaisesRegex(versions.NotesError, "banner of 0.2.0"):
-            release_notes.Changelog.parse(stolen).require_bundled()
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        banners = root / release_notes.BANNERS
-        banners.mkdir(parents=True)
-        (banners / "0.2.0.png").write_bytes(b"png")
-        (banners / "0.2.0.zh-Hans.jpg").write_bytes(b"jpeg")
-        release_notes.Changelog.parse(with_banner(
-            "Resources/ReleaseBanners/0.2.0.png", "Resources/ReleaseBanners/0.2.0.zh-Hans.jpg")).require_bundled(root=root)
-
-    def test_a_banner_cannot_stand_in_for_a_translation(self):
-        with self.assertRaises(versions.NotesError):
-            release_notes.require_localized_notes(
-                "### English\n\n- Fixed a crash\n\n### 简体中文\n\n![壁纸](Resources/ReleaseBanners/0.2.0.zh-Hans.jpg)\n", "0.2.0")
+            changelog.require_localized_notes(listed, "0.2.0")
 
     def test_korean_banner_paths_must_exist_and_name_the_section_version(self):
         directory = tempfile.TemporaryDirectory()
@@ -891,25 +691,25 @@ class PublishTests(unittest.TestCase):
         for path in ("Resources/ReleaseBanners/1.5.6.ko.jpg", "Resources/ReleaseBanners/1.5.7.ko.jpg", ""):
             body = TRILINGUAL_RECORDED.replace("### 한국어\n", f"### 한국어\n\n![배경화면]({path})\n")
             with self.subTest(path=path), self.assertRaises(versions.NotesError):
-                release_notes.Changelog.parse(self.changelog(body, "1.5.7")).require_bundled(root=root)
-        banners = root / release_notes.BANNERS
+                changelog.Changelog.parse(self.changelog(body, "1.5.7")).require_bundled(root=root)
+        banners = root / changelog.BANNERS
         banners.mkdir(parents=True)
         for suffix in (".ko.jpg", ".ko.png", ".jpg", ".png"):
             path = f"Resources/ReleaseBanners/1.5.7{suffix}"
             (root / path).write_bytes(b"image")
             body = TRILINGUAL_RECORDED.replace("### 한국어\n", f"### 한국어\n\n![배경화면]({path})\n")
             text = self.changelog(body, "1.5.7")
-            self.assertEqual(release_notes.Changelog.parse(text).require_bundled(root=root).text(), text)
+            self.assertEqual(changelog.Changelog.parse(text).require_bundled(root=root).text(), text)
             page = release_notes.release_body(body, commits.Release("1.5.7", repo=REPOSITORY))
             self.assertNotIn("![", page, "The Korean banner must never appear in English release notes")
 
     def test_every_banner_the_changelog_names_is_committed(self):
         text = release_notes.CHANGELOG.read_text(encoding="utf-8")
-        for match in release_notes.BANNER.finditer(text):
+        for match in changelog.BANNER.finditer(text):
             self.assertTrue((release_notes.ROOT / match.group("path")).is_file(), match.group("path"))
 
     def test_missing_historical_translation_blocks_publication(self):
-        text = release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED)).with_section(
+        text = changelog.Changelog.parse(self.changelog(LEGACY_RECORDED)).with_section(
             "0.1.0", commits.Release("0.1.0").section("2026-01-01", "### English\n- Added a filter\n")).text()
         with self.assertRaises(versions.NotesError):
             release_notes.published_notes(
@@ -960,18 +760,6 @@ class PublishTests(unittest.TestCase):
             release_notes.rebuild_changelog(REPOSITORY, recorded=recorded)
         self.assertIn("Unreleased", str(raised.exception))
 
-    def test_the_first_section_the_app_cannot_read_is_the_one_reported(self):
-        listed = "## 0.3.0 — 2026-02-01\n\n### Fixed\n\n- Something\n\n"
-        unreleased = "## Unreleased\n\n" + LEGACY_RECORDED + "\n"
-        for text, needle in ((listed + unreleased, "must be ### English"), (unreleased + listed, "Unreleased")):
-            with self.subTest(needle=needle), self.assertRaisesRegex(versions.NotesError, needle):
-                release_notes.Changelog.parse(text).require_bundled()
-
-    def test_a_heading_inside_an_inserted_section_is_refused_like_any_other(self):
-        entry = commits.Release("0.2.0").section("2026-01-01", LEGACY_RECORDED + "\n## Also see\n\n" + LEGACY_RECORDED)
-        with self.assertRaisesRegex(versions.NotesError, "Also see"):
-            release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("0.2.0", entry).require_bundled()
-
     def test_cli_release_body_reuses_the_section_and_its_heading_link(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -985,7 +773,7 @@ class PublishTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             release_notes.main(["--tag", "1.5.7", "--previous", "v1.5.6", "--repository", REPOSITORY,
                                 "--release-body", "--output", str(output)])
-        notes = output.read_text(encoding="utf-8").split(release_notes.NOTES_END, 1)[0]
+        notes = output.read_text(encoding="utf-8").split(changelog.NOTES_END, 1)[0]
         self.assertTrue(notes.startswith("### English\n\nLayers stay in place.\n\n#### Bug Fixes\n\n- Layers stay in place (closes"))
         self.assertTrue(notes.rstrip().endswith("**Full changelog**: https://github.com/owner/repo/compare/v1.5.5...v1.5.7"),
                         "The recorded heading's link wins over the computed one")
@@ -1032,7 +820,7 @@ class RepositoryRangeTests(TaggedRepository, unittest.TestCase):
         self.assertIn("#### Bug Fixes\n\n- **scene** — Second fix ([", text)
 
     def test_a_rebuild_keeps_what_was_recorded_and_lists_only_the_rest(self):
-        recorded = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
+        recorded = changelog.Changelog.parse(changelog.CHANGELOG_PREAMBLE).with_section(
             "0.2.0", commits.Release("0.2.0").section("2026-01-01", "Written by the model.\n")).text()
         text = release_notes.rebuild_changelog(REPOSITORY, self.root, recorded)
         self.assertIn(commits.Release("0.2.0").heading("2026-01-01") + "\n\nWritten by the model.\n\n## [0.1.0]", text)
@@ -1093,14 +881,14 @@ class ThanksRangeTests(unittest.TestCase):
         reply = Transport(model_reply(trilingual(commits=(self.short,), new=[LAYERS])))
         body = release_notes.write_with_model(commits.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
                                               release_notes.Sources(self.root, reply, KEY))
-        blocks = release_notes.language_blocks(body)
+        blocks = changelog.language_blocks(body)
         mention = "[@contributor](https://github.com/contributor)"
         self.assertTrue(blocks["english"].rstrip().endswith(f"Thanks to {mention} for contributing to this release."))
         self.assertTrue(blocks["chinese"].rstrip().endswith(f"感谢 {mention} 为本版本做出的贡献。"))
         self.assertTrue(blocks["korean"].rstrip().endswith(f"이번 릴리스에 기여해 주신 {mention} 님께 감사드립니다."))
         self.assertNotIn("contributor", reply.requests[0][2]["messages"][0]["content"].lower(),
                          "The script writes the thanks; the model is not asked to")
-        release_notes.require_localized_notes(body, "0.2.0")
+        changelog.require_localized_notes(body, "0.2.0")
         page = release_notes.release_body(body, commits.Release("0.2.0", repo=REPOSITORY))
         self.assertIn(f"Thanks to {mention}", page)
         self.assertNotIn("感谢", page)
