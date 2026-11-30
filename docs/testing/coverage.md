@@ -2057,8 +2057,8 @@ unless `scripts/we_reference.py render` hands it real pages to draw. Detail and 
 ### Downloads
 
 `DownloaderTestCase` is shared by `DownloadQueueTests`, `DownloaderLifecycleTests`,
-`DownloaderSessionTests`, `DownloadTelemetryTests`, `SteamCMDRuntimeValidationTests`
-and `WorkshopDownloadPersistenceTests`:
+`DownloaderOutputReactionTests`, `DownloaderSessionTests`, `DownloadTelemetryTests`,
+`SteamCMDRuntimeValidationTests` and `WorkshopDownloadPersistenceTests`:
 
 - Queue: private terminals per job; transfers side by side up to the slot limit
   once the first sign-in is accepted; serial order without a saved sign-in; a
@@ -2100,6 +2100,16 @@ and `WorkshopDownloadPersistenceTests`:
   failure line is judged only once whole, whether a read stops before its reason
   or the process ends without a newline. Real SteamCMD output for a dropped
   connection is not covered.
+- Output reactions (`DownloaderOutputReactionTests`, the shell stand-in on a real
+  terminal): a refusal SteamCMD words as a whole line gets the diagnosis of the
+  bracketed reason it stands for (an item the account may not have, one that
+  cannot be downloaded, shared assets that cannot be installed) and is not
+  retried; `Access Denied` before Steam takes the sign-in and a failed depot on
+  an item's run let the download finish; a sign-in rejected in a whole line ends
+  the sign-in as a credentials failure that can be tried again; a saved sign-in
+  refused on the line that asks for the password asks for it; a saved sign-in
+  shows as signing in, and once Steam has taken it, sign-in and update lines no
+  longer move the job back from its transfer.
 - Sleep and wake (`DownloaderRetryTests` on an injected clock and a frozen byte
   meter; `DownloadQueueTests` with a private `NotificationCenter`): a transfer
   silent for the grace period after a wake is relaunched in the same staging without
