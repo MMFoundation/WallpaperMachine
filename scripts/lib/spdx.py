@@ -20,15 +20,7 @@ def normalise_id(token):
 
 def tokens_of(expression):
     """SPDX tokens; the legacy `A/B` spelling Cargo manifests still use means `A OR B`."""
-    result = []
-    for token in re.findall(r"\(|\)|[^\s()]+", expression):
-        parts = token.split("/") if token not in ("(", ")") else [token]
-        for index, part in enumerate(parts):
-            if index:
-                result.append("OR")
-            if part:
-                result.append(part)
-    return result
+    return ["OR" if token == "/" else token for token in re.findall(r"\(|\)|/|[^\s()/]+", expression)]
 
 
 class _Parser:
