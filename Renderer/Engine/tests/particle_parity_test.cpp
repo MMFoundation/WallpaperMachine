@@ -3774,6 +3774,20 @@ TEST(Renderers, RandomFrameDropsTheSheetBlendFromTheShaderWhateverTheFileAsks) {
 // Changing the GPU stride must preserve every attribute a sprite shader can read.
 namespace {
 
+struct ScopedCompactSpritesEnv {
+    std::optional<std::string> previous;
+
+    ScopedCompactSpritesEnv() {
+        if (const char* current = std::getenv("WALLPAPER_MACHINE_COMPACT_SPRITES")) previous = current;
+        ::setenv("WALLPAPER_MACHINE_COMPACT_SPRITES", "1", 1);
+    }
+
+    ~ScopedCompactSpritesEnv() {
+        if (previous) ::setenv("WALLPAPER_MACHINE_COMPACT_SPRITES", previous->c_str(), 1);
+        else ::unsetenv("WALLPAPER_MACHINE_COMPACT_SPRITES");
+    }
+};
+
 ParticleScene BuildSpritePaddingScene(bool thick, const std::string& name, bool wide) {
     const std::string type     = wide ? "vec4" : "vec2";
     const std::string vertex   = "attribute " + type + " " + name +
@@ -3804,6 +3818,7 @@ void CheckSpritePaddingRows(const SceneVertexArray& array, bool wide) {
 
 void CheckSpritePaddingCase(bool thick, const std::string& name, bool wide) {
     SCOPED_TRACE(testing::Message() << name << " wide=" << wide << " thick=" << thick);
+    ScopedCompactSpritesEnv compact_env;
     ParticleScene scene = BuildSpritePaddingScene(thick, name, wide);
     ASSERT_NE(scene.scene, nullptr);
     scene.Step(2);
