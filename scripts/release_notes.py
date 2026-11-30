@@ -947,8 +947,16 @@ def stream(url, key, payload):
         raise NotesError(f"Could not reach the release-notes model at {url}: {getattr(error, 'reason', error)}") from None
 
 
+def failure(event):
+    """What an error event of the reply says went wrong: its error's message, else the error's
+    type, else the whole event."""
+    error = event.get("error") or {}
+    return error.get("message") or error.get("type") or event
+
+
 def events(lines):
-    """The events of a server-sent reply: the JSON of every `data:` line but the closing `[DONE]`."""
+    """The events of a server-sent reply: the JSON of every `data:` line but the closing `[DONE]`.
+    An error event stops the run with what it says went wrong."""
     for line in lines:
         if not line.startswith("data:"):
             continue
@@ -959,6 +967,8 @@ def events(lines):
             event = json.loads(data)
         except ValueError:
             raise NotesError(f"The release-notes model sent an unreadable event: {data[:120]!r}") from None
+        if event.get("type") == "error":
+            raise NotesError(f"The release-notes model failed: {failure(event)}")
         yield event
 
 
@@ -973,9 +983,6 @@ def streamed_text(lines):
             text.append(event["delta"].get("text", ""))
         elif kind == "message_delta":
             stop = event.get("delta", {}).get("stop_reason") or stop
-        elif kind == "error":
-            error = event.get("error") or {}
-            raise NotesError(f"The release-notes model failed: {error.get('message') or error.get('type') or event}")
     if stop == "max_tokens":
         raise NotesError(f"The release-notes model ran out of its {MAX_TOKENS} output tokens before it finished")
     return "".join(text)
@@ -1197,13 +1204,9 @@ def prose(block):
                      if not line.startswith(("#", "**Full changelog**")) and not BANNER.fullmatch(line)).strip()
 
 
-def require_localized_notes(text, version):
-    """Bundled notes: ordered language blocks with prose and matching bullet counts.
-
-    Korean is required from KOREAN_NOTES_VERSION. Legacy bilingual sections stay
-    valid unchanged; a legacy section may also include Korean. Categories use `####`.
-    """
-    body = text.split(NOTES_END, 1)[0]
+def localized_blocks(body, version):
+    """The language blocks of `version`'s notes, in the shape the app reads: English, then
+    Simplified Chinese, then Korean, which notes from KOREAN_NOTES_VERSION must carry."""
     blocks = language_blocks(body)
     if blocks is None:
         raise NotesError(
@@ -1213,6 +1216,17 @@ def require_localized_notes(text, version):
         )
     if version_key(version) >= KOREAN_NOTES_VERSION and KOREAN.code not in blocks:
         raise NotesError(f"Release notes for {display_version(version)} are missing Korean (### 한국어)")
+    return blocks
+
+
+def require_localized_notes(text, version):
+    """Bundled notes: ordered language blocks with prose and matching bullet counts.
+
+    Korean is required from KOREAN_NOTES_VERSION. Legacy bilingual sections stay
+    valid unchanged; a legacy section may also include Korean. Categories use `####`.
+    """
+    body = text.split(NOTES_END, 1)[0]
+    blocks = localized_blocks(body, version)
     require_own_banners(body, version)
     translated = {code: prose(block) for code, block in blocks.items()}
     require_translations(translated, "recorded notes")
