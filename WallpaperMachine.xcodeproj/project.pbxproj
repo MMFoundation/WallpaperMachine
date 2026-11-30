@@ -50,6 +50,7 @@
 		0869A4148B30AB846A7A60AE /* StillImagePageUpgradeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B4D19D68B14C50A1E1F810 /* StillImagePageUpgradeTests.swift */; };
 		0871CE0E7E39AAEBF0182184 /* DisplaysSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEAD42F6C084FDE816A78F3B /* DisplaysSettingsModel.swift */; };
 		0891E26A6A44ED0EE7B56C94 /* WorkshopDownloadPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 648F0EAFA290CB221E5FDE39 /* WorkshopDownloadPersistenceTests.swift */; };
+		089A55417790AE4E5DC7E72A /* SteamCMDOutputReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3F6988F20DDB01B69A7AC0C /* SteamCMDOutputReading.swift */; };
 		08B01F7DB468BFE37BBF832B /* WorkshopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A38523CF5D61D51EEF466B7F /* WorkshopTests.swift */; };
 		08B3216629608A3DD89446DB /* PanelDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A0696E75A301397B74A0EF /* PanelDetail.swift */; };
 		08CF4903EDEDBA8B92CBB303 /* LiveSurfaceDiagnosticsMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A6CC93FBA266F76FCD1F575 /* LiveSurfaceDiagnosticsMonitor.swift */; };
@@ -633,6 +634,7 @@
 		7A1C3629E3AE6D0AA3543995 /* PresetsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 910A5E34B94C6108E82F3E06 /* PresetsCard.swift */; };
 		7A49B118B4FD811230585249 /* StorageMoveServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C67F42EA71A50D0E5D90BAE /* StorageMoveServiceTests.swift */; };
 		7A75555C31B2055007830221 /* TransferFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C06BFD327C11E6ADF7C681A /* TransferFormatTests.swift */; };
+		7AD88C760098EA0DE5A29052 /* SteamCMDOutputReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB58DD90EE8F093960DF29ED /* SteamCMDOutputReadingTests.swift */; };
 		7B17882BC109B7C8CCECBBFD /* SceneReportsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F831F5E21DD2FC05A59E54B /* SceneReportsTests.swift */; };
 		7B212422924EB6441C8BD47B /* ControlPanelLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1F7C715A065AACB4253181C /* ControlPanelLaunch.swift */; };
 		7B3555BF855EC5563CB4C0EA /* PanelErrorState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6550EC58D657ECFA05BBECD /* PanelErrorState.swift */; };
@@ -2210,6 +2212,7 @@
 		AAF02A3FA12DA36B5F1C3BCF /* PanelShellActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelShellActionsTests.swift; sourceTree = "<group>"; };
 		AAF4CE800A4892E3BA3C5E39 /* WorkshopInspectorComments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopInspectorComments.swift; sourceTree = "<group>"; };
 		AB212CCF8DE290A9623BF76E /* PixivTileFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivTileFacts.swift; sourceTree = "<group>"; };
+		AB58DD90EE8F093960DF29ED /* SteamCMDOutputReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCMDOutputReadingTests.swift; sourceTree = "<group>"; };
 		AB5F78335B7E8E2E900C7575 /* PanelFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelFont.swift; sourceTree = "<group>"; };
 		ABB9BC6A398551508CA20F4D /* WebWallpaperPreviewSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPreviewSurface.swift; sourceTree = "<group>"; };
 		AC0FE5947765938064579C85 /* AdapterSystemMediaProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdapterSystemMediaProvider.swift; sourceTree = "<group>"; };
@@ -2257,6 +2260,7 @@
 		B3937C47F724D25B8A31DB1C /* WorkshopTranslationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopTranslationBar.swift; sourceTree = "<group>"; };
 		B3B7E3B2A70C48B0190296C4 /* WebWallpaperHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperHost.swift; sourceTree = "<group>"; };
 		B3D5D55DA3B38E32F49CC721 /* HevcSampleEntryRetagTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HevcSampleEntryRetagTests.swift; sourceTree = "<group>"; };
+		B3F6988F20DDB01B69A7AC0C /* SteamCMDOutputReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCMDOutputReading.swift; sourceTree = "<group>"; };
 		B41A740D8B53FA1AA06049DB /* SystemMediaEventCodecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemMediaEventCodecTests.swift; sourceTree = "<group>"; };
 		B44AC1CE6D55896F0DE18E15 /* PanelAutomationActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelAutomationActionsTests.swift; sourceTree = "<group>"; };
 		B4F04EA2F4C2B03E1100CB4F /* StillImagePlacementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StillImagePlacementTests.swift; sourceTree = "<group>"; };
@@ -2792,6 +2796,7 @@
 				6FEA1C6890F850AD1367E5F0 /* SteamCMDApprovalTests.swift */,
 				C2D2A2FD2D837347B6401AFD /* SteamCMDDownloadRegionTests.swift */,
 				AE8B42C125E2BEB6A97903EF /* SteamCMDLiveInstallTests.swift */,
+				AB58DD90EE8F093960DF29ED /* SteamCMDOutputReadingTests.swift */,
 				C1FF65B759D5CED7C121A290 /* SteamCMDReportedFailureTests.swift */,
 				6AA8BDDB1B25D0A01F8AF608 /* SteamCMDSetupTests.swift */,
 				531C2B91E10EDEB220EA4528 /* SteamContentClientTests.swift */,
@@ -4483,6 +4488,7 @@
 				CECF51F60C6658B630F0EDCE /* SteamCMConnection.swift */,
 				29A54496634A7E7BED0C7050 /* SteamCMDDownloadRegion.swift */,
 				0AC7E66BD7E7DA5CDF4E12B0 /* SteamCMDFailureLog.swift */,
+				B3F6988F20DDB01B69A7AC0C /* SteamCMDOutputReading.swift */,
 				76F6F4E0822F9B7DA7F0C36C /* SteamCMDPackages.swift */,
 				279EA9A0FBA438E4D75E86F9 /* SteamCMDReportedFailure.swift */,
 				4AE3F404921DCD7CE15B0DCD /* SteamCMDRuntime.swift */,
@@ -5262,6 +5268,7 @@
 				A6963C7CC4D31B87420C172A /* SteamCMDApprovalTests.swift in Sources */,
 				04BCF0FFA16BB855489EA9CC /* SteamCMDDownloadRegionTests.swift in Sources */,
 				CDA35B9E20509CF6527CE312 /* SteamCMDLiveInstallTests.swift in Sources */,
+				7AD88C760098EA0DE5A29052 /* SteamCMDOutputReadingTests.swift in Sources */,
 				7D2A075790F175E693B9DDBC /* SteamCMDReportedFailureTests.swift in Sources */,
 				FB71ED5B4932388ADE85495A /* SteamCMDRuntimeValidationTests.swift in Sources */,
 				3AF64123C0E9BE96447485AF /* SteamCMDSetupTests.swift in Sources */,
@@ -5923,6 +5930,7 @@
 				ED1CAD72B634E6A4CF2DDAD4 /* SteamCMConnection.swift in Sources */,
 				99B17323FD6B38D6FB11FE74 /* SteamCMDDownloadRegion.swift in Sources */,
 				62C7C3A73D1E8B349E61D57A /* SteamCMDFailureLog.swift in Sources */,
+				089A55417790AE4E5DC7E72A /* SteamCMDOutputReading.swift in Sources */,
 				E203F8AF99E008A9772BDEF6 /* SteamCMDPackages.swift in Sources */,
 				5E06E71B2086456236657BE4 /* SteamCMDReportedFailure.swift in Sources */,
 				963C7057F558068BB109F64A /* SteamCMDRuntime.swift in Sources */,

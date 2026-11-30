@@ -1840,6 +1840,10 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   quarantine scope and explicit discard. `SteamCMDReportedFailureTests` — which
   reported reasons count as credential rejection and which are only a connection
   that can be retried.
+- `SteamCMDOutputReadingTests` — what one line of SteamCMD's output says, whole or
+  unfinished, signing in or not, for an item or the shared assets: the Steam Guard
+  method it names, a saved sign-in Steam no longer takes, and the one failure,
+  prompt, transfer or step it signals, in the order its phrases are judged.
 
 Not covered: whether Valve's current distribution passes this Mac's policy. The
 opt-in `SteamCMDLiveInstallTests` check that with a temporary native package
