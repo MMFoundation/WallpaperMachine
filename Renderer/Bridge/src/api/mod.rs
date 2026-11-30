@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 
+pub(crate) use error::engine_error;
 pub use error::{BridgeError, BridgeErrorKind};
 use first_frame_handoff::FirstFrameHandoff;
 pub(crate) use first_frame_handoff::{FirstFrameDelivery, FirstFrameTarget};
@@ -1220,8 +1221,7 @@ impl WallpaperBridge {
     pub fn new() -> Result<Self, BridgeError> {
         let paths = BridgePaths::new();
         crate::logging::ApplicationLogger::install(&paths)?;
-        let engine =
-            WallpaperEngine::new().map_err(|error| BridgeError::engine(error.to_string()))?;
+        let engine = WallpaperEngine::new().map_err(engine_error)?;
 
         BridgeBuilder::new(RealEngineFacade::new(engine))
             .with_config_store(ConfigStore::open(ConfigStore::default_root()))
@@ -1460,7 +1460,7 @@ impl WallpaperBridge {
             })
             .await?
             .map_err(|error| BridgeError::engine(format!("the scene probe stopped: {error}")))?
-            .map_err(|error| BridgeError::engine(error.to_string()))?;
+            .map_err(engine_error)?;
         Ok(probe.into())
     }
 
@@ -2467,10 +2467,7 @@ impl WallpaperBridge {
     ///
     /// Returns an error when the renderer rejects the read.
     pub fn web_audio_spectrum(&self) -> Result<Option<BridgeAudioSpectrum>, BridgeError> {
-        let spectrum = self
-            .engine
-            .current_audio_spectrum()
-            .map_err(|error| BridgeError::engine(error.to_string()))?;
+        let spectrum = self.engine.current_audio_spectrum().map_err(engine_error)?;
 
         Ok(spectrum.map(|spectrum| BridgeAudioSpectrum {
             generation: spectrum.generation,
@@ -2492,7 +2489,7 @@ impl WallpaperBridge {
         let spectrum = self
             .engine
             .current_audio_spectrum_full()
-            .map_err(|error| BridgeError::engine(error.to_string()))?;
+            .map_err(engine_error)?;
 
         Ok(spectrum.map(|spectrum| BridgeAudioSpectrumFull {
             generation: spectrum.generation,

@@ -4,8 +4,8 @@ use kameo::actor::ActorRef;
 use kameo::error::SendError;
 use kameo::message::{Context, Message};
 use kameo::reply::DelegatedReply;
+use wallpaper_core::DisplaySnapshotEntry;
 use wallpaper_core::project::{ScalingMode, SceneDesc, SceneHandle};
-use wallpaper_core::{DisplaySnapshotEntry, EngineError};
 
 use crate::actor::messages::{
     ApplyWallpaperOptions, CancelWallpaperOptions, EjectWallpaperFromDisplay, SetDisplayEnabled,
@@ -15,7 +15,7 @@ use crate::actor::messages::{
 use crate::actor::state_values::PreparedApply;
 use crate::api::{
     BridgeDisplayMode, BridgeDisplayMutationBundle, BridgeDisplaySettingsRow, BridgeError,
-    BridgeScalingMode, BridgeWallpaperEntry, BridgeWallpaperMutationBundle,
+    BridgeScalingMode, BridgeWallpaperEntry, BridgeWallpaperMutationBundle, engine_error,
 };
 use crate::config::{
     AppConfig, MonitorRender, MonitorSettingsCfg, SerializedSelector, WallpaperConfig,
@@ -180,10 +180,6 @@ impl<E: EngineFacade> ReconcileWork<E> {
         ticket.succeed();
         Ok(scenes)
     }
-}
-
-fn engine_error(error: EngineError) -> BridgeError {
-    BridgeError::engine(error.to_string())
 }
 
 fn copy_error(error: &BridgeError) -> BridgeError {

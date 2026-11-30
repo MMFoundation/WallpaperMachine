@@ -1,4 +1,5 @@
 use crate::BridgeError;
+use crate::api::engine_error;
 use crate::config::{MonitorCfg, MonitorSettingsCfg, SerializedSelector, WallpaperConfig};
 use crate::display::{DisplayDescExt, DisplaySelectorExt};
 use crate::engine::ActivationInputs;
@@ -96,10 +97,6 @@ pub(super) fn visit_selected<'a>(
             .find(|settings| settings.selector == monitor.selector);
         mirror(monitor, display, target.desc.display_id, settings);
     }
-}
-
-fn engine_error(error: EngineError) -> BridgeError {
-    BridgeError::engine(error.to_string())
 }
 
 fn validated_volume(volume: f32) -> Result<AudioVolume, BridgeError> {
