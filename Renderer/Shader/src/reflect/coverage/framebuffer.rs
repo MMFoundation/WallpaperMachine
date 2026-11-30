@@ -3,6 +3,28 @@
 use super::*;
 use crate::reflection::{FramebufferFetch, active_slot_for_texture};
 
+fn is_unit_scale_vec2(f: &naga::Function, expr: Handle<Expression>) -> bool {
+    match &f.expressions[expr] {
+        Expression::Splat { size: VectorSize::Bi, value } => {
+            matches!(f.expressions[*value], Expression::Literal(Literal::F32(1.0)))
+        }
+        Expression::Compose { components, .. } => {
+            components.len() == 2
+                && components
+                    .iter()
+                    .all(|c| matches!(f.expressions[*c], Expression::Literal(Literal::F32(1.0))))
+        }
+        _ => false,
+    }
+}
+
+fn xy_swizzle_source(f: &naga::Function, expr: Handle<Expression>) -> Option<Handle<Expression>> {
+    let Expression::Swizzle { size: VectorSize::Bi, vector, pattern } = f.expressions[expr] else {
+        return None;
+    };
+    (pattern[..2] == [naga::SwizzleComponent::X, naga::SwizzleComponent::Y]).then_some(vector)
+}
+
 fn own_texel(prover: &Prover, func: Func, coordinate: Handle<Expression>) -> Option<()> {
     let (func, coordinate) = prover.resolve(func, coordinate, 0)?;
     let Expression::As {
@@ -15,27 +37,9 @@ fn own_texel(prover: &Prover, func: Func, coordinate: Handle<Expression>) -> Opt
     };
     let (func, mut xy) = prover.resolve(func, expr, 0)?;
     let f = prover.function(func);
-    if let Expression::Binary {
-        op: BinaryOperator::Multiply,
-        left,
-        right,
-    } = f.expressions[xy]
-    {
+    if let Expression::Binary { op: BinaryOperator::Multiply, left, right } = f.expressions[xy] {
         // texLoad2D(image, position.xy, vec2(1,1)) multiplies by its texel scale.
-        let ones = match f.expressions[right] {
-            Expression::Splat {
-                size: VectorSize::Bi,
-                value,
-            } => matches!(f.expressions[value], Expression::Literal(Literal::F32(1.0))),
-            Expression::Compose { ref components, .. } => {
-                components.len() == 2
-                    && components
-                        .iter()
-                        .all(|c| matches!(f.expressions[*c], Expression::Literal(Literal::F32(1.0))))
-            }
-            _ => false,
-        };
-        if !ones {
+        if !is_unit_scale_vec2(f, right) {
             return None;
         }
         xy = left;
@@ -45,17 +49,7 @@ fn own_texel(prover: &Prover, func: Func, coordinate: Handle<Expression>) -> Opt
 
 fn position_xy(prover: &Prover, func: Func, xy: Handle<Expression>) -> Option<()> {
     let (func, xy) = prover.resolve(func, xy, 0)?;
-    let Expression::Swizzle {
-        size: VectorSize::Bi,
-        vector,
-        pattern,
-    } = prover.function(func).expressions[xy]
-    else {
-        return None;
-    };
-    if pattern[..2] != [naga::SwizzleComponent::X, naga::SwizzleComponent::Y] {
-        return None;
-    }
+    let vector = xy_swizzle_source(prover.function(func), xy)?;
     let (Func::Entry, position) = prover.resolve(func, vector, 0)? else {
         return None;
     };
@@ -69,36 +63,36 @@ fn position_xy(prover: &Prover, func: Func, xy: Handle<Expression>) -> Option<()
     .then_some(())
 }
 
+fn extent_pair(f: &naga::Function, expr: Handle<Expression>) -> Option<[Handle<Expression>; 2]> {
+    match &f.expressions[expr] {
+        Expression::Compose { components, .. } => <[Handle<Expression>; 2]>::try_from(components.as_slice()).ok(),
+        Expression::Splat { size: VectorSize::Bi, value } => Some([*value; 2]),
+        _ => None,
+    }
+}
+
+fn extent_axis(f: &naga::Function, expr: Handle<Expression>) -> Option<u32> {
+    let Expression::Literal(Literal::F32(v)) = f.expressions[expr] else {
+        return None;
+    };
+    let n = v as u32;
+    if !n.is_power_of_two() || n > 16384 {
+        return None;
+    }
+    (n as f32 == v).then_some(n)
+}
+
 // A pixel centre and the result of scaling it by a reciprocal power of two are both
 // exactly representable in float throughout Metal's 2D texture size range.
 fn normalized_extent(prover: &Prover, func: Func, coordinate: Handle<Expression>) -> Option<[u32; 2]> {
     let (func, uv) = prover.resolve(func, coordinate, 0)?;
     let f = prover.function(func);
-    let Expression::Binary {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-    } = f.expressions[uv]
-    else {
+    let Expression::Binary { op: BinaryOperator::Divide, left, right } = f.expressions[uv] else {
         return None;
     };
     position_xy(prover, func, left)?;
-    let axes = match &f.expressions[right] {
-        Expression::Compose { components, .. } => <[Handle<Expression>; 2]>::try_from(components.as_slice()).ok()?,
-        Expression::Splat {
-            size: VectorSize::Bi,
-            value,
-        } => [*value; 2],
-        _ => return None,
-    };
-    let axis = |h| {
-        let Expression::Literal(Literal::F32(v)) = f.expressions[h] else {
-            return None;
-        };
-        let n = v as u32;
-        (n.is_power_of_two() && n <= 16384 && n as f32 == v).then_some(n)
-    };
-    Some([axis(axes[0])?, axis(axes[1])?])
+    let axes = extent_pair(f, right)?;
+    Some([extent_axis(f, axes[0])?, extent_axis(f, axes[1])?])
 }
 
 // Screen UV comes from a centre-perspective varying carrying (clip.x, -clip.y, clip.w).
@@ -157,30 +151,12 @@ fn strip_half_scale_bias(f: &naga::Function, uv: Handle<Expression>) -> Option<H
 }
 
 fn xy_divided_by_z(f: &naga::Function, expr: Handle<Expression>) -> Option<(Handle<Expression>, Handle<Expression>)> {
-    let Expression::Binary {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-    } = f.expressions[expr]
-    else {
+    let Expression::Binary { op: BinaryOperator::Divide, left, right } = f.expressions[expr] else {
         return None;
     };
-    let Expression::Swizzle {
-        size: VectorSize::Bi,
-        vector,
-        pattern,
-    } = f.expressions[left]
-    else {
-        return None;
-    };
-    if pattern[..2] != [naga::SwizzleComponent::X, naga::SwizzleComponent::Y] {
-        return None;
-    }
+    let vector = xy_swizzle_source(f, left)?;
     let denominator = match f.expressions[right] {
-        Expression::Splat {
-            size: VectorSize::Bi,
-            value,
-        } => value,
+        Expression::Splat { size: VectorSize::Bi, value } => value,
         _ => right,
     };
     let Expression::AccessIndex { base, index: 2 } = f.expressions[denominator] else {
@@ -248,7 +224,7 @@ fn flips_stored_y(p: &Prover, writes: &OrderedWrites) -> bool {
         .is_some_and(|at| at > writes.first && at <= writes.last)
 }
 
-fn ordered_projected_writes(p: &Prover, value: Handle<Expression>) -> Option<OrderedWrites> {
+fn two_top_writes(p: &Prover, value: Handle<Expression>) -> Option<OrderedWrites> {
     let Expression::Load { pointer } = p.entry.function.expressions[value] else {
         return None;
     };
@@ -262,14 +238,19 @@ fn ordered_projected_writes(p: &Prover, value: Handle<Expression>) -> Option<Ord
     if set.func != flip.func || first >= last {
         return None;
     }
-    let Func::Function(writer) = set.func else { return None };
+    Some(OrderedWrites { func: set.func, var, first, last, vector })
+}
+
+fn ordered_projected_writes(p: &Prover, value: Handle<Expression>) -> Option<OrderedWrites> {
+    let writes = two_top_writes(p, value)?;
+    let Func::Function(writer) = writes.func else { return None };
     let (Func::Entry, call) = p.single_call(writer)? else {
         return None;
     };
-    if !p.reached(set.func, last) || call >= p.emitted_at(Func::Entry, value)? {
+    if !p.reached(writes.func, writes.last) || call >= p.emitted_at(Func::Entry, value)? {
         return None;
     }
-    Some(OrderedWrites { func: set.func, var, first, last, vector })
+    Some(writes)
 }
 
 fn projected_output_location(
@@ -291,36 +272,42 @@ fn projected_output_location(
     flips_stored_y(p, &writes).then_some(loc)
 }
 
-pub(crate) fn projected_outputs(module: &Module, entry: usize) -> Vec<u32> {
-    fn outputs(p: &Prover) -> Option<Vec<u32>> {
-        let f = &p.entry.function;
-        let TypeInner::Struct { members, .. } = &p.module.types[f.result.as_ref()?.ty].inner else {
-            return None;
-        };
-        let [(Some(at), Some(result))] = p.entry_returns.as_slice() else {
-            return None;
-        };
-        if *at + 1 != f.body.len() {
-            return None;
-        }
-        let Expression::Compose { components, .. } = &f.expressions[*result] else {
-            return None;
-        };
-        let pos = members
-            .iter()
-            .position(|m| matches!(m.binding, Some(Binding::BuiltIn(BuiltIn::Position { .. }))))?;
-        let final_clip = p.resolve(Func::Entry, components[pos], 0)?;
-        Some(
-            members
-                .iter()
-                .zip(components)
-                .filter_map(|(member, value)| projected_output_location(p, member, *value, final_clip))
-                .collect(),
-        )
+fn entry_struct_return<'a>(p: &'a Prover<'a>) -> Option<(&'a [naga::StructMember], &'a [Handle<Expression>])> {
+    let f = &p.entry.function;
+    let TypeInner::Struct { members, .. } = &p.module.types[f.result.as_ref()?.ty].inner else {
+        return None;
+    };
+    let [(Some(at), Some(result))] = p.entry_returns.as_slice() else {
+        return None;
+    };
+    if *at + 1 != f.body.len() {
+        return None;
     }
+    let Expression::Compose { components, .. } = &f.expressions[*result] else {
+        return None;
+    };
+    Some((members, components))
+}
+
+fn projected_outputs_for_prover(p: &Prover) -> Option<Vec<u32>> {
+    let (members, components) = entry_struct_return(p)?;
+    let pos = members
+        .iter()
+        .position(|m| matches!(m.binding, Some(Binding::BuiltIn(BuiltIn::Position { .. }))))?;
+    let final_clip = p.resolve(Func::Entry, components[pos], 0)?;
+    Some(
+        members
+            .iter()
+            .zip(components)
+            .filter_map(|(member, value)| projected_output_location(p, member, *value, final_clip))
+            .collect(),
+    )
+}
+
+pub(crate) fn projected_outputs(module: &Module, entry: usize) -> Vec<u32> {
     let names = InputNames::none();
     Prover::new(module, entry, &names, None)
-        .and_then(|p| outputs(&p))
+        .and_then(|p| projected_outputs_for_prover(&p))
         .unwrap_or_default()
 }
 
@@ -474,8 +461,7 @@ fn find_fetch_candidate(module: &Module, entry: usize) -> Option<FetchCandidate>
         .then_some(FetchCandidate { image, slot, extent, projected })
 }
 
-fn rewrite_image_reads_to_tile_color(module: &Module, entry: usize, image: Handle<GlobalVariable>) -> Module {
-    let mut variant = module.clone();
+fn insert_tile_color_var(variant: &mut Module) -> Handle<GlobalVariable> {
     let ty = variant.types.insert(
         naga::Type {
             name: None,
@@ -486,7 +472,7 @@ fn rewrite_image_reads_to_tile_color(module: &Module, entry: usize, image: Handl
         },
         naga::Span::UNDEFINED,
     );
-    let colour = variant.global_variables.append(
+    variant.global_variables.append(
         GlobalVariable {
             name: Some("wmTileColor".into()),
             space: AddressSpace::Private,
@@ -496,41 +482,57 @@ fn rewrite_image_reads_to_tile_color(module: &Module, entry: usize, image: Handl
             memory_decorations: Default::default(),
         },
         naga::Span::UNDEFINED,
-    );
+    )
+}
+
+fn replace_image_in_function(
+    f: &mut naga::Function,
+    image: Handle<GlobalVariable>,
+    colour: Handle<GlobalVariable>,
+) {
+    for (_, e) in f.expressions.iter_mut() {
+        if matches!(e, Expression::GlobalVariable(g) if *g == image) {
+            *e = Expression::GlobalVariable(colour);
+        }
+    }
+    // A query or an indirect use left over after replacing the proven reads
+    // becomes ill-typed and fails validation below.
+    let loads: Vec<_> = f
+        .expressions
+        .iter()
+        .filter_map(|(handle, expression)| {
+            let target = match *expression {
+                Expression::ImageLoad { image, .. } | Expression::ImageSample { image, .. } => image,
+                _ => return None,
+            };
+            matches!(f.expressions[target], Expression::GlobalVariable(g) if g == colour).then_some((handle, target))
+        })
+        .collect();
+    for (h, pointer) in loads {
+        f.expressions[h] = Expression::Load { pointer };
+    }
+}
+
+fn rewrite_image_reads_to_tile_color(module: &Module, entry: usize, image: Handle<GlobalVariable>) -> Module {
+    let mut variant = module.clone();
+    let colour = insert_tile_color_var(&mut variant);
     let functions = std::iter::once(&mut variant.entry_points[entry].function)
         .chain(variant.functions.iter_mut().map(|(_, f)| f));
     for f in functions {
-        for (_, e) in f.expressions.iter_mut() {
-            if matches!(e, Expression::GlobalVariable(g) if *g == image) {
-                *e = Expression::GlobalVariable(colour);
-            }
-        }
-        // A query or an indirect use left over after replacing the proven reads
-        // becomes ill-typed and fails validation below.
-        let loads: Vec<_> = f
-            .expressions
-            .iter()
-            .filter_map(|(handle, expression)| {
-                let target = match *expression {
-                    Expression::ImageLoad { image, .. } | Expression::ImageSample { image, .. } => image,
-                    _ => return None,
-                };
-                matches!(f.expressions[target], Expression::GlobalVariable(g) if g == colour).then_some((handle, target))
-            })
-            .collect();
-        for (h, pointer) in loads {
-            f.expressions[h] = Expression::Load { pointer };
-        }
+        replace_image_in_function(f, image, colour);
     }
     variant
 }
 
-fn patch_tile_color_msl(entry_point: &str, mut source: String) -> Option<String> {
-    let collision = source
+fn has_tile_name_collision(source: &str) -> bool {
+    source
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .any(|name| name.starts_with("wmTileInput") || (name.starts_with("wmTileColor") && name != "wmTileColor"));
+        .any(|name| name.starts_with("wmTileInput") || (name.starts_with("wmTileColor") && name != "wmTileColor"))
+}
+
+fn patch_tile_color_msl(entry_point: &str, mut source: String) -> Option<String> {
     let declaration = "metal::float4 wmTileColor = {};";
-    if source.matches(declaration).count() != 1 || collision {
+    if source.matches(declaration).count() != 1 || has_tile_name_collision(&source) {
         return None;
     }
     let start = source.find(&format!(" {entry_point}(\n"))?;

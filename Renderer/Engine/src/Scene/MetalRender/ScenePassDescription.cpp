@@ -595,16 +595,20 @@ bool IsClosedPingPongChain(const std::vector<ScenePassDescription>& passes,
 
 enum class OpeningStep { Continue, Stop, Reject };
 
+OpeningStep RecordOpeningWriter(std::size_t i, const ScenePassDescription& pass,
+                                std::optional<SceneOpening>& opening)
+{
+    if (opening) return OpeningStep::Stop;
+    if (! IsClearedTexturelessOpening(pass)) return OpeningStep::Reject;
+    opening = SceneOpening { i, {} };
+    return OpeningStep::Continue;
+}
+
 OpeningStep VisitOpeningPass(std::size_t i, const ScenePassDescription& pass,
                              const std::string& output, std::optional<SceneOpening>& opening)
 {
     if (! pass.enabled || pass.kind == MetalPassKind::Virtual) return OpeningStep::Continue;
-    if (pass.target_key == output) {
-        if (opening) return OpeningStep::Stop;
-        if (! IsClearedTexturelessOpening(pass)) return OpeningStep::Reject;
-        opening = SceneOpening { i, {} };
-        return OpeningStep::Continue;
-    }
+    if (pass.target_key == output) return RecordOpeningWriter(i, pass, opening);
     if (! PassReadsKey(pass, output)) return OpeningStep::Continue;
     if (! opening) return OpeningStep::Reject;
     if (pass.kind == MetalPassKind::CustomShader) opening->readers.push_back(i);

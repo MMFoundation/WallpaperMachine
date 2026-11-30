@@ -1186,7 +1186,7 @@ TEST(MetalReflection, FramebufferFetchRequiresAWellFormedSlotAndRaster)
     EXPECT_EQ((*reflection.framebuffer_extent)[0], 512u);
     EXPECT_EQ((*reflection.framebuffer_extent)[1], 256u);
 
-    for (const auto* extent : {"[]", "[0,256]", "[512,256,1]", "[-1,256]", "[512,3]", "[32768,256]", "null"}) {
+    for (const auto* extent : {"[]", "[0,256]", "[512,256,1]", "[-1,256]", "[512,3]", "[32768,256]", "[4294967808,256]", "null"}) {
         SCOPED_TRACE(extent);
         ASSERT_TRUE(ParseMetalShaderReflection(prefix + R"(,"extent":)" + extent + "}}", reflection, &error)) << error;
         EXPECT_EQ(reflection.framebuffer_slot, -1);

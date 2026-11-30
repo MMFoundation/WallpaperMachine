@@ -276,21 +276,31 @@ impl<'a> Prover<'a> {
                     Root::Other => return None,
                 },
                 Statement::Call { function, arguments, .. } => {
-                    self.calls.entry(*function).or_default().push(CallSite { caller: func, top });
-                    if function_kills(self.module, *function) {
-                        self.exit(func, index);
-                    }
-                    for argument in arguments {
-                        // A pointer argument lets the callee write the variable.
-                        if let Root::Variable(var) = root(f, *argument) {
-                            self.write(func, var, top, None);
-                        }
-                    }
+                    self.record_call((func, index, top), *function, arguments);
                 }
                 _ => return None,
             }
         }
         Some(())
+    }
+
+    fn record_call(
+        &mut self,
+        (func, index, top): (Func, usize, Option<usize>),
+        callee: Handle<Function>,
+        arguments: &[Handle<Expression>],
+    ) {
+        self.calls.entry(callee).or_default().push(CallSite { caller: func, top });
+        if function_kills(self.module, callee) {
+            self.exit(func, index);
+        }
+        let f = self.function(func);
+        for argument in arguments {
+            // A pointer argument lets the callee write the variable.
+            if let Root::Variable(var) = root(f, *argument) {
+                self.write(func, var, top, None);
+            }
+        }
     }
 
     fn exit(&mut self, func: Func, index: usize) {
