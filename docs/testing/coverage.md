@@ -955,6 +955,14 @@ or depend on a second physical monitor.
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
   The suites share `LockScreenServiceFixture`, a copy of the service suite's setup.
+- `LockScreenRevisionStoreTests`, `LockScreenProjectTests` and `LockScreenUserAssetsTests` — the
+  types staging goes through: a revision is filled only when it is missing, and a fill that fails
+  leaves nothing behind; a folder's revision follows the folder's layout and stays the one staged
+  for the rest of a publication; a folder holding a link is refused; collection keeps what the
+  publication staged or found; a project's kind is its type read without regard to case, a video
+  plays its `file` only when that names a regular file inside the project, and a page keeps its
+  entry; managed files travel only for the properties the payload names, their revision is
+  named for what is copied, and the properties then point at the copies.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
