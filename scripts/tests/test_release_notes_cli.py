@@ -26,9 +26,8 @@ from typing import NamedTuple
 import unittest
 
 from test_notes_commits import REPOSITORY
-from test_release_notes import (
-    Gateway, History, LAYERS, SCRIPTS, TRILINGUAL_RECORDED, model_reply, release_notes, suffix, translations,
-    trilingual)
+from test_notes_model import Gateway, model_reply, translations, trilingual
+from test_release_notes import History, LAYERS, SCRIPTS, TRILINGUAL_RECORDED, release_notes, suffix
 
 # A changelog the app cannot read: its only heading names no version.
 UNRELEASED = "## Unreleased\n\n### English\n\nUpcoming work.\n\n### 简体中文\n\n即将发布。\n\n"
