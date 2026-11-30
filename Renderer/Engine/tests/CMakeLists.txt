@@ -892,12 +892,13 @@ wm_gtest_executable(workshop_corpus_stamps_test
     SOURCES workshop_corpus_stamps_test.cpp
     LIBS workshop_snapshot)
 
-# Native Metal backend: capability gate, blend mapping, clip-space derivation
-# and pipeline cache keys. No device needed for any of it; the one
-# device-backed check skips visibly when no Metal device is present.
-add_executable(metal_backend_test metal_backend_test.cpp)
+# Native Metal backend: capability gate, blend mapping, clip-space derivation,
+# pipeline cache keys and the pass descriptions built from a scene's render
+# graph. No device needed for any of it; the one device-backed check skips
+# visibly when no Metal device is present.
+add_executable(metal_backend_test metal_backend_test.cpp scene_pass_description_test.cpp)
 target_link_libraries(metal_backend_test PRIVATE
-    ${PROJECT_NAME} wpMetalRender wpScene wpRGraph wpParticle
+    ${PROJECT_NAME} wpMetalRender wpScene wpRGraph wpParticle wpAudio wpFs
     nlohmann_json::nlohmann_json GTest::gtest_main)
 target_include_directories(metal_backend_test PRIVATE
     . ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/Scene/MetalRender/include)
