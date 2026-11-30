@@ -955,8 +955,8 @@ or depend on a second physical monitor.
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
   It shares `LockScreenServiceFixture`, a copy of the service suite's setup, with
-  `LockScreenRecoveryTests`, `LockScreenModeSettingsTests` and `LockScreenModeScenesTests`;
-  `LockScreenWallpaperServiceTests` keeps its own.
+  `LockScreenRecoveryTests`, `LockScreenModeSettingsTests`, `LockScreenModeScenesTests` and
+  `LockScreenPublicationTests`; `LockScreenWallpaperServiceTests` keeps its own.
 - `LockScreenRecoveryTests` — how the service carries a committed lock screen through
   failures, through whole updates on `LockScreenServiceRig`: the durable steps each kind of
   update takes, in order (an activation, a steady tick, the lock screen switched off beside the
@@ -1040,6 +1040,18 @@ or depend on a second physical monitor.
   drops the desktop's own scenes beside a screen saver of its own unless the lock screen shows
   them, throws a cancellation on, and asks for the requests again after each wait, so a mode
   switched off or a source changed meanwhile counts at once.
+- `LockScreenPublicationTests` — which updates publish, keep or give a mode back, through whole
+  updates, each row on a fixture of its own: once the modes are on, a monitor tick that finds
+  nothing new asks for the desktop's scenes once, publishes nothing and never asks whether the
+  displays are away; a change of the scenes, of a staged file with the content revision, or of the
+  modes asked for publishes again; a change that stages the same files does not, nor does a file
+  that changes after it while the content revision stays; a choice that changes no scene publishes
+  once more; the extension is prepared again only for a mode not yet shown; an update that finds
+  everything as the lock screen was last shown with still waits for a first frame the lock screen
+  is owed; a display that leaves is kept while the displays are away and dropped while they are
+  awake; switching a mode off, or its own wallpaper failing to load, gives back that mode alone
+  before any display needs its UUID, and a store race while a failed wallpaper's mode is given back
+  is not retried; and a mode with nothing of its own to show is published off.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
