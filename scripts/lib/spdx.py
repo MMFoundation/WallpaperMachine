@@ -98,7 +98,8 @@ def parse_expression(expression):
 def evaluate(node, allowed):
     """(allowed, rejected atoms) under `allowed`, the lower-case ids a policy accepts.
 
-    An exception never turns a rejected license into an allowed one.
+    An exception never turns a rejected license into an allowed one, and a choice with an
+    allowed option rejects nothing.
     """
     if node[0] == "atom":
         _, identifier, exception = node
@@ -106,7 +107,8 @@ def evaluate(node, allowed):
             return True, frozenset()
         return False, frozenset({identifier + (f" WITH {exception}" if exception else "")})
     results = [evaluate(child, allowed) for child in node[1]]
+    verdicts = [ok for ok, _ in results]
     rejected = frozenset().union(*(atoms for _, atoms in results))
     if node[0] == "or":
-        return any(ok for ok, _ in results), (frozenset() if any(ok for ok, _ in results) else rejected)
-    return all(ok for ok, _ in results), rejected
+        return (True, frozenset()) if any(verdicts) else (False, rejected)
+    return all(verdicts), rejected
