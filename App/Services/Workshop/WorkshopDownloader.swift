@@ -205,8 +205,6 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     /// app also brought whatever Steam ties to the account (DLC, and in one report tens of
     /// gigabytes it would not name), only to keep the `assets` folder.
     nonisolated static let sceneAssetsDepotID = "431961"
-    /// "Downloading depot 431961 (788 MB) ..." or "(241 files, 788 MB)": the size Steam gives it.
-    nonisolated private static let depotSizePattern = try! NSRegularExpression(pattern: #"downloading depot \d+ \((?:[^)]*,\s*)?(\d+(?:\.\d+)?)\s*(kb|mb|gb)\)"#)
     nonisolated private static let sessionLock = NSLock()
 
     init(sessionDirectory: URL = ClientPaths.steamSessionURL(),
@@ -1371,21 +1369,6 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         return readable
     }
 
-    /// Steam moves a download between workshop/downloads, workshop/temp, and workshop/content, so
-    /// the whole steamapps/workshop tree is summed; the min keeps sparse pre-allocated files from
-    /// reporting their full logical size before the blocks exist.
-    /// With `item`, only files inside a folder named for it count (Steam keeps an item under
-    /// `content/431960/<id>` and `downloads/431960/<id>`).
-    /// The depot size in a lowercased "downloading depot" line, in bytes; nil when it names none.
-    nonisolated static func depotSize(in text: String) -> Int64? {
-        guard let match = depotSizePattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let numberRange = Range(match.range(at: 1), in: text), let unitRange = Range(match.range(at: 2), in: text),
-              let number = Double(text[numberRange]), number > 0 else { return nil }
-        let scale: Double = switch text[unitRange] { case "kb": 1024; case "mb": 1024 * 1024; default: 1024 * 1024 * 1024 }
-        // A size beyond a pebibyte is a bad line, not a depot.
-        return Int64(min(number * scale, Double(1 << 50)))
-    }
-
     /// Where the shared assets' depot may have landed, most likely first: the folder SteamCMD
     /// reported, when it lies inside this run's own folders, then where SteamCMD puts depots
     /// (under its own folder or its Steam home, whatever `force_install_dir` says).
@@ -1407,6 +1390,11 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         return folders.filter { seen.insert($0.resolvingSymlinksInPath().path).inserted }
     }
 
+    /// Steam moves a download between workshop/downloads, workshop/temp, and workshop/content, so
+    /// the whole steamapps/workshop tree is summed; the min keeps sparse pre-allocated files from
+    /// reporting their full logical size before the blocks exist.
+    /// With `item`, only files inside a folder named for it count (Steam keeps an item under
+    /// `content/431960/<id>` and `downloads/431960/<id>`).
     nonisolated private static func bytesOnDisk(under root: URL, item: String? = nil) -> Int64 {
         var total: Int64 = 0
         var visited = 0

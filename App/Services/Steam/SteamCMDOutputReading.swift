@@ -97,6 +97,8 @@ private struct Words {
     private static let failurePattern = try! NSRegularExpression(pattern: #"(?:failed|error!?)\s*\(([^)\r\n]+)\)"#)
     /// "Depot download complete : "<folder>" (…)": the folder, as SteamCMD prints it.
     private static let depotFolderPattern = try! NSRegularExpression(pattern: #""([^"]+)""#)
+    /// "Downloading depot 431961 (788 MB) ..." or "(241 files, 788 MB)": the size Steam gives it.
+    private static let depotSizePattern = try! NSRegularExpression(pattern: #"downloading depot \d+ \((?:[^)]*,\s*)?(\d+(?:\.\d+)?)\s*(kb|mb|gb)\)"#)
     /// The words that put a reported failure in the transfer rather than the sign-in.
     private static let transferWords = [
         "download item", "downloading item", "app '431960'", "app 431960", "depot", "start downloading item", "install app",
@@ -177,9 +179,19 @@ private struct Words {
             return .depotDownloaded(folder: folder)
         }
         if context.isInstallingAssets, text.hasPrefix("downloading depot") {
-            return .depotStarted(size: WorkshopDownloader.depotSize(in: text))
+            return .depotStarted(size: Self.depotSize(in: text))
         }
         return text.contains("downloading item") ? .itemStarted : nil
+    }
+
+    /// The depot size in a lowercased "downloading depot" line, in bytes; nil when it names none.
+    private static func depotSize(in text: String) -> Int64? {
+        guard let match = depotSizePattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let numberRange = Range(match.range(at: 1), in: text), let unitRange = Range(match.range(at: 2), in: text),
+              let number = Double(text[numberRange]), number > 0 else { return nil }
+        let scale: Double = switch text[unitRange] { case "kb": 1024; case "mb": 1024 * 1024; default: 1024 * 1024 * 1024 }
+        // A size beyond a pebibyte is a bad line, not a depot.
+        return Int64(min(number * scale, Double(1 << 50)))
     }
 
     private var milestone: SteamCMDOutputReading.Milestone? {

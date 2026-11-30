@@ -131,6 +131,8 @@ final class SteamCMDOutputReadingTests: XCTestCase {
         Row("depot download complete : \"/tmp/depot\"", .assetsSignedIn, Said(nil)),
         Row("depot download complete : \"/tmp/depot\"\n", .itemSignedIn, Said(nil)),
         Row("downloading depot 431961 (788 mb) ...", .assetsSignedIn, Said(.transfer(.depotStarted(size: 788 * 1024 * 1024)))),
+        Row("downloading depot 431961 (241 files, 1.5 gb) ...", .assetsSignedIn,
+            Said(.transfer(.depotStarted(size: 3 * 512 * 1024 * 1024)))),
         Row("downloading depot 431961\n", .assetsSignedIn, Said(.transfer(.depotStarted(size: nil)))),
         Row("downloading depot 431961 (788 mb)\n", .itemSignedIn, Said(nil)),
         Row("downloading item 123 ...", .itemSignedIn, Said(.transfer(.itemStarted))),

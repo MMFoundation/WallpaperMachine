@@ -912,11 +912,6 @@ final class DownloaderLifecycleTests: DownloaderTestCase {
   }
 
   func testDepotLinesNameTheirSizeAndFolder() throws {
-    XCTAssertEqual(WorkshopDownloader.depotSize(in: "downloading depot 431961 (788 mb) ..."), 788 * mebibyte)
-    XCTAssertEqual(
-      WorkshopDownloader.depotSize(in: "downloading depot 431961 (241 files, 1.5 gb) ..."), 3 * 512 * mebibyte)
-    XCTAssertNil(WorkshopDownloader.depotSize(in: "downloading depot 431961 ..."))
-
     let staging = URL(fileURLWithPath: "/tmp/run/staging", isDirectory: true)
     let content = URL(fileURLWithPath: "/Volumes/Library/run", isDirectory: true)
     let windowsStyle = WorkshopDownloader.depotFolders(
