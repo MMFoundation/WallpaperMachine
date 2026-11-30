@@ -761,7 +761,7 @@ def install_footer(version, target=None, built_from=None):
     return "\n".join(lines)
 
 
-def release_body(notes, version, built_from=None, repo=None, compare=None):
+def release_body(notes, release, built_from=None, compare=None):
     """What GitHub shows: the banner, English notes, the compare link, then the install footer.
 
     `compare` is the comparison the version's changelog heading links; notes recorded
@@ -769,13 +769,13 @@ def release_body(notes, version, built_from=None, repo=None, compare=None):
     The banner is read from the version's tag, because the page is not served from the
     repository; without a repository there is no address for it, and it is left out.
     """
-    validated = require_localized_notes(notes, version).split(NOTES_END, 1)[0]
+    validated = require_localized_notes(notes, release.version).split(NOTES_END, 1)[0]
     english = language_blocks(validated)[ENGLISH.code]
 
     def published(match):
-        if not repo:
+        if not release.repo:
             return ""
-        address = f"https://raw.githubusercontent.com/{repo}/v{display_version(version)}/{match.group('path')}"
+        address = f"https://raw.githubusercontent.com/{release.repo}/v{display_version(release.version)}/{match.group('path')}"
         return f"![{match.group('alt')}]({address})"
 
     english = BANNER.sub(published, english)
@@ -785,11 +785,11 @@ def release_body(notes, version, built_from=None, repo=None, compare=None):
     else:
         parts.extend(line for line in validated.splitlines()
                      if line.startswith("**Full changelog**:") and line not in english.splitlines())
-    parts.append(install_footer(version, deployment_target(), built_from))
+    parts.append(install_footer(release.version, deployment_target(), built_from))
     return "\n\n".join(parts) + "\n"
 
 
-def render(version, collected, previous=None, repo=None, internal_label=True, thanks=()):
+def render(release, collected, thanks=()):
     """The listed notes for one version: an English block of `####` categories, an
     internal-work count and the thanks line. The section heading carries the compare link."""
     grouped = group_changes(collected)
@@ -799,11 +799,11 @@ def render(version, collected, previous=None, repo=None, internal_label=True, th
         if not entries:
             continue
         heading = ENGLISH.headings[category]
-        parts.append(f"#### {heading}\n\n" + "\n".join(bullet(entry, repo) for entry in entries))
+        parts.append(f"#### {heading}\n\n" + "\n".join(bullet(entry, release.repo) for entry in entries))
     internal = len(grouped.get("internal", ()))
     if not parts:
-        parts.append(ENGLISH.nothing_to_say(previous))
-    elif internal and internal_label:
+        parts.append(ENGLISH.nothing_to_say(release.previous))
+    elif internal:
         noun = "commit" if internal == 1 else "commits"
         parts.append(f"Plus {internal} documentation, test and tooling {noun}.")
     if thanks:
@@ -1110,10 +1110,28 @@ def bullet_suffix(item, repo=None):
     return link_suffix([entry.sha for entry in item.commits], closes, repo)
 
 
-def render_language(language, notes, previous, banner=None, repo=None, thanks=(), note=None):
+class Additions(NamedTuple):
+    """What the script writes around the model's words: the banner line each language block
+    opens with and its developer's note, both keyed by language code, and the logins every
+    block thanks."""
+
+    banners: dict = {}
+    developer: dict = {}
+    thanks: tuple = ()
+
+    @classmethod
+    def read(cls, version, root=ROOT):
+        """The banner lines and the developer's note of `version` under `root`, thanking nobody yet."""
+        return cls({language.code: banner_line(version, root, language) for language in LANGUAGES},
+                   developer_notes(version, root) or {})
+
+
+def render_language(language, notes, release, additions):
     """One language block: its banner, optional summary and developer's note, then `####`
     categories, or the empty line; then the thanks line when outside contributors are in the range."""
     code = language.code
+    banner = additions.banners.get(code)
+    note = additions.developer.get(code)
     parts = [banner] if banner else []
     if notes["summary"][code]:
         parts.append(notes["summary"][code])
@@ -1121,29 +1139,24 @@ def render_language(language, notes, previous, banner=None, repo=None, thanks=()
         parts.append(f"#### {language.developer_note}\n\n{note}")
     changes = len(parts)
     for key, _ in MODEL_SECTIONS:
-        items = [f"{item.texts[code]}{bullet_suffix(item, repo)}" for item in notes[key] if item.texts[code]]
+        items = [f"{item.texts[code]}{bullet_suffix(item, release.repo)}" for item in notes[key] if item.texts[code]]
         if items:
             parts.append(f"#### {language.headings[key]}\n\n" + "\n".join(f"- {item}" for item in items))
     if len(parts) == changes and not notes["summary"][code]:
-        parts.append(language.nothing_to_say(previous))
-    if thanks:
-        parts.append(language.thanks_line(thanks))
+        parts.append(language.nothing_to_say(release.previous))
+    if additions.thanks:
+        parts.append(language.thanks_line(additions.thanks))
     return f"### {language.block}\n\n" + "\n\n".join(parts)
 
 
-def render_model_notes(version, notes, previous=None, repo=None, banners=None, thanks=(), developer=None):
+def render_model_notes(notes, release, additions=Additions()):
     """Trilingual notes: English, 简体中文, then 한국어; categories at `####`.
 
-    `banners` maps a language to the image line its block opens with, and `developer`
-    to its developer's note. Every bullet ends with the same issue and commit links in
-    all three languages; the compare link belongs to the section heading. `thanks`
-    holds the logins every block thanks.
+    `additions` holds the image line each block opens with, its developer's note and the
+    logins every block thanks. Every bullet ends with the same issue and commit links in
+    all three languages; the compare link belongs to the section heading.
     """
-    banners = banners or {}
-    developer = developer or {}
-    parts = [render_language(language, notes, previous, banners.get(language.code), repo, thanks,
-                             developer.get(language.code))
-             for language in LANGUAGES]
+    parts = [render_language(language, notes, release, additions) for language in LANGUAGES]
     return "\n\n".join(parts).strip() + "\n"
 
 
@@ -1249,42 +1262,59 @@ def bundled_heading_version(line):
     return tuple(int(number) for number in numbers)
 
 
-def write_with_model(version, previous, revision, repo=None, cwd=ROOT, transport=None, environ=None, lookup=None):
+class Sources(NamedTuple):
+    """What a run reads besides its range: the repository, the model's transport, the
+    environment and GitHub's record of each commit. Tests replace each; the command line
+    keeps the defaults."""
+
+    cwd: Path = ROOT
+    transport: object = None
+    environ: object = None
+    lookup: object = None
+
+    def commits(self, release):
+        """`(Commit, Change)` for every commit of the release's range but CI's bump commit, newest first."""
+        return list(release_commits(release.previous, release.revision, self.cwd))
+
+    def thanks(self, release, entries):
+        """The logins the release thanks for `entries`, looked up on GitHub when the run can."""
+        return outside_contributors(entries, AuthorDirectory.for_repository(release.repo, self.environ, self.lookup))
+
+
+def write_with_model(release, sources=Sources()):
     """Notes the release-notes model writes from the commits in the range. A range with
     no commits is reported in all three languages without a request. The model names
     each bullet's commits; their issue and commit links, and the thanks line, are added here."""
     entries = []
     available = []
-    for entry, change in release_commits(previous, revision, cwd):
+    for entry, change in sources.commits(release):
         available.append(entry)
         entries.append((entry.short, " ".join(entry.subject.split()), entry.body, change.group == "internal"))
-    banners = {language.code: banner_line(version, cwd, language) for language in LANGUAGES}
-    developer = developer_notes(version, cwd)
+    additions = Additions.read(release.version, sources.cwd)
     if not entries:
-        return render_model_notes(version, empty_notes(), previous, repo, banners, developer=developer)
-    thanks = outside_contributors(available, AuthorDirectory.for_repository(repo, environ, lookup))
-    url, model, key = model_settings(environ)
+        return render_model_notes(empty_notes(), release, additions)
+    additions = additions._replace(thanks=sources.thanks(release, available))
+    url, model, key = model_settings(sources.environ)
     payload = {
         "model": model,
         "max_tokens": MAX_TOKENS,
         "stream": True,
         "system": SYSTEM_PROMPT,
-        "messages": [{"role": "user", "content": model_prompt(version, previous, entries)}],
+        "messages": [{"role": "user", "content": model_prompt(release.version, release.previous, entries)}],
     }
-    text = streamed_text((transport or stream)(url, key, payload))
-    return render_model_notes(version, parse_notes(text, available), previous, repo, banners, thanks, developer)
+    text = streamed_text((sources.transport or stream)(url, key, payload))
+    return render_model_notes(parse_notes(text, available), release, additions)
 
 
-def notes_for(version, previous, revision, repo=None, ai=False, cwd=ROOT, transport=None, environ=None, lookup=None):
+def notes_for(release, ai=False, sources=Sources()):
     if ai:
-        return write_with_model(version, previous, revision, repo, cwd, transport, environ, lookup)
-    pairs = list(release_commits(previous, revision, cwd))
-    thanks = outside_contributors([entry for entry, _ in pairs], AuthorDirectory.for_repository(repo, environ, lookup))
-    return render(version, [change for _, change in pairs], previous, repo, thanks=thanks)
+        return write_with_model(release, sources)
+    pairs = sources.commits(release)
+    thanks = sources.thanks(release, [entry for entry, _ in pairs])
+    return render(release, [change for _, change in pairs], thanks)
 
 
-def published_notes(version, previous, revision, repo, changelog_text, day, ai=False, cwd=ROOT, transport=None, environ=None,
-                    lookup=None):
+def published_notes(release, changelog_text, day, ai=False, sources=Sources()):
     """Localized source notes and the changelog text the update manifest must carry.
 
     A recorded localized section is returned unchanged and the model is not called.
@@ -1293,22 +1323,21 @@ def published_notes(version, previous, revision, repo, changelog_text, day, ai=F
     app cannot parse are refused: neither is kept nor dropped.
     Returns `(notes, changelog_text, generated)`.
     """
-    changelog = Changelog.parse(changelog_text or CHANGELOG_PREAMBLE).require_bundled(cwd)
-    recorded = changelog.notes(version)
+    changelog = Changelog.parse(changelog_text or CHANGELOG_PREAMBLE).require_bundled(sources.cwd)
+    recorded = changelog.notes(release.version)
     if recorded is not None:
-        require_localized_notes(recorded, version)
+        require_localized_notes(recorded, release.version)
         return recorded, changelog_text, False
     if not ai:
         raise NotesError(
             "Publishing needs localized notes. Listed notes are a developer preview; "
             "pass --ai, or record a ### English / ### 简体中文 / ### 한국어 section first."
         )
-    notes = notes_for(version, previous, revision, repo, ai=True, cwd=cwd, transport=transport, environ=environ,
-                      lookup=lookup)
-    require_localized_notes(notes, version)
-    entry = section(version, day, notes, previous, repo)
-    updated = changelog.with_section(version, entry).require_bundled(cwd)
-    stored = updated.notes(version)
+    notes = notes_for(release, ai=True, sources=sources)
+    require_localized_notes(notes, release.version)
+    entry = release.section(day, notes)
+    updated = changelog.with_section(release.version, entry).require_bundled(sources.cwd)
+    stored = updated.notes(release.version)
     if stored is None or stored.strip() != notes.strip():
         raise NotesError("Generated notes were not stored unchanged in the changelog")
     return stored, updated.text(), True
@@ -1325,15 +1354,23 @@ def tag_date(tag, cwd=ROOT):
         return date.today().isoformat()
 
 
-def heading(version, day, previous=None, repo=None):
-    """`## [x.y.z](<compare link>) (YYYY-MM-DD)`, linking the comparison with `previous`."""
-    number = display_version(version)
-    url = compare_url(previous, f"v{number}", repo or DEFAULT_REPOSITORY)
-    return f"## [{number}]({url}) ({day})"
+class Release(NamedTuple):
+    """The version a run writes notes for, the tag its range starts after (None for the
+    whole history), the revision the range ends at and the `owner/repo` its links point into."""
 
+    version: str
+    previous: str | None = None
+    revision: str | None = None
+    repo: str | None = None
 
-def section(version, day, body, previous=None, repo=None):
-    return f"{heading(version, day, previous, repo)}\n\n{body.strip()}\n\n"
+    def heading(self, day):
+        """`## [x.y.z](<compare link>) (YYYY-MM-DD)`, linking the comparison with `previous`."""
+        number = display_version(self.version)
+        url = compare_url(self.previous, f"v{number}", self.repo or DEFAULT_REPOSITORY)
+        return f"## [{number}]({url}) ({day})"
+
+    def section(self, day, body):
+        return f"{self.heading(day)}\n\n{body.strip()}\n\n"
 
 
 class Section(NamedTuple):
@@ -1455,8 +1492,9 @@ def rebuild_changelog(repo=None, cwd=ROOT, recorded=""):
     for position in range(len(tags) - 1, -1, -1):
         tag = tags[position]
         earlier = tags[position - 1] if position else None
-        body += kept.get(version_key(tag)) or section(
-            tag, tag_date(tag, cwd), render(tag, changes(earlier, tag, cwd), earlier, repo), earlier, repo)
+        release = Release(tag, earlier, tag, repo)
+        body += kept.get(version_key(tag)) or release.section(
+            tag_date(tag, cwd), render(release, changes(earlier, tag, cwd)))
     return body.rstrip("\n") + "\n"
 
 
@@ -1503,6 +1541,7 @@ def main(argv=None):
         return 0
 
     version, revision, earlier, repo = resolve(args)
+    release = Release(version, earlier, revision, repo)
     day = tag_date(f"v{version}") if args.to is None else date.today().isoformat()
     if args.changelog and not (args.apply or args.output):
         print(f"{MARK.step} Would write {CHANGELOG.relative_to(ROOT)}: {version} — {day}; --apply writes it")
@@ -1512,20 +1551,19 @@ def main(argv=None):
     generated = False
     recorded = None
     if args.release_body:
-        notes, updated, generated = published_notes(
-            version, earlier, revision, repo, existing, day, ai=args.ai)
+        notes, updated, generated = published_notes(release, existing, day, ai=args.ai)
         if generated:
             CHANGELOG.write_text(updated, encoding="utf-8")
             print(f"{MARK.ok} Wrote localized notes for {version} into {CHANGELOG.relative_to(ROOT)} before publish", file=sys.stderr)
         recorded = notes
         compare = Changelog.parse(updated).compare_link(version) or compare_url(earlier, f"v{version}", repo)
-        body = release_body(notes, version, args.built_from, repo, compare)
+        body = release_body(notes, release, args.built_from, compare)
     else:
         changelog = Changelog.parse(existing or CHANGELOG_PREAMBLE)
         if args.changelog:
             changelog.require_bundled()
-        notes = notes_for(version, earlier, revision, repo, ai=args.ai)
-        body = section(version, day, notes, earlier, repo)
+        notes = notes_for(release, ai=args.ai)
+        body = release.section(day, notes)
         updated = changelog.with_section(version, body).text()
 
     if args.changelog and not args.release_body:

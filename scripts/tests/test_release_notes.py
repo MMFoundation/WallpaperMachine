@@ -142,12 +142,12 @@ class RenderTests(unittest.TestCase):
         ]
 
     def test_sections_are_ordered_and_linked(self):
-        body = release_notes.render("0.6.0", self.changes, "v0.5.0", REPOSITORY)
+        body = release_notes.render(release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY), self.changes)
         self.assertTrue(body.startswith("### English\n\n#### Features\n\n"))
         self.assertLess(body.index("#### Features"), body.index("#### Bug Fixes"))
         self.assertIn("- **panel** — Add a filter rail ([aaa1111](https://github.com/owner/repo/commit/aaa1111))", body)
         self.assertNotIn("Full changelog", body, "The section heading carries the compare link")
-        entry = release_notes.section("0.6.0", "2026-01-01", body, "v0.5.0", REPOSITORY)
+        entry = release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY).section("2026-01-01", body)
         self.assertTrue(entry.startswith(
             "## [0.6.0](https://github.com/owner/repo/compare/v0.5.0...v0.6.0) (2026-01-01)\n\n### English\n"))
 
@@ -158,7 +158,7 @@ class RenderTests(unittest.TestCase):
             release_notes.Change("fixes", "panel", "keep long names", "e" * 40, (12, 76)),
             release_notes.Change("performance", "", "Skip a pass", "d" * 40),
         ]
-        body = release_notes.render("0.6.0", changes, "v0.5.0", REPOSITORY)
+        body = release_notes.render(release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY), changes)
         self.assertIn(
             "- **panel** — Keep long names (closes [#12](https://github.com/owner/repo/issues/12), "
             "closes [#76](https://github.com/owner/repo/issues/76)) "
@@ -167,21 +167,21 @@ class RenderTests(unittest.TestCase):
         self.assertIn("#### Performance Improvements\n\n- Skip a pass ([ddddddd]", body)
 
     def test_internal_work_is_counted_not_listed(self):
-        body = release_notes.render("0.6.0", self.changes, "v0.5.0", REPOSITORY)
+        body = release_notes.render(release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY), self.changes)
         self.assertIn("Plus 2 documentation, test and tooling commits.", body)
         self.assertNotIn("Record a run", body)
 
     def test_repeated_wording_collapses(self):
         twice = self.changes + [release_notes.Change("fixes", "scene", "stop a crash", "eee5555")]
-        self.assertEqual(release_notes.render("0.6.0", twice, "v0.5.0", REPOSITORY).count("Stop a crash"), 1)
+        self.assertEqual(release_notes.render(release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY), twice).count("Stop a crash"), 1)
 
     def test_a_release_with_only_internal_work_says_so(self):
-        body = release_notes.render("0.6.0", self.changes[2:], "v0.5.0", REPOSITORY)
+        body = release_notes.render(release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY), self.changes[2:])
         self.assertIn("No user-visible changes since `v0.5.0`.", body)
 
     def test_a_first_release_links_the_commit_list(self):
-        body = release_notes.render("0.1.0", self.changes, None, REPOSITORY)
-        self.assertEqual(release_notes.heading("0.1.0", "2026-01-01", None, REPOSITORY),
+        body = release_notes.render(release_notes.Release("0.1.0", None, repo=REPOSITORY), self.changes)
+        self.assertEqual(release_notes.Release("0.1.0", None, repo=REPOSITORY).heading("2026-01-01"),
                          "## [0.1.0](https://github.com/owner/repo/commits/v0.1.0) (2026-01-01)")
         self.assertNotIn("Full changelog", body)
 
@@ -195,7 +195,7 @@ class RenderTests(unittest.TestCase):
 
 class ChangelogTests(unittest.TestCase):
     def section(self, version, body="### Fixed\n\n- Something\n"):
-        return release_notes.section(version, "2026-01-01", body)
+        return release_notes.Release(version).section("2026-01-01", body)
 
     def test_newest_version_lands_first(self):
         text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
@@ -210,12 +210,12 @@ class ChangelogTests(unittest.TestCase):
         self.assertLess(text.index("## [0.6.0]"), text.index("## [0.5.0]"))
 
     def test_the_heading_links_the_comparison_and_dates_the_version(self):
-        self.assertEqual(release_notes.heading("1.6.2", "2026-10-24", "v1.6.1", REPOSITORY),
+        self.assertEqual(release_notes.Release("1.6.2", "v1.6.1", repo=REPOSITORY).heading("2026-10-24"),
                          "## [1.6.2](https://github.com/owner/repo/compare/v1.6.1...v1.6.2) (2026-10-24)")
-        self.assertEqual(release_notes.heading("v1.6.2", "2026-10-24"),
+        self.assertEqual(release_notes.Release("v1.6.2").heading("2026-10-24"),
                          "## [1.6.2](https://github.com/WallpaperMachine/WallpaperMachine/commits/v1.6.2) (2026-10-24)")
-        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("1.6.2", release_notes.section(
-            "1.6.2", "2026-10-24", "### Fixed\n\n- Something\n", "v1.6.1", REPOSITORY)).text()
+        text = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("1.6.2", release_notes.Release(
+            "1.6.2", "v1.6.1", repo=REPOSITORY).section("2026-10-24", "### Fixed\n\n- Something\n")).text()
         self.assertEqual(release_notes.Changelog.parse(text).compare_link("1.6.2"),
                          "https://github.com/owner/repo/compare/v1.6.1...v1.6.2")
         self.assertIsNone(release_notes.Changelog.parse("## 1.6.1 — 2026-10-24\n\n- Old\n").compare_link("1.6.1"))
@@ -375,7 +375,8 @@ WAKE = translations("A crash on wake", "唤醒时不再崩溃", "잠자기에서
 class ModelReplyTests(unittest.TestCase):
     def notes(self, reply):
         return release_notes.render_model_notes(
-            "0.6.0", release_notes.parse_notes(release_notes.streamed_text(reply), COMMITS), "v0.5.0", REPOSITORY)
+            release_notes.parse_notes(release_notes.streamed_text(reply), COMMITS),
+            release_notes.Release("0.6.0", "v0.5.0", repo=REPOSITORY))
 
     def test_all_languages_keep_the_same_changes_in_order(self):
         body = self.notes(model_reply(trilingual(
@@ -464,7 +465,7 @@ class ModelReplyTests(unittest.TestCase):
         self.assertNotIn("](https://", body)
 
     def test_empty_notes_without_a_previous_tag_are_translated(self):
-        body = release_notes.render_model_notes("1.5.7", release_notes.empty_notes())
+        body = release_notes.render_model_notes(release_notes.empty_notes(), release_notes.Release("1.5.7"))
         self.assertIn("### English\n\nNo user-visible changes in this history.", body)
         self.assertIn("### 简体中文\n\n这段历史里没有用户能察觉的变化。", body)
         self.assertIn("### 한국어\n\n이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.", body)
@@ -472,12 +473,12 @@ class ModelReplyTests(unittest.TestCase):
 
     def test_empty_notes_are_one_sentence_in_each_language_block(self):
         self.assertEqual(
-            release_notes.render_model_notes("1.5.7", release_notes.empty_notes()),
+            release_notes.render_model_notes(release_notes.empty_notes(), release_notes.Release("1.5.7")),
             "### English\n\nNo user-visible changes in this history.\n\n"
             "### 简体中文\n\n这段历史里没有用户能察觉的变化。\n\n"
             "### 한국어\n\n이 기록에는 사용자에게 표시되는 변경 사항이 없습니다.\n")
         self.assertEqual(
-            release_notes.render_model_notes("1.5.7", release_notes.empty_notes(), "v1.5.6"),
+            release_notes.render_model_notes(release_notes.empty_notes(), release_notes.Release("1.5.7", "v1.5.6")),
             "### English\n\nNo user-visible changes since `v1.5.6`.\n\n"
             "### 简体中文\n\n自 `v1.5.6` 以来没有用户能察觉的变化。\n\n"
             "### 한국어\n\n`v1.5.6` 이후 사용자에게 표시되는 변경 사항이 없습니다.\n")
@@ -654,7 +655,8 @@ class ModelRangeTests(unittest.TestCase):
         self.links = suffix(self.fix, 41)
 
     def write(self, previous="v0.1.0", environ=KEY):
-        return release_notes.write_with_model("0.2.0", previous, "HEAD", REPOSITORY, self.root, self.reply, environ)
+        return release_notes.write_with_model(release_notes.Release("0.2.0", previous, "HEAD", REPOSITORY),
+                                              release_notes.Sources(self.root, self.reply, environ))
 
     def test_the_model_reads_user_visible_bodies_and_writes_all_languages(self):
         body = self.write()
@@ -681,13 +683,15 @@ class ModelRangeTests(unittest.TestCase):
     def test_only_a_feature_release_asks_for_highlights(self):
         self.write()
         self.assertIn("This is a feature release", self.reply.requests[0][2]["messages"][0]["content"])
-        release_notes.write_with_model("0.1.1", "v0.1.0", "HEAD", REPOSITORY, self.root, self.reply, KEY)
+        release_notes.write_with_model(release_notes.Release("0.1.1", "v0.1.0", "HEAD", REPOSITORY),
+                                       release_notes.Sources(self.root, self.reply, KEY))
         self.assertIn("This is a patch release", self.reply.requests[1][2]["messages"][0]["content"])
 
     def test_a_patch_replacing_an_unpublished_feature_release_asks_for_highlights(self):
         # 0.2.0 was tagged but never published: 0.2.1's notes start at 0.1.0 and are the
         # first anyone reads of 0.2.
-        release_notes.write_with_model("0.2.1", "v0.1.0", "HEAD", REPOSITORY, self.root, self.reply, KEY)
+        release_notes.write_with_model(release_notes.Release("0.2.1", "v0.1.0", "HEAD", REPOSITORY),
+                                       release_notes.Sources(self.root, self.reply, KEY))
         self.assertIn("This is a feature release", self.reply.requests[0][2]["messages"][0]["content"])
 
     def test_a_developer_note_is_printed_as_written_in_every_language(self):
@@ -705,8 +709,8 @@ class ModelRangeTests(unittest.TestCase):
         self.assertIn("### 简体中文\n\n#### 开发者的话\n\n抱歉。\n\n我们会多测试。\n\n#### 问题修复", notes)
         self.assertIn("### 한국어\n\n#### 개발자의 말\n\n죄송합니다.\n\n더 많이 테스트하겠습니다.\n\n#### 버그 수정", notes)
         self.assertNotIn("Sorry", self.reply.requests[-1][2]["messages"][0]["content"], "The model never sees the note")
-        release_notes.Changelog.parse(release_notes.section("0.2.0", "2026-01-01", notes)).require_bundled(root=self.root)
-        page = release_notes.release_body(notes, "0.2.0", repo=REPOSITORY).split(release_notes.NOTES_END)[0]
+        release_notes.Changelog.parse(release_notes.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
+        page = release_notes.release_body(notes, release_notes.Release("0.2.0", repo=REPOSITORY)).split(release_notes.NOTES_END)[0]
         self.assertIn("#### A note from the developer\n\nSorry about this bug.", page)
         self.assertNotIn("抱歉", page)
 
@@ -716,7 +720,8 @@ class ModelRangeTests(unittest.TestCase):
         (notes_dir / "0.2.0.md").write_text("Sorry about this bug.\n", encoding="utf-8")
         asked = []
         with self.assertRaisesRegex(release_notes.NotesError, "is missing"):
-            release_notes.write_with_model("0.2.0", "v0.1.0", "HEAD", REPOSITORY, self.root, self.reply, KEY, asked.append)
+            release_notes.write_with_model(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
+                                           release_notes.Sources(self.root, self.reply, KEY, asked.append))
         self.assertEqual(asked, [], "Nobody is looked up for notes that cannot be written")
 
     def test_a_developer_note_is_plain_paragraphs(self):
@@ -751,9 +756,10 @@ class ModelRangeTests(unittest.TestCase):
         notes = self.write()
         self.assertIn("### 简体中文\n\n![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.zh-Hans.png)\n", notes)
         self.assertIn("### 한국어\n\n![WallpaperMachine 0.2.0](Resources/ReleaseBanners/0.2.0.ko.jpg)\n", notes)
-        release_notes.Changelog.parse(release_notes.section("0.2.0", "2026-01-01", notes)).require_bundled(root=self.root)
+        release_notes.Changelog.parse(release_notes.Release("0.2.0").section("2026-01-01", notes)).require_bundled(root=self.root)
         compare = release_notes.compare_url("v0.1.0", "v0.2.0", REPOSITORY)
-        page = release_notes.release_body(notes, "0.2.0", repo=REPOSITORY, compare=compare).split(release_notes.NOTES_END)[0]
+        page = release_notes.release_body(notes, release_notes.Release("0.2.0", repo=REPOSITORY),
+                                          compare=compare).split(release_notes.NOTES_END)[0]
         self.assertTrue(page.startswith(
             f"### English\n\n![WallpaperMachine 0.2.0](https://raw.githubusercontent.com/{REPOSITORY}/v0.2.0/"
             "Resources/ReleaseBanners/0.2.0.jpg)\n\n#### Bug Fixes"))
@@ -764,7 +770,7 @@ class ModelRangeTests(unittest.TestCase):
         self.assertNotIn("한국어", page)
         self.assertNotIn("레이어", page)
         self.assertEqual(page.count("**Full changelog**:"), 1)
-        self.assertNotIn("![", release_notes.release_body(notes, "0.2.0"), "Without a repository the page has no address for it")
+        self.assertNotIn("![", release_notes.release_body(notes, release_notes.Release("0.2.0")), "Without a repository the page has no address for it")
 
     def test_a_squash_merge_brings_the_body_of_every_commit_it_lists(self):
         long = "Rotate moves through all wallpapers in order or shuffled. " * 40
@@ -789,7 +795,8 @@ class ModelRangeTests(unittest.TestCase):
 
     def test_a_range_without_commits_needs_no_request(self):
         git("tag", "v0.2.0", cwd=self.root)
-        body = release_notes.write_with_model("1.5.7", "v0.2.0", "HEAD", REPOSITORY, self.root, self.reply, {})
+        body = release_notes.write_with_model(release_notes.Release("1.5.7", "v0.2.0", "HEAD", REPOSITORY),
+                                              release_notes.Sources(self.root, self.reply, {}))
         self.assertIn("### English\n\nNo user-visible changes since `v0.2.0`.", body)
         self.assertIn("### 简体中文\n\n自 `v0.2.0` 以来没有用户能察觉的变化。", body)
         self.assertIn("### 한국어\n\n`v0.2.0` 이후 사용자에게 표시되는 변경 사항이 없습니다.", body)
@@ -800,7 +807,8 @@ class ModelRangeTests(unittest.TestCase):
         # The repository's bump-only range is also empty after filtering.
         commit(self.root, "chore: bump version to 1.5.7")
         previous = release_notes.git("rev-parse", "HEAD~1", cwd=self.root).strip()
-        body = release_notes.write_with_model("1.5.7", previous, "HEAD", REPOSITORY, self.root, self.reply, {})
+        body = release_notes.write_with_model(release_notes.Release("1.5.7", previous, "HEAD", REPOSITORY),
+                                              release_notes.Sources(self.root, self.reply, {}))
         self.assertIn("### 한국어", body)
         self.assertEqual(self.reply.requests, [])
 
@@ -812,7 +820,7 @@ class ModelRangeTests(unittest.TestCase):
     def test_the_release_page_keeps_only_english_notes_and_links_without_raw_commit_messages(self):
         original = self.write()
         compare = release_notes.compare_url("v0.1.0", "v0.2.0", REPOSITORY)
-        body = release_notes.release_body(original, "0.2.0", "abc1234", compare=compare)
+        body = release_notes.release_body(original, release_notes.Release("0.2.0"), "abc1234", compare=compare)
         notes, page = body.split(release_notes.NOTES_END)
         self.assertIn(f"### English\n\n#### Bug Fixes\n\n- Layers stay in place{self.links}\n", notes)
         self.assertNotIn("### 简体中文", notes)
@@ -920,18 +928,19 @@ class PublishTests(unittest.TestCase):
 
     def changelog(self, body, version="0.2.0", previous=None):
         return release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            version, release_notes.section(version, "2026-01-01", body, previous, REPOSITORY)).text()
+            version, release_notes.Release(version, previous, repo=REPOSITORY).section("2026-01-01", body)).text()
 
     def test_recorded_bilingual_notes_are_reused_exactly(self):
         text = self.changelog(LEGACY_RECORDED)
         transport = Transport(model_reply(trilingual(fixed=[LAYERS])))
         notes, updated, generated = release_notes.published_notes(
-            "0.2.0", "v0.1.0", "HEAD", REPOSITORY, text, "2026-09-29", ai=True, transport=transport)
+            release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), text, "2026-09-29", ai=True,
+            sources=release_notes.Sources(transport=transport))
         self.assertFalse(generated)
         self.assertEqual(updated, text)
         self.assertEqual(notes, release_notes.recorded_notes(text, "0.2.0"))
         self.assertEqual(transport.requests, [])
-        page = release_notes.release_body(notes, "0.2.0")
+        page = release_notes.release_body(notes, release_notes.Release("0.2.0"))
         self.assertIn("Layers stay in place.", page)
         self.assertNotIn("图层保持原位", page)
 
@@ -946,8 +955,8 @@ class PublishTests(unittest.TestCase):
         commit(root, "fix(scene): keep layers in place\n\nCloses #41")
         transport = Transport(model_reply(trilingual(commits=(head(root)[:9],), fixed=[LAYERS])))
         notes, updated, generated = release_notes.published_notes(
-            "1.5.7", None, "HEAD", REPOSITORY, self.changelog(LEGACY_RECORDED, "1.5.6"), "2026-01-01",
-            ai=True, cwd=root, transport=transport, environ=KEY)
+            release_notes.Release("1.5.7", None, "HEAD", REPOSITORY), self.changelog(LEGACY_RECORDED, "1.5.6"), "2026-01-01",
+            ai=True, sources=release_notes.Sources(cwd=root, transport=transport, environ=KEY))
         self.assertTrue(generated)
         self.assertEqual(len(transport.requests), 1)
         self.assertEqual(notes, release_notes.recorded_notes(updated, "1.5.7"))
@@ -962,11 +971,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(release_notes.Changelog.parse(updated).sections[1].text,
                          release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED, "1.5.6")).sections[0].text)
         reused, untouched, regenerated = release_notes.published_notes(
-            "1.5.7", None, "HEAD", REPOSITORY, updated, "2026-09-29", ai=True,
-            cwd=root, transport=transport, environ={})
+            release_notes.Release("1.5.7", None, "HEAD", REPOSITORY), updated, "2026-09-29", ai=True,
+            sources=release_notes.Sources(cwd=root, transport=transport, environ={}))
         self.assertEqual((reused, untouched, regenerated), (notes, updated, False))
         self.assertEqual(len(transport.requests), 1)
-        page = release_notes.release_body(notes, "1.5.7")
+        page = release_notes.release_body(notes, release_notes.Release("1.5.7"))
         self.assertIn("- Layers stay in place", page.split(release_notes.NOTES_END, 1)[0])
         self.assertNotIn("图层保持原位", page)
         self.assertNotIn("레이어", page)
@@ -989,19 +998,20 @@ class PublishTests(unittest.TestCase):
         text = self.changelog(LEGACY_RECORDED, "1.5.7")
         with self.assertRaisesRegex(release_notes.NotesError, "Korean"):
             release_notes.published_notes(
-                "1.5.7", "v1.5.6", "missing-revision", REPOSITORY, text, "2026-09-29",
-                ai=True, transport=transport, environ={})
+                release_notes.Release("1.5.7", "v1.5.6", "missing-revision", REPOSITORY), text, "2026-09-29",
+                ai=True, sources=release_notes.Sources(transport=transport, environ={}))
         self.assertEqual(transport.requests, [])
 
     def test_recorded_trilingual_notes_are_reused_and_published_in_english(self):
         text = self.changelog(TRILINGUAL_RECORDED, "1.5.7", "v1.5.6")
         transport = Transport(model_reply(trilingual(fixed=[LAYERS])))
         notes, updated, generated = release_notes.published_notes(
-            "1.5.7", "v1.5.6", "missing-revision", REPOSITORY, text, "2026-09-29",
-            ai=True, transport=transport, environ={})
+            release_notes.Release("1.5.7", "v1.5.6", "missing-revision", REPOSITORY), text, "2026-09-29",
+            ai=True, sources=release_notes.Sources(transport=transport, environ={}))
         self.assertEqual((notes, updated, generated), (TRILINGUAL_RECORDED, text, False))
         self.assertEqual(transport.requests, [])
-        page = release_notes.release_body(notes, "1.5.7", compare=release_notes.Changelog.parse(text).compare_link("1.5.7"))
+        page = release_notes.release_body(notes, release_notes.Release("1.5.7"),
+                                          compare=release_notes.Changelog.parse(text).compare_link("1.5.7"))
         page = page.split(release_notes.NOTES_END, 1)[0]
         self.assertIn("Layers stay in place.", page)
         self.assertIn("- Layers stay in place (closes [#41](https://github.com/owner/repo/issues/41)) ([abcdef1]", page)
@@ -1035,10 +1045,10 @@ class PublishTests(unittest.TestCase):
         listed = "### Fixed\n\n- Something\n"
         with self.assertRaises(release_notes.NotesError):
             release_notes.published_notes(
-                "0.2.0", "v0.1.0", "HEAD", REPOSITORY, self.changelog(listed), "2026-01-01", ai=True)
+                release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), self.changelog(listed), "2026-01-01", ai=True)
         with self.assertRaises(release_notes.NotesError):
             release_notes.published_notes(
-                "0.2.0", "v0.1.0", "HEAD", REPOSITORY, release_notes.CHANGELOG_PREAMBLE, "2026-01-01", ai=False)
+                release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), release_notes.CHANGELOG_PREAMBLE, "2026-01-01", ai=False)
         with self.assertRaises(release_notes.NotesError):
             release_notes.require_localized_notes(listed, "0.2.0")
 
@@ -1090,7 +1100,7 @@ class PublishTests(unittest.TestCase):
             body = TRILINGUAL_RECORDED.replace("### 한국어\n", f"### 한국어\n\n![배경화면]({path})\n")
             text = self.changelog(body, "1.5.7")
             self.assertEqual(release_notes.Changelog.parse(text).require_bundled(root=root).text(), text)
-            page = release_notes.release_body(body, "1.5.7", repo=REPOSITORY)
+            page = release_notes.release_body(body, release_notes.Release("1.5.7", repo=REPOSITORY))
             self.assertNotIn("![", page, "The Korean banner must never appear in English release notes")
 
     def test_every_banner_the_changelog_names_is_committed(self):
@@ -1100,10 +1110,10 @@ class PublishTests(unittest.TestCase):
 
     def test_missing_historical_translation_blocks_publication(self):
         text = release_notes.Changelog.parse(self.changelog(LEGACY_RECORDED)).with_section(
-            "0.1.0", release_notes.section("0.1.0", "2026-01-01", "### English\n- Added a filter\n")).text()
+            "0.1.0", release_notes.Release("0.1.0").section("2026-01-01", "### English\n- Added a filter\n")).text()
         with self.assertRaises(release_notes.NotesError):
             release_notes.published_notes(
-                "0.2.0", "v0.1.0", "HEAD", REPOSITORY, text, "2026-09-29", ai=True)
+                release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), text, "2026-09-29", ai=True)
 
     def test_publish_rejects_headings_the_app_cannot_parse(self):
         unreleased = (
@@ -1130,13 +1140,13 @@ class PublishTests(unittest.TestCase):
             with self.subTest(heading=name):
                 with self.assertRaises(release_notes.NotesError) as raised:
                     release_notes.published_notes(
-                        "0.2.0", "v0.1.0", "HEAD", REPOSITORY, text, "2026-09-29", ai=True)
+                        release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), text, "2026-09-29", ai=True)
                 self.assertIn(needle, str(raised.exception))
 
     def test_publish_reuses_prefixed_version_without_generating_a_duplicate(self):
         recorded = "## V0.2.0 — 2026-01-01\n\n" + LEGACY_RECORDED
         notes, bundled, generated = release_notes.published_notes(
-            "0.2.0", "v0.1.0", "HEAD", REPOSITORY, recorded, "2026-09-29")
+            release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY), recorded, "2026-09-29")
         self.assertEqual(notes.strip(), LEGACY_RECORDED.strip())
         self.assertEqual(bundled, recorded)
         self.assertFalse(generated)
@@ -1158,7 +1168,7 @@ class PublishTests(unittest.TestCase):
                 release_notes.Changelog.parse(text).require_bundled()
 
     def test_a_heading_inside_an_inserted_section_is_refused_like_any_other(self):
-        entry = release_notes.section("0.2.0", "2026-01-01", LEGACY_RECORDED + "\n## Also see\n\n" + LEGACY_RECORDED)
+        entry = release_notes.Release("0.2.0").section("2026-01-01", LEGACY_RECORDED + "\n## Also see\n\n" + LEGACY_RECORDED)
         with self.assertRaisesRegex(release_notes.NotesError, "Also see"):
             release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section("0.2.0", entry).require_bundled()
 
@@ -1253,9 +1263,9 @@ class RepositoryRangeTests(unittest.TestCase):
 
     def test_a_rebuild_keeps_what_was_recorded_and_lists_only_the_rest(self):
         recorded = release_notes.Changelog.parse(release_notes.CHANGELOG_PREAMBLE).with_section(
-            "0.2.0", release_notes.section("0.2.0", "2026-01-01", "Written by the model.\n")).text()
+            "0.2.0", release_notes.Release("0.2.0").section("2026-01-01", "Written by the model.\n")).text()
         text = release_notes.rebuild_changelog(REPOSITORY, self.root, recorded)
-        self.assertIn(release_notes.heading("0.2.0", "2026-01-01") + "\n\nWritten by the model.\n\n## [0.1.0]", text)
+        self.assertIn(release_notes.Release("0.2.0").heading("2026-01-01") + "\n\nWritten by the model.\n\n## [0.1.0]", text)
         self.assertNotIn("Second fix", text)
         self.assertIn("First feature", text)
 
@@ -1457,7 +1467,8 @@ class ThanksRangeTests(unittest.TestCase):
 
     def test_every_language_block_of_the_model_notes_ends_with_the_thanks(self):
         reply = Transport(model_reply(trilingual(commits=(self.short,), new=[LAYERS])))
-        body = release_notes.write_with_model("0.2.0", "v0.1.0", "HEAD", REPOSITORY, self.root, reply, KEY)
+        body = release_notes.write_with_model(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
+                                              release_notes.Sources(self.root, reply, KEY))
         blocks = release_notes.language_blocks(body)
         mention = "[@contributor](https://github.com/contributor)"
         self.assertTrue(blocks["english"].rstrip().endswith(f"Thanks to {mention} for contributing to this release."))
@@ -1466,17 +1477,19 @@ class ThanksRangeTests(unittest.TestCase):
         self.assertNotIn("contributor", reply.requests[0][2]["messages"][0]["content"].lower(),
                          "The script writes the thanks; the model is not asked to")
         release_notes.require_localized_notes(body, "0.2.0")
-        page = release_notes.release_body(body, "0.2.0", repo=REPOSITORY)
+        page = release_notes.release_body(body, release_notes.Release("0.2.0", repo=REPOSITORY))
         self.assertIn(f"Thanks to {mention}", page)
         self.assertNotIn("感谢", page)
 
     def test_the_listing_thanks_them_too(self):
-        body = release_notes.notes_for("0.2.0", "v0.1.0", "HEAD", REPOSITORY, cwd=self.root, environ={})
+        body = release_notes.notes_for(release_notes.Release("0.2.0", "v0.1.0", "HEAD", REPOSITORY),
+                                       sources=release_notes.Sources(cwd=self.root, environ={}))
         self.assertTrue(body.rstrip().endswith("Thanks to [@contributor](https://github.com/contributor) "
                                                "for contributing to this release."))
 
     def test_a_range_of_maintainer_commits_thanks_nobody(self):
-        body = release_notes.notes_for("0.2.0", "HEAD~2", "HEAD", REPOSITORY, cwd=self.root, environ={})
+        body = release_notes.notes_for(release_notes.Release("0.2.0", "HEAD~2", "HEAD", REPOSITORY),
+                                       sources=release_notes.Sources(cwd=self.root, environ={}))
         self.assertNotIn("Thanks", body)
 
 
