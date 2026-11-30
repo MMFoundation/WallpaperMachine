@@ -707,18 +707,22 @@ def _reject_power_source_mismatches(runs: list[dict]) -> None:
             run["accepted"] = False
 
 
+def _reject_condition_frame_rate_outliers(accepted: list[dict]) -> None:
+    frames = [run["metrics"]["frames_per_s"] for run in accepted if run["metrics"].get("frames_per_s")]
+    middle = median(frames)
+    if not middle:
+        return
+    for run in accepted:
+        value = run["metrics"].get("frames_per_s")
+        if value is not None and abs(value - middle) > FRAME_TOLERANCE * middle:
+            run["reasons"].append(f"frame rate {value:.2f}/s is off its median {middle:.2f}/s")
+            run["accepted"] = False
+
+
 def _reject_frame_rate_outliers(runs: list[dict]) -> None:
     for label in {run["condition"] for run in runs}:
         accepted = [run for run in runs if run["condition"] == label and run["accepted"]]
-        frames = [run["metrics"]["frames_per_s"] for run in accepted if run["metrics"].get("frames_per_s")]
-        middle = median(frames)
-        if not middle:
-            continue
-        for run in accepted:
-            value = run["metrics"].get("frames_per_s")
-            if value is not None and abs(value - middle) > FRAME_TOLERANCE * middle:
-                run["reasons"].append(f"frame rate {value:.2f}/s is off its median {middle:.2f}/s")
-                run["accepted"] = False
+        _reject_condition_frame_rate_outliers(accepted)
 
 
 def reject_runs(runs: list[dict]) -> None:
@@ -898,6 +902,16 @@ def identity_run(session, condition, settings, surface, name, frames, hash_frame
     return {"status": status, "log": str(log), "hashes": hashes}
 
 
+def _identity_exit_code(results: dict, skips: list, require_comparable: bool) -> int:
+    if not results:
+        print(f"{MARK.missing} No wallpaper was compared", file=sys.stderr)
+        return 1
+    if require_comparable and skips:
+        return 1
+    accepted = ("identical",) if require_comparable else ("identical", "nondeterministic")
+    return 0 if all(entry["verdict"] in accepted for entry in results.values()) else 1
+
+
 def run_identity(args) -> int:
     session = Session(args, "identity")
     first, second = args.first, args.second
@@ -920,14 +934,8 @@ def run_identity(args) -> int:
             print(f"{MARK.step} {key}: {entry['verdict']} ({len(entry['comparable_frames'])} comparable, "
                   f"{len(entry['nondeterministic_frames'])} nondeterministic)")
     session.write()
-    if not results:
-        print(f"{MARK.missing} No wallpaper was compared", file=sys.stderr)
-        return 1
-    require_comparable = getattr(args, "require_comparable", False)
-    if require_comparable and session.report.get("skips"):
-        return 1
-    accepted = ("identical",) if require_comparable else ("identical", "nondeterministic")
-    return 0 if all(entry["verdict"] in accepted for entry in results.values()) else 1
+    return _identity_exit_code(results, session.report.get("skips") or [],
+                               getattr(args, "require_comparable", False))
 
 
 def judge_identity(first_a: dict[int, str], first_b: dict[int, str], second: dict[int, str]) -> dict:
@@ -1266,7 +1274,7 @@ def main(argv=None) -> int:
     identity.add_argument("--hash-every", type=int, default=60, help="Hash every k-th draw (default 60)")
     identity.add_argument("--no-diff", action="store_true", help="Do not count the differing pixels")
     identity.add_argument("--require-comparable", action="store_true",
-                          help="Fail when a wallpaper has zero deterministic frames to compare")
+                          help="Fail when any requested wallpaper is skipped or has zero deterministic frames to compare")
     identity.set_defaults(handler=run_identity)
 
     cost = commands.add_parser("cost", help="What does B cost against A?")
