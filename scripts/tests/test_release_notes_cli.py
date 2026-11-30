@@ -234,12 +234,26 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(run, Run(0, f"OK CHANGELOG.md: 0.3.0 — {self.today}\n"))
         self.assertEqual(self.written(), release_notes.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.1.0", self.today) + notes)
 
+    def test_an_empty_changelog_gets_the_preamble_above_its_first_section(self):
+        self.changelog.write_text("", encoding="utf-8")
+        notes = self.model_writes(self.later)
+        run = self.script(["--tag", "v0.3.0", "--to", "HEAD", "--ai", "--changelog", "--apply"], asks=[ASKED_FOR_NEXT])
+        self.assertEqual(run, Run(0, f"OK CHANGELOG.md: 0.3.0 — {self.today}\n"))
+        self.assertEqual(self.written(), release_notes.CHANGELOG_PREAMBLE + self.heading("0.3.0", "v0.2.0", self.today) + notes)
+
     def test_a_section_for_review_goes_to_the_output_and_nowhere_else(self):
         notes = self.model_writes(self.fix, 41)
         run = self.script(["--ai", "--changelog", "--output", str(self.output)], asks=[ASKED_FOR_TAGGED])
         self.assertEqual(run, Run(0, f"+ Would write CHANGELOG.md: 0.2.0 — {History.DAY}; --apply writes it\n"
                                      f"OK Notes for 0.2.0 (v0.1.0..v0.2.0, written by the release-notes model): {self.output}\n"))
         self.assertEqual(self.output.read_text(encoding="utf-8"), self.heading("0.2.0", "v0.1.0", History.DAY) + notes + "\n")
+        self.assertIsNone(self.written())
+
+    def test_notes_for_the_whole_history_report_a_range_from_the_first_release(self):
+        run = self.script(["--tag", "v0.1.0", "--previous", "", "--output", str(self.output)], asks=[])
+        self.assertEqual(run, Run(0, f"OK Notes for 0.1.0 (first release..v0.1.0): {self.output}\n"))
+        self.assertTrue(self.output.read_text(encoding="utf-8").startswith(
+            f"## [0.1.0](https://github.com/{REPOSITORY}/commits/v0.1.0) ({History.DAY})\n\n### English\n"))
         self.assertIsNone(self.written())
 
     def test_the_build_workflow_writes_a_missing_section_once_and_then_reuses_it(self):
