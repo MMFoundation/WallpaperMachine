@@ -19,8 +19,8 @@ use wallpaper_core::project::SceneTemplate;
 use wallpaper_core::{
     AudioResponseTuning, AudioSpectrum128, AudioSpectrumFull, DisplaySelector,
     DisplaySnapshotEntry, EngineError, FirstFrameCallback, PropertyPreview, RecoveryOutcome,
-    RecoveryReason, SceneBackend, SceneCapabilityProbe, SceneDemandReasons, SceneResolution,
-    SceneUpdateMode, SceneWindowEntry, WallpaperAssignment, WallpaperEngine,
+    RecoveryReason, RendererSwitch, SceneBackend, SceneCapabilityProbe, SceneDemandReasons,
+    SceneResolution, SceneUpdateMode, SceneWindowEntry, WallpaperAssignment, WallpaperEngine,
     media::audio::{
         AudioCaptureBackend, AudioCaptureController, AudioVolume, PlatformAudioCaptureBackend,
         RESTART_RETRY_DELAYS, RestartOutcome, TAP_STALL_REBUILD_LIMIT, TAP_STALL_TIMEOUT,
@@ -837,23 +837,28 @@ impl EngineFacade for RealEngineFacade {
     }
 
     fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_optimization_enabled(enabled)
+        self.engine
+            .set_renderer_switch(RendererSwitch::SceneOptimization, enabled)
     }
 
     fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_on_demand_enabled(enabled)
+        self.engine
+            .set_renderer_switch(RendererSwitch::SceneOnDemand, enabled)
     }
 
     fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_video_plane_sampling_enabled(enabled)
+        self.engine
+            .set_renderer_switch(RendererSwitch::VideoPlaneSampling, enabled)
     }
 
     fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_display_framing_enabled(enabled)
+        self.engine
+            .set_renderer_switch(RendererSwitch::DisplayFraming, enabled)
     }
 
     fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_metalfx_upscaling_enabled(enabled)
+        self.engine
+            .set_renderer_switch(RendererSwitch::MetalFxUpscaling, enabled)
     }
 
     fn set_audio_response_tuning(&self, tuning: AudioResponseTuning) -> Result<(), EngineError> {
