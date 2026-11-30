@@ -333,23 +333,9 @@ pub struct SetSceneQuality {
     pub quality: crate::config::SceneQualityCfg,
 }
 
-pub struct SetSceneOptimizationEnabled {
-    pub enabled: bool,
-}
-
-pub struct SetMetalFxUpscalingEnabled {
-    pub enabled: bool,
-}
-
-pub struct SetSceneOnDemandEnabled {
-    pub enabled: bool,
-}
-
-pub struct SetSceneVideoPlaneSamplingEnabled {
-    pub enabled: bool,
-}
-
-pub struct SetSceneDisplayFramingEnabled {
+/// Saves one process-wide renderer switch, then pushes it to the renderer.
+pub struct SetRendererSwitch {
+    pub switch: wallpaper_core::RendererSwitch,
     pub enabled: bool,
 }
 
@@ -569,13 +555,9 @@ pub type SetRenderScaleReply = AllSnapshotsReply;
 pub type SetFrameRateCapReply = AllSnapshotsReply;
 pub type SetQualityThrottleReply = AllSnapshotsReply;
 pub type SetBatteryQualityProfileReply = AllSnapshotsReply;
-pub type SetSceneOptimizationEnabledReply = AllSnapshotsReply;
+pub type SetRendererSwitchReply = AllSnapshotsReply;
 pub type SetSceneResolutionReply = AllSnapshotsReply;
 pub type SetSceneQualityReply = AllSnapshotsReply;
-pub type SetSceneOnDemandEnabledReply = AllSnapshotsReply;
-pub type SetMetalFxUpscalingEnabledReply = AllSnapshotsReply;
-pub type SetSceneVideoPlaneSamplingEnabledReply = AllSnapshotsReply;
-pub type SetSceneDisplayFramingEnabledReply = AllSnapshotsReply;
 pub type SetAudioResponseTuningReply = AllSnapshotsReply;
 pub type SetAudioResponseTargetAppReply = AllSnapshotsReply;
 pub type SetWebAudioSubscribedReply = Result<(), BridgeError>;

@@ -70,7 +70,7 @@ impl From<BridgeBatteryMode> for crate::config::BatteryModeCfg {
     }
 }
 use wallpaper_core::{
-    DisplaySelector, FirstFrameCallback, WallpaperAssignment, WallpaperEngine,
+    DisplaySelector, FirstFrameCallback, RendererSwitch, WallpaperAssignment, WallpaperEngine,
     project::{ScalingMode, SceneHandle, SceneResult},
 };
 
@@ -104,20 +104,19 @@ use crate::{
             SetMirrorScalingMode, SetMirrorTarget, SetMirrorTargetFps, SetMirrorVolume, SetMuted,
             SetAudioGain, SetAudioSuppressed, SetBatteryMode, SetBatteryQualityProfile,
             SetFrameRateCap, SetLabelLanguages, SetMediaIntegrationEnabled,
-            SetMetalFxUpscalingEnabled, SetPresentationUnloaded, SetPresentationSuspended,
+            SetPresentationUnloaded, SetPresentationSuspended,
             SetPropertyPath,
             SetQualityThrottle, SetRenderScale,
             SetVerboseLogging,
-            SetRendererCountersEnabled, SetScalingFactor, SetScalingMode,
-            SetSceneOnDemandEnabled, SetSceneOptimizationEnabled, SetSceneQuality,
-            SetSceneDisplayFramingEnabled, SetSceneResolution, SetSceneVideoPlaneSamplingEnabled,
+            SetRendererCountersEnabled, SetRendererSwitch, SetScalingFactor, SetScalingMode,
+            SetSceneQuality, SetSceneResolution,
             SetTargetFps, SetVolume,
             SetLockScreenAudioDemand, SetWallpaperRenderScale, SetWallpaperSceneQuality,
             SetWebAudioSubscribed, Shutdown,
         },
         state::BridgeActorState,
     },
-    config::{ConfigStore, SceneResolutionCfg},
+    config::{AppConfig, ConfigStore, RendererSwitchConfig, SceneResolutionCfg},
     engine::{EngineFacade, LoadJournal, RealEngineFacade, SceneControl},
     media::SystemMediaStore,
     paths::BridgePaths,
@@ -289,53 +288,7 @@ impl<E: crate::engine::EngineFacade> BridgeBuilder<E> {
 
         let config = &state.app_config;
         crate::logging::ApplicationLogger::set_verbose(config.diagnostics.verbose_logging);
-        log::info!("Requested render scale: {}", config.quality.render_scale);
-        log::info!("Requested battery mode: {:?}", config.power.on_battery);
-        log::info!(
-            "Requested battery profile: target FPS {}, render scale {}",
-            config.quality.battery.target_fps,
-            config.quality.battery.render_scale,
-        );
-        match config.quality.frame_rate_cap {
-            Some(cap) => log::info!("Requested frame-rate cap: {}", cap),
-            None => log::info!("Requested frame-rate cap: no cap"),
-        }
-        log::info!(
-            "Requested scene optimization: {}",
-            config.quality.scene_optimization_enabled,
-        );
-        log::info!(
-            "Requested on-demand rendering: {}",
-            config.quality.scene_on_demand_enabled,
-        );
-        log::info!(
-            "Requested scene resolution: {:?}",
-            config.quality.scene_resolution,
-        );
-        log::info!(
-            "Requested scene quality: {}",
-            config.quality.scene.to_scene().key(),
-        );
-        log::info!(
-            "Requested video-plane sampling: {}",
-            config.experimental.scene_video_plane_sampling,
-        );
-        log::info!(
-            "Requested SDR display framing: {}",
-            config.experimental.scene_display_framing,
-        );
-        log::info!(
-            "Requested MetalFX upscaling: {}",
-            config.quality.metalfx_upscaling_enabled,
-        );
-        let audio_tuning = config.effective_audio_response_tuning();
-        log::info!(
-            "Requested audio response tuning: sensitivity={:.2}, noise_floor_db={:.1}, smoothing={:.2}, target_app={:?}",
-            audio_tuning.sensitivity,
-            audio_tuning.noise_floor_db,
-            audio_tuning.smoothing,
-            config.effective_audio_response_target_app(),
-        );
+        log_requested_settings(config);
 
         let engine = ArcEngineFacade::new(engine);
         let pointer_control = std::sync::Arc::new(MousePollingControl::new());
@@ -411,6 +364,40 @@ impl<E: crate::engine::EngineFacade> BridgeBuilder<E> {
             wake_check_grace,
         })
     }
+}
+
+/// Logs what the saved configuration asks of the renderer, as the bridge starts.
+fn log_requested_settings(config: &AppConfig) {
+    log::info!("Requested render scale: {}", config.quality.render_scale);
+    log::info!("Requested battery mode: {:?}", config.power.on_battery);
+    log::info!(
+        "Requested battery profile: target FPS {}, render scale {}",
+        config.quality.battery.target_fps,
+        config.quality.battery.render_scale,
+    );
+    match config.quality.frame_rate_cap {
+        Some(cap) => log::info!("Requested frame-rate cap: {}", cap),
+        None => log::info!("Requested frame-rate cap: no cap"),
+    }
+    for switch in RendererSwitch::ALL {
+        log::info!("Requested {}: {}", switch.label(), switch.saved(config));
+    }
+    log::info!(
+        "Requested scene resolution: {:?}",
+        config.quality.scene_resolution,
+    );
+    log::info!(
+        "Requested scene quality: {}",
+        config.quality.scene.to_scene().key(),
+    );
+    let audio_tuning = config.effective_audio_response_tuning();
+    log::info!(
+        "Requested audio response tuning: sensitivity={:.2}, noise_floor_db={:.1}, smoothing={:.2}, target_app={:?}",
+        audio_tuning.sensitivity,
+        audio_tuning.noise_floor_db,
+        audio_tuning.smoothing,
+        config.effective_audio_response_target_app(),
+    );
 }
 
 /// Raw `engine.openUserShortcut` event before `BridgeActor` resolves its owning
@@ -1055,6 +1042,17 @@ impl EngineFacade for ArcEngineFacade {
         callback: Option<wallpaper_core::AudioRequirementCallback>,
     ) {
         self.0.set_audio_requirement_callback(callback);
+    }
+}
+
+impl WallpaperBridge {
+    /// Saves one renderer switch and pushes it, for the five uniffi switch setters.
+    async fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<BridgeSnapshotBundle, BridgeError> {
+        self.actor.ask(SetRendererSwitch { switch, enabled }).await
     }
 }
 
@@ -2114,7 +2112,8 @@ impl WallpaperBridge {
         &self,
         enabled: bool,
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
-        self.actor.ask(SetSceneOptimizationEnabled { enabled }).await
+        self.set_renderer_switch(RendererSwitch::SceneOptimization, enabled)
+            .await
     }
 
     /// Turns whole-scene on-demand updating on or off for the renderer
@@ -2136,7 +2135,8 @@ impl WallpaperBridge {
         &self,
         enabled: bool,
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
-        self.actor.ask(SetSceneOnDemandEnabled { enabled }).await
+        self.set_renderer_switch(RendererSwitch::SceneOnDemand, enabled)
+            .await
     }
 
     /// Lets a native Metal scene's materials sample a video's NV12 planes
@@ -2158,8 +2158,7 @@ impl WallpaperBridge {
         &self,
         enabled: bool,
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
-        self.actor
-            .ask(SetSceneVideoPlaneSamplingEnabled { enabled })
+        self.set_renderer_switch(RendererSwitch::VideoPlaneSampling, enabled)
             .await
     }
 
@@ -2185,8 +2184,7 @@ impl WallpaperBridge {
         &self,
         enabled: bool,
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
-        self.actor
-            .ask(SetSceneDisplayFramingEnabled { enabled })
+        self.set_renderer_switch(RendererSwitch::DisplayFraming, enabled)
             .await
     }
 
@@ -2223,7 +2221,8 @@ impl WallpaperBridge {
         &self,
         enabled: bool,
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
-        self.actor.ask(SetMetalFxUpscalingEnabled { enabled }).await
+        self.set_renderer_switch(RendererSwitch::MetalFxUpscaling, enabled)
+            .await
     }
 
     /// Tunes the process-wide 30 Hz audio-response spectrum analyser.

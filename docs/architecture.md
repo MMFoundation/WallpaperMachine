@@ -743,6 +743,13 @@ live-demand sampling, retry/watch policy and capture-owner lifetime remain disti
 as a volume, a position or a pointer edge. `EngineFacade::control_scene` applies it and
 the trait's seventeen named setters (`set_audio_volume` and the rest) are written once
 in terms of it, so an engine implements either `control_scene` or every named setter.
+The renderer's five process-wide switches follow the same rule: `wallpaper_core`'s
+`RendererSwitch` names them, `EngineFacade::set_renderer_switch` pushes one, and the
+five named switch setters are written in terms of it. `config/renderer_switch.rs`
+gives each switch its saved `AppConfig` field and its startup-log label, so one
+`SetRendererSwitch` message saves and pushes any switch, each uniffi setter sends it
+with its own switch, and `Bootstrap` pushes every switch, in `RendererSwitch::ALL`
+order, before the scene resolution.
 `actor/state_values.rs` prepares draft/configuration values without owning engine
 completion or persistence. `actor/projection_values.rs` filters and annotates the
 library in one pass and measures filesystem sizes; the bounded shader-cache size
