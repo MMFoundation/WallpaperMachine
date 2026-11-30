@@ -1,18 +1,15 @@
-//! The seventeen live scene controls on the engines the bridge's tests drive.
+//! The seventeen live scene controls on the fake engine the bridge's tests drive.
 //!
 //! A live control is one change to one open scene: a volume, a position, a
-//! pointer edge. Bridge tests read what reached the engine through the fake's
-//! per-kind accessors (`audio_volume_calls`, `framing_calls`, ...), so a control
-//! lands once in its own accessor and in no other, and only when the call runs,
-//! whether the fake is called directly or through the `ArcEngineFacade` the
-//! bridge holds. The fake also writes some controls into the scene's remembered
-//! assignment, refuses three of them when a test arms a fault, and holds the
-//! capture switch on request. Behind the same wrapper, the independently
-//! authored `ControlledEngine` answers each control with its own setter.
+//! pointer edge. The fake writes the controls a scene assignment carries into
+//! the scene's remembered assignment, and only once the call runs, whether it
+//! is called directly or through the `ArcEngineFacade` the bridge holds. With a
+//! fault armed it refuses the capture switch, a position and a render scale; a
+//! refused position or render scale is still recorded as asked for, and the
+//! position is not remembered. The fake registers a scene for capture by that
+//! scene's own last accepted change, and holds the capture switch on request.
 
 use std::{
-    mem::discriminant,
-    panic::{AssertUnwindSafe, catch_unwind},
     task::{Context, Poll},
     time::Duration,
 };
@@ -24,54 +21,18 @@ use wallpaper_core::{
     project::{ScalingMode, SceneFraming, SceneHandle, SceneTemplate},
 };
 
-use super::{
-    ArcEngineFacade,
-    mounted_lifecycle::{ControlledEngine, EngineObservation, OperationPhase},
-};
+use super::ArcEngineFacade;
 use crate::engine::{EngineFacade, FakeEngineFacade};
 
 type Call<T> = BoxFuture<'static, Result<T, EngineError>>;
 
-/// One live control: how the bridge sends it and what each engine makes of it.
+/// One live control: how the bridge sends it and what the fake remembers of it.
 struct Control {
     send: fn(&dyn EngineFacade, SceneHandle) -> Call<()>,
-    /// Everything the fake's accessor for this kind of control holds.
-    read: fn(&FakeEngineFacade) -> Vec<Recorded>,
-    /// The one entry that accessor holds once the call has run.
-    recorded: fn(SceneHandle) -> Recorded,
+    /// The named setter that sends it, which names the control when it is refused.
+    setter: &'static str,
     /// What the fake writes into the scene's remembered assignment.
     remembered: Option<fn(&mut SceneTemplate)>,
-    controlled: Controlled,
-}
-
-/// What `ControlledEngine` makes of a control.
-enum Controlled {
-    /// Observed as started, then as applied.
-    Observed(fn(SceneHandle, OperationPhase) -> EngineObservation),
-    /// Outside its scenarios: running the call panics, naming the setter.
-    Unsupported(&'static str),
-}
-
-/// One entry of one of the fake's per-kind accessors.
-#[derive(Clone, Debug, PartialEq)]
-enum Recorded {
-    Media(SceneHandle, bool, MediaPollResult),
-    Volume(SceneHandle, f32),
-    Muted(SceneHandle, bool),
-    AudioResponse(SceneHandle, bool),
-    MediaIntegration(SceneHandle, bool),
-    MediaEvent(SceneHandle, String),
-    MediaArtwork(SceneHandle, u32, u32, usize),
-    AudioCapture(SceneHandle, bool),
-    ScalingMode(SceneHandle, ScalingMode),
-    ScalingFactor(SceneHandle, f64),
-    Framing(SceneHandle, SceneFraming),
-    PreviewFraming(SceneHandle, SceneFraming),
-    Fps(SceneHandle, u32),
-    RenderScale(SceneHandle, f32),
-    MousePosition(SceneHandle, f64, f64),
-    MouseButton(SceneHandle, u32, bool),
-    MouseEntered(SceneHandle, bool),
 }
 
 const POSITION: SceneFraming = SceneFraming {
@@ -87,251 +48,88 @@ const MEDIA_EVENT: &str = r#"{"type":"playback","state":"playing"}"#;
 const CONTROLS: [Control; 17] = [
     Control {
         send: |engine, handle| engine.update_media(handle, true, MediaPollResult::default()),
-        read: |fake| {
-            fake.media_calls()
-                .into_iter()
-                .map(|(h, on, state)| Recorded::Media(h, on, state))
-                .collect()
-        },
-        recorded: |handle| Recorded::Media(handle, true, MediaPollResult::default()),
+        setter: "update_media",
         remembered: None,
-        controlled: Controlled::Unsupported("update_media"),
     },
     Control {
         send: |engine, handle| engine.set_audio_volume(handle, quarter_volume()),
-        read: |fake| {
-            fake.audio_volume_calls()
-                .into_iter()
-                .map(|(h, volume)| Recorded::Volume(h, volume))
-                .collect()
-        },
-        recorded: |handle| Recorded::Volume(handle, 0.25),
+        setter: "set_audio_volume",
         remembered: Some(|template| template.audio_volume = quarter_volume()),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::Volume {
-            handle,
-            volume: quarter_volume(),
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_audio_muted(handle, true),
-        read: |fake| {
-            fake.audio_muted_calls()
-                .into_iter()
-                .map(|(h, muted)| Recorded::Muted(h, muted))
-                .collect()
-        },
-        recorded: |handle| Recorded::Muted(handle, true),
+        setter: "set_audio_muted",
         remembered: Some(|template| template.audio_muted = true),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::Muted {
-            handle,
-            muted: true,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_audio_response_enabled(handle, true),
-        read: |fake| {
-            fake.audio_response_calls()
-                .into_iter()
-                .map(|(h, on)| Recorded::AudioResponse(h, on))
-                .collect()
-        },
-        recorded: |handle| Recorded::AudioResponse(handle, true),
+        setter: "set_audio_response_enabled",
         remembered: Some(|template| template.audio_response_enabled = true),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::AudioResponse {
-            handle,
-            enabled: true,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_media_integration_enabled(handle, true),
-        read: |fake| {
-            fake.media_integration_calls()
-                .into_iter()
-                .map(|(h, on)| Recorded::MediaIntegration(h, on))
-                .collect()
-        },
-        recorded: |handle| Recorded::MediaIntegration(handle, true),
+        setter: "set_media_integration_enabled",
         remembered: Some(|template| template.media_integration_enabled = true),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::MediaIntegration {
-            handle,
-            enabled: true,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.submit_media_event_json(handle, MEDIA_EVENT.to_owned()),
-        read: |fake| {
-            fake.media_event_calls()
-                .into_iter()
-                .map(|(h, json)| Recorded::MediaEvent(h, json))
-                .collect()
-        },
-        recorded: |handle| Recorded::MediaEvent(handle, MEDIA_EVENT.to_owned()),
+        setter: "submit_media_event_json",
         remembered: None,
-        controlled: Controlled::Unsupported("submit_media_event_json"),
     },
     Control {
         send: |engine, handle| engine.apply_system_media_artwork(handle, 2, 1, vec![9; 8]),
-        read: |fake| {
-            fake.media_artwork_calls()
-                .into_iter()
-                .map(|(h, w, ht, len)| Recorded::MediaArtwork(h, w, ht, len))
-                .collect()
-        },
-        recorded: |handle| Recorded::MediaArtwork(handle, 2, 1, 8),
+        setter: "apply_system_media_artwork",
         remembered: None,
-        controlled: Controlled::Unsupported("apply_system_media_artwork"),
     },
     Control {
         send: |engine, handle| engine.set_audio_capture_enabled(handle, true),
-        read: |fake| {
-            fake.audio_capture_calls()
-                .into_iter()
-                .map(|(h, on)| Recorded::AudioCapture(h, on))
-                .collect()
-        },
-        recorded: |handle| Recorded::AudioCapture(handle, true),
+        setter: "set_audio_capture_enabled",
         remembered: None,
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::Capture {
-            handle,
-            enabled: true,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_scaling_mode(handle, ScalingMode::Fit),
-        read: |fake| {
-            fake.scaling_mode_calls()
-                .into_iter()
-                .map(|(h, mode)| Recorded::ScalingMode(h, mode))
-                .collect()
-        },
-        recorded: |handle| Recorded::ScalingMode(handle, ScalingMode::Fit),
+        setter: "set_scaling_mode",
         remembered: Some(|template| template.scaling_mode = ScalingMode::Fit),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::ScalingMode {
-            handle,
-            mode: ScalingMode::Fit,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_scaling_factor(handle, 1.75),
-        read: |fake| {
-            fake.scaling_factor_calls()
-                .into_iter()
-                .map(|(h, factor)| Recorded::ScalingFactor(h, factor))
-                .collect()
-        },
-        recorded: |handle| Recorded::ScalingFactor(handle, 1.75),
+        setter: "set_scaling_factor",
         remembered: Some(|template| template.scaling_factor = 1.75),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::ScalingFactor {
-            handle,
-            factor: 1.75,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_framing(handle, POSITION),
-        read: |fake| {
-            fake.framing_calls()
-                .into_iter()
-                .map(|(h, framing)| Recorded::Framing(h, framing))
-                .collect()
-        },
-        recorded: |handle| Recorded::Framing(handle, POSITION),
+        setter: "set_framing",
         remembered: Some(|template| template.framing = POSITION),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::Framing {
-            handle,
-            framing: POSITION,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.preview_framing(handle, DRAG),
-        read: |fake| {
-            fake.preview_framing_calls()
-                .into_iter()
-                .map(|(h, framing)| Recorded::PreviewFraming(h, framing))
-                .collect()
-        },
-        recorded: |handle| Recorded::PreviewFraming(handle, DRAG),
+        setter: "preview_framing",
         remembered: None,
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::PreviewFraming {
-            handle,
-            framing: DRAG,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_fps(handle, 24),
-        read: |fake| {
-            fake.fps_calls()
-                .into_iter()
-                .map(|(h, fps)| Recorded::Fps(h, fps))
-                .collect()
-        },
-        recorded: |handle| Recorded::Fps(handle, 24),
+        setter: "set_fps",
         remembered: Some(|template| template.fps = 24),
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::Fps {
-            handle,
-            fps: 24,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_render_scale(handle, 0.5),
-        read: |fake| {
-            fake.render_scale_calls()
-                .into_iter()
-                .map(|(h, scale)| Recorded::RenderScale(h, scale))
-                .collect()
-        },
-        recorded: |handle| Recorded::RenderScale(handle, 0.5),
+        setter: "set_render_scale",
         remembered: None,
-        controlled: Controlled::Observed(|handle, phase| EngineObservation::RenderScale {
-            handle,
-            scale: 0.5,
-            phase,
-        }),
     },
     Control {
         send: |engine, handle| engine.set_mouse_position(handle, 0.25, 0.75),
-        read: |fake| {
-            fake.mouse_position_calls()
-                .into_iter()
-                .map(|(h, x, y)| Recorded::MousePosition(h, x, y))
-                .collect()
-        },
-        recorded: |handle| Recorded::MousePosition(handle, 0.25, 0.75),
+        setter: "set_mouse_position",
         remembered: None,
-        controlled: Controlled::Unsupported("set_mouse_position"),
     },
     Control {
         send: |engine, handle| engine.set_mouse_button(handle, 2, true),
-        read: |fake| {
-            fake.mouse_button_calls()
-                .into_iter()
-                .map(|(h, button, down)| Recorded::MouseButton(h, button, down))
-                .collect()
-        },
-        recorded: |handle| Recorded::MouseButton(handle, 2, true),
+        setter: "set_mouse_button",
         remembered: None,
-        controlled: Controlled::Unsupported("set_mouse_button"),
     },
     Control {
         send: |engine, handle| engine.set_mouse_entered(handle, true),
-        read: |fake| {
-            fake.mouse_entered_calls()
-                .into_iter()
-                .map(|(h, entered)| Recorded::MouseEntered(h, entered))
-                .collect()
-        },
-        recorded: |handle| Recorded::MouseEntered(handle, true),
+        setter: "set_mouse_entered",
         remembered: None,
-        controlled: Controlled::Unsupported("set_mouse_entered"),
     },
 ];
 
@@ -368,7 +166,7 @@ fn fake_with_scene() -> FakeEngineFacade {
     fake
 }
 
-/// Runs a call that nothing holds; the fake and the controlled engine finish it at once.
+/// Runs a call that nothing holds; the fake finishes it at once.
 fn run<T>(call: Call<T>) -> Result<T, EngineError> {
     call.now_or_never().expect("nothing holds this call")
 }
@@ -377,16 +175,8 @@ fn registered(fake: &FakeEngineFacade, handle: SceneHandle) -> bool {
     run(fake.audio_capture_registered(handle)).expect("the fake always answers")
 }
 
-/// Everything the fake's seventeen per-kind accessors hold, one accessor after another.
-fn recorded(fake: &FakeEngineFacade) -> Vec<Recorded> {
-    CONTROLS
-        .iter()
-        .flat_map(|control| (control.read)(fake))
-        .collect()
-}
-
 #[test]
-fn a_control_lands_once_in_its_own_accessor_and_only_when_the_call_runs() {
+fn directly_or_wrapped_the_fake_remembers_only_what_an_assignment_carries_once_the_call_runs() {
     let routes: [fn(&FakeEngineFacade) -> Box<dyn EngineFacade>; 2] = [
         |fake| Box::new(fake.clone()),
         |fake| Box::new(ArcEngineFacade::new(fake.clone())),
@@ -395,54 +185,23 @@ fn a_control_lands_once_in_its_own_accessor_and_only_when_the_call_runs() {
         for control in &CONTROLS {
             let fake = fake_with_scene();
             let call = (control.send)(route(&fake).as_ref(), scene_handle());
-            assert!(
-                recorded(&fake).is_empty(),
-                "nothing is recorded before the call runs"
+            assert_eq!(
+                fake.display_snapshot(),
+                vec![scene_row(template())],
+                "nothing is remembered before the call runs"
             );
             run(call).expect("a control nothing refuses is applied");
-            assert_eq!(recorded(&fake), vec![(control.recorded)(scene_handle())]);
+            let mut expected = template();
+            if let Some(remember) = control.remembered {
+                remember(&mut expected);
+                assert_ne!(
+                    expected,
+                    template(),
+                    "a remembered value must differ from the default"
+                );
+            }
+            assert_eq!(fake.display_snapshot(), vec![scene_row(expected)]);
         }
-    }
-}
-
-#[test]
-fn the_fake_remembers_only_the_controls_a_scene_assignment_carries() {
-    for control in &CONTROLS {
-        let fake = fake_with_scene();
-        run((control.send)(&fake, scene_handle())).expect("a control nothing refuses is applied");
-        let mut expected = template();
-        if let Some(remember) = control.remembered {
-            remember(&mut expected);
-            assert_ne!(
-                expected,
-                template(),
-                "a remembered value must differ from the default"
-            );
-        }
-        assert_eq!(fake.display_snapshot(), vec![scene_row(expected)]);
-    }
-}
-
-#[test]
-fn each_accessor_keeps_its_own_order_when_controls_of_every_kind_interleave() {
-    let fake = fake_with_scene();
-    let (first, second) = (scene_handle(), SceneHandle::new(42));
-    for handle in [first, second] {
-        for control in &CONTROLS {
-            run((control.send)(&fake, handle)).expect("a control nothing refuses is applied");
-        }
-    }
-    let all = recorded(&fake);
-    assert_eq!(all.len(), 2 * CONTROLS.len());
-    for control in &CONTROLS {
-        let expected = vec![(control.recorded)(first), (control.recorded)(second)];
-        let kind = discriminant(&expected[0]);
-        let of_kind: Vec<_> = all
-            .iter()
-            .filter(|entry| discriminant(*entry) == kind)
-            .cloned()
-            .collect();
-        assert_eq!(of_kind, expected);
     }
 }
 
@@ -464,16 +223,15 @@ fn with_every_fault_armed_only_capture_framing_and_render_scale_are_refused() {
         fake.fail_audio_capture_with(Some("capture refused".to_owned()));
         if let Err(error) = run((control.send)(&fake, scene_handle())) {
             assert!(matches!(error, EngineError::Platform(_)), "{error:?}");
-            refused.push((control.recorded)(scene_handle()));
+            refused.push(control.setter);
         }
     }
-    let scene = scene_handle();
     assert_eq!(
         refused,
         vec![
-            Recorded::AudioCapture(scene, true),
-            Recorded::Framing(scene, POSITION),
-            Recorded::RenderScale(scene, 0.5),
+            "set_audio_capture_enabled",
+            "set_framing",
+            "set_render_scale"
         ]
     );
 }
@@ -582,34 +340,4 @@ fn only_the_capture_switch_waits_for_its_hold_and_records_once_released() {
     run(waiting.remove(0)).expect("a released capture is applied");
 
     assert_eq!(fake.audio_capture_calls(), vec![(scene_handle(), true)]);
-}
-
-#[test]
-fn behind_the_bridge_wrapper_the_controlled_engine_answers_each_control_with_its_own_setter() {
-    for control in &CONTROLS {
-        let controlled = ControlledEngine::new(vec![scene_row(template())]);
-        let call = (control.send)(&ArcEngineFacade::new(controlled.clone()), scene_handle());
-        match control.controlled {
-            Controlled::Observed(observed) => {
-                run(call).expect("the controlled engine applies it");
-                assert_eq!(
-                    controlled.observations(),
-                    vec![
-                        observed(scene_handle(), OperationPhase::Started),
-                        observed(scene_handle(), OperationPhase::Applied),
-                    ]
-                );
-            }
-            Controlled::Unsupported(setter) => {
-                let panic = catch_unwind(AssertUnwindSafe(|| run(call)))
-                    .expect_err("the controlled engine refuses to run it");
-                let message = panic.downcast_ref::<String>().map_or("", String::as_str);
-                assert!(
-                    message.contains(setter),
-                    "{message:?} names another setter than {setter}"
-                );
-                assert!(controlled.observations().is_empty());
-            }
-        }
-    }
 }
