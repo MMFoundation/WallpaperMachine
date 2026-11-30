@@ -20,6 +20,9 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
     /// The displays a change was started for, one entry for each time the command slot was asked.
     private var started: [String] = []
     private var applied: [String] = []
+    /// The displays whose change had its turn and came back from the command slot, whatever came
+    /// of it.
+    private var finished: [String] = []
     /// The command slot: a change waits here for its turn until the gate is open.
     private var slot = AsyncGate()
     private var timer = ManualSleeper()
@@ -50,6 +53,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSightQuestions = 0
         started = []
         applied = []
+        finished = []
         slot = AsyncGate()
         slot.open()
         timer = ManualSleeper()
@@ -67,6 +71,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
             activate: { display, choose in
                 self.started.append(display)
                 await self.slot.wait()
+                defer { self.finished.append(display) }
                 guard let id = choose() else { return nil }
                 self.shown[display] = id
                 self.applied.append(id)
@@ -86,19 +91,27 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         return scheduler
     }
 
-    /// Lets the changes the scheduler started on the main actor run as far as they can.
+    /// Gives a change the scheduler should not have started the turns on the main actor it would
+    /// need to show itself, before a test asserts that none did. What a test expects to happen, it
+    /// waits for with `waitUntil` instead.
     private func settle() async {
         for _ in 0..<50 { await Task.yield() }
     }
 
-    /// Waits, five seconds at most, for the scheduler's timer to be `pending` sleeps deep: it
-    /// sleeps off the main actor, so yielding alone does not let it start.
-    private func waitForTimer(pending: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
+    /// Waits, five seconds at most, until `condition` holds. A change runs in a task of its own and
+    /// the timer sleeps off the main actor, so the test waits for what they leave behind rather
+    /// than for a number of turns. A failure is reported on the caller's `line` in this file.
+    private func waitUntil(_ what: String, line: UInt = #line, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(5)
-        while timer.pendingCount != pending {
-            guard Date() < deadline else { return XCTFail("The timer never got there", file: file, line: line) }
+        while !condition() {
+            guard Date() < deadline else { return XCTFail("Still waiting after five seconds: \(what)", line: line) }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// Waits for the scheduler's timer to be `pending` sleeps deep.
+    private func waitForTimer(pending: Int, line: UInt = #line) async throws {
+        try await waitUntil("the timer is \(pending) sleeps deep", line: line) { timer.pendingCount == pending }
     }
 
     // MARK: One evaluation of a timed rotation
@@ -107,7 +120,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
     /// so it is dated a whole interval instead of changing; writing that date posts the store's
     /// notification, which evaluates the second before the pass gets to it. The pass must then
     /// find the second's change under way rather than start it again.
-    func testADeadlineWrittenForOneDisplayDoesNotMakeAnotherChangeTwiceInOnePass() async {
+    func testADeadlineWrittenForOneDisplayDoesNotMakeAnotherChangeTwiceInOnePass() async throws {
         displays = ["primary", "second"]
         store.update("primary") { $0.mode = .rotate; $0.interval = 5 }
         store.update("second") { $0.mode = .rotate; $0.interval = 30 }
@@ -118,7 +131,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = true
         clock.addTimeInterval(5 * 60)
         scheduler.evaluate()
-        await settle()
+        try await waitUntil("the first display's change has its turn") { finished == ["primary"] }
         XCTAssertEqual(started, ["primary"], "the first display changes behind the windows")
 
         clock.addTimeInterval(25 * 60)
@@ -126,7 +139,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = false
         started = []
         scheduler.evaluate()
-        await settle()
+        try await waitUntil("the second display's change has its turn") { finished == ["primary", "second"] }
         XCTAssertEqual(started, ["second"], "one change for the display that is due, in the pass that dated the other")
         XCTAssertEqual(shown, ["primary": "b", "second": "b"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(5 * 60))
@@ -136,14 +149,14 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
     /// A relaunch finds one display that was never dated and one whose change fell due while the
     /// app was closed. Dating the first posts the store's notification, which evaluates the second
     /// before the pass gets to it; the pass then finds that change under way.
-    func testADisplayDatedForTheFirstTimeDoesNotMakeAnotherChangeTwice() async {
+    func testADisplayDatedForTheFirstTimeDoesNotMakeAnotherChangeTwice() async throws {
         displays = ["primary", "second"]
         for display in displays { store.update(display) { $0.mode = .rotate; $0.interval = 30 } }
         store.schedule("second", at: clock.addingTimeInterval(-60))
         let scheduler = makeScheduler()
         scheduler.start()
         defer { scheduler.stop() }
-        await settle()
+        try await waitUntil("the change that fell due has its turn") { finished == ["second"] }
         XCTAssertEqual(started, ["second"], "one change for the display that was due, none for the one just dated")
         XCTAssertEqual(shown, ["primary": "a", "second": "b"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
@@ -186,7 +199,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = true
         clock.addTimeInterval(30 * 60)
         scheduler.evaluate()
-        await settle()
+        try await waitUntil("the change has its turn") { finished == ["primary"] }
         XCTAssertEqual(applied, ["b"], "it changes behind the windows")
         try await waitForTimer(pending: 1)
 
@@ -197,6 +210,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
         try await waitForTimer(pending: 1)
         XCTAssertEqual(timer.requested.last, .seconds(30 * 60))
+        await settle()
         XCTAssertEqual(applied, ["b"], "showing again is not a change")
     }
 
@@ -210,8 +224,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         let due = clock.addingTimeInterval(30 * 60)
         clock = due
         scheduler.evaluate()
-        await settle()
-        XCTAssertEqual(slot.waitingCount, 1, "the change waits for its turn")
+        try await waitUntil("the change waits for its turn") { slot.waitingCount == 1 }
 
         clock.addTimeInterval(60)
         scheduler.evaluate()
@@ -222,7 +235,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(timer.pendingCount, 0, "a deadline that passed is not something to sleep until")
 
         slot.open()
-        await settle()
+        try await waitUntil("the change has its turn") { finished == ["primary"] }
         XCTAssertEqual(applied, ["b"])
         XCTAssertEqual(started, ["primary"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
@@ -253,7 +266,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
 
     /// Whether a display is out of sight is asked only when the answer decides the pass: its change
     /// is due, none is under way, it does not play and it has not already changed out of sight.
-    func testAPassAsksWhetherADisplayIsOutOfSightOnlyWhenTheAnswerDecidesIt() async {
+    func testAPassAsksWhetherADisplayIsOutOfSightOnlyWhenTheAnswerDecidesIt() async throws {
         let scheduler = startRotation()
         defer { scheduler.stop() }
         playing = false
@@ -261,17 +274,17 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
 
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 1, "due, and it does not play: the answer is no")
+        await settle()
         XCTAssertTrue(started.isEmpty)
 
         outOfSight = true
         slot = AsyncGate()
         XCTAssertEqual(questions(inOnePassOf: scheduler), 1, "due, and it does not play: the answer is yes")
-        await settle()
-        XCTAssertEqual(slot.waitingCount, 1, "it changes behind the windows")
+        try await waitUntil("it changes behind the windows") { slot.waitingCount == 1 }
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "that change is under way")
 
         slot.open()
-        await settle()
+        try await waitUntil("the change has its turn") { finished == ["primary"] }
         XCTAssertEqual(applied, ["b"])
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "due again, but it already changed out of sight")
@@ -281,7 +294,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "it shows again")
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "due, and it plays")
-        await settle()
+        try await waitUntil("the second change has its turn") { finished == ["primary", "primary"] }
         XCTAssertEqual(applied, ["b", "c"])
     }
 
@@ -361,13 +374,12 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         case .requested:
             XCTAssertTrue(scheduler.skip("primary"))
         }
-        await settle()
-        XCTAssertEqual(slot.waitingCount, 1, "\(reason): the change waits for its turn")
+        try await waitUntil("\(reason): the change waits for its turn") { slot.waitingCount == 1 }
         playing = state.contains(.playing)
         outOfSight = state.contains(.outOfSight)
         if state.contains(.askedMeanwhile) { XCTAssertTrue(scheduler.skip("primary")) }
         slot.open()
-        await settle()
+        try await waitUntil("\(reason): the change has its turn") { finished == ["primary"] }
     }
 
     func testAChangeThatWaitedForItsTurnIsMadeOrDroppedByItsReasonAndWhatItFinds() async throws {
