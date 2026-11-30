@@ -942,6 +942,19 @@ or depend on a second physical monitor.
   from switching a mode off and on again; a scene or video publishes its display's position
   and a web page none, and moving the picture publishes a new revision that reuses the
   project while the same position publishes nothing.
+- `LockScreenStagingTests` — what the service stages into the exchange, through whole
+  updates: a revision is named for its source folder's path and the layout of every item in
+  it, a retagged clip's project for the retag marker as well, a scene's shared assets, its saved
+  script storage and a video's filter folder each for their own layout, managed files for each
+  property, file name and content digest, and a web page with its imports for its project's
+  revision and the properties that point outside it; publishing the same selection again
+  copies nothing; collection removes only the complete revisions a publication did not stage,
+  keeping the ones only the publication names (the managed files, the page's project before
+  its imports), a pending tree and anything that is not a folder; each kind of project
+  publishes the fields it uses; a project's checks run in order and its first defect is the
+  error, staging reports the first defect it reaches (the project's checks, its copy, the
+  managed files' list, then the properties), and a copy that fails leaves no pending tree.
+  The suites share `LockScreenServiceFixture`, a copy of the service suite's setup.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
