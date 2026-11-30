@@ -1279,6 +1279,10 @@ class ThanksTests(unittest.TestCase):
                 "Co-authored-by: Someone <someone@example.com>\n")
         self.assertEqual(self.thanked(authored("1+bobbyhuang-dev@users.noreply.github.com", body=body)), ("helper",))
 
+    def test_a_commit_thanks_its_author_before_its_co_authors(self):
+        body = "Co-authored-by: Helper <9+helper@users.noreply.github.com>\n"
+        self.assertEqual(self.thanked(authored("5+writer@users.noreply.github.com", body=body)), ("writer", "helper"))
+
     def test_any_other_address_needs_githubs_record_of_the_commit(self):
         self.assertEqual(self.thanked(authored("person@example.com")), (),
                          "Without a token nobody is asked and an address alone credits no one")
