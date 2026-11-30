@@ -2580,7 +2580,9 @@ struct MetalRender::Impl
     bool snapshotGeometryAllowsFetch(const Scene& scene, std::size_t copy_index, std::size_t reader) const;
     bool snapshotIsPrivateToReader(std::size_t copy_index, std::size_t reader, std::size_t slot) const;
     bool prepareFramebufferFetch(const Scene& scene, std::size_t copy, std::size_t reader);
+    void tryAttachFramebufferFetch(const Scene& scene, std::size_t copy, std::size_t reader, bool eligible);
     bool activateFramebufferFetch(std::size_t copy_index, id<MTLTexture> target, const uint8_t* uniform_base);
+    void markEmptyDynamicDrawNoop(std::size_t index, bool skip_empty_draws);
     /// Copy trades whose copy step has run in this frame and whose names trade
     /// once their `trade_after` position has been encoded.
     std::vector<std::size_t>    pending_copy_trades;
@@ -4912,22 +4914,51 @@ void MetalRender::Impl::abandonPooledTrades(Scene& scene)
     if (! pooled_trades.empty()) refreshPassTargets(scene);
 }
 
+namespace {
+
+bool FormatSupportsFramebufferFetch(MTLPixelFormat format)
+{
+    switch (format) {
+    case MTLPixelFormatRGBA8Unorm:
+    case MTLPixelFormatBGRA8Unorm:
+    case MTLPixelFormatRGBA16Float: return true;
+    default: return false;
+    }
+}
+
+MTLRenderPassDescriptor* AcquireRenderPassDescriptor(bool reuse_color_descriptor,
+                                                     MTLRenderPassDescriptor* __strong* color_descriptor,
+                                                     const ScenePassDescription& desc,
+                                                     id<MTLTexture> depth)
+{
+    const bool single_color = !desc.depth_only && desc.samples == 1;
+    if (!reuse_color_descriptor || !single_color) return [MTLRenderPassDescriptor renderPassDescriptor];
+    if (depth != nil) return [MTLRenderPassDescriptor renderPassDescriptor];
+    if (*color_descriptor == nil) *color_descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
+    return *color_descriptor;
+}
+
+} // namespace
+
 bool MetalRender::Impl::snapshotBindingsAllowFetch(std::size_t copy_index, std::size_t reader) const
 {
     const auto& copy = descriptions[copy_index];
     const auto& draw = descriptions[reader];
     const auto& pass = prepared[reader];
-    if (!copy.draw_snapshot || !copy.enabled || copy.generate_mipmaps) return false;
-    if (!draw.enabled || !sorted_draws.empty() || draw.load_action != MetalLoadAction::Load) return false;
-    if (draw.samples != 1 || draw.depth_only || pass.dynamic_mesh) return false;
-    if (pass.program == nullptr || pass.program->hasVideoPlaneCandidate()) return false;
+    if (!copy.draw_snapshot || !copy.enabled) return false;
+    if (copy.generate_mipmaps || !draw.enabled) return false;
+    if (!sorted_draws.empty() || draw.load_action != MetalLoadAction::Load) return false;
+    if (draw.samples != 1 || draw.depth_only) return false;
+    if (pass.dynamic_mesh || pass.program == nullptr) return false;
+    if (pass.program->hasVideoPlaneCandidate()) return false;
     const int slot = pass.reflection.framebuffer_slot;
     if (slot < 0 || pass.reflection.framebuffer_fragment.empty()) return false;
     const auto slot_index = static_cast<std::size_t>(slot);
     if (slot_index >= pass.texture_slots.size() || slot_index >= draw.texture_keys.size()) return false;
     if (draw.texture_keys[slot_index] != copy.target_key) return false;
     const auto& binding = pass.texture_slots[slot_index];
-    if (binding.vertex_texture >= 0 || binding.vertex_sampler >= 0 || binding.fragment_texture < 0) return false;
+    if (binding.vertex_texture >= 0 || binding.vertex_sampler >= 0) return false;
+    if (binding.fragment_texture < 0) return false;
     if (slot_index < draw.cover_keys.size() && !draw.cover_keys[slot_index].empty()) return false;
     return (draw.light_cookie_slots & (1u << slot)) == 0;
 }
@@ -4942,7 +4973,8 @@ bool MetalRender::Impl::snapshotGeometryAllowsFetch(const Scene& scene, std::siz
         const auto* spec = scene.FindRenderTarget(copy.target_key);
         // Interpolating a projected UV can move a linear sample a fraction of a
         // texel. Even on UNORM8 a threshold in the fragment can amplify that to 255.
-        if (!spec || !FramebufferPointSampler(spec->sample) || pass.texture_slots[slot_index].comparison) return false;
+        if (!spec || !FramebufferPointSampler(spec->sample)) return false;
+        if (pass.texture_slots[slot_index].comparison) return false;
     }
     if (const auto& extent = pass.reflection.framebuffer_extent) {
         const auto target = pass_targets[reader];
@@ -4956,10 +4988,8 @@ bool MetalRender::Impl::snapshotGeometryAllowsFetch(const Scene& scene, std::siz
     }
     if (count != 3 && !pass.fetch_quad) return false;
     if (!pass.reflection.framebuffer_projected) return true;
-    const bool full_viewport = draw.viewport == std::array<float, 4>{0, 0, 1, 1};
-    const bool matches_target =
-        draw.target_width == pass_targets[reader].width && draw.target_height == pass_targets[reader].height;
-    return pass.fetch_quad && full_viewport && matches_target;
+    if (!pass.fetch_quad || draw.viewport != std::array<float, 4>{0, 0, 1, 1}) return false;
+    return draw.target_width == pass_targets[reader].width && draw.target_height == pass_targets[reader].height;
 }
 
 bool MetalRender::Impl::snapshotIsPrivateToReader(std::size_t copy_index, std::size_t reader, std::size_t slot) const
@@ -4967,9 +4997,11 @@ bool MetalRender::Impl::snapshotIsPrivateToReader(std::size_t copy_index, std::s
     const auto& key = descriptions[copy_index].target_key;
     for (std::size_t j = 0; j < descriptions.size(); ++j) {
         const auto& other = descriptions[j];
-        if ((j != copy_index && other.target_key == key) || other.source_key == key) return false;
+        if (j != copy_index && other.target_key == key) return false;
+        if (other.source_key == key) return false;
         for (std::size_t k = 0; k < other.texture_keys.size(); ++k) {
-            if (other.texture_keys[k] == key && (j != reader || k != slot)) return false;
+            if (other.texture_keys[k] != key) continue;
+            if (j != reader || k != slot) return false;
         }
     }
     return true;
@@ -4985,8 +5017,7 @@ bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t 
     if (!snapshotIsPrivateToReader(copy_index, reader, slot_index)) return false;
     if (![device supportsFamily:MTLGPUFamilyApple1]) return false;
     const auto format = pass_targets[reader].pixelFormat;
-    if (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatBGRA8Unorm &&
-        format != MTLPixelFormatRGBA16Float) return false;
+    if (!FormatSupportsFramebufferFetch(format)) return false;
 
     const auto& draw = descriptions[reader];
     auto& pass = prepared[reader];
@@ -5006,6 +5037,20 @@ bool MetalRender::Impl::prepareFramebufferFetch(const Scene& scene, std::size_t 
     pass.fetch_pipeline = MetalProgramCache::shared().pipelineFor(device, key, stages, pass.vertex_descriptor,
                                                                   pipeline_archive_root, &error);
     return pass.fetch_pipeline != nil;
+}
+
+void MetalRender::Impl::tryAttachFramebufferFetch(const Scene& scene, std::size_t copy,
+                                                  std::size_t reader, bool eligible)
+{
+    if (eligible && prepareFramebufferFetch(scene, copy, reader)) prepared[copy].fetch_reader = reader;
+}
+
+void MetalRender::Impl::markEmptyDynamicDrawNoop(std::size_t index, bool skip_empty_draws)
+{
+    if (!skip_empty_draws) return;
+    const auto& pass = prepared[index];
+    if (pass.index_count != 0 || pass.vertex_count != 0) return;
+    if (CanSkipEmptyDraw(descriptions[index], pass_depths[index] != nil)) noop_draws[index] = 1;
 }
 
 bool MetalRender::Impl::activateFramebufferFetch(std::size_t copy_index, id<MTLTexture> target,
@@ -5115,7 +5160,7 @@ void MetalRender::Impl::planFeedbackSwaps(const Scene& scene)
         // still redrawn each frame and its exclusive texture can safely change names.
         const bool pinned = pinned_target_keys.contains(copy.source_key) || pinned_target_keys.contains(copy.target_key);
         if (reader < pass_reads_own_target.size() && pass_reads_own_target[reader] != 0) continue;
-        if (!pinned && tile_reads && prepareFramebufferFetch(scene, i, reader)) prepared[i].fetch_reader = reader;
+        tryAttachFramebufferFetch(scene, i, reader, !pinned && tile_reads);
         if (use_pins ? pinned : static_cache.PassSampled(i) || static_cache.PassSampled(reader)) continue;
 
         FeedbackSwap swap;
@@ -5245,9 +5290,10 @@ void MetalRender::Impl::planCopyTrades(Scene& scene)
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
         const auto& copy = descriptions[i];
         if (copy.kind != MetalPassKind::Copy || ! copy.enabled || copy.generate_mipmaps ||
-            copy.source_key.empty() || copy.source_key == copy.target_key || feedback_swaps[i].valid || prepared[i].fetch_reader.has_value()) {
+            copy.source_key.empty() || copy.source_key == copy.target_key || feedback_swaps[i].valid) {
             continue;
         }
+        if (prepared[i].fetch_reader.has_value()) continue;
         if (i < copy_elision.size() && copy_elision[i] != render::CopyElision::None) continue;
         const auto& source_key = copy.source_key;
         const auto& copy_key   = copy.target_key;
@@ -6823,10 +6869,11 @@ void MetalRender::Impl::collapsePrivateEffectChains(
     const auto eligible = [&](std::size_t i) {
         const auto& pass = descriptions[i];
         const auto* target = scene.FindRenderTarget(pass.target_key);
-        if (target == nullptr || !target->allowReuse || target->carriesPreviousFrame) return false;
-        if (pass.target_key == scene_output_key || prepared[i].unproduced_input) return false;
-        return descs[i].dynamic_reasons == 0 && pass.samples == 1 && !pass.depth_only &&
-               !pass.reads_scene_depth && pass_depths[i] == nil;
+        if (target == nullptr || !target->allowReuse) return false;
+        if (target->carriesPreviousFrame || pass.target_key == scene_output_key) return false;
+        if (prepared[i].unproduced_input || descs[i].dynamic_reasons != 0) return false;
+        if (pass.samples != 1 || pass.depth_only) return false;
+        return !pass.reads_scene_depth && pass_depths[i] == nil;
     };
     for (const auto& [first, last] : PrivateEffectChains(descriptions, eligible)) {
         const auto& a = descriptions[first].target_key;
@@ -6852,18 +6899,17 @@ void MetalRender::Impl::configureSceneOpeningReuse(std::vector<render::StaticPas
             return pass.target == scene_output_key && pass.dynamic_reasons != 0;
         });
     const auto writer = opening->writer;
-    if (!dynamic_scene || !passClears(writer) || descs[writer].dynamic_reasons != 0 ||
-        prepared[writer].dynamic_mesh || !prepared[writer].reflection.active_texture_slots.empty() ||
-        pass_depths[writer] != nil) {
-        return;
-    }
+    if (!dynamic_scene || !passClears(writer)) return;
+    if (descs[writer].dynamic_reasons != 0 || prepared[writer].dynamic_mesh) return;
+    if (!prepared[writer].reflection.active_texture_slots.empty() || pass_depths[writer] != nil) return;
     const auto reject_reader = [&](std::size_t i) {
         const auto& pass = descriptions[i];
         // Layer composites already have exclusive storage for graph rebuilds.
         // Restrict reuse to a fully initialized, single-sample colour image.
         if (!std::string_view(pass.target_key).starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) return true;
-        if (descs[i].dynamic_reasons != 0 || !passClears(i) || pass.samples != 1) return true;
-        if (pass.depth_only || pass.reads_scene_depth || pass_depths[i] != nil) return true;
+        if (descs[i].dynamic_reasons != 0 || !passClears(i)) return true;
+        if (pass.samples != 1 || pass.depth_only) return true;
+        if (pass.reads_scene_depth || pass_depths[i] != nil) return true;
         const auto writers = std::count_if(descs.begin(), descs.end(), [&](const auto& w) {
             return w.target == pass.target_key;
         });
@@ -8599,10 +8645,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             }
             // The counts have just been refreshed from the simulation, even on a ring-slot
             // cache hit. An empty reader needs neither its draw nor its framebuffer snapshot.
-            if (skip_empty_draws && pass.index_count == 0 && pass.vertex_count == 0 &&
-                CanSkipEmptyDraw(impl.descriptions[i], impl.pass_depths[i] != nil)) {
-                impl.noop_draws[i] = 1;
-            }
+            impl.markEmptyDynamicDrawNoop(i, skip_empty_draws);
         }
 
         // Encodes the smaller levels of a mip-mapped target, once its last
@@ -8971,13 +9014,8 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
                 const bool defer_stores = AttachmentStoreElisionSwitch().load(std::memory_order_relaxed);
                 // Metal snapshots the descriptor when the encoder is created. A single
                 // color attachment has no resolve/depth state to carry between uses.
-                MTLRenderPassDescriptor* descriptor;
-                if (reuse_color_descriptor && !desc.depth_only && desc.samples == 1 && depth == nil) {
-                    if (color_descriptor == nil) color_descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-                    descriptor = color_descriptor;
-                } else {
-                    descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
-                }
+                MTLRenderPassDescriptor* descriptor =
+                    AcquireRenderPassDescriptor(reuse_color_descriptor, &color_descriptor, desc, depth);
                 auto* color = descriptor.colorAttachments[0];
                 if (desc.depth_only) {
                     // A shadow caster: its target is the depth attachment, no colour.

@@ -21321,7 +21321,10 @@ TEST_F(MetalSceneDraw, FramebufferFetchPreservesTheCopiedPixelAndFallsBackForOve
                 auto* node = FirstDrawableNode(child.get());
                 ASSERT_NE(node, nullptr);
                 auto& ranges = node->Mesh()->DrawRanges();
-                if (mode == "fractional quad" || mode == "rotated quad" || mode == "large projected quad" || mode == "large linear quad") {
+                static const std::unordered_set<std::string_view> subpixel_modes {
+                    "fractional quad", "rotated quad", "large projected quad", "large linear quad",
+                };
+                if (subpixel_modes.contains(mode)) {
                     node->SetTranslate(node->Translate()+linalg::Vector3f{0.374f,0.499f,0});
                     if (mode == "rotated quad") node->SetRotation(linalg::Vector3f{0,0,0.3f});
                 }
@@ -21465,6 +21468,11 @@ TEST_F(MetalSceneDraw, APrivatePingPongChainReusesItsFinalImageAndRedrawsWhenIts
         const auto cached = RunStillChain(project, root_ / "cached", true, false, moving, 5);
         ASSERT_EQ(regular.frames.size(), 5u);
         ASSERT_EQ(cached.frames.size(), 5u);
+        ASSERT_EQ(regular.frames.front().size(), 384u * 256u * 4u);
+        const std::size_t center = (128u * 384u + 192u) * 4u;
+        const int center_rgb = int(regular.frames.front()[center]) + int(regular.frames.front()[center + 1]) +
+                               int(regular.frames.front()[center + 2]);
+        EXPECT_GT(center_rgb, 0) << "expected rendered card pixels in the reference frame";
         EXPECT_EQ(regular.frames, cached.frames);
         if (moving) {
             EXPECT_NE(cached.frames.front(), cached.frames.back());

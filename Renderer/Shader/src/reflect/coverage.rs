@@ -78,6 +78,36 @@ fn block_kills(block: &naga::Block) -> bool {
     })
 }
 
+fn block_calls_kill(module: &Module, block: &naga::Block, visited: &mut Vec<Handle<Function>>) -> bool {
+    block.iter().any(|statement| match statement {
+        Statement::Kill => true,
+        Statement::Call { function, .. } => function_kills_inner(module, *function, visited),
+        Statement::Block(b) => block_calls_kill(module, b, visited),
+        Statement::If { accept, reject, .. } => {
+            block_calls_kill(module, accept, visited) || block_calls_kill(module, reject, visited)
+        }
+        Statement::Switch { cases, .. } => cases.iter().any(|c| block_calls_kill(module, &c.body, visited)),
+        Statement::Loop { body, continuing, .. } => {
+            block_calls_kill(module, body, visited) || block_calls_kill(module, continuing, visited)
+        }
+        _ => false,
+    })
+}
+
+fn function_kills_inner(module: &Module, func: Handle<Function>, visited: &mut Vec<Handle<Function>>) -> bool {
+    if visited.contains(&func) {
+        return false;
+    }
+    visited.push(func);
+    let f = &module.functions[func];
+    block_kills(&f.body) || block_calls_kill(module, &f.body, visited)
+}
+
+fn function_kills(module: &Module, func: Handle<Function>) -> bool {
+    let mut visited = Vec::new();
+    function_kills_inner(module, func, &mut visited)
+}
+
 /// The proven source of the vertex entry point's position, or `None`.
 pub(crate) fn vertex_position(module: &Module, entry: usize, names: &InputNames) -> Option<PositionSource> {
     let prover = Prover::new(module, entry, names, None)?;
@@ -247,6 +277,9 @@ impl<'a> Prover<'a> {
                 },
                 Statement::Call { function, arguments, .. } => {
                     self.calls.entry(*function).or_default().push(CallSite { caller: func, top });
+                    if function_kills(self.module, *function) {
+                        self.exit(func, index);
+                    }
                     for argument in arguments {
                         // A pointer argument lets the callee write the variable.
                         if let Root::Variable(var) = root(f, *argument) {

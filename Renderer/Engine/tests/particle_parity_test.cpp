@@ -3774,17 +3774,37 @@ TEST(Renderers, RandomFrameDropsTheSheetBlendFromTheShaderWhateverTheFileAsks) {
 // Changing the GPU stride must preserve every attribute a sprite shader can read.
 namespace {
 
+ParticleScene BuildSpritePaddingScene(bool thick, const std::string& name, bool wide) {
+    const std::string type     = wide ? "vec4" : "vec2";
+    const std::string vertex   = "attribute " + type + " " + name +
+                                 ";\nvarying vec2 v_TexCoord;\nvoid main(){ v_TexCoord=" + name +
+                                 ".xy; gl_Position=" + (wide ? name : "vec4(" + name + ",0,1)") + ";}";
+    const std::string renderer = thick ? "spritetrail" : "sprite";
+    return ParticleScene({ { "/particle.json", ParticleFile(kThreeInABurst,
+                                                            R"("maxcount":8,"renderer":[{"name":")" + renderer + R"("}])") },
+                           { "/shaders/genericimage.vert", vertex } },
+                         OneParticleObject());
+}
+
+void CheckSpritePaddingRows(const SceneVertexArray& array, bool wide) {
+    const auto offsets  = array.GetAttrOffsetMap();
+    const auto texcoord = offsets.at(std::string(WE_IN_TEXCOORDVEC4)).offset / sizeof(float);
+    const auto angles   = offsets.at(std::string(WE_IN_TEXCOORDC2)).offset / sizeof(float);
+    for (unsigned i = 0; i < 12; ++i) {
+        const auto* row = array.Data() + i * array.OneSize();
+        const unsigned corner = i % 4;
+        EXPECT_FLOAT_EQ(row[texcoord], corner == 1 || corner == 2 ? 1.f : 0.f);
+        EXPECT_FLOAT_EQ(row[texcoord + 1], corner < 2 ? 1.f : 0.f);
+        if (! wide) continue;
+        EXPECT_FLOAT_EQ(row[3], 0.f);
+        EXPECT_FLOAT_EQ(row[angles + 2], 0.f);
+        EXPECT_FLOAT_EQ(row[angles + 3], 0.f);
+    }
+}
+
 void CheckSpritePaddingCase(bool thick, const std::string& name, bool wide) {
     SCOPED_TRACE(testing::Message() << name << " wide=" << wide << " thick=" << thick);
-    const std::string type   = wide ? "vec4" : "vec2";
-    const std::string vertex = "attribute " + type + " " + name +
-                               ";\nvarying vec2 v_TexCoord;\nvoid main(){ v_TexCoord=" + name +
-                               ".xy; gl_Position=" + (wide ? name : "vec4(" + name + ",0,1)") + ";}";
-    const std::string renderer = thick ? "spritetrail" : "sprite";
-    ParticleScene     scene({ { "/particle.json", ParticleFile(kThreeInABurst,
-                                                               R"("maxcount":8,"renderer":[{"name":")" + renderer + R"("}])") },
-                              { "/shaders/genericimage.vert", vertex } },
-                            OneParticleObject());
+    ParticleScene scene = BuildSpritePaddingScene(thick, name, wide);
     ASSERT_NE(scene.scene, nullptr);
     scene.Step(2);
     auto* mesh = scene.Sub().Mesh();
@@ -3794,19 +3814,7 @@ void CheckSpritePaddingCase(bool thick, const std::string& name, bool wide) {
     ASSERT_EQ(array.GetOption(WE_CB_THICK_FORMAT), thick);
     const auto words = thick ? 20u : 16u;
     EXPECT_EQ(array.OneSize(), wide ? words : words - 3u);
-    const auto offsets  = array.GetAttrOffsetMap();
-    const auto texcoord = offsets.at(std::string(WE_IN_TEXCOORDVEC4)).offset / sizeof(float);
-    const auto angles   = offsets.at(std::string(WE_IN_TEXCOORDC2)).offset / sizeof(float);
-    for (unsigned i = 0; i < 12; ++i) {
-        const auto* row = array.Data() + i * array.OneSize();
-        EXPECT_FLOAT_EQ(row[texcoord], i % 4 == 1 || i % 4 == 2 ? 1.f : 0.f);
-        EXPECT_FLOAT_EQ(row[texcoord + 1], i % 4 < 2 ? 1.f : 0.f);
-        if (wide) {
-            EXPECT_FLOAT_EQ(row[3], 0.f);
-            EXPECT_FLOAT_EQ(row[angles + 2], 0.f);
-            EXPECT_FLOAT_EQ(row[angles + 3], 0.f);
-        }
-    }
+    CheckSpritePaddingRows(array, wide);
 }
 
 } // namespace

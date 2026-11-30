@@ -206,46 +206,49 @@ fn projected_uv(p: &Prover, func: Func, uv: Handle<Expression>) -> Option<u32> {
     centre_location(&p.entry.function.arguments[i as usize].binding)
 }
 
-fn flips_stored_y(
-    p: &Prover,
+struct OrderedWrites {
     func: Func,
     var: super::Var,
     first: usize,
     last: usize,
-) -> bool {
-    let body = p.function(func);
-    let Statement::Store { pointer, value } = body.body[last] else {
+    vector: Handle<Expression>,
+}
+
+fn negated_y_load(body: &naga::Function, value: Handle<Expression>) -> Option<(Handle<Expression>, Handle<Expression>)> {
+    let Expression::Unary { op: naga::UnaryOperator::Negate, expr } = body.expressions[value] else {
+        return None;
+    };
+    let Expression::AccessIndex { base, index: 1 } = body.expressions[expr] else {
+        return None;
+    };
+    let Expression::Load { pointer } = body.expressions[base] else {
+        return None;
+    };
+    Some((base, pointer))
+}
+
+fn flips_stored_y(p: &Prover, writes: &OrderedWrites) -> bool {
+    let body = p.function(writes.func);
+    let Statement::Store { pointer, value } = body.body[writes.last] else {
         return false;
     };
     let Expression::AccessIndex { base, index: 1 } = body.expressions[pointer] else {
         return false;
     };
-    if p.variable(func, base) != Some(var) {
+    if p.variable(writes.func, base) != Some(writes.var) {
         return false;
     }
-    let Expression::Unary {
-        op: naga::UnaryOperator::Negate,
-        expr,
-    } = body.expressions[value]
-    else {
+    let Some((loaded, load_ptr)) = negated_y_load(body, value) else {
         return false;
     };
-    let Expression::AccessIndex { base, index: 1 } = body.expressions[expr] else {
+    if p.variable(writes.func, load_ptr) != Some(writes.var) {
         return false;
-    };
-    let Expression::Load { pointer } = body.expressions[base] else {
-        return false;
-    };
-    p.variable(func, pointer) == Some(var) && p.emitted_at(func, base).is_some_and(|at| at > first && at <= last)
+    }
+    p.emitted_at(writes.func, loaded)
+        .is_some_and(|at| at > writes.first && at <= writes.last)
 }
 
-fn projected_output_location(
-    p: &Prover,
-    member: &naga::StructMember,
-    value: Handle<Expression>,
-    final_clip: (Func, Handle<Expression>),
-) -> Option<u32> {
-    let loc = centre_location(&member.binding)?;
+fn ordered_projected_writes(p: &Prover, value: Handle<Expression>) -> Option<OrderedWrites> {
     let Expression::Load { pointer } = p.entry.function.expressions[value] else {
         return None;
     };
@@ -256,27 +259,36 @@ fn projected_output_location(
     let (Some(first), Some(last), Some(vector)) = (set.top, flip.top, set.whole_value) else {
         return None;
     };
+    if set.func != flip.func || first >= last {
+        return None;
+    }
     let Func::Function(writer) = set.func else { return None };
     let (Func::Entry, call) = p.single_call(writer)? else {
         return None;
     };
-    if set.func != flip.func || first >= last || !p.reached(set.func, last) || call >= p.emitted_at(Func::Entry, value)?
-    {
+    if !p.reached(set.func, last) || call >= p.emitted_at(Func::Entry, value)? {
         return None;
     }
-    let Expression::Swizzle {
-        size: VectorSize::Tri,
-        vector,
-        pattern,
-    } = p.function(set.func).expressions[vector]
+    Some(OrderedWrites { func: set.func, var, first, last, vector })
+}
+
+fn projected_output_location(
+    p: &Prover,
+    member: &naga::StructMember,
+    value: Handle<Expression>,
+    final_clip: (Func, Handle<Expression>),
+) -> Option<u32> {
+    let loc = centre_location(&member.binding)?;
+    let writes = ordered_projected_writes(p, value)?;
+    let Expression::Swizzle { size: VectorSize::Tri, vector, pattern } = p.function(writes.func).expressions[writes.vector]
     else {
         return None;
     };
     use naga::SwizzleComponent::{W, X, Y};
-    if pattern[..3] != [X, Y, W] || p.resolve(set.func, vector, 0) != Some(final_clip) {
+    if pattern[..3] != [X, Y, W] || p.resolve(writes.func, vector, 0) != Some(final_clip) {
         return None;
     }
-    flips_stored_y(p, set.func, var, first, last).then_some(loc)
+    flips_stored_y(p, &writes).then_some(loc)
 }
 
 pub(crate) fn projected_outputs(module: &Module, entry: usize) -> Vec<u32> {
@@ -354,38 +366,36 @@ struct FetchCandidate {
     projected: Option<u32>,
 }
 
-fn classify_sample(
-    module: &Module,
-    prover: &Prover,
+struct FetchCtx<'a> {
+    module: &'a Module,
+    prover: &'a Prover<'a>,
     func: Func,
-    f: &naga::Function,
-    call: SampleCall,
-) -> Option<(Handle<GlobalVariable>, FetchProof)> {
-    let Expression::GlobalVariable(tex) = f.expressions[call.image] else {
+    f: &'a naga::Function,
+}
+
+fn classify_sample(ctx: &FetchCtx<'_>, call: SampleCall) -> Option<(Handle<GlobalVariable>, FetchProof)> {
+    let Expression::GlobalVariable(tex) = ctx.f.expressions[call.image] else {
         return None;
     };
-    let Expression::GlobalVariable(samp) = f.expressions[call.sampler] else {
+    let Expression::GlobalVariable(samp) = ctx.f.expressions[call.sampler] else {
         return None;
     };
-    if module.global_variables[samp].name.as_deref()?
-        != crate::names::sampler_name(module.global_variables[tex].name.as_deref()?)
+    if ctx.module.global_variables[samp].name.as_deref()?
+        != crate::names::sampler_name(ctx.module.global_variables[tex].name.as_deref()?)
     {
         return None;
     }
-    let fact = normalized_extent(prover, func, call.coordinate)
+    let fact = normalized_extent(ctx.prover, ctx.func, call.coordinate)
         .map(|e| (Some(e), None))
-        .or_else(|| projected_uv(prover, func, call.coordinate).map(|l| (None, Some(l))));
+        .or_else(|| projected_uv(ctx.prover, ctx.func, call.coordinate).map(|l| (None, Some(l))));
     if fact.is_none() {
-        verify_interpolated_sample(prover, func, call.handle, call.coordinate)?;
+        verify_interpolated_sample(ctx.prover, ctx.func, call.handle, call.coordinate)?;
     }
     Some((tex, fact))
 }
 
 fn classify_image_expr(
-    module: &Module,
-    prover: &Prover,
-    func: Func,
-    f: &naga::Function,
+    ctx: &FetchCtx<'_>,
     handle: Handle<Expression>,
     expr: &Expression,
 ) -> Option<Option<(Handle<GlobalVariable>, FetchProof)>> {
@@ -397,14 +407,14 @@ fn classify_image_expr(
             sample: None,
             level: Some(level),
         } if matches!(
-            f.expressions[level],
+            ctx.f.expressions[level],
             Expression::Literal(Literal::I32(0) | Literal::U32(0))
         ) =>
         {
-            let Expression::GlobalVariable(tex) = f.expressions[image] else {
+            let Expression::GlobalVariable(tex) = ctx.f.expressions[image] else {
                 return None;
             };
-            Some(Some((tex, own_texel(prover, func, coordinate).map(|()| (None, None)))))
+            Some(Some((tex, own_texel(ctx.prover, ctx.func, coordinate).map(|()| (None, None)))))
         }
         Expression::ImageSample {
             image,
@@ -416,14 +426,7 @@ fn classify_image_expr(
             depth_ref: None,
             level: naga::SampleLevel::Auto,
             clamp_to_edge: false,
-        } => classify_sample(
-            module,
-            prover,
-            func,
-            f,
-            SampleCall { handle, image, sampler, coordinate },
-        )
-        .map(Some),
+        } => classify_sample(ctx, SampleCall { handle, image, sampler, coordinate }).map(Some),
         Expression::Derivative { .. } | Expression::ImageLoad { .. } | Expression::ImageSample { .. } => None,
         _ => Some(None),
     }
@@ -453,8 +456,9 @@ fn find_fetch_candidate(module: &Module, entry: usize) -> Option<FetchCandidate>
     // An independent material lookup is allowed when its coordinate comes directly
     // from an interpolant. No lookup may take derivatives of the fetched colour.
     for (func, f) in functions {
+        let ctx = FetchCtx { module, prover: &prover, func, f };
         for (handle, expr) in f.expressions.iter() {
-            let Some((image, proof)) = classify_image_expr(module, &prover, func, f, handle, expr)? else {
+            let Some((image, proof)) = classify_image_expr(&ctx, handle, expr)? else {
                 continue;
             };
             let saved = candidates.entry(image).or_insert(proof);

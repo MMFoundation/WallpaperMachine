@@ -201,12 +201,7 @@ void RenderGraph::applyInPlaceCopyTargetHints(
     }
 }
 
-std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_place_copies) const {
-    if (in_place_copies.empty() && m_order_valid) return m_order_cache;
-
-    // Order the passes alone: a texture node is only a hand-over point, so a pass
-    // that writes a version precedes every pass that reads it, and the ids of texture
-    // nodes must not influence which pass goes first.
+DependencyGraph RenderGraph::buildPassDependencyGraph() const {
     DependencyGraph passes;
     for (NodeID id = 0; id < m_dg.NodeNum(); ++id)
         passes.AddNode(std::make_unique<DependencyGraph::Node>());
@@ -221,6 +216,14 @@ std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_pla
                 if (to != from && m_pass_at[to] != nullptr) passes.Connect(from, to);
         }
     }
+    return passes;
+}
+
+std::vector<NodeID> RenderGraph::computeTopologicalOrder(std::span<const NodeID> in_place_copies) const {
+    // Order the passes alone: a texture node is only a hand-over point, so a pass
+    // that writes a version precedes every pass that reads it, and the ids of texture
+    // nodes must not influence which pass goes first.
+    const DependencyGraph passes = buildPassDependencyGraph();
     // The target a pass draws into, as a dense index per key.
     std::vector<char>                            is_pass(m_dg.NodeNum(), 0);
     std::vector<char>                            is_virtual(m_dg.NodeNum(), 0);
@@ -236,13 +239,16 @@ std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_pla
                             .first->second;
     }
     applyInPlaceCopyTargetHints(in_place_copies, target_index, target_of);
-    const std::vector<NodeID> order =
-        PassScheduler(passes, std::move(is_pass), std::move(is_virtual), std::move(target_of)).run();
-    if (in_place_copies.empty()) {
-        m_order_cache = order;
+    return PassScheduler(passes, std::move(is_pass), std::move(is_virtual), std::move(target_of)).run();
+}
+
+std::vector<NodeID> RenderGraph::topologicalOrder(std::span<const NodeID> in_place_copies) const {
+    if (!in_place_copies.empty()) return computeTopologicalOrder(in_place_copies);
+    if (!m_order_valid) {
+        m_order_cache = computeTopologicalOrder({});
         m_order_valid = true;
     }
-    return order;
+    return m_order_cache;
 }
 
 void RenderGraph::orderBefore(NodeID before, NodeID after) {

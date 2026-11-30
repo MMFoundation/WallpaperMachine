@@ -471,3 +471,45 @@ fn projected_fetch_links_the_varying_to_the_same_clip_position() {
     assert!(shader("v_Project.y = -v_Project.y; gl_Position.x += 0.1;", uv, "").is_none());
     assert!(shader(flip, uv, "gl_FragColor += ddx(d);").is_none());
 }
+
+#[test]
+fn framebuffer_fetch_rejects_discard_inside_helper_called_before_interpolated_sample() {
+    let vertex = vertex_with("gl_Position = vec4(a_Position, 1.0);");
+    let before_direct = "\
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+varying vec2 v_TexCoord;
+void clip_edge(float x) { if (x < 0.2) discard; }
+void main() {
+    clip_edge(v_TexCoord.x);
+    vec4 m = texSample2D(g_Texture1, v_TexCoord);
+    vec4 bg = texLoad2D(g_Texture0, gl_FragCoord.xy, vec2(1.0, 1.0));
+    gl_FragColor = m * bg;
+}";
+    let before_nested = "\
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+varying vec2 v_TexCoord;
+void inner_clip(float x) { if (x < 0.2) discard; }
+void outer_clip(float x) { inner_clip(x); }
+void main() {
+    outer_clip(v_TexCoord.x);
+    vec4 m = texSample2D(g_Texture1, v_TexCoord);
+    vec4 bg = texLoad2D(g_Texture0, gl_FragCoord.xy, vec2(1.0, 1.0));
+    gl_FragColor = m * bg;
+}";
+    let after_direct = "\
+uniform sampler2D g_Texture0;
+uniform sampler2D g_Texture1;
+varying vec2 v_TexCoord;
+void clip_edge(float x) { if (x < 0.2) discard; }
+void main() {
+    vec4 m = texSample2D(g_Texture1, v_TexCoord);
+    vec4 bg = texLoad2D(g_Texture0, gl_FragCoord.xy, vec2(1.0, 1.0));
+    clip_edge(v_TexCoord.x);
+    gl_FragColor = m * bg;
+}";
+    assert!(program(&vertex, before_direct).reflection.framebuffer_fetch.is_none());
+    assert!(program(&vertex, before_nested).reflection.framebuffer_fetch.is_none());
+    assert!(program(&vertex, after_direct).reflection.framebuffer_fetch.is_some());
+}

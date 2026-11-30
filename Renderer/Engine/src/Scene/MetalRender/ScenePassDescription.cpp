@@ -173,7 +173,7 @@ std::optional<RectBounds2D> QuadRectBounds(const MetalQuad& quad)
     const float z0 = corners[0][2];
     RectBounds2D bounds { corners[0][0], corners[0][0], corners[0][1], corners[0][1] };
     for (const auto& p : corners) {
-        if (! std::isfinite(p[0]) || ! std::isfinite(p[1]) || ! std::isfinite(p[2])) return std::nullopt;
+        if (! std::all_of(p.begin(), p.end(), [](float v) { return std::isfinite(v); })) return std::nullopt;
         if (p[2] != z0) return std::nullopt;
         bounds.xmin = std::min(bounds.xmin, p[0]);
         bounds.xmax = std::max(bounds.xmax, p[0]);
@@ -227,6 +227,21 @@ bool AxisProjectionFitsScreen(const MetalQuad& quad, const std::array<float, 16>
     return (hi - lo) * double(extent) >= 4.0;
 }
 
+bool IsValidScreenExtent(uint32_t width, uint32_t height)
+{
+    if (width == 0 || width > 4096) return false;
+    return height != 0 && height <= 4096;
+}
+
+bool DepthAndWAllowScreenCoords(const std::array<float, 16>& m, double z, double w)
+{
+    // Avoid cancellation in W and underflow/overflow in the perspective interpolation.
+    if (w < 1.0 / 65536.0 || w > 65536.0) return false;
+    if (std::abs(double(m[11]) * z) + std::abs(double(m[15])) > 2.0 * w) return false;
+    const double depth = double(m[10]) * z + double(m[14]);
+    return depth >= 0.0 && depth <= w;
+}
+
 } // namespace
 
 bool IsRectangleSplitOnDiagonal(const MetalQuad& quad)
@@ -248,15 +263,11 @@ bool QuadKeepsScreenCoordinates(const MetalQuad& quad, const std::array<float, 1
     // Both axes stay independent and all four corners have exactly the same depth and W.
     // Reuse the snapshot if clipping, a near-singular projection or a subpixel primitive
     // would make screen-coordinate interpolation sensitive to vertex rounding.
-    if (width == 0 || height == 0 || width > 4096 || height > 4096) return false;
+    if (! IsValidScreenExtent(width, height)) return false;
     if (! MatrixKeepsAxesIndependent(m)) return false;
-    const double z     = quad.corners.front()[2];
-    const double w     = double(m[11]) * z + double(m[15]);
-    const double depth = double(m[10]) * z + double(m[14]);
-    // Avoid cancellation in W and underflow/overflow in the perspective interpolation.
-    if (! (w >= 1.0 / 65536.0 && w <= 65536.0)) return false;
-    if (std::abs(double(m[11]) * z) + std::abs(double(m[15])) > 2.0 * w) return false;
-    if (! (depth >= 0.0 && depth <= w)) return false;
+    const double z = quad.corners.front()[2];
+    const double w = double(m[11]) * z + double(m[15]);
+    if (! DepthAndWAllowScreenCoords(m, z, w)) return false;
     return AxisProjectionFitsScreen(quad, m, 0, z, w, width) &&
            AxisProjectionFitsScreen(quad, m, 1, z, w, height);
 }
@@ -481,7 +492,8 @@ namespace {
 bool IsClearedTexturelessOpening(const ScenePassDescription& pass)
 {
     if (pass.kind != MetalPassKind::CustomShader || pass.load_action != MetalLoadAction::Clear) return false;
-    if (pass.samples != 1 || pass.depth_only || pass.scene_depth_attachment || pass.reads_scene_depth) return false;
+    if (pass.samples != 1 || pass.depth_only) return false;
+    if (pass.scene_depth_attachment || pass.reads_scene_depth) return false;
     return std::none_of(pass.texture_keys.begin(), pass.texture_keys.end(),
                         [](const auto& key) { return ! key.empty(); });
 }
@@ -523,19 +535,32 @@ bool PassReadsTextureKey(const ScenePassDescription& pass, const std::string& ke
     return std::find(pass.texture_keys.begin(), pass.texture_keys.end(), key) != pass.texture_keys.end();
 }
 
+bool HasValidPingPongHead(const std::vector<ScenePassDescription>& passes, std::size_t start)
+{
+    const auto& a = passes[start].target_key;
+    const auto& b = passes[start + 1].target_key;
+    if (a.empty() || b.empty()) return false;
+    if (a == b || passes[start + 2].target_key != a) return false;
+    return passes[start].load_action == MetalLoadAction::Clear &&
+           passes[start + 1].load_action == MetalLoadAction::Clear;
+}
+
+bool ChainStartsCleanly(const TargetUses& first, const TargetUses& second, std::size_t start)
+{
+    if (first.first_write != start || second.first_write != start + 1) return false;
+    return first.first_read > start && second.first_read > start + 1;
+}
+
 std::optional<std::size_t> PrivateChainEnd(const std::vector<ScenePassDescription>& passes,
                                            const std::unordered_map<std::string, TargetUses>& uses,
                                            std::size_t start)
 {
-    const auto& a = passes[start].target_key;
-    const auto& b = passes[start + 1].target_key;
-    if (a.empty() || b.empty() || a == b || passes[start + 2].target_key != a) return std::nullopt;
-    if (passes[start].load_action != MetalLoadAction::Clear ||
-        passes[start + 1].load_action != MetalLoadAction::Clear) return std::nullopt;
+    if (! HasValidPingPongHead(passes, start)) return std::nullopt;
+    const auto&       a      = passes[start].target_key;
+    const auto&       b      = passes[start + 1].target_key;
     const TargetUses& first  = uses.at(a);
     const TargetUses& second = uses.at(b);
-    if (first.first_write != start || second.first_write != start + 1) return std::nullopt;
-    if (first.first_read <= start || second.first_read <= start + 1) return std::nullopt;
+    if (! ChainStartsCleanly(first, second, start)) return std::nullopt;
 
     const std::size_t last      = std::max(first.last_write, second.last_write);
     const bool        ends_on_a = passes[last].target_key == a;
@@ -545,6 +570,14 @@ std::optional<std::size_t> PrivateChainEnd(const std::vector<ScenePassDescriptio
     return last;
 }
 
+bool PingPongStepValid(const ScenePassDescription& draw, const std::string& expected,
+                       const std::string& prior, bool needs_prior)
+{
+    if (draw.kind != MetalPassKind::CustomShader || ! draw.enabled) return false;
+    if (draw.target_key != expected || PassReadsTextureKey(draw, expected)) return false;
+    return ! needs_prior || PassReadsTextureKey(draw, prior);
+}
+
 bool IsClosedPingPongChain(const std::vector<ScenePassDescription>& passes,
                            const std::function<bool(std::size_t)>& eligible,
                            std::size_t start, std::size_t last)
@@ -552,15 +585,30 @@ bool IsClosedPingPongChain(const std::vector<ScenePassDescription>& passes,
     const auto& a = passes[start].target_key;
     const auto& b = passes[start + 1].target_key;
     for (std::size_t j = start; j <= last; ++j) {
-        const auto& draw     = passes[j];
         const bool  writes_a = (j - start) % 2 == 0;
         const auto& expected = writes_a ? a : b;
         const auto& prior    = writes_a ? b : a;
-        if (draw.kind != MetalPassKind::CustomShader || ! draw.enabled || ! eligible(j)) return false;
-        if (draw.target_key != expected || PassReadsTextureKey(draw, expected)) return false;
-        if (j > start && ! PassReadsTextureKey(draw, prior)) return false;
+        if (! eligible(j) || ! PingPongStepValid(passes[j], expected, prior, j > start)) return false;
     }
     return true;
+}
+
+enum class OpeningStep { Continue, Stop, Reject };
+
+OpeningStep VisitOpeningPass(std::size_t i, const ScenePassDescription& pass,
+                             const std::string& output, std::optional<SceneOpening>& opening)
+{
+    if (! pass.enabled || pass.kind == MetalPassKind::Virtual) return OpeningStep::Continue;
+    if (pass.target_key == output) {
+        if (opening) return OpeningStep::Stop;
+        if (! IsClearedTexturelessOpening(pass)) return OpeningStep::Reject;
+        opening = SceneOpening { i, {} };
+        return OpeningStep::Continue;
+    }
+    if (! PassReadsKey(pass, output)) return OpeningStep::Continue;
+    if (! opening) return OpeningStep::Reject;
+    if (pass.kind == MetalPassKind::CustomShader) opening->readers.push_back(i);
+    return OpeningStep::Continue;
 }
 
 } // namespace
@@ -570,17 +618,9 @@ std::optional<SceneOpening> SceneOpeningReaders(
 {
     std::optional<SceneOpening> opening;
     for (std::size_t i = 0; i < passes.size(); ++i) {
-        const auto& pass = passes[i];
-        if (! pass.enabled || pass.kind == MetalPassKind::Virtual) continue;
-        if (pass.target_key == output) {
-            if (opening) break;
-            if (! IsClearedTexturelessOpening(pass)) return std::nullopt;
-            opening = SceneOpening { i, {} };
-            continue;
-        }
-        if (! PassReadsKey(pass, output)) continue;
-        if (! opening) return std::nullopt;
-        if (pass.kind == MetalPassKind::CustomShader) opening->readers.push_back(i);
+        const auto step = VisitOpeningPass(i, passes[i], output, opening);
+        if (step == OpeningStep::Reject) return std::nullopt;
+        if (step == OpeningStep::Stop) break;
     }
     return opening && ! opening->readers.empty() ? opening : std::nullopt;
 }
@@ -624,42 +664,69 @@ std::size_t MetalPipelineKeyHash::operator()(const MetalPipelineKey& key) const 
 
 namespace {
 
-bool SnapshotSupportsTileRead(const Scene& scene, const rg::RenderGraph& graph,
-                              const rg::DrawPass::Desc& draw, std::size_t slot, rg::NodeID copy_id)
+struct TileReadPlanner
 {
-    const auto* material = draw.node->Mesh()->MaterialForSlot(draw.material_slot);
-    if (! material || ! material->customShader.shader) return false;
-    const auto& program = material->customShader.shader->metal_program;
-    MetalShaderReflection reflection;
-    if (! program || ! ParseMetalShaderReflection(program->reflection_json, reflection, nullptr)) return false;
-    if (reflection.framebuffer_slot != static_cast<int>(slot) || ! reflection.vertex_position) return false;
-    if (! reflection.framebuffer_projected && ! reflection.framebuffer_extent) return true;
-    // EnsureCopyDestination inherits its source sampler when this private target
-    // is first declared. A filtered snapshot must keep its own scheduling key.
-    const auto* snapshot = static_cast<const rg::CopyPass*>(graph.getPass(copy_id));
-    const auto* target   = scene.FindRenderTarget(scene.ResolveRenderTargetName(snapshot->desc().src));
-    return target != nullptr && FramebufferPointSampler(target->sample);
-}
+    const Scene&                                scene;
+    const rg::RenderGraph&                      graph;
+    std::unordered_map<std::string, rg::NodeID> snapshots;
+    std::vector<rg::NodeID>                     in_place;
 
-void CollectDrawInPlaceSnapshots(const Scene& scene, const rg::RenderGraph& graph,
-                                 const rg::DrawPass& draw,
-                                 const std::unordered_map<std::string, rg::NodeID>& snapshots,
-                                 std::vector<rg::NodeID>& in_place)
-{
-    const auto& d = draw.desc();
-    if (! d.node || ! d.node->Mesh() || d.node->Mesh()->Dynamic()) return;
-    for (std::size_t slot = 0; slot < d.textures.size(); ++slot) {
-        const auto copy = snapshots.find(d.textures[slot]);
-        if (copy != snapshots.end() && SnapshotSupportsTileRead(scene, graph, d, slot, copy->second)) {
-            in_place.push_back(copy->second);
+    bool parseDrawReflection(const rg::DrawPass::Desc& draw, MetalShaderReflection& reflection) const
+    {
+        const auto* material = draw.node->Mesh()->MaterialForSlot(draw.material_slot);
+        if (! material || ! material->customShader.shader) return false;
+        const auto& program = material->customShader.shader->metal_program;
+        return program && ParseMetalShaderReflection(program->reflection_json, reflection, nullptr);
+    }
+
+    bool snapshotHasPointSampler(rg::NodeID copy_id) const
+    {
+        // EnsureCopyDestination inherits its source sampler when this private target
+        // is first declared. A filtered snapshot must keep its own scheduling key.
+        const auto* snapshot = static_cast<const rg::CopyPass*>(graph.getPass(copy_id));
+        const auto* target   = scene.FindRenderTarget(scene.ResolveRenderTargetName(snapshot->desc().src));
+        return target != nullptr && FramebufferPointSampler(target->sample);
+    }
+
+    bool supportsTileRead(const rg::DrawPass::Desc& draw, std::size_t slot, rg::NodeID copy_id) const
+    {
+        MetalShaderReflection reflection;
+        if (! parseDrawReflection(draw, reflection)) return false;
+        if (reflection.framebuffer_slot != static_cast<int>(slot) || ! reflection.vertex_position) return false;
+        if (! reflection.framebuffer_projected && ! reflection.framebuffer_extent) return true;
+        return snapshotHasPointSampler(copy_id);
+    }
+
+    void collectDraw(const rg::DrawPass& draw)
+    {
+        const auto& d = draw.desc();
+        if (! d.node || ! d.node->Mesh()) return;
+        if (d.node->Mesh()->Dynamic()) return;
+        for (std::size_t slot = 0; slot < d.textures.size(); ++slot) {
+            const auto copy = snapshots.find(d.textures[slot]);
+            if (copy != snapshots.end() && supportsTileRead(d, slot, copy->second)) {
+                in_place.push_back(copy->second);
+            }
         }
     }
-}
+
+    void visitPass(rg::NodeID id)
+    {
+        const auto* pass = graph.getPass(id);
+        if (const auto* copy = dynamic_cast<const rg::CopyPass*>(pass)) {
+            if (copy->desc().draw_snapshot) snapshots.emplace(copy->desc().dst, id);
+            return;
+        }
+        if (snapshots.empty()) return;
+        if (const auto* draw = dynamic_cast<const rg::DrawPass*>(pass)) collectDraw(*draw);
+    }
+};
 
 bool TileReadSchedulingApplies(const Scene& scene, bool tile_reads)
 {
     if (! tile_reads || ! ScenePassMergeEnabled()) return false;
-    return ! scene.transparent_sorting && ! scene.reflection.requested && scene.layer_texture_sources.empty();
+    if (scene.transparent_sorting || scene.reflection.requested) return false;
+    return scene.layer_texture_sources.empty();
 }
 
 // Only the scheduler's target preference changes. The ordinary graph order continues
@@ -668,20 +735,36 @@ std::vector<rg::NodeID> MetalPassOrder(const Scene& scene, const rg::RenderGraph
 {
     auto order = graph.topologicalOrder();
     if (! TileReadSchedulingApplies(scene, tile_reads)) return order;
-    std::unordered_map<std::string, rg::NodeID> snapshots;
-    std::vector<rg::NodeID>                     in_place;
-    for (const auto id : order) {
-        const auto* pass = graph.getPass(id);
-        if (const auto* copy = dynamic_cast<const rg::CopyPass*>(pass)) {
-            if (copy->desc().draw_snapshot) snapshots.emplace(copy->desc().dst, id);
-            continue;
-        }
-        if (snapshots.empty()) continue;
-        if (const auto* draw = dynamic_cast<const rg::DrawPass*>(pass)) {
-            CollectDrawInPlaceSnapshots(scene, graph, *draw, snapshots, in_place);
-        }
+    TileReadPlanner planner { scene, graph, {}, {} };
+    for (const auto id : order) planner.visitPass(id);
+    return planner.in_place.empty() ? order : graph.topologicalOrder(planner.in_place);
+}
+
+std::optional<ScenePassDescription> BuildCopyPassDescription(Scene& scene, const rg::PassNode& pass_node,
+                                                             const rg::CopyPass& step, std::string* error)
+{
+    const auto fail = [error](std::string message) -> std::optional<ScenePassDescription> {
+        if (error != nullptr) *error = std::move(message);
+        return std::nullopt;
+    };
+    const auto&          copy = step.desc();
+    ScenePassDescription desc;
+    desc.kind            = MetalPassKind::Copy;
+    desc.sort_owner      = copy.sort_owner;
+    desc.reflection_pass = copy.reflection_pass;
+    desc.name            = std::string(pass_node.name());
+    desc.draw_snapshot   = copy.draw_snapshot;
+    desc.source_key      = scene.ResolveRenderTargetName(copy.src);
+    desc.target_key      = scene.ResolveRenderTargetName(copy.dst);
+    desc.load_action     = MetalLoadAction::DontCare;
+    if (! TargetExtent(scene, desc.source_key, desc.source_width, desc.source_height)) {
+        return fail("a copy step reads an image with no size");
     }
-    return in_place.empty() ? order : graph.topologicalOrder(in_place);
+    EnsureCopyDestination(scene, desc.source_key, desc.target_key);
+    if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
+        return fail("a copy step targets an image with no size");
+    }
+    return desc;
 }
 
 } // namespace
@@ -744,24 +827,9 @@ bool BuildScenePassDescriptions(Scene& scene, const rg::RenderGraph& graph,
         case MetalPassKind::Copy: {
             const auto* step = dynamic_cast<const rg::CopyPass*>(pass);
             if (step == nullptr) return set_error("a copy step has an unexpected shape");
-            const auto& copy = step->desc();
-            ScenePassDescription desc;
-            desc.kind        = MetalPassKind::Copy;
-            desc.sort_owner  = copy.sort_owner;
-            desc.reflection_pass = copy.reflection_pass;
-            desc.name        = std::string(pass_node->name());
-            desc.draw_snapshot = copy.draw_snapshot;
-            desc.source_key  = scene.ResolveRenderTargetName(copy.src);
-            desc.target_key  = scene.ResolveRenderTargetName(copy.dst);
-            desc.load_action = MetalLoadAction::DontCare;
-            if (! TargetExtent(scene, desc.source_key, desc.source_width, desc.source_height)) {
-                return set_error("a copy step reads an image with no size");
-            }
-            EnsureCopyDestination(scene, desc.source_key, desc.target_key);
-            if (! TargetExtent(scene, desc.target_key, desc.target_width, desc.target_height)) {
-                return set_error("a copy step targets an image with no size");
-            }
-            out.push_back(std::move(desc));
+            auto desc = BuildCopyPassDescription(scene, *pass_node, *step, options.error);
+            if (! desc) return false;
+            out.push_back(std::move(*desc));
             continue;
         }
         case MetalPassKind::CustomShader: {

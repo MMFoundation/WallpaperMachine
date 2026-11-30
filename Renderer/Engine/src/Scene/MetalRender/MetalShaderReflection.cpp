@@ -45,14 +45,16 @@ namespace {
 
 bool IsValidFetchAxis(const nlohmann::json& value)
 {
-    return value.is_number_unsigned() && value <= 16384 && std::has_single_bit(value.get<uint32_t>());
+    if (! value.is_number_unsigned()) return false;
+    const auto extent = value.get<uint32_t>();
+    return extent <= 16384 && std::has_single_bit(extent);
 }
 
 bool IsValidFetchExtent(const nlohmann::json& fetch, nlohmann::json::const_iterator extent)
 {
     if (extent == fetch.end()) return true;
-    return extent->is_array() && extent->size() == 2 &&
-           IsValidFetchAxis((*extent)[0]) && IsValidFetchAxis((*extent)[1]);
+    if (! extent->is_array() || extent->size() != 2) return false;
+    return IsValidFetchAxis((*extent)[0]) && IsValidFetchAxis((*extent)[1]);
 }
 
 bool IsValidFetchProjection(const nlohmann::json& fetch,
@@ -60,7 +62,14 @@ bool IsValidFetchProjection(const nlohmann::json& fetch,
                             nlohmann::json::const_iterator extent)
 {
     if (projected == fetch.end()) return true;
-    return projected->is_boolean() && projected->get<bool>() && extent == fetch.end();
+    if (! projected->is_boolean() || ! projected->get<bool>()) return false;
+    return extent == fetch.end();
+}
+
+bool IsValidFetchSlot(const nlohmann::json& fetch, nlohmann::json::const_iterator slot)
+{
+    if (slot == fetch.end() || ! slot->is_number_unsigned()) return false;
+    return *slot < 32;
 }
 
 void ParseFramebufferFetch(const nlohmann::json& document, MetalShaderReflection& out)
@@ -71,7 +80,7 @@ void ParseFramebufferFetch(const nlohmann::json& document, MetalShaderReflection
     const auto msl       = fetch->find("msl");
     const auto extent    = fetch->find("extent");
     const auto projected = fetch->find("projected");
-    if (slot == fetch->end() || ! slot->is_number_unsigned() || *slot >= 32) return;
+    if (! IsValidFetchSlot(*fetch, slot)) return;
     if (msl == fetch->end() || ! msl->is_string()) return;
     if (! IsValidFetchExtent(*fetch, extent)) return;
     if (! IsValidFetchProjection(*fetch, projected, extent)) return;
@@ -79,6 +88,18 @@ void ParseFramebufferFetch(const nlohmann::json& document, MetalShaderReflection
     out.framebuffer_projected = projected != fetch->end();
     out.framebuffer_fragment  = msl->get<std::string>();
     if (extent != fetch->end()) out.framebuffer_extent = extent->get<std::array<uint32_t, 2>>();
+}
+
+void ParseReadUniforms(const nlohmann::json& document, MetalShaderReflection& out)
+{
+    const auto read = document.find("read_uniforms");
+    if (read == document.end() || ! read->is_array()) return;
+    std::unordered_set<std::string> names;
+    for (const auto& name : *read) {
+        if (! name.is_string()) return;
+        names.insert(name.get<std::string>());
+    }
+    out.read_uniforms = std::move(names);
 }
 
 } // namespace
@@ -187,19 +208,7 @@ bool ParseMetalShaderReflection(std::string_view json, MetalShaderReflection& ou
         }
         ParseFramebufferFetch(document, out);
         // The same for the read members: a list of anything but names says nothing.
-        if (const auto read = document.find("read_uniforms");
-            read != document.end() && read->is_array()) {
-            std::unordered_set<std::string> names;
-            bool                            names_only = true;
-            for (const auto& name : *read) {
-                if (! name.is_string()) {
-                    names_only = false;
-                    break;
-                }
-                names.insert(name.get<std::string>());
-            }
-            if (names_only) out.read_uniforms = std::move(names);
-        }
+        ParseReadUniforms(document, out);
         // Likewise for the fragment colour: a channel whose factors are not all readable is
         // left unproven, never guessed.
         if (const auto colour = document.find("fragment_colour");
