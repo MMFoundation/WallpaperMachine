@@ -26,31 +26,40 @@ final class LockScreenServiceFixture {
   var home: URL { root.appendingPathComponent("Home") }
   private var previousHome: String?
 
-  /// Sets the fixture up for `test`, in the order the service suite's own setup runs.
+  /// Sets the fixture up for `test`, in the order the service suite's own setup runs. A setup that
+  /// throws undoes the steps it took: the suite never holds that fixture, so nothing tears it down.
   init(for test: XCTestCase) throws {
     (defaults, defaultsSuite) = try TemporaryDefaults.make(for: test)
     // Keep the system-temp alias in play so asset publication cannot regress
     // to subtracting differently resolved absolute path spellings.
     root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "lock-screen-service-tests-" + UUID().uuidString, isDirectory: true)
+    var settingUp = true
+    defer { if settingUp { try? FileManager.default.removeItem(at: root) } }
     try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
     // The managed user-asset store lives under the support root; every test that
     // publishes one has to land in a throwaway home, not the user's own.
     previousHome = ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_HOME"]
     setenv("WALLPAPER_MACHINE_HOME", home.path, 1)
+    defer { if settingUp { restoreHome() } }
     try Data(#"{"type":"video","title":"t","file":"a.mp4"}"#.utf8).write(
       to: project.appendingPathComponent("project.json"))
     try Data([0x00]).write(to: project.appendingPathComponent("a.mp4"))
     try write(fixture())
+    settingUp = false
   }
 
   /// Undoes `init(for:)`, in the order the service suite's own teardown runs. Call it from the
   /// suite's `tearDownWithError()`: the temporary defaults go first, as a teardown block.
   func tearDown() throws {
+    defer { restoreHome() }
     timers.forEach { $0.invalidate() }
     timers.removeAll()
     try FileManager.default.removeItem(at: root)
+  }
+
+  private func restoreHome() {
     if let previousHome {
       setenv("WALLPAPER_MACHINE_HOME", previousHome, 1)
     } else {

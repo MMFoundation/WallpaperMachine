@@ -8,6 +8,8 @@ import XCTest
 /// content-addressed name of every revision, their reuse and collection, the fields a published
 /// scene carries for each kind of project, and which failure a project with several defects reports.
 final class LockScreenStagingTests: XCTestCase {
+  /// A defect a record has, the record, and the error publishing it reports: nil when it publishes.
+  private typealias Row = (defect: String, record: BridgeLockScreenScene, error: String?)
   private var fixture: LockScreenServiceFixture!
 
   override func setUpWithError() throws {
@@ -233,7 +235,7 @@ final class LockScreenStagingTests: XCTestCase {
     let missing = fixture.root.appendingPathComponent("Missing/project.json")
     try Data("<html></html>".utf8).write(to: fixture.root.appendingPathComponent("escape.html"))
     let entry = String(localized: "The web wallpaper entry must be a readable file inside its project.")
-    let rows: [(defect: String, record: BridgeLockScreenScene, error: String?)] = [
+    let rows: [Row] = [
       ("relative paths", record(projectPath: "Project/project.json", assetsPath: "Project"),
         String(localized: "The committed wallpaper contains a non-absolute source path.")),
       ("relative assets", record(projectPath: fixture.project.path + "/project.json", assetsPath: "Project"),
@@ -242,9 +244,10 @@ final class LockScreenStagingTests: XCTestCase {
         String(localized: "The committed wallpaper contains a non-absolute source path.")),
       ("another file name, also missing", record(projectPath: fixture.project.path + "/other.json", assetsPath: "/"),
         String(localized: "The committed wallpaper does not reference project.json.")),
-      ("no project file", record(projectPath: missing.path, assetsPath: "/"), failure { try Data(contentsOf: missing) }),
+      ("no project file", record(projectPath: missing.path, assetsPath: "/"),
+        try failure { try Data(contentsOf: missing) }),
       ("malformed JSON", try wallpaper("Malformed", json: "{"),
-        failure { try JSONSerialization.jsonObject(with: Data("{".utf8)) }),
+        try failure { try JSONSerialization.jsonObject(with: Data("{".utf8)) }),
       ("no type", try wallpaper("Untyped", json: #"{"title":"t"}"#),
         String(localized: "The committed wallpaper does not declare a project type.")),
       ("not an object", try wallpaper("List", json: #"["video"]"#),
@@ -257,12 +260,7 @@ final class LockScreenStagingTests: XCTestCase {
         "Folder", json: #"{"type":"web","file":"pages"}"#, extra: ["pages/index.html": "<html></html>"]), entry),
       ("a type in capitals", try wallpaper("Capitals", json: #"{"type":"VIDEO","file":"a.mp4"}"#), nil),
     ]
-    let responder = fixture.readinessResponder()
-    defer { responder.cancel() }
-    for row in rows {
-      let reported = try await error(publishing: row.record)
-      XCTAssertEqual(reported, row.error, row.defect)
-    }
+    try await assertReported(rows)
   }
 
   /// Staging fails on the first defect it reaches: the project's checks come before its copy, its
@@ -273,7 +271,7 @@ final class LockScreenStagingTests: XCTestCase {
     let list = ClientPaths.userAssetsURL.appendingPathComponent("2001", isDirectory: true)
     try FileManager.default.createDirectory(at: list, withIntermediateDirectories: true)
     try Data("not a list".utf8).write(to: list.appendingPathComponent("manifest.json"))
-    let unreadable = failure {
+    let unreadable = try failure {
       try ManagedUserAssetStore(root: UserAssetStorage.managedRootURL).manifest(wallpaperId: "2001")
     }
     let linked = try wallpaper("Linked", json: #"{"type":"video","file":"a.mp4"}"#, properties: #"{"cover":"x"}"#)
@@ -282,7 +280,7 @@ final class LockScreenStagingTests: XCTestCase {
     let path = try enumeratedPath("link", in: fixture.root.appendingPathComponent("Linked", isDirectory: true))
     var unlisted = try wallpaper("Unlisted", json: #"{"type":"video","file":"a.mp4"}"#, properties: "{")
     unlisted.wallpaperId = "2002"
-    let rows: [(defect: String, record: BridgeLockScreenScene, error: String?)] = [
+    let rows: [Row] = [
       ("a page without an entry and an unreadable list",
         try wallpaper("NoEntry", json: #"{"type":"web"}"#, properties: #"{"cover":"x"}"#),
         String(localized: "The web wallpaper entry must be a readable file inside its project.")),
@@ -292,12 +290,7 @@ final class LockScreenStagingTests: XCTestCase {
         try wallpaper("Listed", json: #"{"type":"video","file":"a.mp4"}"#, properties: "{"), unreadable),
       ("malformed properties and no list", unlisted, nil),
     ]
-    let responder = fixture.readinessResponder()
-    defer { responder.cancel() }
-    for row in rows {
-      let reported = try await error(publishing: row.record)
-      XCTAssertEqual(reported, row.error, row.defect)
-    }
+    try await assertReported(rows)
   }
 
   /// A copy that fails part way leaves no pending tree and stages nothing for the project.
@@ -307,9 +300,8 @@ final class LockScreenStagingTests: XCTestCase {
     try Data("secret".utf8).write(to: secret)
     try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: secret.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: secret.path) }
-    let expected = failure { try FileHandle(forReadingFrom: secret) }
-    XCTAssertNotNil(expected, "the file cannot be read")
-    let reported = try await error(publishing: record())
+    let expected = try failure { try FileHandle(forReadingFrom: secret) }
+    let reported = try await publishing(record()).error
     XCTAssertEqual(reported, expected)
     XCTAssertEqual(try revisionEntries(), [], "neither a pending tree nor the project's revision is left")
   }
@@ -440,14 +432,16 @@ final class LockScreenStagingTests: XCTestCase {
     return try XCTUnwrap(items?.compactMap { $0 as? URL }.first { $0.lastPathComponent == name }).path
   }
 
-  /// What `work` throws, as the service reports an error it cannot name itself.
-  private func failure(_ work: () throws -> Any) -> String? {
+  /// What `work` throws, as the service reports an error it cannot name itself. Work that throws
+  /// nothing fails the test, so an error a row expects is never nil.
+  private func failure(_ work: () throws -> Any) throws -> String {
+    var message: String?
     do {
       _ = try work()
-      return nil
     } catch {
-      return error.localizedDescription
+      message = error.localizedDescription
     }
+    return try XCTUnwrap(message, "the work an expected error comes from succeeded")
   }
 
   /// The scene the lock screen publishes for `record`, once the publication settles.
@@ -467,15 +461,39 @@ final class LockScreenStagingTests: XCTestCase {
     return published
   }
 
-  /// The error the lock screen reports when it publishes `record`, nil when it publishes it.
+  /// Publishes each row's record and compares the error the lock screen reports with the row's. A
+  /// row that expects none holds a video, and the lock screen must then be switched on with that
+  /// record's project published as a plain video: an update that dropped the record reports no
+  /// error either.
   @MainActor
-  private func error(publishing record: BridgeLockScreenScene) async throws -> String? {
+  private func assertReported(_ rows: [Row]) async throws {
+    let responder = fixture.readinessResponder()
+    defer { responder.cancel() }
+    for row in rows {
+      let outcome = try await publishing(row.record)
+      XCTAssertEqual(outcome.error, row.error, row.defect)
+      guard row.error == nil else { continue }
+      let project = URL(fileURLWithPath: row.record.projectPath).deletingLastPathComponent()
+      XCTAssertTrue(outcome.enabled, row.defect)
+      XCTAssertEqual(outcome.scenes.map(\.projectPath), [try revision(of: project) + "/project.json"], row.defect)
+      XCTAssertEqual(outcome.scenes.map(\.plainVideo), [true], row.defect)
+    }
+  }
+
+  /// What the lock screen leaves once it has published `record` and settled: the error it reports,
+  /// whether it is switched on, and the scenes of the configuration it published.
+  @MainActor
+  private func publishing(
+    _ record: BridgeLockScreenScene
+  ) async throws -> (error: String?, enabled: Bool, scenes: [LockScreenScene]) {
     let service = fixture.makeService(scenes: { [record] })
     try await service.start()
     service.setEnabled(true)
     await fixture.waitFor("the lock screen settles") { !service.isBusy }
-    let message = service.errorMessage
+    let outcome = (
+      error: service.errorMessage, enabled: service.isEnabled,
+      scenes: (try? fixture.publishedConfiguration().scenes) ?? [])
     try await service.shutdown()
-    return message
+    return outcome
   }
 }
