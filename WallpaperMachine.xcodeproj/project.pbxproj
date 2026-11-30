@@ -471,6 +471,7 @@
 		5A5DD30136A519BF53BD3FA5 /* LockScreenVideoPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B58B0E31490E30AC4BA260 /* LockScreenVideoPlanner.swift */; };
 		5ADD516129297171F882FE84 /* SolarLocationTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01CDB9FFC906F852C3A62834 /* SolarLocationTracker.swift */; };
 		5AF0C610DCB9169597CEA861 /* WebWallpaperMediaRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F2A78D0B0B6A1C6674A67A /* WebWallpaperMediaRelay.swift */; };
+		5B44C5DCB70CFFA795877BA2 /* LockScreenModeSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3214EEE56D6D1D4B8BCC83B /* LockScreenModeSettingsTests.swift */; };
 		5B77C14B816F4DD4A6D92AD2 /* WebWallpaperPreviewSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FEC40A5C7BF11E6BE045E9 /* WebWallpaperPreviewSurfaceTests.swift */; };
 		5B8C1090AA183502EEFE81DF /* PanelController+Actions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545B5F3423327336B75A0AEC /* PanelController+Actions.swift */; };
 		5BC29FCEC10A5FB2441BEE72 /* PixivTileCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 982AA656B504912FED29342F /* PixivTileCell.swift */; };
@@ -2227,6 +2228,7 @@
 		A1D7CE75AE94C453481C2E26 /* shuffle.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = shuffle.m; sourceTree = "<group>"; };
 		A25D4C9FAF561BF406E664AE /* DesktopWidgetWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgetWindow.swift; sourceTree = "<group>"; };
 		A2DC6784059A09026D9D72A7 /* WallpaperAutomationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperAutomationScheduler.swift; sourceTree = "<group>"; };
+		A3214EEE56D6D1D4B8BCC83B /* LockScreenModeSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenModeSettingsTests.swift; sourceTree = "<group>"; };
 		A339BF74C441A18B6E3398C6 /* DesktopWidgetsSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWidgetsSettingsModel.swift; sourceTree = "<group>"; };
 		A34AA2BE4A4EE207A12DD69A /* ShellModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellModel.swift; sourceTree = "<group>"; };
 		A38523CF5D61D51EEF466B7F /* WorkshopTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopTests.swift; sourceTree = "<group>"; };
@@ -4533,6 +4535,7 @@
 				170C19D4AB2E4AC90447A36C /* LockScreenHeldFailureTests.swift */,
 				56534C81E185DAA1A7932E25 /* LockScreenIdleExitTests.swift */,
 				11BA030C425688A80C0C0D14 /* LockScreenLiveFeedTests.swift */,
+				A3214EEE56D6D1D4B8BCC83B /* LockScreenModeSettingsTests.swift */,
 				8021AA40A5757BFC166EC442 /* LockScreenPerDisplayAndPlaylistTests.swift */,
 				DAA9756723D60500D824DC03 /* LockScreenPointerTrackerTests.swift */,
 				40F309B1B842ABEB1A1BCB12 /* LockScreenProjectTests.swift */,
@@ -5181,6 +5184,7 @@
 				6B165891C3CE7D102CB491B2 /* LockScreenHeldFailureTests.swift in Sources */,
 				EEF9C591AE30A377AFCFE40F /* LockScreenIdleExitTests.swift in Sources */,
 				A536C110625FD4FCD58B4439 /* LockScreenLiveFeedTests.swift in Sources */,
+				5B44C5DCB70CFFA795877BA2 /* LockScreenModeSettingsTests.swift in Sources */,
 				546E6384401E4B7380ED98B0 /* LockScreenPerDisplayAndPlaylistTests.swift in Sources */,
 				F8000E84678CE5C7ACA638BF /* LockScreenPointerTrackerTests.swift in Sources */,
 				C7BF5839D913CAC799772563 /* LockScreenProjectTests.swift in Sources */,

@@ -955,7 +955,8 @@ or depend on a second physical monitor.
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
   It shares `LockScreenServiceFixture`, a copy of the service suite's setup, with
-  `LockScreenRecoveryTests`; `LockScreenWallpaperServiceTests` keeps its own.
+  `LockScreenRecoveryTests` and `LockScreenModeSettingsTests`; `LockScreenWallpaperServiceTests`
+  keeps its own.
 - `LockScreenRecoveryTests` — how the service carries a committed lock screen through
   failures, through whole updates on `LockScreenServiceRig`: the durable steps each kind of
   update takes, in order (an activation, a steady tick, the lock screen switched off beside the
@@ -993,6 +994,19 @@ or depend on a second physical monitor.
   plays its `file` only when that names a regular file inside the project, and a page keeps its
   entry; managed files travel only for the properties the payload names, their revision is
   named for what is copied, and the properties then point at the copies.
+- `LockScreenModeSettingsTests` — what the service keeps of each mode and when a mode's bound
+  playlist rotates, through whole updates, each row on a fixture of its own: a change of a mode's
+  sources writes the JSON and, for the wallpaper they show on all displays, the older key,
+  together, and a reset removes both; the sources come from the JSON, else the older key; a start
+  switches on each mode whose switch is kept on; a switch is kept on only once its mode showed
+  what it was asked for (the lock screen its first frame, the screen saver a selection with a
+  display), and written off at once when the mode is switched off; each mode's row says what its
+  update found, in the panel's words; and after an unlock, or the end of the screen saver, and
+  the settle delay, a bound playlist advances once in each slot (the all-displays slot, or each
+  display the mode or the desktop was last published on or that is online, else each display
+  with a source of its own, once whatever the case of its UUID), the lock screen's waiting while
+  the displays are away, none once its mode is switched off, and a mode without a bound playlist
+  starts no wait.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
