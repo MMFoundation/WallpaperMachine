@@ -100,7 +100,9 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
 
     /// Waits, five seconds at most, until `condition` holds. A change runs in a task of its own and
     /// the timer sleeps off the main actor, so the test waits for what they leave behind rather
-    /// than for a number of turns. A failure is reported on the caller's `line` in this file.
+    /// than for a number of turns. A change is waited for by how many got at least that far and
+    /// counted exactly by the assertions after, so a change made twice fails on the assertion that
+    /// says so, not on the wait. A failure is reported on the caller's `line` in this file.
     private func waitUntil(_ what: String, line: UInt = #line, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(5)
         while !condition() {
@@ -131,7 +133,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = true
         clock.addTimeInterval(5 * 60)
         scheduler.evaluate()
-        try await waitUntil("the first display's change has its turn") { finished == ["primary"] }
+        try await waitUntil("the first display's change has its turn") { finished.count >= 1 }
         XCTAssertEqual(started, ["primary"], "the first display changes behind the windows")
 
         clock.addTimeInterval(25 * 60)
@@ -139,7 +141,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = false
         started = []
         scheduler.evaluate()
-        try await waitUntil("the second display's change has its turn") { finished == ["primary", "second"] }
+        try await waitUntil("the second display's change has its turn") { finished.count >= 2 }
         XCTAssertEqual(started, ["second"], "one change for the display that is due, in the pass that dated the other")
         XCTAssertEqual(shown, ["primary": "b", "second": "b"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(5 * 60))
@@ -156,7 +158,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         let scheduler = makeScheduler()
         scheduler.start()
         defer { scheduler.stop() }
-        try await waitUntil("the change that fell due has its turn") { finished == ["second"] }
+        try await waitUntil("the change that fell due has its turn") { finished.count >= 1 }
         XCTAssertEqual(started, ["second"], "one change for the display that was due, none for the one just dated")
         XCTAssertEqual(shown, ["primary": "a", "second": "b"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
@@ -199,7 +201,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = true
         clock.addTimeInterval(30 * 60)
         scheduler.evaluate()
-        try await waitUntil("the change has its turn") { finished == ["primary"] }
+        try await waitUntil("the change has its turn") { finished.count >= 1 }
         XCTAssertEqual(applied, ["b"], "it changes behind the windows")
         try await waitForTimer(pending: 1)
 
@@ -224,7 +226,8 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         let due = clock.addingTimeInterval(30 * 60)
         clock = due
         scheduler.evaluate()
-        try await waitUntil("the change waits for its turn") { slot.waitingCount == 1 }
+        try await waitUntil("the change reaches the command slot") { slot.waitingCount > 0 }
+        XCTAssertEqual(slot.waitingCount, 1, "the change waits for its turn")
 
         clock.addTimeInterval(60)
         scheduler.evaluate()
@@ -235,7 +238,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(timer.pendingCount, 0, "a deadline that passed is not something to sleep until")
 
         slot.open()
-        try await waitUntil("the change has its turn") { finished == ["primary"] }
+        try await waitUntil("the change has its turn") { finished.count >= 1 }
         XCTAssertEqual(applied, ["b"])
         XCTAssertEqual(started, ["primary"])
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
@@ -280,11 +283,12 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         outOfSight = true
         slot = AsyncGate()
         XCTAssertEqual(questions(inOnePassOf: scheduler), 1, "due, and it does not play: the answer is yes")
-        try await waitUntil("it changes behind the windows") { slot.waitingCount == 1 }
+        try await waitUntil("the change reaches the command slot") { slot.waitingCount > 0 }
+        XCTAssertEqual(slot.waitingCount, 1, "it changes behind the windows")
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "that change is under way")
 
         slot.open()
-        try await waitUntil("the change has its turn") { finished == ["primary"] }
+        try await waitUntil("the change has its turn") { finished.count >= 1 }
         XCTAssertEqual(applied, ["b"])
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "due again, but it already changed out of sight")
@@ -294,7 +298,7 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "it shows again")
         clock.addTimeInterval(30 * 60)
         XCTAssertEqual(questions(inOnePassOf: scheduler), 0, "due, and it plays")
-        try await waitUntil("the second change has its turn") { finished == ["primary", "primary"] }
+        try await waitUntil("the second change has its turn") { finished.count >= 2 }
         XCTAssertEqual(applied, ["b", "c"])
     }
 
@@ -374,12 +378,13 @@ final class PlaylistSchedulerRotationTests: XCTestCase {
         case .requested:
             XCTAssertTrue(scheduler.skip("primary"))
         }
-        try await waitUntil("\(reason): the change waits for its turn") { slot.waitingCount == 1 }
+        try await waitUntil("\(reason): the change reaches the command slot") { slot.waitingCount > 0 }
+        XCTAssertEqual(slot.waitingCount, 1, "\(reason): the change waits for its turn")
         playing = state.contains(.playing)
         outOfSight = state.contains(.outOfSight)
         if state.contains(.askedMeanwhile) { XCTAssertTrue(scheduler.skip("primary")) }
         slot.open()
-        try await waitUntil("\(reason): the change has its turn") { finished == ["primary"] }
+        try await waitUntil("\(reason): the change has its turn") { finished.count >= 1 }
     }
 
     func testAChangeThatWaitedForItsTurnIsMadeOrDroppedByItsReasonAndWhatItFinds() async throws {
