@@ -50,10 +50,12 @@ generate the current section. `--output` writes the file it is given.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 import re
 import sys
+from types import MappingProxyType
 from typing import NamedTuple
 
 from lib import dmg
@@ -285,8 +287,8 @@ class Additions(NamedTuple):
     opens with and its developer's note, both keyed by language code, and the logins every
     block thanks."""
 
-    banners: dict = {}
-    developer: dict = {}
+    banners: Mapping = MappingProxyType({})
+    developer: Mapping = MappingProxyType({})
     thanks: tuple = ()
 
     @classmethod
