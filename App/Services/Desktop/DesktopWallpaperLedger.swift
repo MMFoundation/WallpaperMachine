@@ -444,19 +444,7 @@ final class DesktopWallpaperLedger {
         } else {
             store = nil
         }
-        // Never reuse a filename for different pixels: WallpaperAgent can cache
-        // inactive-Space thumbnails by URL even after the file is overwritten.
-        // Identical originals/frames may share an immutable file safely.
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        var hash = SHA256()
-        hash.update(data: Data(target.display.utf8))
-        hash.update(data: try encoder.encode(original))
-        // Hash large pixels once per display, not once per Space.
-        hash.update(data: digest)
-        // Posters from before the switch to JPEG keep their .png names until pruned.
-        let name = "poster-" + hash.finalize().map { String(format: "%02x", $0) }.joined()
-            + "." + DesktopPosterEncoder.fileExtension
+        let name = try PosterName.make(display: target.display, original: original, digest: digest)
         let url = folder.appendingPathComponent(name)
         // The same poster is still on its way; rewriting it would not land sooner.
         if unconfirmed[target]?.url == url { return }
@@ -603,34 +591,13 @@ final class DesktopWallpaperLedger {
         let usable = { [folder] (picture: DesktopPicture) in
             Self.isUserWallpaper(picture, folder: folder) && (!existing || Self.fileMayExist(picture.url))
         }
-        var originals: [String: DesktopPicture] = [:]
-        for target in targets where originals[target.display] == nil {
-            guard let current = try? workspace.currentPicture(target: target) else { continue }
-            let candidate = entry(for: current.url)?.original ?? current
-            if usable(candidate) {
-                originals[target.display] = candidate
-            }
-        }
-        let displays = Set(targets.map(\.display)).sorted()
         let journaled = entries.sorted { $0.key < $1.key }.map(\.value)
-            .filter { usable($0.original) }
-        for display in displays where originals[display] == nil {
-            let visible = DesktopPictureTarget(display: display, space: nil)
-            if let current = try? workspace.currentPicture(target: visible) {
-                let candidate = entry(for: current.url)?.original ?? current
-                if usable(candidate) {
-                    originals[display] = candidate
-                }
-            }
-            if originals[display] == nil {
-                originals[display] = journaled.first { $0.display == display }?.original
-            }
+            .filter { usable($0.original) }.map { (display: $0.display, original: $0.original) }
+        return OriginalFallbacks.resolve(targets: targets, journaled: journaled) { target in
+            guard let current = try? workspace.currentPicture(target: target) else { return nil }
+            let candidate = entry(for: current.url)?.original ?? current
+            return usable(candidate) ? candidate : nil
         }
-        let fallback = displays.compactMap { originals[$0] }.first ?? journaled.first?.original
-        for display in displays where originals[display] == nil {
-            originals[display] = fallback
-        }
-        return originals
     }
 
     /// Deletes the posters no desktop can be showing.
@@ -644,46 +611,31 @@ final class DesktopWallpaperLedger {
     /// lock screen's journal still names, with its entry: that journal puts the
     /// poster back when it restores, and only this entry knows what was under it.
     private func removeUnreferencedPosters(targets: [DesktopPictureTarget]) throws {
-        var targeted = Set<String>(), incomplete = Set<String>(), referenced = Set<String>()
+        var census = PosterCensus()
         // A native-provider shutdown reloads WallpaperAgent asynchronously.
         // Its persisted poster is still in use even while the legacy API sees
         // an empty selection or an already-updated cache. Keep its original.
         for url in try workspace.referencedPictureURLs(targets: targets) where entry(for: url) != nil {
-            referenced.insert(url.lastPathComponent)
+            census.referenced.insert(url.lastPathComponent)
         }
         // WallpaperAgent copies a poster some time after the write; deleting it
         // first makes the write fail as "no such file".
         for url in Set(inFlight.keys).union(unconfirmed.values.map(\.url)) where entry(for: url) != nil {
-            referenced.insert(url.lastPathComponent)
+            census.referenced.insert(url.lastPathComponent)
         }
         for target in targets {
-            targeted.insert(target.display)
+            census.targeted.insert(target.display)
             // The public-API fallback sees only the current Space.
-            if target.space == nil { incomplete.insert(target.display) }
+            if target.space == nil { census.incomplete.insert(target.display) }
             guard let current = try? workspace.currentPicture(target: target) else {
-                incomplete.insert(target.display)
+                census.incomplete.insert(target.display)
                 continue
             }
-            if entry(for: current.url) != nil { referenced.insert(current.url.lastPathComponent) }
+            if entry(for: current.url) != nil { census.referenced.insert(current.url.lastPathComponent) }
         }
-        var byDisplay: [String: [String]] = [:]
-        for (name, entry) in entries {
-            guard let display = entry.display else { continue }
-            byDisplay[display, default: []].append(name)
-        }
-        var obsolete: [String] = []
-        for (display, names) in byDisplay {
-            if targeted.contains(display) && !incomplete.contains(display) {
-                obsolete += names.filter { !referenced.contains($0) }
-                continue
-            }
-            let dated: [(name: String, date: Date)] = names.map { ($0, modificationDate(of: $0)) }
-            let newestFirst: [String] = dated
-                .sorted { (a, b) -> Bool in a.date != b.date ? a.date > b.date : a.name < b.name }
-                .map { $0.name }
-            obsolete += newestFirst.dropFirst(Self.retainedPostersPerIncompleteDisplay)
-                .filter { !referenced.contains($0) }
-        }
+        var obsolete = PosterRetention.obsolete(
+            posters: entries.mapValues(\.display), census: census,
+            keep: Self.retainedPostersPerIncompleteDisplay, date: modificationDate(of:))
         if !obsolete.isEmpty {
             guard let journaled = journaledPictureURLs() else { return }
             let kept = Set(journaled.filter { entry(for: $0) != nil }.map(\.lastPathComponent))
