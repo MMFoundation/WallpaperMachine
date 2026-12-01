@@ -118,7 +118,7 @@ final class StatusPanelController {
     self.coverDisplayScale = max(1, coverDisplayScale)
     let images = images ?? PanelImagePipeline()
     self.images = images
-    previews = StatusPanelPreviews(images: images)
+    previews = StatusPanelPreviews(load: images.animation(for:))
     self.covers = covers ?? LibraryCoverStamps()
     self.center = center
     dice = Dice(base: random)
@@ -236,9 +236,9 @@ final class StatusPanelController {
   }
 
   func previewSource(
-    for wallpaper: StatusPanelModel.Wallpaper?, isVisible: Bool, reduceMotion: Bool, isTargeted: Bool
+    for wallpaper: StatusPanelModel.Wallpaper?, isVisible: Bool, reduceMotion: Bool, placement: UUID
   ) -> StatusPanelPreviews.Source? {
-    guard isStarted, isVisible, !reduceMotion, !playsPreviewsOnHover || isTargeted,
+    guard isStarted, isVisible, !reduceMotion, !playsPreviewsOnHover || previews.isTargeted(placement),
       let wallpaper, let file = wallpaper.previewFile, LibraryPreviewFetcher.canAnimate(file),
       let stamp = coverStamps[wallpaper.id]
     else { return nil }

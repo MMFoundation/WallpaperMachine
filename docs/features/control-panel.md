@@ -905,9 +905,11 @@ entry available without following you across panel pages.
 
 The 16:9 artwork, quick switcher and **Recently used** show the Installed cover first. If the
 wallpaper has a budget-fitting GIF, WebP or APNG preview, it plays over the still while that
-cover is in view. **Play Library previews only on hover** limits playback to the cover under the
-pointer or with keyboard focus; Reduce Motion always keeps the still. Copies of the same
-preview share one load. Closing the popover releases the animations; none is a live render.
+cover is in view. **Play Library previews only on hover** plays one cover after a short dwell:
+the one under the pointer, or the one with keyboard focus when the pointer leaves. Reduce Motion
+always keeps the still. Copies of the same preview share one load. Scrolling back to a
+single-frame or over-budget file can reuse its rejection until the file changes or the popover
+closes. Closing releases the animations; none is a live render.
 
 Nothing of it runs while it is closed: it follows the stores and reads the stamps of the covers on
 show. It reads the selected display's wallpaper options (its volume, and its scaling on each display) first,

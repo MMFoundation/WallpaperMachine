@@ -29,7 +29,10 @@ final class StatusPanelPreviewTests: PanelTestCase {
         directory: root.appendingPathComponent("covers"), fetcher: LibraryPreviewFetcher(root: root), keepsAnimation: false),
       libraryRoot: { root })
     let controller = StatusPanelController(source: source, images: images)
-    addTeardownBlock { @MainActor in controller.stop() }
+    addTeardownBlock { @MainActor in
+      controller.stop()
+      withExtendedLifetime(source) {}
+    }
     return (controller, source)
   }
 
@@ -43,8 +46,9 @@ final class StatusPanelPreviewTests: PanelTestCase {
     let (controller, source) = try fixture()
     let hero = source.input.library[0]
     let file = try XCTUnwrap(hero.previewFile)
-    func preview(visible: Bool = true, reduced: Bool = false, targeted: Bool = false) -> Preview? {
-      controller.previewSource(for: hero, isVisible: visible, reduceMotion: reduced, isTargeted: targeted)
+    let placement = UUID()
+    func preview(visible: Bool = true, reduced: Bool = false) -> Preview? {
+      controller.previewSource(for: hero, isVisible: visible, reduceMotion: reduced, placement: placement)
     }
     XCTAssertNil(preview())
     controller.start()
@@ -53,22 +57,54 @@ final class StatusPanelPreviewTests: PanelTestCase {
     let first = try XCTUnwrap(preview())
     XCTAssertEqual(first.file, file)
     XCTAssertEqual(controller.cover(for: hero), .libraryCover(file: file, stamp: first.stamp))
-    XCTAssertNil(preview(visible: false, targeted: true))
-    XCTAssertNil(preview(reduced: true, targeted: true))
+    XCTAssertNil(preview(visible: false))
+    XCTAssertNil(preview(reduced: true))
 
     source.input.playsPreviewsOnHover = true
     try await waitUntil { preview() == nil }
-    XCTAssertEqual(preview(targeted: true), first)
+    controller.previews.focusChanged(placement, isFocused: true, byKeyboard: true)
+    XCTAssertEqual(preview(), first)
+    XCTAssertNil(preview(reduced: true))
     try Self.gif(frames: 4, brightness: 0.4).write(to: file)
     source.input.libraryRevision += 1
-    try await waitUntil { preview(targeted: true).map { $0.stamp != first.stamp } == true }
-    let next = try XCTUnwrap(preview(targeted: true))
+    try await waitUntil { preview().map { $0.stamp != first.stamp } == true }
+    let next = try XCTUnwrap(preview())
     controller.previews.attach(next)
     try await waitUntil { controller.previews[next] != nil }
     XCTAssertEqual(controller.previews[next].flatMap(WorkshopThumbnailCache.frameCount), 4)
     controller.stop()
-    XCTAssertNil(preview(targeted: true))
+    XCTAssertNil(preview())
     XCTAssertNil(controller.previews[next], "Closing releases the bytes even before the view is dismantled")
+  }
+
+  func testHoverWinsOverKeyboardFocusEvenBetweenTwoPlacementsOfTheSameWallpaper() async throws {
+    let (controller, source) = try fixture()
+    source.input.playsPreviewsOnHover = true
+    controller.start()
+    await controller.settled()
+    let hero = source.input.library[0]
+    let recent = source.input.library[1]
+    let artwork = UUID(), switcher = UUID(), history = UUID()
+    func winners() -> [UUID] {
+      [(artwork, hero), (switcher, hero), (history, recent)].compactMap { placement, wallpaper in
+        controller.previewSource(for: wallpaper, isVisible: true, reduceMotion: false, placement: placement)
+          .map { _ in placement }
+      }
+    }
+
+    controller.previews.focusChanged(artwork, isFocused: true, byKeyboard: true)
+    XCTAssertEqual(winners(), [artwork])
+    controller.previews.hoverChanged(switcher, isHovering: true)
+    XCTAssertEqual(winners(), [switcher])
+    controller.previews.focusChanged(history, isFocused: true, byKeyboard: true)
+    controller.previews.hoverChanged(artwork, isHovering: false)
+    XCTAssertEqual(winners(), [switcher], "A stale exit or another focus change cannot steal hover")
+    controller.previews.hoverChanged(switcher, isHovering: false)
+    XCTAssertEqual(winners(), [history], "Leaving hover restores the current keyboard focus")
+    controller.stop()
+    controller.start()
+    await controller.settled()
+    XCTAssertEqual(winners(), [], "A new opening inherits no pointer or keyboard target")
   }
 
   func testVisibleCopiesShareOneReadUntilTheLastCopyLeaves() async throws {
@@ -76,7 +112,7 @@ final class StatusPanelPreviewTests: PanelTestCase {
     controller.start()
     await controller.settled()
     let hero = try XCTUnwrap(controller.previewSource(
-      for: source.input.library[0], isVisible: true, reduceMotion: false, isTargeted: false))
+      for: source.input.library[0], isVisible: true, reduceMotion: false, placement: UUID()))
     controller.previews.attach(hero)
     try await waitUntil { controller.previews[hero] != nil }
     try FileManager.default.removeItem(at: hero.file)
@@ -85,6 +121,46 @@ final class StatusPanelPreviewTests: PanelTestCase {
     XCTAssertEqual(controller.previews[hero].flatMap(WorkshopThumbnailCache.frameCount), 2)
     controller.previews.detach(hero)
     XCTAssertNil(controller.previews[hero])
+  }
+
+  private func visit(_ source: Preview, in previews: StatusPanelPreviews) async -> Data? {
+    previews.attach(source)
+    await previews.settled()
+    defer { previews.detach(source) }
+    return previews[source]
+  }
+
+  func testSingleFrameOrOverBudgetSourcesAreNotReadAgainUntilReplacedOrReopened() async {
+    var reads = 0
+    let previews = StatusPanelPreviews { _ in
+      reads += 1
+      throw PanelImagePipeline.Failure.notAnimated
+    }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("preview.gif", isDirectory: false)
+    let original = Preview(file: file, stamp: 1)
+    _ = await visit(original, in: previews)
+    _ = await visit(original, in: previews)
+    XCTAssertEqual(reads, 1, "Scrolling away and back keeps a rejected stamp without its bytes")
+    _ = await visit(Preview(file: file, stamp: 2), in: previews)
+    XCTAssertEqual(reads, 2, "A new stamp at the same path must be checked")
+    previews.stop()
+    _ = await visit(original, in: previews)
+    XCTAssertEqual(reads, 3, "Closing forgets this opening’s rejected previews")
+  }
+
+  func testAReadFailureIsNotRememberedAsAStaticPreview() async {
+    var reads = 0
+    let previews = StatusPanelPreviews { _ in
+      reads += 1
+      if reads == 1 { throw PanelImagePipeline.Failure.refused }
+      return Data([1, 2])
+    }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("preview.gif", isDirectory: false)
+    let source = Preview(file: file, stamp: 1)
+    let missing = await visit(source, in: previews)
+    let retried = await visit(source, in: previews)
+    XCTAssertNil(missing)
+    XCTAssertEqual(retried, Data([1, 2]))
   }
 
   func testArtworkSwitcherAndRecentShowTheirAnimationsWhileSingleFramesKeepTheirCover() async throws {

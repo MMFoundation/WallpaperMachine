@@ -10,13 +10,17 @@ struct StatusPanelPreview: View {
   @Environment(\.panelIsVisible) private var isVisible
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.isFocused) private var isFocused
+  @State private var placement = UUID()
   @State private var inViewport = false
   @State private var attached: StatusPanelPreviews.Source?
 
+  private var wanted: StatusPanelPreviews.Source? {
+    controller.previewSource(
+      for: wallpaper, isVisible: isVisible && inViewport, reduceMotion: reduceMotion, placement: placement)
+  }
+
   var body: some View {
-    let source = controller.previewSource(
-      for: wallpaper, isVisible: isVisible && inViewport, reduceMotion: reduceMotion,
-      isTargeted: isHovering || isFocused)
+    let source = wanted
     Color.clear
       .overlay {
         if let source, source == attached, let data = controller.previews[source] {
@@ -29,6 +33,13 @@ struct StatusPanelPreview: View {
         let bounds = CGRect(origin: .zero, size: geometry.size)
         return !(geometry.bounds(of: .scrollView).map(bounds.intersection) ?? bounds).isEmpty
       } action: { inViewport = $0 }
+      .onChange(of: isVisible && inViewport && isHovering, initial: true) { _, hovering in
+        controller.previews.hoverChanged(
+          placement, isHovering: hovering, isButtonDown: hovering && NSEvent.pressedMouseButtons != 0)
+      }
+      .onChange(of: isVisible && isFocused, initial: true) { _, focused in
+        controller.previews.focusChanged(placement, isFocused: focused, byKeyboard: NSApp.currentEvent?.type == .keyDown)
+      }
       .task(id: source) {
         guard !Task.isCancelled else { return }
         detach()
@@ -36,11 +47,15 @@ struct StatusPanelPreview: View {
         if controller.playsPreviewsOnHover {
           do { try await Task.sleep(for: LivePreviewTarget.dwell) } catch { return }
         }
-        guard !Task.isCancelled, controller.isStarted else { return }
+        guard !Task.isCancelled, wanted == source else { return }
         controller.previews.attach(source)
         attached = source
       }
-      .onDisappear { detach() }
+      .onDisappear {
+        controller.previews.hoverChanged(placement, isHovering: false)
+        controller.previews.focusChanged(placement, isFocused: false, byKeyboard: false)
+        detach()
+      }
   }
 
   private func detach() {
