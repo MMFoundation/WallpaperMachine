@@ -1128,6 +1128,10 @@ impl<E: AudioResponseEngine + 'static, B: AudioCaptureBackend> Drop
 }
 
 #[cfg(test)]
+#[path = "capture_decision_tests.rs"]
+mod decision_tests;
+
+#[cfg(test)]
 mod capture_controller_tests {
     use super::*;
 
