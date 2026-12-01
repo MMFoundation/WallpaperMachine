@@ -113,6 +113,7 @@ final class InspectorRenderTests: InspectorTestCase {
 
   func testTheHeaderOmitsDateAddedWhenOnlyAWorkshopUpdateDateIsKnown() async throws {
     let fixture = try InspectorRenderFixture()
+    addTeardownBlock { @MainActor in await fixture.shutdown() }
     let entry = try XCTUnwrap(fixture.store.librarySnapshot.wallpapers.first)
     let update = WorkshopItem(
       id: entry.id, title: entry.title, creator: "", summary: "", previewURL: nil,
@@ -122,12 +123,11 @@ final class InspectorRenderTests: InspectorTestCase {
     let (window, view) = fixture.host(size: NSSize(width: 320, height: 800)) {
       InspectorHeader(row: row, applyIsPrimary: true)
     }
+    defer { window.contentView = nil }
     try await settle()
     let elements = AccessibilityElement.everything(in: view)
     XCTAssertTrue(elements.contains { $0.text == entry.title })
     XCTAssertFalse(elements.contains { $0.identifier == "inspector.added" || $0.text == L("Date added") })
-    window.contentView = nil
-    await fixture.shutdown()
   }
 
   func testTheInspectorAcceptsTheWindowItIsGivenInEveryLanguageAndAppearance() async throws {
