@@ -273,8 +273,7 @@ final class LockScreenWallpaperSelection {
     if recovering { entries = try recoveringOrphanedEntries(root, archived: archived) }
     if entries != priorEntries { readoptionNeedsPersistence = true }
     let owned = try ownedEntries(root)
-    let inEffect = Dictionary(uniqueKeysWithValues: owned.map { ($0.path, $0.ownedFields) })
-    let entryPaths = Set(inEffect.keys)
+    let entryPaths = Set(owned.map(\.path))
     for (space, value) in spaces.sorted(by: { $0.key < $1.key }) {
       guard let node = value as? [String: Any], node["Displays"] is [String: Any] else {
         throw LockScreenWallpaperFailure(
@@ -295,13 +294,7 @@ final class LockScreenWallpaperSelection {
         (desktopDisplays.contains(display) ? ["Desktop"] : [])
           + (screenSaverDisplays.contains(display) ? ["Idle"] : []))
     }
-    var originals: [[String]: [String: Any]] = [:]
-    for entry in entries {
-      let original = try Self.decodeBaseline(entry.original)
-      originals[entry.path] = entry.path == Self.globalPath ? original : original.filter {
-        entry.ownedFields.contains($0.key) || ($0.key == "Type" && (entry.typeOwned ?? true))
-      }
-    }
+    var originals = try entries.reduce(into: [:]) { $0[$1.path] = try Self.ownedBaseline($1) }
     let journaledOriginal = { (path: [String]) in originals[path] }
     var recovery = entries
     var recoveryIndices = Dictionary(
@@ -313,16 +306,9 @@ final class LockScreenWallpaperSelection {
     // either side of the atomic store write can therefore restore all of them.
     func record(_ entry: Entry, original: [String: Any]) throws {
       if let index = recoveryIndices[entry.path] {
-        // An unconfirmed write handed these fields back, so the store holds their baseline now:
-        // the entry taking them again replaces the journaled one, keeping the rest of the union.
-        let retaken = entry.ownedFields.intersection(handedBack[entry.path] ?? [])
-          .subtracting(inEffect[entry.path] ?? [])
-        if entry.path != Self.globalPath && !retaken.isEmpty {
-          let taken = try Self.merging(recovery[index], into: entry)
+        if let taken = try retaking(entry, from: recovery[index], owned: owned) {
           recovery[index] = taken
-          originals[entry.path] = try Self.decodeBaseline(taken.original).filter {
-            taken.ownedFields.contains($0.key) || ($0.key == "Type" && (taken.typeOwned ?? true))
-          }
+          originals[entry.path] = try Self.ownedBaseline(taken)
           return
         }
         var merged = originals[entry.path] ?? [:]
@@ -614,22 +600,24 @@ final class LockScreenWallpaperSelection {
         try Self.encode(root).write(to: storeURL, options: .atomic)
       }
       restartPending = true
-      let retainedFields = Dictionary(uniqueKeysWithValues: retained.map { ($0.path, $0.ownedFields) })
-      handedBack = Dictionary(uniqueKeysWithValues: recovery.map {
-        ($0.path, $0.ownedFields.subtracting(retainedFields[$0.path] ?? []))
-      }).filter { !$0.value.isEmpty }
+      handedBack = Self.fieldsHandedBack(recovery, retained: retained)
     }
     if restartPending {
       try await reload()
       restartPending = false
     }
     let unchanged = !changed && retained == entries
-    // Save relinquished fields before pruning the write-ahead journal. A failed archive
-    // write leaves that journal intact; a failed prune leaves both copies recoverable.
+    try pruneJournal(to: retained, archived: archived)
+    if unchanged { settled = request }
+  }
+
+  /// Saves relinquished fields before pruning the write-ahead journal. A failed archive write
+  /// leaves that journal intact; a failed prune leaves both copies recoverable and keeps the
+  /// fields the last store write handed back.
+  private func pruneJournal(to retained: [Entry], archived: [Entry]) throws {
     try archiveRemovedEntries(retained, archived: archived)
     try persistEntries(retained)
     handedBack = [:]
-    if unchanged { settled = request }
   }
 
   private func persistEntries(_ next: [Entry]) throws {
@@ -704,6 +692,26 @@ final class LockScreenWallpaperSelection {
     return result
   }
 
+  /// The journaled original an entry restores: the whole node for the global choice, otherwise
+  /// only the fields the entry owns, and Type when it owns that too.
+  private static func ownedBaseline(_ entry: Entry) throws -> [String: Any] {
+    let baseline = try decodeBaseline(entry.original)
+    if entry.path == globalPath { return baseline }
+    return baseline.filter {
+      entry.ownedFields.contains($0.key) || ($0.key == "Type" && (entry.typeOwned ?? true))
+    }
+  }
+
+  /// The fields a store write hands back: those the union journals and `retained` no longer owns.
+  private static func fieldsHandedBack(
+    _ union: [Entry], retained: [Entry]
+  ) -> [[String]: Set<String>] {
+    let retainedFields = Dictionary(uniqueKeysWithValues: retained.map { ($0.path, $0.ownedFields) })
+    return Dictionary(uniqueKeysWithValues: union.map {
+      ($0.path, $0.ownedFields.subtracting(retainedFields[$0.path] ?? []))
+    }).filter { !$0.value.isEmpty }
+  }
+
   /// A write whose reload is unconfirmed has already handed some journaled fields back. One stays
   /// ours only where the store still shows the app's choice, as when WallpaperAgent writes its old
   /// selection back; otherwise it is released as after a prune, and taking it again is not a
@@ -723,12 +731,20 @@ final class LockScreenWallpaperSelection {
       var remaining = entry
       remaining.fields = fields.sorted()
       if entry.path != Self.globalPath {
-        remaining.original = try Self.encode(Self.decodeBaseline(entry.original).filter {
-          fields.contains($0.key) || ($0.key == "Type" && (entry.typeOwned ?? true))
-        })
+        remaining.original = try Self.encode(Self.ownedBaseline(remaining))
       }
       return remaining
     }
+  }
+
+  /// An unconfirmed write handed back fields that `entry` takes again, so the store holds their
+  /// baseline now: `entry` replaces the journaled one, keeping the rest of the union. Nil when it
+  /// takes none of them again, and for the global entry, whose baseline `record` always replaces.
+  private func retaking(_ entry: Entry, from union: Entry, owned: [Entry]) throws -> Entry? {
+    guard entry.path != Self.globalPath, let handed = handedBack[entry.path] else { return nil }
+    let inEffect = owned.first { $0.path == entry.path }?.ownedFields ?? []
+    guard !entry.ownedFields.intersection(handed).subtracting(inEffect).isEmpty else { return nil }
+    return try Self.merging(union, into: entry)
   }
 
   /// WallpaperAgent may write an old snapshot over either a partial or complete restore.
