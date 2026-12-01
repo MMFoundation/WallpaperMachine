@@ -24,7 +24,7 @@ use objc2_foundation::NSPoint;
 pub use snapshot::EngineSnapshotPublisher;
 
 use crate::{
-    DisplayDesc, DisplayIdentity, EngineError,
+    DisplayDesc, DisplayIdentity, EngineError, RendererSwitch,
     display::{
         callback::{DisplayChangeRegistration, DisplayRefreshTarget},
         state::DisplayStateModel,
@@ -704,74 +704,18 @@ impl WallpaperEngine {
         self.backend.set_counters_enabled(enabled)
     }
 
-    /// Turns scene render optimisation on or off for the renderer process.
-    ///
-    /// On by default. It reuses the previous frame's pixels for render targets
-    /// whose inputs have not changed and removes copy passes proven redundant;
-    /// it does not change resolution, frame rate or animation timing.
+    /// Turns one of the renderer's process-wide switches on or off, for every
+    /// scene. Each [`RendererSwitch`] says what it changes.
     ///
     /// # Errors
     ///
     /// Returns an error if the renderer rejects the call.
-    pub fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.backend.set_scene_optimization_enabled(enabled)
-    }
-
-    /// Turns whole-scene on-demand updating on or off for every scene.
-    ///
-    /// A scene that can be shown to have nothing advancing on its own stops
-    /// its frame clock entirely and waits for an event. This is not a frame
-    /// rate setting: a scene that cannot be shown to be still keeps its
-    /// existing cadence, at full quality.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the renderer rejects the call.
-    pub fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.backend.set_scene_on_demand_enabled(enabled)
-    }
-
-    /// Turns direct NV12 plane sampling on or off inside native Metal scenes.
-    ///
-    /// Off by default. A material whose shader could be translated to sample
-    /// the decoder's planes then does so and produces no full-frame colour
-    /// conversion. It is a selection between two programs that were both
-    /// compiled with the scene's graph, never a reason to change backend.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the renderer rejects the call.
-    pub fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.backend.set_scene_video_plane_sampling_enabled(enabled)
-    }
-
-    /// Turns SDR display framing on or off inside native Metal scenes.
-    ///
-    /// Off by default. An SDR scene at Display resolution whose canvas
-    /// overhangs the display (Fill, or original size, crops it) then draws
-    /// only the part the display shows instead of the whole layout cropped.
-    /// It is not byte-identical to drawing the whole layout. A running scene
-    /// takes the change at its next frame, sizing its targets again in place;
-    /// nothing is rebuilt. `WALLPAPER_MACHINE_SDR_FRAMING` overrides it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the renderer rejects the call.
-    pub fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.backend.set_scene_display_framing_enabled(enabled)
-    }
-
-    /// Brings a scene drawn below full resolution back to full size with
-    /// MetalFX instead of a bilinear stretch, for every scene.
-    ///
-    /// Off by default. Nothing changes at render scale 1. A scene picks it up
-    /// at its next presented frame; nothing is rebuilt.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the renderer rejects the call.
-    pub fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.backend.set_metalfx_upscaling_enabled(enabled)
+    pub fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        self.backend.set_renderer_switch(switch, enabled)
     }
 
     /// Chooses how many pixels a 2D scene is rasterized with: the canvas it

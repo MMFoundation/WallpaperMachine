@@ -466,7 +466,13 @@ no assets prints `skipped: …` and is not a pass).
   scenes, cleanup, suspension, permission and failed-transition rollback, and the
   rebuild after an output device change (`restart_*`); `device_watch::tests`
   covers its debounce and subscriber table with real timers of a few tens of
-  milliseconds, never the CoreAudio listener. `capture::lifecycle_tests::recovery_tests`
+  milliseconds, never the CoreAudio listener. `decision_tests` is the capture
+  controller's decision as a truth table: for every state a backend can report
+  (running, idling for its target app, cleanup pending), with capture wanted or not
+  and a rebuild owed or not, it pins what the backend is asked for, whether a rebuild
+  is still owed and whether capture runs, adds denied permission, failed calls and a
+  start that idles, and checks that dropping the controller stops whatever the
+  backend still holds. `capture::lifecycle_tests::recovery_tests`
   drives the tap stall watch through the real I/O callback with one injected
   `Instant` per check: silence, an idle output device and suspension never rebuild,
   a tap without callbacks is rebuilt once after 3 s, and the rate limit and its

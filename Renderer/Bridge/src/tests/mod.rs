@@ -32,6 +32,7 @@ mod power_settings;
 mod performance_settings;
 mod quality_settings;
 mod quality_throttle;
+mod renderer_switches;
 mod scaling_fit_blurred;
 mod scene_settings;
 mod scene_storage;

@@ -19,8 +19,8 @@ use wallpaper_core::project::SceneTemplate;
 use wallpaper_core::{
     AudioResponseTuning, AudioSpectrum128, AudioSpectrumFull, DisplaySelector,
     DisplaySnapshotEntry, EngineError, FirstFrameCallback, PropertyPreview, RecoveryOutcome,
-    RecoveryReason, SceneBackend, SceneCapabilityProbe, SceneDemandReasons, SceneResolution,
-    SceneUpdateMode, SceneWindowEntry, WallpaperAssignment, WallpaperEngine,
+    RecoveryReason, RendererSwitch, SceneBackend, SceneCapabilityProbe, SceneDemandReasons,
+    SceneResolution, SceneUpdateMode, SceneWindowEntry, WallpaperAssignment, WallpaperEngine,
     media::audio::{
         AudioCaptureBackend, AudioCaptureController, AudioVolume, PlatformAudioCaptureBackend,
         RESTART_RETRY_DELAYS, RestartOutcome, TAP_STALL_REBUILD_LIMIT, TAP_STALL_TIMEOUT,
@@ -73,6 +73,14 @@ pub use wallpaper_core::SceneRuntimeReport;
 /// implementation, the independently authored `ControlledEngine` of the
 /// mounted tests, keeps its named setters and reaches them through the default
 /// `control_scene`.
+///
+/// The renderer's process-wide switches follow the same rule. Each is a
+/// [`RendererSwitch`], pushed by [`set_renderer_switch`](Self::set_renderer_switch),
+/// and the five named setters such as
+/// [`set_scene_optimization_enabled`](Self::set_scene_optimization_enabled) send
+/// their switch through it. An implementation overrides `set_renderer_switch`
+/// or all five named setters, for the same reason: `ControlledEngine` keeps
+/// its five.
 pub trait EngineFacade: Send + Sync + 'static {
     /// Applies one live change to one open scene. The default hands it to the
     /// named setter for its kind.
@@ -355,6 +363,27 @@ pub trait EngineFacade: Send + Sync + 'static {
     fn renderer_counters(&self) -> EngineFuture<(Vec<RendererSurfaceCounters>, Vec<u64>)> {
         async move { Ok((Vec::new(), Vec::new())) }.boxed()
     }
+    /// Turns one of the renderer's process-wide switches on or off. The
+    /// default hands it to the named setter for that switch.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the renderer rejects the call.
+    fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        match switch {
+            RendererSwitch::SceneOptimization => self.set_scene_optimization_enabled(enabled),
+            RendererSwitch::SceneOnDemand => self.set_scene_on_demand_enabled(enabled),
+            RendererSwitch::VideoPlaneSampling => {
+                self.set_scene_video_plane_sampling_enabled(enabled)
+            }
+            RendererSwitch::DisplayFraming => self.set_scene_display_framing_enabled(enabled),
+            RendererSwitch::MetalFxUpscaling => self.set_metalfx_upscaling_enabled(enabled),
+        }
+    }
     /// Turns the scene renderer's static-subgraph caching and redundant
     /// copy-pass elimination on or off for the whole process. On by default.
     ///
@@ -365,8 +394,7 @@ pub trait EngineFacade: Send + Sync + 'static {
     ///
     /// Returns an error when the renderer rejects the call.
     fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        let _ = enabled;
-        Ok(())
+        self.set_renderer_switch(RendererSwitch::SceneOptimization, enabled)
     }
     /// Turns whole-scene on-demand updating on or off for the whole process.
     /// Off by default.
@@ -379,8 +407,7 @@ pub trait EngineFacade: Send + Sync + 'static {
     ///
     /// Returns an error when the renderer rejects the call.
     fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        let _ = enabled;
-        Ok(())
+        self.set_renderer_switch(RendererSwitch::SceneOnDemand, enabled)
     }
     /// Turns direct NV12 plane sampling on or off inside native Metal scenes,
     /// process-wide. Off by default.
@@ -392,8 +419,7 @@ pub trait EngineFacade: Send + Sync + 'static {
     ///
     /// Returns an error when the renderer rejects the call.
     fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        let _ = enabled;
-        Ok(())
+        self.set_renderer_switch(RendererSwitch::VideoPlaneSampling, enabled)
     }
     /// Turns SDR display framing on or off inside native Metal scenes,
     /// process-wide. Off by default.
@@ -406,8 +432,7 @@ pub trait EngineFacade: Send + Sync + 'static {
     ///
     /// Returns an error when the renderer rejects the call.
     fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        let _ = enabled;
-        Ok(())
+        self.set_renderer_switch(RendererSwitch::DisplayFraming, enabled)
     }
     /// Brings a scene drawn below full resolution back to full size with
     /// MetalFX instead of a bilinear stretch, process-wide. Off by default.
@@ -416,8 +441,7 @@ pub trait EngineFacade: Send + Sync + 'static {
     ///
     /// Returns an error when the renderer rejects the call.
     fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        let _ = enabled;
-        Ok(())
+        self.set_renderer_switch(RendererSwitch::MetalFxUpscaling, enabled)
     }
     /// Updates the process-wide 30 Hz audio-response FFT tuning atomics.
     ///
@@ -836,24 +860,12 @@ impl EngineFacade for RealEngineFacade {
         .boxed()
     }
 
-    fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_optimization_enabled(enabled)
-    }
-
-    fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_on_demand_enabled(enabled)
-    }
-
-    fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_video_plane_sampling_enabled(enabled)
-    }
-
-    fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_scene_display_framing_enabled(enabled)
-    }
-
-    fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.engine.set_metalfx_upscaling_enabled(enabled)
+    fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        self.engine.set_renderer_switch(switch, enabled)
     }
 
     fn set_audio_response_tuning(&self, tuning: AudioResponseTuning) -> Result<(), EngineError> {
@@ -1475,11 +1487,10 @@ pub struct FakeEngineFacade {
     /// not listed.
     scene_traits: Reading<std::collections::BTreeMap<std::path::PathBuf, wallpaper_core::SceneTraits>>,
     scene_traits_reads: Observation<std::path::PathBuf>,
-    scene_optimization_calls: Observation<bool>,
-    scene_on_demand_calls: Observation<bool>,
-    scene_video_plane_sampling_calls: Observation<bool>,
-    scene_display_framing_calls: Observation<bool>,
-    metalfx_upscaling_calls: Observation<bool>,
+    /// Every renderer switch the bridge pushed with its value, in order, so
+    /// that how the five switches' pushes interleave can be read as well as
+    /// each one's values. A switch the renderer refused is not recorded.
+    renderer_switches: Observation<(RendererSwitch, bool)>,
     audio_response_tuning_calls: Observation<AudioResponseTuning>,
     audio_response_target_app_calls: Observation<Option<String>>,
     scene_resolution_calls: Observation<SceneResolution>,
@@ -1563,6 +1574,7 @@ enum ControlledOperation {
     Framing,
     PropertyPreview,
     RenderScale,
+    RendererSwitch,
 }
 
 #[cfg(test)]
@@ -1670,11 +1682,7 @@ impl Default for FakeEngineFacade {
             preview_user_options_calls: Observation::new(),
             scene_traits: Reading::new(Default::default()),
             scene_traits_reads: Observation::new(),
-            scene_optimization_calls: Observation::new(),
-            scene_on_demand_calls: Observation::new(),
-            scene_video_plane_sampling_calls: Observation::new(),
-            scene_display_framing_calls: Observation::new(),
-            metalfx_upscaling_calls: Observation::new(),
+            renderer_switches: Observation::new(),
             audio_response_tuning_calls: Observation::new(),
             audio_response_target_app_calls: Observation::new(),
             scene_resolution_calls: Observation::new(),
@@ -2108,7 +2116,7 @@ impl FakeEngineFacade {
     /// Every scene-optimization change the bridge pushed, in order.
     #[must_use]
     pub fn scene_optimization_calls(&self) -> Vec<bool> {
-        self.scene_optimization_calls.snapshot()
+        self.renderer_switch_calls(RendererSwitch::SceneOptimization)
     }
 
     /// Every scene on-demand change the bridge pushed, in order. A forward
@@ -2116,25 +2124,44 @@ impl FakeEngineFacade {
     /// missing facade delegation a test failure rather than a silent no-op.
     #[must_use]
     pub fn scene_on_demand_calls(&self) -> Vec<bool> {
-        self.scene_on_demand_calls.snapshot()
+        self.renderer_switch_calls(RendererSwitch::SceneOnDemand)
     }
 
     /// Every direct-plane-sampling change the bridge pushed, in order.
     #[must_use]
     pub fn scene_video_plane_sampling_calls(&self) -> Vec<bool> {
-        self.scene_video_plane_sampling_calls.snapshot()
+        self.renderer_switch_calls(RendererSwitch::VideoPlaneSampling)
     }
 
     /// Every SDR display framing change the bridge pushed, in order.
     #[must_use]
     pub fn scene_display_framing_calls(&self) -> Vec<bool> {
-        self.scene_display_framing_calls.snapshot()
+        self.renderer_switch_calls(RendererSwitch::DisplayFraming)
     }
 
     /// Every MetalFX upscaling change the bridge pushed, in order.
     #[must_use]
     pub fn metalfx_upscaling_calls(&self) -> Vec<bool> {
-        self.metalfx_upscaling_calls.snapshot()
+        self.renderer_switch_calls(RendererSwitch::MetalFxUpscaling)
+    }
+
+    /// Every renderer switch the bridge pushed, in order.
+    #[must_use]
+    pub fn renderer_switch_order(&self) -> Vec<RendererSwitch> {
+        self.renderer_switches
+            .snapshot()
+            .into_iter()
+            .map(|(switch, _)| switch)
+            .collect()
+    }
+
+    /// Every value the bridge pushed for `switch`, in order.
+    fn renderer_switch_calls(&self, switch: RendererSwitch) -> Vec<bool> {
+        self.renderer_switches
+            .snapshot()
+            .into_iter()
+            .filter_map(|(pushed, enabled)| (pushed == switch).then_some(enabled))
+            .collect()
     }
 
     /// Every audio-response FFT tuning change the bridge pushed, in order.
@@ -2377,6 +2404,18 @@ impl FakeEngineFacade {
             category: FaultCategory::Platform,
             message: "render scale failed".into(),
         }));
+    }
+
+    /// The next process-wide renderer switch the bridge pushes is refused by
+    /// the renderer, which keeps the value it had.
+    pub fn fail_next_renderer_switch(&self) {
+        self.failures.set(
+            ControlledOperation::RendererSwitch,
+            FailurePolicy::Next(Fault {
+                category: FaultCategory::Platform,
+                message: "renderer switch failed".into(),
+            }),
+        );
     }
 
     /// The next property document shown on a scene is refused by the
@@ -2790,28 +2829,15 @@ impl EngineFacade for FakeEngineFacade {
         Ok(self.scene_traits.read().get(project_json).copied().unwrap_or_default())
     }
 
-    fn set_scene_optimization_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.scene_optimization_calls.record(enabled);
-        Ok(())
-    }
-
-    fn set_scene_on_demand_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.scene_on_demand_calls.record(enabled);
-        Ok(())
-    }
-
-    fn set_scene_video_plane_sampling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.scene_video_plane_sampling_calls.record(enabled);
-        Ok(())
-    }
-
-    fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.scene_display_framing_calls.record(enabled);
-        Ok(())
-    }
-
-    fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
-        self.metalfx_upscaling_calls.record(enabled);
+    fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        self.failures
+            .check(ControlledOperation::RendererSwitch)
+            .map_err(engine_fault)?;
+        self.renderer_switches.record((switch, enabled));
         Ok(())
     }
 

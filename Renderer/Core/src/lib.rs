@@ -35,6 +35,7 @@ pub use owe::backend::{
     AudioResponseTuning, AudioSpectrum128, AudioSpectrumFull, SceneTraits, read_scene_traits,
 };
 pub use owe::capability::{SceneCapabilityProbe, SceneMissingFile, probe_scene_capability};
+pub use owe::renderer_switch::RendererSwitch;
 pub use owe::scene_demand::{
     SceneBackend, SceneDemandReasons, SceneFailure, SceneFailureStage,
     SceneResolution, SceneRuntimeReport, SceneUpdateMode, SceneVideoPath, SurfaceHealth,

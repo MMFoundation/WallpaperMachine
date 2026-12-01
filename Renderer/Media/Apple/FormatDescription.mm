@@ -99,9 +99,9 @@ ChromaSubsampling HvcChroma(const std::vector<std::uint8_t>& config)
 ChromaSubsampling Av1Chroma(const std::vector<std::uint8_t>& config)
 {
     if (config.size() < 4) return ChromaSubsampling::Unknown;
-    if ((config[2] & 0x08U) != 0) return ChromaSubsampling::Monochrome;
-    const bool x = (config[2] & 0x04U) != 0;
-    const bool y = (config[2] & 0x02U) != 0;
+    if ((config[2] & 0x10U) != 0) return ChromaSubsampling::Monochrome;
+    const bool x = (config[2] & 0x08U) != 0;
+    const bool y = (config[2] & 0x04U) != 0;
     if (x && y) return ChromaSubsampling::Yuv420;
     if (x && ! y) return ChromaSubsampling::Yuv422;
     if (! x && ! y) return ChromaSubsampling::Yuv444;

@@ -41,7 +41,7 @@ impl AudioSpectrumFull {
 
 
 use crate::{
-    EngineError,
+    EngineError, RendererSwitch,
     display::DisplayDesc,
     media::audio::{AudioVolume, InterleavedStereoF32, MonoPcmF32},
     owe::{sys, unwind::UnwindSafeFFI},
@@ -374,6 +374,27 @@ impl OweBackend {
         unsafe {
             UnwindSafeFFI::new("owe_set_metalfx_upscaling_enabled")
                 .call(|| sys::owe_set_metalfx_upscaling_enabled(enabled))
+        }
+    }
+
+    /// Sets one process-wide renderer switch through its own wrapper above.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineError`] if the call unwinds.
+    pub fn set_renderer_switch(
+        &self,
+        switch: RendererSwitch,
+        enabled: bool,
+    ) -> Result<(), EngineError> {
+        match switch {
+            RendererSwitch::SceneOptimization => self.set_scene_optimization_enabled(enabled),
+            RendererSwitch::SceneOnDemand => self.set_scene_on_demand_enabled(enabled),
+            RendererSwitch::VideoPlaneSampling => {
+                self.set_scene_video_plane_sampling_enabled(enabled)
+            }
+            RendererSwitch::DisplayFraming => self.set_scene_display_framing_enabled(enabled),
+            RendererSwitch::MetalFxUpscaling => self.set_metalfx_upscaling_enabled(enabled),
         }
     }
 

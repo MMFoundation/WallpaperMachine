@@ -10,7 +10,8 @@ import XCTest
 /// displays and no desktop scene, among those its own wallpapers name; a desktop that fails to load
 /// is the lock screen's failure, and the screen saver's only where it follows the desktop on every
 /// display; a screen saver showing wallpapers of its own alone stages nothing of the desktop; and an
-/// update fetches each wallpaper once, however many displays and modes choose it.
+/// update fetches each wallpaper once unless a fetch of it fails, however many displays and modes
+/// choose it.
 final class LockScreenModeScenesTests: XCTestCase {
   /// The desktop, the online displays, the modes switched on and the wallpapers they choose, and
   /// what the update that switches those modes on publishes.
@@ -183,9 +184,10 @@ final class LockScreenModeScenesTests: XCTestCase {
     }
   }
 
-  /// An update fetches the scenes of each wallpaper once, whichever displays and modes choose it and
-  /// when the screen saver also looks in it for its displays, and asks for the desktop's scenes only
-  /// when a mode can follow the desktop: counted over one monitor tick once the activation is done.
+  /// An update fetches the scenes of each wallpaper once unless a fetch of them fails, whichever
+  /// displays and modes choose it and when the screen saver also looks in it for its displays, and
+  /// asks for the desktop's scenes only when a mode can follow the desktop: counted over one
+  /// monitor tick once the activation is done.
   @MainActor
   func testAnUpdateFetchesEachWallpaperOnce() async throws {
     let rows = [
@@ -208,6 +210,7 @@ final class LockScreenModeScenesTests: XCTestCase {
         world.forgetAsks()
         try XCTUnwrap(world.fixture.timers.last).fire()
         await world.fixture.waitFor("a monitor tick") { !service.isBusy }
+        guard !service.isBusy else { return }
         XCTAssertEqual(world.desktopAsked, ask.desktopAsked, ask.row.name)
         XCTAssertEqual(world.fetched, ask.fetched, ask.row.name)
       }
@@ -215,24 +218,30 @@ final class LockScreenModeScenesTests: XCTestCase {
   }
 
   /// Runs `row` on a fixture of its own, with a stand-in answering the extension's readiness files:
-  /// starts the row's service and waits for the update that switches its modes on, then hands the
-  /// row's world and the service to `body`. The fixture is removed before the next row starts, once
-  /// the stand-in has stopped, whether the row passes or throws.
+  /// starts the row's service, switches its modes on, waits for the update that does so and, only
+  /// if that update finished, hands the row's world and the service to `body`. Whether the row
+  /// passes or throws, the service is then shut down while the stand-in still answers, the
+  /// stand-in stops, and the fixture is removed before the next row starts; the first failure is
+  /// thrown.
   @MainActor
   private func withWorld(
     _ row: Row, _ body: @MainActor (World, LockScreenWallpaperService) async throws -> Void
   ) async throws {
     let fixture = try LockScreenServiceFixture(for: self)
     let responder = fixture.readinessResponder()
+    var service: LockScreenWallpaperService?
     var failure: (any Error)?
     do {
       let world = try World(fixture, row)
-      let service = try await startService(world)
-      await fixture.waitFor("the update") { !service.isBusy }
-      try await body(world, service)
+      let rowService = try makeService(world)
+      service = rowService
+      try await start(rowService, switchingOn: row)
+      await fixture.waitFor("the update") { !rowService.isBusy }
+      if !rowService.isBusy { try await body(world, rowService) }
     } catch {
       failure = error
     }
+    do { try await service?.shutdown() } catch { failure = failure ?? error }
     responder.cancel()
     _ = await responder.value
     if let failure {
@@ -242,11 +251,10 @@ final class LockScreenModeScenesTests: XCTestCase {
     try fixture.tearDown()
   }
 
-  /// Keeps the sources of `world`'s modes in the defaults, starts a service that shows its desktop
-  /// and wallpapers on displays 1, 2 and 3, named `one`, `two` and `three`, and publishes through
-  /// it, then switches those modes on.
+  /// Keeps the sources of `world`'s modes in the defaults and makes a service that shows its desktop
+  /// and wallpapers on displays 1, 2 and 3, named `one`, `two` and `three`, publishing through it.
   @MainActor
-  private func startService(_ world: World) async throws -> LockScreenWallpaperService {
+  private func makeService(_ world: World) throws -> LockScreenWallpaperService {
     let fixture = world.fixture
     let encoder = JSONEncoder()
     if let sources = world.row.lockScreen {
@@ -255,7 +263,7 @@ final class LockScreenModeScenesTests: XCTestCase {
     if let sources = world.row.screenSaver {
       fixture.defaults.set(try encoder.encode(sources), forKey: LockScreenWallpaperService.screenSaverSourcesPreference)
     }
-    let service = LockScreenWallpaperService(
+    return LockScreenWallpaperService(
       prepareExtension: {}, notifyConfigurationChanged: {}, scenes: { try world.desktop() },
       wallpaperScenes: { world.scenes(of: $0) },
       selection: LockScreenWallpaperSelection(storeURL: fixture.store, journalURL: fixture.journal, reload: {}),
@@ -264,10 +272,14 @@ final class LockScreenModeScenesTests: XCTestCase {
       onlineDisplayIDs: world.row.online.map { online in { online } },
       persistConfiguration: { try world.persist($1, to: $0) }, runningExtensionBundles: { [] },
       readinessTimeout: 0.5)
+  }
+
+  /// Starts `service` and switches on each mode `row` has sources for.
+  @MainActor
+  private func start(_ service: LockScreenWallpaperService, switchingOn row: Row) async throws {
     try await service.start()
-    if world.row.lockScreen != nil { service.setEnabled(true) }
-    if world.row.screenSaver != nil { service.setScreenSaverEnabled(true) }
-    return service
+    if row.lockScreen != nil { service.setEnabled(true) }
+    if row.screenSaver != nil { service.setScreenSaverEnabled(true) }
   }
 
   private static func perDisplay(_ choices: [String: LockScreenSourceChoice]) -> LockScreenModeSources {

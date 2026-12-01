@@ -1047,18 +1047,22 @@ or depend on a second physical monitor.
   online displays and no desktop scene, among those its own wallpapers name; a desktop that fails
   to load is the lock screen's failure, and the screen saver's only where it follows the desktop
   on every display; a screen saver showing wallpapers of its own alone stages nothing of the
-  desktop; and an update fetches each wallpaper once, and the desktop's scenes only when a mode
-  can follow the desktop.
+  desktop; and an update fetches each wallpaper once, unless a fetch of it fails, and the desktop's
+  scenes only when a mode can follow the desktop.
 - `LockScreenSceneResolverTests` — the type those scenes come from: the lock screen shows its own
   choice only on the desktop's displays, and nothing without one, while the screen saver shows its
   choice for every display wherever that has a scene and, with a choice per display, finds its
   displays (the desktop's, then each online one, else those its own wallpapers name, probed only
   then); a display takes the choice in force on its UUID, whatever its case, else the choice for
-  every display; a resolution fetches each wallpaper once and the desktop only when a mode may
-  follow it, keeps a failure as the failing mode's error beside what that mode found before it,
-  drops the desktop's own scenes beside a screen saver of its own unless the lock screen shows
-  them, throws a cancellation on, and asks for the requests again after each wait, so a mode
-  switched off or a source changed meanwhile counts at once.
+  every display; a resolution fetches each wallpaper once, unless a fetch of it fails, and the
+  desktop only when a mode may follow it, keeps a failure as the failing mode's error beside what
+  that mode found before it, drops the desktop's own scenes beside a screen saver of its own unless
+  the lock screen shows them, and throws a cancellation on. The suite changes the requests at two
+  waits: a lock screen switched off while the desktop's scenes load neither fails nor keeps those
+  scenes beside a screen saver of its own, and a display switched to the desktop while the screen
+  saver looks for its displays follows the desktop, as the screen saver takes each display's choice
+  once its displays are found. Each mode takes its choices once, before it asks the playlists and
+  fetches the wallpapers it shows, and keeps them through those fetches.
 - `LockScreenPublicationTests` — which updates publish, keep or give a mode back, through whole
   updates, each row on a fixture of its own: once the modes are on, a monitor tick that finds
   nothing new asks for the desktop's scenes once, publishes nothing and never asks whether the

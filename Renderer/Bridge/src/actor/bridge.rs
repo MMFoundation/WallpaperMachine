@@ -18,8 +18,7 @@ use kameo::{
     reply::DelegatedReply,
 };
 use wallpaper_core::{
-    DisplaySnapshotEntry, PropertyPreview,
-    SceneResolution, WallpaperAssignment,
+    DisplaySnapshotEntry, PropertyPreview, RendererSwitch, SceneResolution, WallpaperAssignment,
     media::audio::AudioVolume,
     project::{ScalingMode, SceneDesc, SceneFraming, SceneHandle, SerdeValudeExt},
     render::{
@@ -56,10 +55,9 @@ use crate::{
             SetLaunchAtLogin, SetMediaIntegrationEnabled,
             SetMuted, SetAudioGain, SetAudioSuppressed, SetBatteryMode, SetLabelLanguages, SetPowerSource,
             SetPresentationSuspended, SetPresentationUnloaded, SetPropertyPath,
-            SetMetalFxUpscalingEnabled, SetRenderScale,
-            SetRendererCountersEnabled, SetScalingFactor, SetScalingMode,
-            SetSceneOnDemandEnabled, SetSceneOptimizationEnabled, SetSceneQuality,
-            SetSceneDisplayFramingEnabled, SetSceneResolution, SetSceneVideoPlaneSamplingEnabled,
+            SetRenderScale,
+            SetRendererCountersEnabled, SetRendererSwitch, SetScalingFactor, SetScalingMode,
+            SetSceneQuality, SetSceneResolution,
             SetTargetFps, SetVerboseLogging, SetVolume, SetLockScreenAudioDemand,
             SetWallpaperRenderScale, SetWallpaperSceneQuality,
             SetWebAudioSubscribed,
@@ -79,8 +77,8 @@ use crate::{
         engine_error,
     },
     config::{
-        ConfigStore, FramingCfg, SceneResolutionCfg, SerializedSelector, WallpaperConfig,
-        clamp_audio_response_noise_floor_db, clamp_audio_response_sensitivity,
+        ConfigStore, FramingCfg, RendererSwitchConfig, SceneResolutionCfg, SerializedSelector,
+        WallpaperConfig, clamp_audio_response_noise_floor_db, clamp_audio_response_sensitivity,
         clamp_audio_response_smoothing, normalize_audio_response_target_app,
     },
     display::{DisplaySelectorExt, DisplaySnapshotExt},
@@ -1858,18 +1856,11 @@ impl<E: EngineFacade + Clone> Message<Bootstrap> for BridgeActor<E> {
         // Process-wide renderer switches live in C, not in the config file, so
         // a persisted opt-in only survives a restart if it is pushed back in
         // before anything opens.
-        let experimental = self.state.app_config.experimental;
-        if let Err(error) = self
-            .engine
-            .set_scene_optimization_enabled(self.state.app_config.quality.scene_optimization_enabled)
-        {
-            self.state.errors.push(error.to_string());
-        }
-        if let Err(error) = self
-            .engine
-            .set_scene_on_demand_enabled(self.state.app_config.quality.scene_on_demand_enabled)
-        {
-            self.state.errors.push(error.to_string());
+        for switch in RendererSwitch::ALL {
+            let enabled = switch.saved(&self.state.app_config);
+            if let Err(error) = self.engine.set_renderer_switch(switch, enabled) {
+                self.state.errors.push(error.to_string());
+            }
         }
         // Before any scene opens: a scene sizes its render targets from this
         // when its graph is built, and the engine's own default is the canvas.
@@ -1877,23 +1868,6 @@ impl<E: EngineFacade + Clone> Message<Bootstrap> for BridgeActor<E> {
             .engine
             .set_scene_resolution(scene_resolution(self.state.app_config.quality.scene_resolution))
         {
-            self.state.errors.push(error.to_string());
-        }
-        if let Err(error) = self
-            .engine
-            .set_scene_video_plane_sampling_enabled(experimental.scene_video_plane_sampling)
-        {
-            self.state.errors.push(error.to_string());
-        }
-        if let Err(error) = self
-            .engine
-            .set_scene_display_framing_enabled(experimental.scene_display_framing)
-        {
-            self.state.errors.push(error.to_string());
-        }
-        if let Err(error) = self.engine.set_metalfx_upscaling_enabled(
-            self.state.app_config.quality.metalfx_upscaling_enabled,
-        ) {
             self.state.errors.push(error.to_string());
         }
         if let Err(error) = self
@@ -2849,109 +2823,26 @@ impl<E: EngineFacade + Clone> Message<SetBatteryQualityProfile> for BridgeActor<
     }
 }
 
-impl<E: EngineFacade + Clone> Message<SetSceneOptimizationEnabled> for BridgeActor<E> {
-    type Reply = messages::SetSceneOptimizationEnabledReply;
+impl<E: EngineFacade + Clone> Message<SetRendererSwitch> for BridgeActor<E> {
+    type Reply = messages::SetRendererSwitchReply;
 
+    /// Saves one process-wide renderer switch, then pushes it. A change that
+    /// could not be saved is kept in memory and never reaches the renderer; one
+    /// the renderer refused stays saved, and the refusal is returned.
     async fn handle(
         &mut self,
-        msg: SetSceneOptimizationEnabled,
+        msg: SetRendererSwitch,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.state.app_config.quality.scene_optimization_enabled = msg.enabled;
+        let SetRendererSwitch { switch, enabled } = msg;
+        *switch.slot(&mut self.state.app_config) = enabled;
         self.save_app_config(&self.state.app_config)?;
-        // Frame-building strategy, not scene content: running scenes pick it
-        // up where they are, so nothing here rebuilds or reparses anything.
+        // How a frame is built, timed or shown, not what a scene is: running
+        // scenes pick the change up where they are, so nothing here rebuilds,
+        // reparses or reopens anything, and a pause the user asked for is
+        // untouched.
         self.engine
-            .set_scene_optimization_enabled(msg.enabled)
-            .map_err(engine_error)?;
-        self.invalidate_operations();
-        Ok(self.all_snapshots())
-    }
-}
-
-impl<E: EngineFacade + Clone> Message<SetSceneOnDemandEnabled> for BridgeActor<E> {
-    type Reply = messages::SetSceneOnDemandEnabledReply;
-
-    async fn handle(
-        &mut self,
-        msg: SetSceneOnDemandEnabled,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.state.app_config.quality.scene_on_demand_enabled = msg.enabled;
-        self.save_app_config(&self.state.app_config)?;
-        // When a scene ticks, not what a scene is: running scenes re-decide
-        // where they are, so nothing here rebuilds, reparses, or restarts a
-        // wallpaper, and a pause the user asked for is untouched.
-        self.engine
-            .set_scene_on_demand_enabled(msg.enabled)
-            .map_err(engine_error)?;
-        self.invalidate_operations();
-        Ok(self.all_snapshots())
-    }
-}
-
-impl<E: EngineFacade + Clone> Message<SetSceneVideoPlaneSamplingEnabled> for BridgeActor<E> {
-    type Reply = messages::SetSceneVideoPlaneSamplingEnabledReply;
-
-    async fn handle(
-        &mut self,
-        msg: SetSceneVideoPlaneSamplingEnabled,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.state
-            .app_config
-            .experimental
-            .scene_video_plane_sampling = msg.enabled;
-        self.save_app_config(&self.state.app_config)?;
-        // Which of two already-compiled programs draws a video material, not
-        // what a scene is: a running scene picks the change up at its next
-        // frame boundary, so nothing here rebuilds, reparses or reopens
-        // anything.
-        self.engine
-            .set_scene_video_plane_sampling_enabled(msg.enabled)
-            .map_err(engine_error)?;
-        self.invalidate_operations();
-        Ok(self.all_snapshots())
-    }
-}
-
-impl<E: EngineFacade + Clone> Message<SetSceneDisplayFramingEnabled> for BridgeActor<E> {
-    type Reply = messages::SetSceneDisplayFramingEnabledReply;
-
-    async fn handle(
-        &mut self,
-        msg: SetSceneDisplayFramingEnabled,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.state.app_config.experimental.scene_display_framing = msg.enabled;
-        self.save_app_config(&self.state.app_config)?;
-        // How much of a scene's layout is drawn, not what a scene is: a
-        // running scene picks the change up at its next frame by sizing its
-        // render targets again in place, so nothing here rebuilds, reparses
-        // or reopens anything.
-        self.engine
-            .set_scene_display_framing_enabled(msg.enabled)
-            .map_err(engine_error)?;
-        self.invalidate_operations();
-        Ok(self.all_snapshots())
-    }
-}
-
-impl<E: EngineFacade + Clone> Message<SetMetalFxUpscalingEnabled> for BridgeActor<E> {
-    type Reply = messages::SetMetalFxUpscalingEnabledReply;
-
-    async fn handle(
-        &mut self,
-        msg: SetMetalFxUpscalingEnabled,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.state.app_config.quality.metalfx_upscaling_enabled = msg.enabled;
-        self.save_app_config(&self.state.app_config)?;
-        // How a finished frame is brought to the display, not what a scene
-        // draws: running scenes pick it up at their next presented frame, so
-        // nothing here rebuilds, reparses or reopens anything.
-        self.engine
-            .set_metalfx_upscaling_enabled(msg.enabled)
+            .set_renderer_switch(switch, enabled)
             .map_err(engine_error)?;
         self.invalidate_operations();
         Ok(self.all_snapshots())

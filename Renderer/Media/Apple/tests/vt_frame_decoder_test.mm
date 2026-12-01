@@ -1481,13 +1481,16 @@ Vp9FrameHeader Vp9KeyFrame(std::uint8_t bitDepth, std::uint8_t subsampling)
     return header;
 }
 
+const std::vector<std::uint8_t> kAv1C420 { 0x81, 0x00, 0x0C, 0x00 };
+const std::vector<std::uint8_t> kAv1C422 { 0x81, 0x40, 0x08, 0x00 };
+const std::vector<std::uint8_t> kAv1C444 { 0x81, 0x20, 0x00, 0x00 };
+const std::vector<std::uint8_t> kAv1CMonochrome { 0x81, 0x00, 0x1C, 0x00 };
+
 TEST(ChooseCodec, EachSampleEntryGetsItsDecoderAndDepthOrTheFirstReasonThisMacCannotDecodeIt)
 {
     const auto refused = [](const char* reason) { return CodecChoice { 0, 0, reason }; };
     const std::vector<std::uint8_t> baseline { 1, 66, 0, 30, 0xFF, 0xE0, 0 };
     const std::vector<std::uint8_t> high422 { 1, 122, 0, 30, 0xFF, 0xE0, 0, 0xFC | 2, 0xF8, 0xF8, 0 };
-    const std::vector<std::uint8_t> av1C420 { 0x81, 0x00, 0x0C, 0x00 };
-    const std::vector<std::uint8_t> av1C444 { 0x81, 0x20, 0x00, 0x00 };
     const CodecChoice av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
                                 ? CodecChoice { kCMVideoCodecType_AV1, 8, {} }
                                 : refused("AV1 video needs a Mac with an AV1 hardware decoder (M3 or later)");
@@ -1505,19 +1508,21 @@ TEST(ChooseCodec, EachSampleEntryGetsItsDecoderAndDepthOrTheFirstReasonThisMacCa
           { kCMVideoCodecType_VP9, 10, {} } },
         { "vp09 whose container states a depth over the key frame header's", SampleEntry("vp09", "", {}, 8),
           Vp9KeyFrame(10, 1), { kCMVideoCodecType_VP9, 8, {} } },
-        { "av01 4:2:0", SampleEntry("av01", "av1C", av1C420), {}, av1 },
+        { "av01 4:2:0", SampleEntry("av01", "av1C", kAv1C420), {}, av1 },
+        { "monochrome AV1", SampleEntry("av01", "av1C", kAv1CMonochrome), {}, av1 },
         { "VP8", SampleEntry("vp08"), {}, refused("VP8 video") },
         { "an unknown sample entry", SampleEntry("mp4v"), {}, refused("video codec 'mp4v'") },
         { "VP8 is refused before its depth", SampleEntry("vp08", "", {}, 12), {}, refused("VP8 video") },
         { "High 4:2:2 H.264", SampleEntry("avc1", "avcC", high422), {}, refused("4:2:2 chroma video") },
         { "4:4:4 HEVC", SampleEntry("hvc1", "hvcC", HvcCStating(3)), {}, refused("4:4:4 chroma video") },
-        { "4:4:4 AV1", SampleEntry("av01", "av1C", av1C444), {}, refused("4:4:4 chroma video") },
+        { "4:2:2 AV1", SampleEntry("av01", "av1C", kAv1C422), {}, refused("4:2:2 chroma video") },
+        { "4:4:4 AV1", SampleEntry("av01", "av1C", kAv1C444), {}, refused("4:4:4 chroma video") },
         { "4:4:4 VP9 by its key frame header", SampleEntry("vp09"), Vp9KeyFrame(8, 0), refused("4:4:4 chroma video") },
         { "chroma is refused before depth", SampleEntry("hvc1", "hvcC", HvcCStating(2), 12), {},
           refused("4:2:2 chroma video") },
         { "12-bit H.264", SampleEntry("avc1", "avcC", baseline, 12), {}, refused("12-bit video") },
         { "12-bit VP9 by its key frame header", SampleEntry("vp09"), Vp9KeyFrame(12, 1), refused("12-bit video") },
-        { "depth is refused before the decoder is asked", SampleEntry("av01", "av1C", av1C420, 12), {},
+        { "depth is refused before the decoder is asked", SampleEntry("av01", "av1C", kAv1C420, 12), {},
           refused("12-bit video") },
     };
     for (const auto& row : rows) {
@@ -1528,6 +1533,17 @@ TEST(ChooseCodec, EachSampleEntryGetsItsDecoderAndDepthOrTheFirstReasonThisMacCa
         EXPECT_EQ(choice.codecType, row.expected.codecType);
         EXPECT_EQ(choice.bitDepth, row.expected.bitDepth);
     }
+}
+
+TEST(ChromaSubsamplingOf, EachAv1RecordReadsAsTheChromaItsFlagsState)
+{
+    const auto chromaOf = [](const std::vector<std::uint8_t>& record) {
+        return ChromaSubsamplingOf(SampleEntry("av01", "av1C", record), nullptr);
+    };
+    EXPECT_EQ(chromaOf(kAv1C420), ChromaSubsampling::Yuv420);
+    EXPECT_EQ(chromaOf(kAv1C422), ChromaSubsampling::Yuv422);
+    EXPECT_EQ(chromaOf(kAv1C444), ChromaSubsampling::Yuv444);
+    EXPECT_EQ(chromaOf(kAv1CMonochrome), ChromaSubsampling::Monochrome);
 }
 
 } // namespace
