@@ -1,6 +1,7 @@
 // Clean-room implementation from the WallpaperMachine spec r1c-core-media.md; written without access to the original source.
 mod capture;
 pub mod device_watch;
+mod tap_state;
 
 use std::{
     borrow::Cow,
@@ -18,6 +19,7 @@ pub use capture::{
 };
 
 use crate::project::SceneHandle;
+use tap_state::TapState;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioVolume(f32);
@@ -772,7 +774,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
 
     #[must_use]
     pub fn is_capturing(&self) -> bool {
-        self.backend.is_running() && !self.backend.has_pending_cleanup()
+        self.tap().capturing()
     }
 
     #[must_use]
@@ -807,10 +809,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
     pub fn restart_capture(&mut self) -> Result<RestartOutcome, AudioCaptureError> {
         if !self.wants_capture() {
             self.restart_pending = false;
-            if self.backend.is_running()
-                || self.backend.has_pending_cleanup()
-                || self.backend.is_idle_for_target()
-            {
+            if self.tap().holds_resources() {
                 self.backend.stop()?;
             }
             return Ok(RestartOutcome::NotRunning);
@@ -827,7 +826,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
             return Ok(RestartOutcome::NotRunning);
         }
         self.start_backend()?;
-        if self.is_capturing() || self.backend.is_idle_for_target() {
+        if self.tap().settled() {
             self.restart_pending = false;
         }
         Ok(if self.backend.is_idle_for_target() {
@@ -862,9 +861,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
             false
         };
         let previous = self.backend.target_app_bundle_id().map(ToOwned::to_owned);
-        let was_active_or_idle = self.backend.is_running()
-            || self.backend.has_pending_cleanup()
-            || self.backend.is_idle_for_target();
+        let was_active_or_idle = self.tap().holds_resources();
         if was_active_or_idle
             && let Err(error) = self.backend.stop()
         {
@@ -888,7 +885,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
                 }
                 return Err(error);
             }
-            if self.is_capturing() || self.backend.is_idle_for_target() {
+            if self.tap().settled() {
                 self.restart_pending = false;
             }
         }
@@ -936,8 +933,8 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
                 if changed {
                     if self.is_capturing() {
                         self.stall.tap_started();
-                        self.restart_pending = false;
-                    } else if self.backend.is_idle_for_target() {
+                    }
+                    if self.tap().settled() {
                         self.restart_pending = false;
                     }
                 }
@@ -990,6 +987,10 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
             .observe(now, count, || backend.output_device_is_running())
     }
 
+    fn tap(&self) -> TapState {
+        TapState::read(&self.backend)
+    }
+
     fn start_backend(&mut self) -> Result<(), AudioCaptureError> {
         self.backend.start(Arc::clone(&self.consumer))?;
         // A new tap waits its own timeout before it can count as stalled.
@@ -1024,10 +1025,7 @@ impl<B: AudioCaptureBackend> AudioCaptureController<B> {
 
 impl<B: AudioCaptureBackend> Drop for AudioCaptureController<B> {
     fn drop(&mut self) {
-        if self.backend.is_running()
-            || self.backend.has_pending_cleanup()
-            || self.backend.is_idle_for_target()
-        {
+        if self.tap().holds_resources() {
             let _ = self.backend.stop();
         }
     }
@@ -1088,14 +1086,13 @@ impl<E: AudioResponseEngine + 'static, B: AudioCaptureBackend> AudioResponseCont
     /// Capture runs exactly while at least one scene is enabled and permission is held.
     fn sync_capture(&mut self) -> Result<(), AudioCaptureError> {
         let wanted = !self.enabled_handles.is_empty();
-        let running = self.backend.is_running();
-        let cleanup = self.backend.has_pending_cleanup();
-        if wanted && (!running || cleanup) {
+        let tap = TapState::read(&self.backend);
+        if wanted && !tap.capturing() {
             if self.backend.has_permission()? {
                 let engine: Arc<E> = Arc::clone(&self.engine);
                 self.backend.start(engine)?;
             }
-        } else if !wanted && (running || cleanup) {
+        } else if !wanted && (tap.running || tap.cleanup) {
             self.backend.stop()?;
         }
         Ok(())
@@ -1103,7 +1100,7 @@ impl<E: AudioResponseEngine + 'static, B: AudioCaptureBackend> AudioResponseCont
 
     #[must_use]
     pub fn is_capturing(&self) -> bool {
-        self.backend.is_running() && !self.backend.has_pending_cleanup()
+        TapState::read(&self.backend).capturing()
     }
 
     #[must_use]
