@@ -41,6 +41,15 @@ final class SteamCMDOutputReadingTests: XCTestCase {
         }
     }
 
+    func testCachedLoginDenialIsRecognizedWhenItsReasonIsComplete() {
+        let context = SteamCMDOutputReading.Context(
+            isAuthenticating: true, isInstallingAssets: false, attemptingSavedSignIn: true)
+        let prefix = "Logging in user localtest to Steam Public...ERROR (Access"
+        XCTAssertEqual(SteamCMDOutputReading(line: prefix, complete: false, context: context)?.signal, .milestone(.signingIn))
+        XCTAssertEqual(SteamCMDOutputReading(line: prefix + " Denied)", complete: false, context: context)?.signal,
+                       .failure(.savedSignInDenied))
+    }
+
     private let rows: [Row] = [
         // A blank line says nothing.
         Row("\n", .item, nil),

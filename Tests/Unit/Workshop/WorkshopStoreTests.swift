@@ -964,6 +964,27 @@ final class WorkshopDownloadIntentTests: XCTestCase {
     XCTAssertEqual(fixture.store.downloader.downloads.map(\.id), [video.id])
   }
 
+  func testRetryAfterCachedLoginAccessDeniedReturnsToAccountChoice() async throws {
+    let fixture = try makeFixture()
+    let script = """
+      #!/bin/sh
+      echo 'Logging in using cached credentials'
+      echo 'Logging in user localtest to Steam Public...ERROR (Access Denied)'
+      exit 1
+      """
+    try Data(script.utf8).write(to: fixture.executable)
+    try await makeSetupReady(fixture)
+    fixture.store.username = "localtest"
+    fixture.store.requestDownload(item: video, rememberSession: true, bridge: fixture.bridge)
+    let job = try XCTUnwrap(fixture.store.downloader.download(for: video.id))
+    try await waitUntil { !job.isPending }
+    XCTAssertEqual(job.worker.errorMessage, SteamCMDReportedFailure.cachedCredentials.message)
+
+    fixture.store.retryDownload(job, rememberSession: true, bridge: fixture.bridge)
+    XCTAssertEqual(try stage(fixture.store), .account)
+    XCTAssertEqual(fixture.store.downloadRequests.first?.account, "localtest")
+  }
+
   func testSceneNeedsExplicitConsentThenQueuesSharedAssetsAheadOfTheWallpaper() async throws {
     let fixture = try makeFixture()
     try await makeSetupReady(fixture)

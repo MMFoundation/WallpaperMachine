@@ -87,16 +87,24 @@ final class DownloaderSessionTests: DownloaderTestCase {
   }
 
   func testTerminalCachedCredentialRejectionRequiresExplicitFreshLogin() async throws {
+    try await assertRequiresFreshLogin(mode: "terminal")
+  }
+
+  func testAccessDeniedDuringCachedLoginRequiresExplicitFreshLogin() async throws {
+    try await assertRequiresFreshLogin(mode: "denied")
+  }
+
+  private func assertRequiresFreshLogin(mode: String) async throws {
     let root = try makeSessionRuntime()
     defer { try? FileManager.default.removeItem(at: root) }
     let initial = startDownload(in: root)
     try await authenticate(initial)
     try await assertImported(initial, in: root, itemID: "123456")
-    try setSessionMode("terminal", in: root)
+    try setSessionMode(mode, in: root)
 
     let rejected = startDownload(in: root, itemID: "234567")
     try await waitForStop(rejected)
-    XCTAssertNotNil(rejected.errorMessage)
+    XCTAssertEqual(rejected.errorMessage, SteamCMDReportedFailure.cachedCredentials.message)
     XCTAssertTrue(rejected.canRetryAuthentication)
     XCTAssertNil(rejected.savedAccount)
     XCTAssertNil(rejected.downloadedID)
@@ -166,15 +174,18 @@ final class DownloaderSessionTests: DownloaderTestCase {
   func testDownloadAccessFailurePreservesSuccessfullyAuthenticatedSession() async throws {
     let root = try makeSessionRuntime()
     defer { try? FileManager.default.removeItem(at: root) }
+    let first = startDownload(in: root)
+    try await authenticate(first)
+    try await assertImported(first, in: root, itemID: "123456")
+
     try setSessionMode("access", in: root)
-    let denied = startDownload(in: root)
-    try await authenticate(denied)
+    let denied = startDownload(in: root, itemID: "234567")
     try await waitForStop(denied)
-    XCTAssertNotNil(denied.errorMessage)
+    XCTAssertEqual(denied.errorMessage, String(localized: "Steam denied this download. Sign in with an account that owns Wallpaper Engine and has access to this Workshop item."))
     XCTAssertFalse(denied.canRetryAuthentication)
     XCTAssertEqual(denied.savedAccount, "localtest")
     XCTAssertFalse(
-      FileManager.default.fileExists(atPath: root.appendingPathComponent("Library/123456").path))
+      FileManager.default.fileExists(atPath: root.appendingPathComponent("Library/234567").path))
     try assertNoStaging(in: root)
 
     try setSessionMode("normal", in: root)

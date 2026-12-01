@@ -59,6 +59,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         var steamGuardMethod: SteamGuardChallenge?
         /// A Steam Guard code was submitted in this pass and Steam has not answered yet.
         var steamGuardAnswered = false
+        var attemptingSavedSignIn = false
         var cachedCredentialsRejected = false
         var assetsDownloadCompleted = false
         /// The folder SteamCMD named when it finished the shared assets' depot, as it printed it.
@@ -897,6 +898,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         }
 
         // The state of one pass starts from nothing.
+        run.attemptingSavedSignIn = false
         run.recentOutput = ""
         keepOutputLine("--- SteamCMD started ---")
         prompt = nil
@@ -912,21 +914,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         run.transferMarks = [:]
 
         let tmp = staging.appendingPathComponent("tmp", isDirectory: true)
-        let installDirectory = isInstallingAssets ? content.appendingPathComponent("wallpaper-engine", isDirectory: true) : content
-        var arguments = ["-inhibitbootstrap", "+@ShutdownOnFailedCommand", "1"]
-        if isInstallingAssets { arguments += ["+@sSteamCmdForcePlatformType", "windows"] }
-        arguments += ["+force_install_dir", installDirectory.path, "+login", account]
-        if let itemID {
-            arguments += ["+workshop_download_item", "431960", itemID]
-            if ["downloads", "content"].contains(where: {
-                FileManager.default.fileExists(atPath: content.appendingPathComponent("steamapps/workshop/\($0)/431960/\(itemID)").path)
-            }) {
-                arguments.append("validate")
-            }
-        } else {
-            arguments += ["+download_depot", "431960", Self.sceneAssetsDepotID]
-        }
-        arguments.append("+quit")
+        let arguments = launchArguments(for: LaunchSpec(content: content, account: account, itemID: itemID))
         let environment = [
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "HOME": staging.path,
@@ -952,6 +940,30 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         terminal = FileHandle(fileDescriptor: master, closeOnDealloc: true)
         phase = .connecting
         status = run.presetBaseStatus ?? String(localized: "Starting SteamCMD and contacting Steam…")
+    }
+
+    private struct LaunchSpec {
+        let content: URL
+        let account: String
+        let itemID: String?
+    }
+
+    private func launchArguments(for spec: LaunchSpec) -> [String] {
+        let installDirectory = isInstallingAssets ? spec.content.appendingPathComponent("wallpaper-engine", isDirectory: true) : spec.content
+        var arguments = ["-inhibitbootstrap", "+@ShutdownOnFailedCommand", "1"]
+        if isInstallingAssets { arguments += ["+@sSteamCmdForcePlatformType", "windows"] }
+        arguments += ["+force_install_dir", installDirectory.path, "+login", spec.account]
+        if let itemID = spec.itemID {
+            arguments += ["+workshop_download_item", "431960", itemID]
+            if ["downloads", "content"].contains(where: {
+                FileManager.default.fileExists(atPath: spec.content.appendingPathComponent("steamapps/workshop/\($0)/431960/\(itemID)").path)
+            }) {
+                arguments.append("validate")
+            }
+        } else {
+            arguments += ["+download_depot", "431960", Self.sceneAssetsDepotID]
+        }
+        return arguments + ["+quit"]
     }
 
     private func readTerminalOutput() throws {
@@ -1031,14 +1043,20 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     /// Lets one line of output act on the job: `SteamCMDOutputReading` says what the line says, and
     /// what that does to the job is decided here.
     private func consumeLine(_ line: String, complete: Bool = true) {
-        let context = SteamCMDOutputReading.Context(isAuthenticating: isAuthenticating, isInstallingAssets: isInstallingAssets)
+        let context = SteamCMDOutputReading.Context(
+            isAuthenticating: isAuthenticating, isInstallingAssets: isInstallingAssets,
+            attemptingSavedSignIn: run.attemptingSavedSignIn)
         guard run.failure == nil,
               let reading = SteamCMDOutputReading(line: line, complete: complete, context: context) else { return }
         // Both facts count before the signal does: a reason on this very line is classified with
         // the first, and a code prompt on it shows the second.
         run.steamGuardMethod = reading.guardMethod ?? run.steamGuardMethod
         if reading.rejectsCachedCredentials { run.cachedCredentialsRejected = true }
-        switch reading.signal {
+        react(to: reading.signal)
+    }
+
+    private func react(to signal: SteamCMDOutputReading.Signal?) {
+        switch signal {
         case .failure(let failure): fail(failure)
         case .prompt(let request): ask(request)
         case .milestone(let milestone): reach(milestone)
@@ -1054,13 +1072,11 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
             endedBySessionConflict = true
             setFailure(.sessionConflict(String(localized: "Steam ended this session because the account signed in somewhere else. Retry once the other sign-in is done.")))
         case .reported(let reason, let duringTransfer):
-            let kind = SteamCMDReportedFailure(
-                reason: reason, cachedCredentialsRejected: run.cachedCredentialsRejected,
-                awaitingSteamGuard: awaitingSteamGuard)
-            AppLog.warn("SteamCMD \(run.label): reported failure (\(kind.rawValue))")
-            if kind == .rateLimited { endedByRateLimit = true }
-            let message = duringTransfer ? transferFailureMessage(kind: kind, reason: reason) : kind.message
-            setFailure(kind.isTransient ? .transient(message) : .final(message))
+            failReported(ReportedFailure(reason: reason, duringTransfer: duringTransfer))
+        case .savedSignInDenied:
+            run.cachedCredentialsRejected = true
+            setFailure(.final(SteamCMDReportedFailure.cachedCredentials.message))
+            authenticationFailed = true
         case .accessDenied:
             setFailure(.final(Self.deniedMessage))
         case .downloadFailed:
@@ -1075,8 +1091,24 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         }
     }
 
+    private struct ReportedFailure {
+        let reason: String
+        let duringTransfer: Bool
+    }
+
+    private func failReported(_ reported: ReportedFailure) {
+        let kind = SteamCMDReportedFailure(
+            reason: reported.reason, cachedCredentialsRejected: run.cachedCredentialsRejected,
+            awaitingSteamGuard: awaitingSteamGuard)
+        AppLog.warn("SteamCMD \(run.label): reported failure (\(kind.rawValue))")
+        if kind == .rateLimited { endedByRateLimit = true }
+        let message = reported.duringTransfer ? transferFailureMessage(kind: kind, reason: reported.reason) : kind.message
+        setFailure(kind.isTransient ? .transient(message) : .final(message))
+    }
+
     /// Shows what Steam waits for the person to do.
     private func ask(_ request: SteamCMDOutputReading.Prompt) {
+        run.attemptingSavedSignIn = false
         switch request {
         case .savedSignInRejected(let asksPassword):
             phase = .signingIn
@@ -1117,6 +1149,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
                 ? String(localized: "Signed in; requesting Wallpaper Engine’s shared assets…")
                 : String(localized: "Signed in; requesting your Workshop download…")
         case .usingSavedSignIn:
+            run.attemptingSavedSignIn = isAuthenticating
             phase = .signingIn
             status = String(localized: "Using your saved Steam sign-in…")
         case .signingIn:
@@ -1124,7 +1157,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
             phase = .signingIn
             status = String(localized: "Waiting for Steam authentication…")
         case .updatingRuntime:
-            guard isAuthenticating, phase != .transferring, phase != .finishing else { return }
+            guard isAuthenticating else { return }
             phase = .updating
             status = String(localized: "Updating the private SteamCMD runtime…")
         }
@@ -1190,6 +1223,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
 
     /// Steam has taken the sign-in: nothing from here on is a sign-in failure.
     private func markAuthenticated() {
+        run.attemptingSavedSignIn = false
         isAuthenticating = false
         run.signInAccepted = true
         run.steamGuardAnswered = false

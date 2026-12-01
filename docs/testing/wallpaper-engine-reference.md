@@ -40,6 +40,8 @@ app's own picture.
   `python3 scripts/we_reference.py fetch <id> --into artifacts/<task>`. It runs a
   scratch copy of the app's SteamCMD with the app's saved Steam sign-in, never signs
   in, deletes the copy (it holds the session) and leaves `artifacts/<task>/<id>/`.
+  If Steam refuses the saved sign-in, fetch asks the user to sign in again in the
+  app. Fetch errors omit SteamCMD’s terminal output, which can include account names.
   `unpack <wallpaper> --into <dir>` extracts a wallpaper's `scene.pkg` for reading.
 - `metal_scene_draw_smoke` built in this tree: `python3 scripts/check_renderer.py`
   builds it into `artifacts/renderer/bin/tests/`. A binary built before the change

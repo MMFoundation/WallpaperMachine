@@ -1047,9 +1047,11 @@ authentication is not guaranteed.
 Authentication state is preserved even when an already-authenticated download
 fails or is cancelled, and a failed authentication does not replace a previously
 saved account. SteamCMD's invalid-cache warning can fall back to a password
-prompt; a terminal cached-credential rejection clears the stale cache before an
-explicit retry. Every download still uses private temporary staging, and the child
-process is stopped before that staging is removed.
+prompt. If Steam reports `ERROR (Access Denied)` on the login line while using
+cached credentials, the app clears the matching saved session and offers a fresh
+sign-in on retry. A newer session saved by another download is preserved. Every download
+still uses private temporary staging, and the child process is stopped before that
+staging is removed.
 
 The sign-in dialog shows step-by-step Steam
 Guard help for whichever method Steam asked for (mobile approval, authenticator

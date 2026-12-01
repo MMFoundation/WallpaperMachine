@@ -601,7 +601,7 @@ final class DownloadQueueTests: DownloaderTestCase {
       printf 'Logging in using cached credentials\\n'
       touch ../old-session-restored
       while [ ! -f ../reject-old-session ]; do sleep 0.02; done
-      printf 'FAILED (Invalid cached credentials)\\n'
+      printf 'Logging in user localtest to Steam Public...ERROR (Access Denied)\\n'
       exit 1
       """)
     defer { try? FileManager.default.removeItem(at: rejectingRuntime) }
@@ -622,6 +622,7 @@ final class DownloadQueueTests: DownloaderTestCase {
       try Data().write(to: root.appendingPathComponent("reject-old-session"))
       try await waitForStop(rejected)
       XCTAssertTrue(rejected.canRetryAuthentication)
+      XCTAssertEqual(rejected.errorMessage, SteamCMDReportedFailure.cachedCredentials.message)
       XCTAssertEqual(rejected.savedAccount, "localtest")
       let next = startDownload(in: root, itemID: "345678")
       try await assertImported(next, in: root, itemID: "345678")

@@ -69,6 +69,20 @@ final class DownloaderOutputReactionTests: DownloaderTestCase {
     }
   }
 
+  func testLoginDenialKeepsItsMeaningWhenSigningInInteractively() async throws {
+    let denial = "printf 'Logging in user localtest to Steam Public...ERROR (Access Denied)\\n'"
+    let cases: [(String, SteamCMDReportedFailure)] = [
+      ("", .unknown),
+      ("echo 'Logging in using cached credentials'; echo 'Steam Guard code:'", .steamGuard),
+      ("echo 'Logging in using cached credentials'; echo 'password:'", .unknown),
+    ]
+    for (before, expected) in cases {
+      let downloader = try await endedRun("\(before)\n\(denial)\nexit 1")
+      XCTAssertEqual(downloader.errorMessage, expected.message)
+      XCTAssertTrue(downloader.canRetryAuthentication)
+    }
+  }
+
   /// A saved sign-in Steam no longer takes is only a warning; when the same line already asks for
   /// the password, the job asks for it.
   func testASavedSignInRefusedOnThePasswordLineAsksForThePassword() async throws {

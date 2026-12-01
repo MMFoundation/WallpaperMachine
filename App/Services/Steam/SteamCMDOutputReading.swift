@@ -3,7 +3,7 @@ import Foundation
 /// What one line of SteamCMD's terminal output says, read in the order its phrases have always
 /// been judged: two facts the line states about the sign-in, and at most one signal. It reads the
 /// words alone and remembers nothing between lines, since the unfinished end of the output is read
-/// again with every chunk; `Context` holds the only two facts about the run that change what a
+/// again with every chunk; `Context` holds the facts about the run that change what a
 /// phrase means. A reading can hold raw output, so it is never logged.
 struct SteamCMDOutputReading: Equatable {
     /// A failure the line reports. What it means for the pass, and what the user is told, the
@@ -14,6 +14,8 @@ struct SteamCMDOutputReading: Equatable {
         /// The reason SteamCMD gave in brackets, or a timeout downloading an item, and whether the
         /// line is about the transfer rather than the sign-in.
         case reported(reason: String, duringTransfer: Bool)
+        /// Steam denied this attempt to sign in with cached credentials.
+        case savedSignInDenied
         /// Steam does not let this account have the item.
         case accessDenied
         /// The Workshop item could not be downloaded.
@@ -62,6 +64,7 @@ struct SteamCMDOutputReading: Equatable {
     struct Context {
         var isAuthenticating: Bool
         var isInstallingAssets: Bool
+        var attemptingSavedSignIn = false
     }
 
     /// The line says a saved sign-in no longer works: invalid, expired or revoked cached credentials.
@@ -136,8 +139,15 @@ private struct Words {
     /// their line is whole.
     private var failure: SteamCMDOutputReading.Failure? {
         if mentions(["logged in elsewhere", "logged in from another", "loggedinelsewhere"]) { return .sessionConflict }
-        if let reason { return .reported(reason: reason, duringTransfer: mentions(Self.transferWords)) }
+        if let reason { return reportedFailure(reason) }
         return complete ? wholeLineFailure : nil
+    }
+
+    private func reportedFailure(_ reason: String) -> SteamCMDOutputReading.Failure {
+        if context.attemptingSavedSignIn, text.hasPrefix("logging in user "), reason == "access denied" {
+            return .savedSignInDenied
+        }
+        return .reported(reason: reason, duringTransfer: mentions(Self.transferWords))
     }
 
     /// The parenthesised reason SteamCMD gives a failure, such as `Timeout` in `failed (Timeout)`, or
