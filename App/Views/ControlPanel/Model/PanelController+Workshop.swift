@@ -75,7 +75,7 @@ extension PanelController {
       return installed.kind != .unknown && mediaApplyTarget.canShowWallpaper ? .apply : .select
     }
     if steamDownloadRow(for: item.id)?.isPending == true { return .select }
-    return downloadRequestRow(for: item.id) != nil ? .continueSetup : .requestDownload
+    return downloadRequestRow(for: item.id).map { $0.isQueued ? .select : .continueSetup } ?? .requestDownload
   }
 
   /// The check for updates of installed Workshop wallpapers.
@@ -440,7 +440,11 @@ extension PanelController {
     let id = try installedWallpaperID(id)
     try await run(.queued) {
       guard let item = workshop.updates.available[id] else { throw InvalidControlValue() }
+      let resumingJob = workshop.downloader.download(for: id)?.isPaused == true
       try requestWorkshopUpdate(item)
+      if resumingJob, let target = downloadDialogTarget(afterRequesting: id) {
+        downloads.openDialog(for: target)
+      }
     }
   }
 
@@ -466,11 +470,12 @@ extension PanelController {
 
   private func requestWorkshopUpdate(_ item: WorkshopItem) throws {
     if workshop.downloadRequests.contains(where: { $0.id == item.id }) {
-      workshop.resumeDownloadRequest(id: item.id, bridge: store)
+      workshop.resumeDownloadRequest(id: item.id, updatingWith: item, bridge: store)
     } else if let job = workshop.downloader.download(for: item.id), job.isPaused {
-      workshop.resumeDownload(job, bridge: store)
+      workshop.resumeDownload(job, updatingWith: item, bridge: store)
     } else {
-      workshop.requestDownload(item: item, rememberSession: remembersSession, bridge: store)
+      let keepSession = remembersSession && (workshop.downloader.rememberSessionWhileRunning ?? true)
+      workshop.requestDownload(item: item, rememberSession: keepSession, bridge: store)
     }
     try checkDownloadError()
   }

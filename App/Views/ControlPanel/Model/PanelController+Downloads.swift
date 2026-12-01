@@ -296,7 +296,7 @@ extension PanelController {
   /// first so cancelling active work never starts another job behind it.
   func pauseAllDownloads() async throws {
     try await run(.immediate) {
-      workshop.downloader.pauseAll()
+      workshop.pauseAllDownloads()
       pixiv.downloads.pauseAll()
     }
   }

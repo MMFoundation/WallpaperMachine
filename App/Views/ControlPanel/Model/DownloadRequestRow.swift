@@ -14,6 +14,7 @@ struct DownloadRequestRow: Identifiable, Equatable {
   /// Restored after a relaunch, waiting for an explicit continue.
   let isPaused: Bool
   let appliesOnArrival: Bool
+  var isQueued: Bool { !isPaused && stage == .ready }
 
   init(
     id: String, wallpaperID: String? = nil, title: String, image: PanelImageSource? = nil,
@@ -54,7 +55,7 @@ extension WorkshopDownloadStage {
     case .setup: L("Waiting for SteamCMD setup.")
     case .account: L("Waiting for your Steam sign-in.")
     case .resources: L("Waiting for your go-ahead on shared resources.")
-    case .ready: L("Starting…")
+    case .ready: L("Waiting to download")
     }
   }
 

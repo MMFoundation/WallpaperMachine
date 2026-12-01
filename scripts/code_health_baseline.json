@@ -50,7 +50,7 @@
   "App/Services/WebWallpaper/WebWallpaperHost.swift": 6.7,
   "App/Services/WebWallpaper/WebWallpaperWindow.swift": 7.7,
   "App/Services/Workshop/WorkshopDownloader.swift": 6.3,
-  "App/Services/Workshop/WorkshopStore.swift": 8.1,
+  "App/Services/Workshop/WorkshopStore.swift": 8.3,
   "App/ViewModels/BridgeStore.swift": 5.8,
   "App/Views/ControlPanel/Components/SeasonHorizon.swift": 8.7,
   "App/Views/ControlPanel/Discover/WorkshopInspectorActions.swift": 8.1,

@@ -31,7 +31,7 @@ struct WorkshopRequest: Hashable, Sendable {
 struct WorkshopDownloadRequest: Identifiable, Codable, Sendable {
   /// Workshop item id, or `WorkshopStore.sceneAssetsRequestID` for the shared assets download.
   let id: String
-  let item: WorkshopItem?
+  var item: WorkshopItem?
   var account: String
   var rememberSession: Bool
   /// Explicit consent to download Wallpaper Engine's multi-gigabyte shared assets.
@@ -320,7 +320,6 @@ final class WorkshopStore {
   func requestDownload(
     item: WorkshopItem?, rememberSession: Bool, bridge: BridgeStore, applyTo displayID: String? = nil
   ) {
-    startDownloadLifecycle(bridge: bridge)
     let id = item?.id ?? Self.sceneAssetsRequestID
     if let job = downloader.download(for: item?.id), job.isPending {
       showDownload(job)
@@ -390,10 +389,9 @@ final class WorkshopStore {
     id: String, account: String, rememberSession: Bool,
     includeResources: Bool, bridge: BridgeStore
   ) -> Bool {
-    startDownloadLifecycle(bridge: bridge)
     let existing = downloadRequests.first { $0.id == id }
     let itemless = id == Self.sceneAssetsRequestID
-    let item = itemless ? nil : existing?.item ?? workshopItem(id: id)
+    let item = itemless ? nil : updates.available[id] ?? existing?.item ?? workshopItem(id: id)
     guard itemless || item != nil else { return false }
     username = account
     resolve(
@@ -413,7 +411,6 @@ final class WorkshopStore {
       id: job.id, item: job.item, account: job.account,
       rememberSession: rememberSession, includesResources: false, refused: true)
     if job.steamCMD?.canRetryAuthentication == true, nativeEngine(for: request) == nil {
-      startDownloadLifecycle(bridge: bridge)
       resolve(request, bridge: bridge)
     } else {
       continueDownload(
@@ -423,10 +420,17 @@ final class WorkshopStore {
   }
 
   func removeDownloadRequest(id: String) {
-    guard downloadRequests.contains(where: { $0.id == id }) else { return }
-    dropApplyChoice(id)
-    downloadRequests.removeAll { $0.id == id }
-    downloader.discardRetainedCheckpoint(id: id)
+    removeDownloadRequests(downloadRequests.filter { $0.id == id })
+  }
+
+  private func removeDownloadRequests(_ requests: [WorkshopDownloadRequest]) {
+    guard !requests.isEmpty else { return }
+    let ids = Set(requests.map(\.id))
+    downloadRequests.removeAll { ids.contains($0.id) }
+    for id in ids {
+      dropApplyChoice(id)
+      downloader.discardRetainedCheckpoint(id: id)
+    }
     persistDownloadRequests()
   }
 
@@ -436,9 +440,21 @@ final class WorkshopStore {
     if let job = downloader.downloads.first(where: { $0.id == id }) { downloader.cancel(job) }
   }
 
+  func pauseAllDownloads() {
+    let waiting = downloadRequests.indices.filter { isQueued(downloadRequests[$0]) }
+    for index in waiting { downloadRequests[index].isPaused = true }
+    if !waiting.isEmpty { persistDownloadRequests() }
+    downloader.pauseAll()
+  }
+
   /// Cancels every waiting download without disturbing active transfers, dropping their apply intents.
   func cancelQueuedDownloads() {
+    removeDownloadRequests(downloadRequests.filter(isQueued))
     for id in downloader.cancelQueued() { dropApplyChoice(id) }
+  }
+
+  private func isQueued(_ request: WorkshopDownloadRequest) -> Bool {
+    !request.isPaused && stage(for: request) == .ready
   }
 
   /// "Change account" stops exactly this job and keeps its wallpaper as an intent with no
@@ -500,7 +516,7 @@ final class WorkshopStore {
         request.account = suggestion
         upsert(request)
       }
-      if stage(for: request) == .ready { resolve(request, bridge: bridge) }
+      if stage(for: request) == .ready, canUseRunningSession(request) { resolve(request, bridge: bridge) }
     }
   }
 
@@ -565,18 +581,22 @@ final class WorkshopStore {
   }
 
   @discardableResult
-  func resumeDownloadRequest(id: String, bridge: BridgeStore) -> Bool {
+  func resumeDownloadRequest(id: String, updatingWith item: WorkshopItem? = nil, bridge: BridgeStore) -> Bool {
     guard var request = downloadRequests.first(where: { $0.id == id && $0.isPaused }) else { return false }
+    request.item = item ?? updates.available[id] ?? request.item
     request.isPaused = false
     resolve(request, bridge: bridge)
     return true
   }
 
-  func resumeDownload(_ job: WorkshopDownload, bridge: BridgeStore) {
+  func resumeDownload(_ job: WorkshopDownload, updatingWith item: WorkshopItem? = nil, bridge: BridgeStore) {
     guard job.isPaused, !job.isPending else { return }
+    username = job.account
     // Resuming does not authorize a separate shared-assets download.
-    _ = continueDownload(id: job.id, account: job.account, rememberSession: job.rememberSession,
-                         includeResources: false, bridge: bridge)
+    let request = WorkshopDownloadRequest(
+      id: job.id, item: item ?? updates.available[job.id] ?? job.item, account: job.account,
+      rememberSession: job.rememberSession, includesResources: false)
+    resolve(request, bridge: bridge)
   }
 
   @discardableResult
@@ -595,21 +615,31 @@ final class WorkshopStore {
     return nativeSession
   }
 
+  private func canUseRunningSession(_ request: WorkshopDownloadRequest) -> Bool {
+    guard let running = downloader.rememberSessionWhileRunning else { return true }
+    return running == (nativeEngine(for: request) != nil || request.rememberSession)
+  }
+
+  private func retain(_ request: WorkshopDownloadRequest) {
+    let previous = downloadRequests
+    if upsert(request) {
+      downloader.transferPausedToRequest(id: request.id)
+    } else if downloader.downloads.contains(where: { $0.id == request.id && $0.isPaused }) {
+      // Keep the durable paused owner when its replacement request could not be saved.
+      downloadRequests = previous
+    }
+  }
+
   private func resolve(_ request: WorkshopDownloadRequest, bridge: BridgeStore) {
+    startDownloadLifecycle(bridge: bridge)
     let native = nativeEngine(for: request)
     // Downloads never let SteamCMD update itself, and Steam stops accepting a client that falls
     // behind, so a daily check against Valve's newest comes first. The request waits for it as
     // for setup, and the prerequisite observer resumes it once the check is over.
     if native == nil { steamCMDSetup.startUpdateCheck() }
     let runtime = steamCMDSetup.selectedRuntime
-    guard stage(for: request) == .ready, native != nil || runtime != nil else {
-      let previous = downloadRequests
-      if upsert(request) {
-        downloader.transferPausedToRequest(id: request.id)
-      } else if downloader.downloads.contains(where: { $0.id == request.id && $0.isPaused }) {
-        // Keep the durable paused owner when its replacement request could not be saved.
-        downloadRequests = previous
-      }
+    guard stage(for: request) == .ready, canUseRunningSession(request), native != nil || runtime != nil else {
+      retain(request)
       return
     }
     if let item = request.item {

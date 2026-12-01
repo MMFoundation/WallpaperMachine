@@ -72,7 +72,7 @@ struct WorkshopUpdateNotice: Equatable {
       let percent = job.clampedProgress.map { Int(($0 * 100).rounded()) }
       progress = job.isQueued ? .waiting : .downloading(percent: percent)
     } else if let request {
-      progress = request.isPaused && request.stage == .ready ? .paused : nil
+      if request.stage == .ready { progress = request.isPaused ? .paused : .waiting }
     } else if job?.isPaused == true {
       progress = .paused
     }
