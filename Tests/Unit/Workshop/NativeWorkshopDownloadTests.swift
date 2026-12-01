@@ -68,6 +68,7 @@ final class NativeWorkshopDownloadTests: DownloaderTestCase {
 
     let output = try XCTUnwrap(manager.failureLog.read())
     XCTAssertTrue(output.contains(String(itemID)))
+    XCTAssertTrue(output.contains("transferring"))
     XCTAssertTrue(output.contains("manifest"))
     XCTAssertTrue(output.contains("cdn.test"))
     XCTAssertTrue(output.contains("503"))

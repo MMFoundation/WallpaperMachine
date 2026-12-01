@@ -1179,7 +1179,9 @@ and content did not match (`NativeWorkshopDownloader.message(for:)`). When sever
 failures share a message, the [diagnostics report](diagnostics.md#diagnostics-report)
 identifies the native job by Workshop ID or scene assets and records its phase.
 A CDN HTTP failure names the last server, HTTP status and whether it was fetching
-a manifest or a chunk, without the temporary manifest request code. A refused
+a manifest or a chunk, without the temporary manifest request code. If a server
+doesn't answer, the detailed log records the host, request kind and transport
+error code for that attempt without logging the URL. A refused
 Steam request records its operation and EResult instead. Native jobs keep no partial download: a
 paused or interrupted one fetches the item again when it resumes. **Try again**,
 **Retry failed** and a tile's retry ring count the QR sign-in as ready, as they count
