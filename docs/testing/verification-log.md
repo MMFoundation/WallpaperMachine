@@ -25,6 +25,14 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Liquid Glass tab selection and menu bar entrance
+
+- `python3 scripts/test.py --only PanelTransitionTests --only StatusPanelRenderTests --only ShellModelTests/testSeveralQuickClicksEndOnTheLastPage --only ShellRenderTests/testCommandFPutsTheKeyboardInTheSearchFieldOfEveryPage` — 16 passed offscreen, including navigation, accessibility and popover sizing.
+- `python3 scripts/test.py` under the shared gate lock — Python passed; the native retry on macOS 27.3 passed 5,781, failed 0 and skipped 70 (including local-asset and live-service tests).
+- On the first full run the unrelated `PixivStoreTests` prefetch test requested page 3 twice. The single test passed with `PanelTransitionTests` on an isolated rerun, then in the full retry without changing Pixiv code.
+- `python3 scripts/check_code_health.py` — five files reviewed, none below the baseline.
+- The target compiled for macOS 15; no macOS 15 runtime, desktop animation check or Release build was run.
+
 ## 2026-12-01 — Menu bar playlist controls and badge contrast
 
 - The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
@@ -101,9 +109,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
 - Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
 - The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.
-
-## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
-
-- 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
-- python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
-- The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.
