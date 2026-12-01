@@ -49,7 +49,7 @@ extension PanelController {
   func workshopUpdateNotice(for id: String) -> WorkshopUpdateNotice? {
     WorkshopUpdateNotice.make(
       update: workshopUpdate(for: id), request: downloadRequestRow(for: id),
-      job: steamDownloadRow(for: id), id: id)
+      job: steamDownloadRow(for: id), id: id, effectiveUpdatedAt: workshop.updates.remoteUpdatedDate(for: id))
   }
 
   /// Why a wallpaper that arrived through **Download and apply** was left alone ("you chose another
@@ -79,7 +79,28 @@ extension PanelController {
   }
 
   /// The check for updates of installed Workshop wallpapers.
-  var workshopUpdates: WorkshopUpdatesState { WorkshopUpdatesState(workshop.updates) }
+  var workshopUpdates: WorkshopUpdatesState {
+    WorkshopUpdatesState(workshop.updates, count: installedWorkshopUpdates.count)
+  }
+
+  /// A saved update can outlive a wallpaper removed outside the app. Intersect the two lists
+  /// only when either changes; toolbar reads and download progress never walk the library.
+  var installedWorkshopUpdates: [WorkshopItem] {
+    let library = store.libraryPresentationRevision
+    let updates = workshop.updates.availableRevision
+    if let cache = installedUpdatesCache, cache.library == library, cache.updates == updates {
+      return cache.items
+    }
+    let items = workshop.updates.available.values.filter { mediaLibraryContains($0.id) }
+    installedUpdatesCache = (library, updates, items)
+    return items
+  }
+
+  var workshopUpdatesToRequest: [WorkshopItem] {
+    let requested = Set(workshop.downloadRequests.map(\.id))
+      .union(workshop.downloader.downloads.lazy.filter(\.isPending).map(\.id))
+    return installedWorkshopUpdates.filter { !requested.contains($0.id) }
+  }
 
   // MARK: Browsing
 
@@ -435,11 +456,10 @@ extension PanelController {
     }
   }
 
-  /// Updates every installed wallpaper that has an update, by title, skipping any already downloading.
+  /// Updates every installed wallpaper that has an update, by title, skipping existing requests and transfers.
   func updateAllWorkshopItems() async throws {
     try await run(.queued) {
-      for item in workshop.updates.available.values.sorted(by: { $0.title < $1.title })
-      where workshop.downloader.download(for: item.id)?.isPending != true {
+      for item in workshopUpdatesToRequest.sorted(by: { ($0.title, $0.id) < ($1.title, $1.id) }) {
         workshop.requestDownload(item: item, rememberSession: remembersSession, bridge: store)
         try checkDownloadError()
       }

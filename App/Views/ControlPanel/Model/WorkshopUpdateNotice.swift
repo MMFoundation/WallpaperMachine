@@ -18,10 +18,20 @@ struct WorkshopUpdateNotice: Equatable {
     case continueSetup
     /// Ask for the update.
     case update
+
+    @MainActor
+    var title: String {
+      switch self {
+      case .showInDownloads: L("Show in downloads")
+      case .continueSetup: L("Continue setup")
+      case .update: L("Update")
+      }
+    }
   }
 
   /// When the author last changed it, if Steam said.
   let updatedAt: Date?
+  let setupStage: WorkshopDownloadStage?
   /// Nil until the update is asked for.
   let progress: Progress?
   let action: Action
@@ -34,7 +44,8 @@ struct WorkshopUpdateNotice: Equatable {
   /// The notice for an installed wallpaper, or nil when it has no update and none is downloading.
   /// `update` is the Workshop's newer version, `request` and `job` the update's own download.
   static func make(
-    update: WorkshopItem?, request: DownloadRequestRow?, job: DownloadRow?, id: String? = nil
+    update: WorkshopItem?, request: DownloadRequestRow?, job: DownloadRow?, id: String? = nil,
+    effectiveUpdatedAt: Date? = nil
   ) -> WorkshopUpdateNotice? {
     let underway = job?.isPending == true
     guard update != nil || underway else { return nil }
@@ -45,7 +56,8 @@ struct WorkshopUpdateNotice: Equatable {
     }
     let publishedFileID = id ?? update?.id ?? request?.id ?? job?.id
     return WorkshopUpdateNotice(
-      updatedAt: update?.timeUpdated, progress: progress,
+      updatedAt: effectiveUpdatedAt ?? update?.timeUpdated, setupStage: underway ? nil : request?.stage,
+      progress: progress,
       action: underway ? .showInDownloads : request != nil ? .continueSetup : .update,
       changelogURL: publishedFileID.flatMap(ExternalLink.workshopChangelog(id:)))
   }

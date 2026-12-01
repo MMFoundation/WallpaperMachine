@@ -137,7 +137,8 @@ final class DownloadsModel {
     session = Session(
       target: target, account: seed.account, remembersSession: seed.remembersSession)
     // Opening a dialog closes whatever popover is open.
-    isQueuePopoverOpen = false
+    showsCompleted = false
+    controller.shell.closePopover()
     reconcile()
   }
 

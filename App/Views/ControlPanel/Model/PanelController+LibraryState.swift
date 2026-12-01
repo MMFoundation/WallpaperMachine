@@ -25,6 +25,19 @@ extension PanelController {
     return libraryRowsCache.row(id: id)
   }
 
+  /// Library's update popover lists the installed copies, independent of the grid's filters.
+  /// Only the visible row asks for its own download progress.
+  var workshopUpdateRows: [LibraryRow] {
+    let updates = installedWorkshopUpdates
+    guard !updates.isEmpty else { return [] }
+    _ = libraryRows
+    let locale = PanelLocale.shared.locale
+    return updates.compactMap { libraryRowsCache.row(id: $0.id) }.sorted {
+      let order = LibrarySort.compareTitles($0.title, $1.title, locale: locale)
+      return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+    }
+  }
+
   /// Checks whether background energy ratings moved while the window was away, and tells SwiftUI
   /// to read `libraryRows` again only when they did. It compares with the revision it last
   /// announced, not with the one the rows were built for: anything that asks for a row in between
@@ -280,7 +293,7 @@ extension PanelController {
     let installed = favoriteIDs.isEmpty ? [] : Set(wallpapers.lazy.map(\.id))
     return SidebarCounts(
       all: wallpapers.count, favorites: favoriteIDs.intersection(installed).count,
-      updates: workshop.updates.available.count,
+      updates: installedWorkshopUpdates.count,
       collections: collections.collections.map {
         .init(id: $0.id, name: $0.name, count: $0.wallpaperIDs.count)
       })

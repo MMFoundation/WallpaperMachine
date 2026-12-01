@@ -223,6 +223,7 @@ final class PanelController {
   /// tile and download row asks whether its wallpaper is installed on each progress tick, and a
   /// library of 10,000 must not be walked for each of them.
   @ObservationIgnored var mediaLibraryIndex: (revision: UInt64, ids: Set<String>)?
+  @ObservationIgnored var installedUpdatesCache: (library: UInt64, updates: UInt64, items: [WorkshopItem])?
   /// The saved pages of pixiv works in the library, cached the same way.
   @ObservationIgnored var pixivInstalledIndex: (revision: UInt64, pages: [String: [Int]])?
   /// The Steam Community sign-in that is running. The sign-in action returns at once, so a second
