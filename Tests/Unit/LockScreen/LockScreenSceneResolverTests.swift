@@ -197,11 +197,13 @@ final class LockScreenSceneResolverTests: XCTestCase {
     for row in rows { try await assertResolution(row) }
   }
 
-  /// The requests are asked again after the resolver waited: a lock screen switched off while the
-  /// desktop loads neither fails nor keeps the desktop's scenes beside a screen saver of its own,
-  /// and the screen saver's displays take the choice in force once they are found.
+  /// The rows change the requests at two of the points where the resolver reads them again: a lock
+  /// screen switched off while the desktop's scenes load neither fails nor keeps those scenes beside
+  /// a screen saver of its own, and a display switched to the desktop while the screen saver looks
+  /// for its displays follows the desktop, as the screen saver takes each display's choice once its
+  /// displays are found.
   @MainActor
-  func testTheRequestsAreAskedAgainAfterEveryWait() async throws {
+  func testTheRequestsAreReadAgainAfterTheDesktopLoadsAndOnceTheScreenSaverFindsItsDisplays() async throws {
     let failure = CocoaError(.fileReadNoSuchFile).localizedDescription
     let switchOff: (inout LockScreenSceneResolver.Requests, String) -> Void = { requests, asked in
       if asked == "desktop" { requests.lockScreen = false }
