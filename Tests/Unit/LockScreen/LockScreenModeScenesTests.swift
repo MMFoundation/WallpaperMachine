@@ -10,7 +10,8 @@ import XCTest
 /// displays and no desktop scene, among those its own wallpapers name; a desktop that fails to load
 /// is the lock screen's failure, and the screen saver's only where it follows the desktop on every
 /// display; a screen saver showing wallpapers of its own alone stages nothing of the desktop; and an
-/// update fetches each wallpaper once, however many displays and modes choose it.
+/// update fetches each wallpaper once unless a fetch of it fails, however many displays and modes
+/// choose it.
 final class LockScreenModeScenesTests: XCTestCase {
   /// The desktop, the online displays, the modes switched on and the wallpapers they choose, and
   /// what the update that switches those modes on publishes.
@@ -183,9 +184,10 @@ final class LockScreenModeScenesTests: XCTestCase {
     }
   }
 
-  /// An update fetches the scenes of each wallpaper once, whichever displays and modes choose it and
-  /// when the screen saver also looks in it for its displays, and asks for the desktop's scenes only
-  /// when a mode can follow the desktop: counted over one monitor tick once the activation is done.
+  /// An update fetches the scenes of each wallpaper once unless a fetch of them fails, whichever
+  /// displays and modes choose it and when the screen saver also looks in it for its displays, and
+  /// asks for the desktop's scenes only when a mode can follow the desktop: counted over one
+  /// monitor tick once the activation is done.
   @MainActor
   func testAnUpdateFetchesEachWallpaperOnce() async throws {
     let rows = [

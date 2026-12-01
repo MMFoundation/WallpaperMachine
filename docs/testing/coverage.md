@@ -1028,8 +1028,8 @@ or depend on a second physical monitor.
   online displays and no desktop scene, among those its own wallpapers name; a desktop that fails
   to load is the lock screen's failure, and the screen saver's only where it follows the desktop
   on every display; a screen saver showing wallpapers of its own alone stages nothing of the
-  desktop; and an update fetches each wallpaper once, and the desktop's scenes only when a mode
-  can follow the desktop.
+  desktop; and an update fetches each wallpaper once, unless a fetch of it fails, and the desktop's
+  scenes only when a mode can follow the desktop.
 - `LockScreenSceneResolverTests` — the type those scenes come from: the lock screen shows its own
   choice only on the desktop's displays, and nothing without one, while the screen saver shows its
   choice for every display wherever that has a scene and, with a choice per display, finds its

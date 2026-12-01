@@ -5,9 +5,10 @@ import XCTest
 
 /// The resolver's rules for where each mode shows scenes of its own and which choice is in force
 /// there, and whole resolutions through fakes of the bridge and the displays: what a resolution
-/// asks for, each wallpaper once; what a mode keeps when a fetch fails; and that the requests are
-/// asked again after the resolver waited, so a mode switched off or a source changed meanwhile
-/// counts at once.
+/// asks for, each wallpaper once unless a fetch of it fails; what a mode keeps when a fetch fails;
+/// and that the requests are read again after the desktop's scenes load and once the screen saver
+/// has found its displays, so a lock screen switched off or a display switched to the desktop
+/// meanwhile counts at once.
 final class LockScreenSceneResolverTests: XCTestCase {
   /// A resolution's requests, the desktop and wallpapers its fakes answer with, and what it found.
   private struct Row {
@@ -155,9 +156,10 @@ final class LockScreenSceneResolverTests: XCTestCase {
     ])
   }
 
-  /// What one resolution finds and asks for: each wallpaper once, the desktop only when a mode may
-  /// follow it, a failure as the failing mode's error beside what it found before, and the desktop's
-  /// own scenes only beside a lock screen when the screen saver shows scenes of its own.
+  /// What one resolution finds and asks for: each wallpaper once unless a fetch of it fails, the
+  /// desktop only when a mode may follow it, a failure as the failing mode's error beside what it
+  /// found before, and the desktop's own scenes only beside a lock screen when the screen saver
+  /// shows scenes of its own.
   @MainActor
   func testAResolutionFindsEachModesScenes() async throws {
     let failure = CocoaError(.fileReadNoSuchFile).localizedDescription
