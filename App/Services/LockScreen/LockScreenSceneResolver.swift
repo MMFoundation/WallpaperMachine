@@ -2,10 +2,10 @@ import Foundation
 
 /// Turns the sources of the two native modes into the scenes each shows on each display, before any
 /// file is staged. It asks the bridge for the desktop's scenes and for a wallpaper's scenes, and the
-/// playlists for the wallpaper a slot shows now, and fetches each wallpaper once per resolution. The
-/// lock screen shows a wallpaper of its own only on the displays the desktop has a scene on; the
-/// screen saver shows one wherever that wallpaper has a scene and, with a choice per display, finds
-/// its displays itself.
+/// playlists for the wallpaper a slot shows now, and fetches each wallpaper once per resolution
+/// unless a fetch of it fails; the other mode may then fetch it again. The lock screen shows a
+/// wallpaper of its own only on the displays the desktop has a scene on; the screen saver shows one
+/// wherever that wallpaper has a scene and, with a choice per display, finds its displays itself.
 @MainActor
 struct LockScreenSceneResolver {
   /// The modes asked for and their sources, as the service holds them when the resolver asks.
@@ -49,11 +49,16 @@ struct LockScreenSceneResolver {
   let displayUUID: (UInt32) -> String?
   let onlineDisplayIDs: (() -> [UInt32])?
 
-  /// The scenes the modes `requests` asks for show. `requests` is asked again after every
-  /// suspension, as a mode can be switched off or its sources changed while the bridge or a
-  /// playlist answers. The desktop's own scenes are dropped when the screen saver shows scenes of
-  /// its own and the lock screen shows nothing. Only a cancellation is thrown: any other failure is
-  /// the failing mode's error, and the scenes that mode found before it are kept.
+  /// The scenes the modes `requests` asks for show. `requests` is read before the desktop's scenes
+  /// load, for whether a mode may follow the desktop; after they load or fail to, for the modes a
+  /// failure belongs to, whether the lock screen is still asked for, and its sources; when the
+  /// screen saver starts, for whether it is asked for and its sources; once the screen saver has
+  /// found its displays, for each display's choice; and after both modes, for whether the lock
+  /// screen still shows. Each mode takes its choices once, before it asks the playlists and fetches
+  /// the wallpapers it shows, and keeps them through those fetches. The desktop's own scenes are
+  /// dropped when the screen saver shows scenes of its own and the lock screen shows nothing. Only a
+  /// cancellation is thrown: any other failure is the failing mode's error, and the scenes that mode
+  /// found before it are kept.
   func resolve(_ requests: () -> Requests) async throws -> LockScreenSceneResolution {
     var pass = Pass(resolver: self)
     let desktop = try await pass.desktop(requests)
@@ -136,7 +141,7 @@ struct LockScreenSceneResolver {
     }
   }
 
-  /// One resolution: what it has found so far, and each wallpaper's scenes once fetched.
+  /// One resolution: what it has found so far, and each wallpaper's scenes after a successful fetch.
   @MainActor
   private struct Pass {
     let resolver: LockScreenSceneResolver
@@ -234,7 +239,7 @@ struct LockScreenSceneResolver {
     }
 
     /// The scenes of the wallpaper `choice` shows in `content`'s playlist slot `scope`, fetched once
-    /// per resolution; none for the desktop.
+    /// per resolution unless a fetch of them fails; none for the desktop.
     mutating func scenes(
       of choice: LockScreenSourceChoice, as content: LockScreenContent, scope: String
     ) async throws -> [BridgeLockScreenScene] {
