@@ -4,12 +4,13 @@ import XCTest
 @testable import WallpaperMachine
 
 /// What an update of the service does at the phases it reaches, through whole updates on a
-/// `LockScreenServiceRig`: an update a newer request overtakes while it waits on a step takes no
-/// step of its own after that wait, a successful update starts over what the failures before it
-/// left, a failure is reported on the rows of the modes its update began with, a repair of another
-/// copy of the extension ends with the update it repairs, and, as the service behaves today, a
-/// repair of the extension's election that a failure offered outlives a screen-saver publication
-/// overtaken while its selection reloads when the next update finds it already shown.
+/// `LockScreenServiceRig`: an update a newer request overtakes while it waits on a read of the
+/// desktop's scenes, a preparation of the extension or a hand-off of the desktop takes no step of
+/// its own after that wait, a successful update starts over what the failures before it left, a
+/// failure is reported on the rows of the modes its update began with, a repair of another copy of
+/// the extension ends with the update it repairs, and, as the service behaves today, a repair of
+/// the extension's election that a failure offered outlives a screen-saver publication overtaken
+/// while its selection reloads when the next update finds it already shown.
 final class LockScreenUpdatePhasesTests: XCTestCase {
   private typealias Mode = LockScreenServiceRig.Mode
   private typealias Action = @MainActor (LockScreenServiceRig, Steps) async throws -> Void
@@ -70,11 +71,12 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
 
   private static let broken = LockScreenWallpaperFailure(message: "broken")
 
-  /// An update a newer request overtakes while it waits on a step takes no step of its own once
-  /// that wait ends, however the step ends; the newer update takes every step it needs. A read of
-  /// the desktop's scenes that then fails gives no mode back, a preparation of the extension that
-  /// then fails is the newer update's failure without another preparation, and a desktop handed
-  /// off is handed off again by the newer update.
+  /// An update a newer request overtakes while it waits on a read of the desktop's scenes, a
+  /// preparation of the extension or a hand-off of the desktop takes no step of its own once that
+  /// wait ends, however the step ends; the newer update takes every step it needs. A read of the
+  /// desktop's scenes that then fails gives no mode back, a preparation of the extension that then
+  /// fails is the newer update's failure without another preparation, and a desktop handed off is
+  /// handed off again by the newer update.
   @MainActor
   func testAnUpdateANewerRequestOvertakesTakesNoStepAfterItsWait() async throws {
     try await check([
