@@ -955,8 +955,9 @@ or depend on a second physical monitor.
   error, staging reports the first defect it reaches (the project's checks, its copy, the
   managed files' list, then the properties), and a copy that fails leaves no pending tree.
   It shares `LockScreenServiceFixture`, a copy of the service suite's setup, with
-  `LockScreenRecoveryTests`, `LockScreenModeSettingsTests`, `LockScreenModeScenesTests` and
-  `LockScreenPublicationTests`; `LockScreenWallpaperServiceTests` keeps its own.
+  `LockScreenRecoveryTests`, `LockScreenModeSettingsTests`, `LockScreenModeScenesTests`,
+  `LockScreenPublicationTests` and `LockScreenUpdatePhasesTests`; `LockScreenWallpaperServiceTests`
+  keeps its own.
 - `LockScreenRecoveryTests` — how the service carries a committed lock screen through
   failures, through whole updates on `LockScreenServiceRig`: the durable steps each kind of
   update takes, in order (an activation, a steady tick, the lock screen switched off beside the
@@ -971,6 +972,24 @@ or depend on a second physical monitor.
   its end through a refresh and a relinquish; a renderer replaced by a live process leaves every
   release marker in place, and taking a host release removes only the markers of processes that
   are gone.
+- `LockScreenUpdatePhasesTests` — what an update does at each phase it reaches, through whole
+  updates on `LockScreenServiceRig`, which lets a test note, hold up or fail each read of the
+  desktop's scenes, preparation of the extension, repair of its election, reload of the selection
+  and hand-off of the desktop: an update a newer request overtakes while it waits on a read, a
+  preparation or a hand-off takes no step of its own after that wait (a read that fails gives no
+  mode back, a preparation that fails is the newer update's failure without another preparation, a
+  desktop handed off is handed off again); a successful update starts over what the failures
+  before it left (another copy of the extension is repaired again, a Retry click no longer repairs
+  the extension's election, a renderer that acknowledged before the retry without the desktop may
+  acknowledge again); a failure is reported on the row of each mode its update found asked for,
+  holding the desktop or enabled as it began, and on the lock screen's row when it found none; and
+  a repair of another copy of the extension ends with the update it repairs: a refresh while it
+  hands the desktop back ends it once the hand-back is done, without a failure or the attempt it
+  would have started, and a hand-back that fails is the failure the row reports; and, as the
+  service behaves today rather than by design, a repair of the extension's election that a failure
+  offered outlives a screen-saver publication overtaken while its selection reloads when the next
+  update finds it already shown, so a Retry clicked as the lock screen is switched back on still
+  repairs the election.
 - `LockScreenTransientRetryTests`, `LockScreenRendererWatchTests` and
   `LockScreenReadinessReaderTests` — the types recovery goes through: a steady update retries a
   transient failure or a renderer that never answered, an activation only a transient failure

@@ -7,7 +7,8 @@ import XCTest
 /// and hooks it is given answered by the rig: the renderer acknowledges each publication while
 /// `answering`, the selection's reload throws `nextFailure` once and `failure` while it is set,
 /// a scene read or reload can be held up for most of the wait for a first frame (`stalling`),
-/// and every durable step the service takes is written to `log` in the order it takes it.
+/// a test can step in before each read, registration, reload and hand-off (`before`), and every
+/// durable step the service takes is written to `log` in the order it takes it.
 @MainActor
 final class LockScreenServiceRig {
   enum Mode { case lockScreen, screenSaver }
@@ -31,6 +32,11 @@ final class LockScreenServiceRig {
   /// Holds the next scene read or selection reload up for three quarters of the wait for a first
   /// frame, then acknowledges what is published at that moment.
   var stalling = false
+  /// Runs, with the step's name, before each read of the desktop's scenes (`scenes`), preparation
+  /// of the extension (`prepare`), repair of its election (`enable`), reload of the selection
+  /// (`reload`) and hand-off of the desktop (`beforeActivation`): a test can note the step there,
+  /// hold it up or make it fail.
+  var before: ((String) async throws -> Void)?
   private(set) var log: [String] = []
   private(set) var publications = 0
   private(set) var acknowledgedProcess: Int32?
@@ -43,7 +49,9 @@ final class LockScreenServiceRig {
     record = fixture.scene()
     record.displayId = 1
     service = LockScreenWallpaperService(
-      prepareExtension: {}, notifyConfigurationChanged: { [weak self] in self?.notified() },
+      prepareExtension: { [weak self] in try await self?.before?("prepare") },
+      enableExtension: { [weak self] in try await self?.before?("enable") },
+      notifyConfigurationChanged: { [weak self] in self?.notified() },
       scenes: { [weak self] in try await self?.readScenes() ?? [] },
       selection: LockScreenWallpaperSelection(
         storeURL: fixture.store, journalURL: fixture.journal,
@@ -56,7 +64,10 @@ final class LockScreenServiceRig {
         self?.watches[pid] = exited
         return {}
       })
-    service.beforeActivation = { [weak self] in self?.note("beforeActivation") }
+    service.beforeActivation = { [weak self] in
+      self?.note("beforeActivation")
+      try await self?.before?("beforeActivation")
+    }
     service.afterDeactivation = { [weak self] in self?.note("afterDeactivation") }
   }
 
@@ -127,12 +138,14 @@ final class LockScreenServiceRig {
   }
 
   private func readScenes() async throws -> [BridgeLockScreenScene] {
+    try await before?("scenes")
     try await stallIfAsked()
     return [record]
   }
 
   private func reloaded() async throws {
     note("reload")
+    try await before?("reload")
     try await stallIfAsked()
     if let failure = nextFailure ?? failure {
       nextFailure = nil
