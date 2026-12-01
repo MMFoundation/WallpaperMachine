@@ -39,6 +39,38 @@ impl TapState {
     }
 }
 
+/// What `sync_capture_state` asks of the backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TapStep {
+    /// Start a tap, once permission is confirmed.
+    Start,
+    /// Release whatever the backend holds.
+    Stop,
+    /// Leave the backend as it is.
+    Keep,
+}
+
+/// The step that brings the backend to what is `wanted`. Unwanted capture
+/// stops whatever the backend holds. Wanted capture starts again while cleanup
+/// is pending or a rebuild is owed, and otherwise keeps a tap that has settled.
+pub(super) fn next_step(wanted: bool, tap: TapState, rebuild_owed: bool) -> TapStep {
+    if !wanted {
+        return if tap.holds_resources() {
+            TapStep::Stop
+        } else {
+            TapStep::Keep
+        };
+    }
+    if rebuild_owed || tap.cleanup {
+        return TapStep::Start;
+    }
+    if tap.settled() {
+        TapStep::Keep
+    } else {
+        TapStep::Start
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +96,35 @@ mod tests {
             };
             let answers = (tap.capturing(), tap.holds_resources(), tap.settled());
             assert_eq!(answers, expected, "{tap:?}");
+        }
+    }
+
+    #[test]
+    fn next_step_for_every_input() {
+        use TapStep::{Keep, Start, Stop};
+        // (running, cleanup, idle_for_target) => the step when capture is not wanted,
+        // not wanted with a rebuild owed, wanted, and wanted with a rebuild owed
+        let table = [
+            ((false, false, false), [Keep, Keep, Start, Start]),
+            ((true, false, false), [Stop, Stop, Keep, Start]),
+            ((false, true, false), [Stop, Stop, Start, Start]),
+            ((false, false, true), [Stop, Stop, Keep, Start]),
+            ((true, true, false), [Stop, Stop, Start, Start]),
+            ((true, false, true), [Stop, Stop, Keep, Start]),
+            ((false, true, true), [Stop, Stop, Start, Start]),
+            ((true, true, true), [Stop, Stop, Start, Start]),
+        ];
+        let inputs = [(false, false), (false, true), (true, false), (true, true)];
+        for ((running, cleanup, idle_for_target), steps) in table {
+            let tap = TapState {
+                running,
+                cleanup,
+                idle_for_target,
+            };
+            for ((wanted, owed), step) in inputs.into_iter().zip(steps) {
+                let context = format!("{tap:?}, wanted {wanted}, owed {owed}");
+                assert_eq!(next_step(wanted, tap, owed), step, "{context}");
+            }
         }
     }
 }
