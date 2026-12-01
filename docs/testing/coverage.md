@@ -978,18 +978,20 @@ or depend on a second physical monitor.
   and hand-off of the desktop: an update a newer request overtakes while it waits on a read, a
   preparation or a hand-off takes no step of its own after that wait (a read that fails gives no
   mode back, a preparation that fails is the newer update's failure without another preparation, a
-  desktop handed off is handed off again); a successful update starts over what the failures
-  before it left (another copy of the extension is repaired again, a Retry click no longer repairs
-  the extension's election, a renderer that acknowledged before the retry without the desktop may
-  acknowledge again); a failure is reported on the row of each mode its update found asked for,
-  holding the desktop or enabled as it began, and on the lock screen's row when it found none; and
-  a repair of another copy of the extension ends with the update it repairs: a refresh while it
-  hands the desktop back ends it once the hand-back is done, without a failure or the attempt it
-  would have started, and a hand-back that fails is the failure the row reports; and, as the
-  service behaves today rather than by design, a repair of the extension's election that a failure
-  offered outlives a screen-saver publication overtaken while its selection reloads when the next
-  update finds it already shown, so a Retry clicked as the lock screen is switched back on still
-  repairs the election.
+  desktop handed off is handed off again); a newer request that undoes an update it overtakes while
+  that update's publication reloads the selection publishes again (the lock screen switched back on
+  while it is given back, the desktop changed back while the screen saver shows the change); a
+  successful update starts over what the failures before it left (another copy of the extension is
+  repaired again, a Retry click no longer repairs the extension's election, a renderer that
+  acknowledged before the retry without the desktop may acknowledge again); a failure is reported on
+  the row of each mode its update found asked for, holding the desktop or enabled as it began, and
+  on the lock screen's row when it found none; and a repair of another copy of the extension ends
+  with the update it repairs: a refresh while it hands the desktop back ends it once the hand-back
+  is done, without a failure or the attempt it would have started, and a hand-back that fails is the
+  failure the row reports; and, as the service behaves today rather than by design, a repair of the
+  extension's election that a failure offered outlives a screen-saver publication overtaken while
+  its selection reloads when the next update finds it already shown, so a Retry clicked as the lock
+  screen is switched back on still repairs the election.
 - `LockScreenTransientRetryTests`, `LockScreenRendererWatchTests` and
   `LockScreenReadinessReaderTests` — the types recovery goes through: a steady update retries a
   transient failure or a renderer that never answered, an activation only a transient failure
