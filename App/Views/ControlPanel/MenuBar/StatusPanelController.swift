@@ -26,8 +26,9 @@ extension StatusPanelSource {
 ///
 /// Nothing runs before `start()`, which the popover calls as it opens, and `stop()`, called as it
 /// closes, ends all of it: the observation of the stores, the preference notifications, the reads
-/// of the covers' stamps, an options read still on its way and the energy meter's panel pace. A new controller is made for every
-/// opening, so the covers it decoded leave with it. Views start the typed actions through
+/// of the covers' stamps, their animations, an options read still on its way and the energy
+/// meter's panel pace. Each opening gets a new controller, so the decoded covers leave with it.
+/// Views start the typed actions through
 /// `launch`; what failed shows under the panel until an action succeeds.
 @MainActor
 @Observable
@@ -55,6 +56,8 @@ final class StatusPanelController {
   private(set) var displayID: String?
 
   let images: PanelImagePipeline
+  let previews: StatusPanelPreviews
+  private(set) var playsPreviewsOnHover = false
   @ObservationIgnored private(set) lazy var actions = PanelActionCoordinator(
     report: { [weak self] error in self?.failure = error.localizedDescription },
     succeeded: { [weak self] in self?.failure = nil })
@@ -62,7 +65,8 @@ final class StatusPanelController {
   /// The preferences and stores that announce a change instead of being observable.
   static let notifications = [
     PlaybackPreferences.didChangeNotification, SystemConditionState.didChangeNotification,
-    PanelPreferences.favoritesDidChangeNotification, PlaylistStore.didChangeNotification,
+    PanelPreferences.favoritesDidChangeNotification, PanelPreferences.previewModeDidChangeNotification,
+    PlaylistStore.didChangeNotification,
     WallpaperCollectionStore.didChangeNotification,
   ]
 
@@ -91,7 +95,7 @@ final class StatusPanelController {
   @ObservationIgnored private var coverPrefetchTask: Task<Void, Never>?
   @ObservationIgnored private var coverPrefetchKey: CoverPrefetchKey?
   @ObservationIgnored private var coverPrefetchToken: UInt64 = 0
-  @ObservationIgnored private(set) var isStarted = false
+  private(set) var isStarted = false
 
   /// - Parameters:
   ///   - display: The display the panel chose the last time it was open.
@@ -112,7 +116,9 @@ final class StatusPanelController {
     displayID = display
     self.previousStrip = previousStrip
     self.coverDisplayScale = max(1, coverDisplayScale)
-    self.images = images ?? PanelImagePipeline()
+    let images = images ?? PanelImagePipeline()
+    self.images = images
+    previews = StatusPanelPreviews(images: images)
     self.covers = covers ?? LibraryCoverStamps()
     self.center = center
     dice = Dice(base: random)
@@ -141,6 +147,7 @@ final class StatusPanelController {
   func stop() {
     guard isStarted else { return }
     isStarted = false
+    previews.stop()
     generation &+= 1
     for observer in observers { center.removeObserver(observer) }
     observers = []
@@ -187,6 +194,7 @@ final class StatusPanelController {
       displayOptions.removeValue(forKey: id)
     }
     self.input = input
+    if playsPreviewsOnHover != input.playsPreviewsOnHover { playsPreviewsOnHover = input.playsPreviewsOnHover }
     let chosen = StatusPanelModel.display(displayID, in: input)?.id
     if chosen != displayID { displayID = chosen }
     if stripIDs.isEmpty || stripDisplayID != chosen {
@@ -225,6 +233,16 @@ final class StatusPanelController {
   func cover(for wallpaper: StatusPanelModel.Wallpaper) -> PanelImageSource? {
     guard let file = wallpaper.previewFile, let stamp = coverStamps[wallpaper.id] else { return nil }
     return .libraryCover(file: file, stamp: stamp)
+  }
+
+  func previewSource(
+    for wallpaper: StatusPanelModel.Wallpaper?, isVisible: Bool, reduceMotion: Bool, isTargeted: Bool
+  ) -> StatusPanelPreviews.Source? {
+    guard isStarted, isVisible, !reduceMotion, !playsPreviewsOnHover || isTargeted,
+      let wallpaper, let file = wallpaper.previewFile, LibraryPreviewFetcher.canAnimate(file),
+      let stamp = coverStamps[wallpaper.id]
+    else { return nil }
+    return .init(file: file, stamp: stamp)
   }
 
   /// Distinct installed wallpapers currently assigned to displays, selected display first.

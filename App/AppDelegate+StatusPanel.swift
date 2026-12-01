@@ -63,7 +63,7 @@ extension AppDelegate: StatusPanelSource {
         let library = store.librarySnapshot.wallpapers.map { entry in
             StatusPanelModel.Wallpaper(
                 id: entry.id, title: entry.title, kind: LibraryRow.Kind(entry.kind),
-                previewFile: entry.previewPath.map { URL(fileURLWithPath: $0) },
+                previewFile: entry.previewPath.map { URL(fileURLWithPath: $0, isDirectory: false) },
                 isPlayable: entry.supported && !held.contains(entry.id))
         }
         let switching = menu.displays.map(\.id).filter {
@@ -85,6 +85,7 @@ extension AppDelegate: StatusPanelSource {
         }
         return StatusPanelModel.Input(
             menu: menu, library: library, favorites: PanelPreferences.favorites(),
+            playsPreviewsOnHover: PanelPreferences.playsLibraryPreviewsOnHover(),
             hold: statusPanelHold(store: store), switching: Set(switching),
             playlists: playlists, savedPlaylists: PlaylistStore.shared.plans,
             targetDisplayID: controlPanelNavigation.targetDisplayID,

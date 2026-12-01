@@ -210,8 +210,7 @@ enum LibraryRows {
   ) -> LibraryRow {
     LibraryRow(
       id: id, title: title ?? id, kind: kind, previewFile: preview, cover: cover,
-      canAnimate: preview.map { LibraryRow.animatedPreviewExtensions.contains($0.pathExtension) }
-        ?? false,
+      canAnimate: preview.map(LibraryPreviewFetcher.canAnimate) ?? false,
       isActive: active, isSupported: supported, tags: tags,
       searchText: LibraryRow.searchText(
         title: title ?? id, words: LibraryMetricsService.searchText(project: manifest, tags: tags)),

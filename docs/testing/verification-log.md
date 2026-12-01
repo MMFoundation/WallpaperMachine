@@ -25,6 +25,15 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Menu bar wallpaper preview playback
+
+The Now Playing artwork, switcher and Recently used play eligible local previews while visible. They share reads and honor Reduce Motion and the Library’s hover-only setting.
+
+- Targeted menu bar, player and preview-file suites (`scripts/test.py --only`): 63 passed, none skipped. Offscreen hosting checked all three placements, single-frame fallback and teardown.
+- Full `python3 scripts/test.py` under the shared Xcode gate: Python checks passed; 5,782 native tests passed, 70 skipped, none failed.
+- `python3 scripts/check_code_health.py`: all 15 changed source files met the ratchet.
+- No live desktop or popover visual check; no Release build.
+
 ## 2026-12-01 — Menu bar playlist controls and badge contrast
 
 - The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
@@ -101,9 +110,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
 - Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
 - The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.
-
-## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
-
-- 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
-- python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
-- The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.
