@@ -1038,8 +1038,12 @@ or depend on a second physical monitor.
   every display; a resolution fetches each wallpaper once and the desktop only when a mode may
   follow it, keeps a failure as the failing mode's error beside what that mode found before it,
   drops the desktop's own scenes beside a screen saver of its own unless the lock screen shows
-  them, throws a cancellation on, and asks for the requests again after each wait, so a mode
-  switched off or a source changed meanwhile counts at once.
+  them, and throws a cancellation on. The suite changes the requests at two waits: a lock screen
+  switched off while the desktop's scenes load neither fails nor keeps those scenes beside a
+  screen saver of its own, and a display switched to the desktop while the screen saver looks for
+  its displays follows the desktop, as the screen saver takes each display's choice once its
+  displays are found. Each mode takes its choices once, before it asks the playlists and fetches
+  the wallpapers it shows, and keeps them through those fetches.
 - `LockScreenLiveFeedTests` — lock-screen and screen-saver live media/audio exchange:
   224-band unclamped `mmap` seqlock round-trip and clamped 128-bin web export, 250 ms
   staleness expiry, deactivation and automatic reader recovery after file replacement;
