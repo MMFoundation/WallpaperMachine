@@ -25,6 +25,16 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Date added in the Installed inspector
+
+The inspector shows the calendar day from the same measured folder timestamp as the Date added sort; it does not substitute a Workshop update date.
+
+- `python3 scripts/test.py --python-only`: all 47 Python suites passed (888 tests run), including panel strings and the existing Date added translations.
+- Targeted `scripts/test.py --only` run: 7 passed, including folder measurement, row propagation, sort order, locale formatting and header presentation with and without a date. The dated header was exercised offscreen in six languages and both appearances.
+- `python3 scripts/test.py` under the shared gate lock: 5,780 native tests passed, 0 failed, 70 skipped on the rerun. The first run failed only the WebKit replaced-navigation test (“Cannot open file”); it passed in isolation and in the full rerun without edits.
+- `python3 scripts/check_code_health.py`: all four changed Swift files met the ratchet.
+- Media, live Steam, reference-render and snapshot cases were skipped; no desktop visual check or Release build.
+
 ## 2026-12-01 — Menu bar playlist controls and badge contrast
 
 - The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
@@ -101,9 +111,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
 - Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
 - The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.
-
-## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
-
-- 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
-- python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
-- The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.

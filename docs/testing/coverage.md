@@ -1696,7 +1696,8 @@ never to `.shared`.
   Play's), `InspectorSliderTests` (VoiceOver, keys and the pointer each reach the saved edit; a
   drag previews and the release saves once; colours saved after a quiet period),
   `InspectorRenderTests` (the inspector and the whole panel with it open at 760×560 in every
-  language, and the inspector with edits waiting, footer and Not applied marks included; a switch
+  language; the header's Date added in the panel locale, omitted when only a Workshop update date
+  is known; and the inspector with edits waiting, footer and Not applied marks included; a switch
   kept on its line whichever mark its row shows, Restore default beside it; the footer drawn and said
   aloud only while an edit waits; the Compatibility card's renderer lines, with a problem, wrap in the narrowest column
   in every language; the Presets and Collections cards' buttons (Apply, the Delete confirmation, the

@@ -18,6 +18,16 @@ final class InspectorWordingTests: InspectorTestCase {
     XCTAssertEqual(InspectorWording.meta(for: row(kind: .unknown, size: 512), locale: english), "Unknown · 512 B")
   }
 
+  func testDateAddedUsesTheCalendarDateInTheRequestedLocale() {
+    let added = Date(timeIntervalSince1970: 1_700_000_000)
+    for locale in [english, Locale(identifier: "en_GB"), Locale(identifier: "ja_JP")] {
+      let formatter = DateFormatter()
+      formatter.locale = locale
+      formatter.setLocalizedDateFormatFromTemplate("yMMMd")
+      XCTAssertEqual(InspectorWording.dateAdded(added, locale: locale), formatter.string(from: added), locale.identifier)
+    }
+  }
+
   func testTheUsageLineCoversUnusedCountsAndEveryDurationRange() {
     XCTAssertEqual(InspectorWording.usageLine(WallpaperUsageStats()), "Not used yet")
     XCTAssertEqual(
