@@ -21,6 +21,8 @@ final class LockScreenSceneResolverTests: XCTestCase {
     var online: [UInt32]?
     /// Changes the requests while the resolver waits for the desktop or for a wallpaper.
     var meanwhile: ((inout LockScreenSceneResolver.Requests, String) -> Void)?
+    /// The fetch that throws a cancellation, `desktop` or a wallpaper; nil when none does.
+    var cancelled: String?
     /// Each scene found, as `content:wallpaper@display`.
     let scenes: [String]
     /// The lock screen's error, then the screen saver's.
@@ -53,6 +55,7 @@ final class LockScreenSceneResolverTests: XCTestCase {
     private func desktop() throws -> [BridgeLockScreenScene] {
       asked.append("desktop")
       row.meanwhile?(&requests, "desktop")
+      if row.cancelled == "desktop" { throw CancellationError() }
       guard let displays = row.desktop else { throw CocoaError(.fileReadNoSuchFile) }
       return displays.map { LockScreenSceneResolverTests.scene("d", on: $0) }
     }
@@ -60,6 +63,7 @@ final class LockScreenSceneResolverTests: XCTestCase {
     private func scenes(of wallpaper: String) throws -> [BridgeLockScreenScene] {
       asked.append(wallpaper)
       row.meanwhile?(&requests, wallpaper)
+      if row.cancelled == wallpaper { throw CancellationError() }
       guard let displays = row.wallpapers[wallpaper] else { throw CocoaError(.fileReadCorruptFile) }
       return displays.map { LockScreenSceneResolverTests.scene(wallpaper, on: $0) }
     }
@@ -222,24 +226,25 @@ final class LockScreenSceneResolverTests: XCTestCase {
   }
 
   /// A cancellation, of the desktop's fetch or a wallpaper's, is thrown on rather than kept as an
-  /// error.
+  /// error. Only the fetch a row names throws one, the others answer, and the resolution asks for
+  /// exactly the fetches the row lists.
   @MainActor
   func testACancellationIsThrownOn() async {
-    let rows: [(name: String, requests: LockScreenSceneResolver.Requests, cancelled: String)] = [
-      ("the desktop's fetch", .init(lockScreen: true), "desktop"),
-      ("a wallpaper's fetch", .init(screenSaver: true, screenSaverSources: .init(allDisplays: .wallpaper("w1"))), "w1"),
+    let rows = [
+      Row(name: "the desktop's fetch", requests: .init(lockScreen: true), cancelled: "desktop", scenes: [],
+        asked: ["desktop"]),
+      Row(name: "a wallpaper's fetch", requests: .init(screenSaver: true, screenSaverSources: .init(
+        allDisplays: .wallpaper("w1"))), cancelled: "w1", scenes: [], asked: ["w1"]),
     ]
     for row in rows {
-      let fakes = Fakes(Row(name: row.name, requests: row.requests, scenes: [], asked: []))
-      let resolver = LockScreenSceneResolver(
-        desktopScenes: { throw CancellationError() }, wallpaperScenes: { _ in throw CancellationError() },
-        playlists: nil, displayUUID: fakes.resolver.displayUUID, onlineDisplayIDs: nil)
+      let fakes = Fakes(row)
       do {
-        _ = try await resolver.resolve { row.requests }
+        _ = try await fakes.resolver.resolve { fakes.requests }
         XCTFail("no cancellation: \(row.name)")
       } catch {
         XCTAssertTrue(error is CancellationError, row.name)
       }
+      XCTAssertEqual(fakes.asked, row.asked, row.name)
     }
   }
 
