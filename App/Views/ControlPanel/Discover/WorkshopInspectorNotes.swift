@@ -181,6 +181,9 @@ private struct UpdateNotice: View {
       case .showInDownloads:
         Button("Show in downloads") { downloads.showDownloads() }
           .buttonStyle(.panelLink)
+      case .resume:
+        Button("Resume download") { downloads.perform(.resume, forItem: item.id) }
+          .buttonStyle(.panelPrimary(size: .compact))
       case .continueSetup:
         Button {
           downloads.openDialog(for: item.id)

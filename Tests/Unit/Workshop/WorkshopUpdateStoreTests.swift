@@ -95,12 +95,34 @@ final class WorkshopUpdateStoreTests: XCTestCase {
         XCTAssertEqual(Set(store.available.keys), ["300"], "the preset is offered; its base is not in the library")
         XCTAssertEqual(store.available["300"]?.title, "Item 300", "with the preset's own details")
 
+        let reopened = makeStore()
+        let baseDate = clock.addingTimeInterval(-3600)
+        XCTAssertEqual(reopened.remoteUpdatedDate(for: "300"), baseDate)
+        reopened.dismissUpdate(for: "300")
+        XCTAssertEqual(reopened.dismissedUpdateDate(for: "300"), baseDate)
+        let newerBase = clock.addingTimeInterval(-600)
+        answer[1] = item("400", updated: newerBase)
+        let rechecking = makeStore()
+        rechecking.check(installed: ["300"], library: root)
+        try await settle(rechecking)
+        let newer = makeStore()
+        XCTAssertEqual(newer.available["300"]?.timeUpdated, clock.addingTimeInterval(-9000))
+        XCTAssertEqual(newer.remoteUpdatedDate(for: "300"), newerBase)
+
         answer = [item("300", updated: clock.addingTimeInterval(-9000)), item("400", updated: clock.addingTimeInterval(-9000))]
         asked = []
         let unchanged = makeStore()
         unchanged.check(installed: ["300"], library: root)
         try await settle(unchanged)
         XCTAssertTrue(unchanged.available.isEmpty, "a base older than the preset's install is no update")
+    }
+
+    func testOpeningUpdatesSavedWithoutEffectiveDatesKeepsTheOriginalItemDate() throws {
+        let saved = item("301", updated: clock)
+        defaults.set(try JSONEncoder().encode([saved]), forKey: "WallpaperMachine.workshopUpdates")
+        let reopened = makeStore()
+        XCTAssertEqual(reopened.available["301"], saved)
+        XCTAssertEqual(reopened.remoteUpdatedDate(for: "301"), clock)
     }
 
     func testDownloadingAnUpdateMakesItCurrentAndResultsOutliveTheApp() async throws {

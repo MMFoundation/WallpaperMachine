@@ -289,11 +289,6 @@ final class ShellModel {
     guard navigation.wallpaperRevealToken != navigation.handledWallpaperRevealToken else { return nil }
     navigation.handledWallpaperRevealToken = navigation.wallpaperRevealToken
     guard let id = navigation.revealedWallpaperID else { return nil }
-    return showWallpaperDetails(id)
-  }
-
-  @discardableResult
-  func showWallpaperDetails(_ id: String) -> Task<Void, Never> {
     closePopover()
     if isCompact && isFiltersChoice { isFiltersChoice = false }
     inspectorChoice = true

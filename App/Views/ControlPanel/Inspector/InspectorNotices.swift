@@ -104,6 +104,9 @@ struct UpdateNoticeView: View {
       case .showInDownloads:
         Button("Show in downloads") { controller.downloads.showDownloads() }
           .buttonStyle(.panelLink)
+      case .resume:
+        Button("Resume download") { controller.downloads.perform(.resume, forItem: id) }
+          .buttonStyle(.panelPrimary(size: .compact))
       case .continueSetup:
         Button {
           controller.downloads.openDialog(for: controller.downloadRequestRow(for: id)?.id ?? id)

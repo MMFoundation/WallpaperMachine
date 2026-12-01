@@ -275,9 +275,10 @@ extension InstalledBrowserModel {
   }
 
   @discardableResult
-  func performWorkshopUpdateAction(for id: String) -> Task<Void, Never>? {
+  func performWorkshopUpdateAction(for row: LibraryRow) -> Task<Void, Never>? {
+    let id = row.id
     switch controller.workshopUpdateNotice(for: id)?.action {
-    case .update:
+    case .update, .resume:
       return controller.launch(PanelActionCoordinator.key("workshopUpdate", id: id)) { [controller] in
         try await controller.updateWorkshopItem(id: id)
       }

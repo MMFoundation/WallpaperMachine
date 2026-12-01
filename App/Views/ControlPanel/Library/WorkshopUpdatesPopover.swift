@@ -73,9 +73,11 @@ private struct WorkshopUpdatePopoverRow: View {
   var body: some View {
     if let notice = controller.workshopUpdateNotice(for: row.id) {
       let actionTitle = notice.action.title
+      let requestsUpdate = notice.action == .update || notice.action == .resume
+      let phase = notice.progress?.announcement ?? notice.setupStage?.hint
       HStack(spacing: 8) {
         Button {
-          controller.shell.showWallpaperDetails(row.id)
+          controller.navigation.revealWallpaper(row.id)
         } label: {
           HStack(spacing: 8) {
             PanelImage(source: row.previewFile == nil ? controller.workshopUpdate(for: row.id)?.thumbnail : row.still,
@@ -110,12 +112,12 @@ private struct WorkshopUpdatePopoverRow: View {
         .accessibilityHint(Text("Show in library"))
         .accessibilityIdentifier("workshop-updates-details-\(row.id)")
         Button {
-          controller.library.performWorkshopUpdateAction(for: row.id)
+          controller.library.performWorkshopUpdateAction(for: row)
         } label: {
           Text(verbatim: actionTitle)
         }
         .buttonStyle(.panelSecondary(size: .small))
-        .disabled(notice.action == .update && (controller.isBusy(PanelActionCoordinator.key("workshopUpdate", id: row.id))
+        .disabled(requestsUpdate && (controller.isBusy(PanelActionCoordinator.key("workshopUpdate", id: row.id))
           || controller.isBusy(PanelActionCoordinator.key("workshopUpdateAll"))))
         .accessibilityLabel(Text(verbatim: L("\(actionTitle): \(row.title)")))
         .accessibilityIdentifier("workshop-updates-action-\(row.id)")
@@ -124,6 +126,7 @@ private struct WorkshopUpdatePopoverRow: View {
       .padding(.vertical, 7)
       .overlay(alignment: .bottom) { Divider() }
       .accessibilityElement(children: .contain)
+      .announcesChanges(of: phase, saying: phase.map { L("\(row.title): \($0)") })
     }
   }
 }

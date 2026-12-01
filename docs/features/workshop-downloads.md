@@ -1377,15 +1377,18 @@ six-hourly loop as app updates, unless **Settings → Library & Steam → Worksh
 updates → Check once a day** is off; **Check Now** checks at once. While updates are
 available, the same group offers **Update All (N)** to queue them directly and **View in
 Installed** to open Installed filtered to **Update available**. The result is
-kept across launches, and a failed check keeps what was known and says why beneath
-the row.
+kept across launches, including the newer of a preset's own and its base's update
+dates. A failed check keeps what was known and says why beneath the row.
 
 On the **Library** tab, **Workshop updates** appears next to the display and download
 controls when an installed wallpaper has an update. Its badge counts wallpapers, even
 when the grid's search or filters hide them. Open it for their thumbnails, titles and
 update dates. Choose a title to see its details without applying it, **Update** to
-download one wallpaper, or **Update All** to request the rest. A row waiting for Steam
-offers **Continue setup**; a queued or running update offers **Show in downloads**.
+download one wallpaper, or **Update All** to request the rest, including updates restored
+as paused after relaunch. A paused update offers **Resume download** when ready or
+**Continue setup** when it needs a prerequisite. A queued or running update offers
+**Show in downloads**. VoiceOver announces the change from waiting to downloading
+without repeating every percentage.
 Finishing an update removes its row. If the last one finishes while the popover is
 open, it shows the empty result and its toolbar button disappears when you close it.
 

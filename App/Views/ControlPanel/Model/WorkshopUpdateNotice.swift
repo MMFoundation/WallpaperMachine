@@ -6,8 +6,18 @@ import Foundation
 struct WorkshopUpdateNotice: Equatable {
   /// Where the update is, once it has been asked for.
   enum Progress: Equatable {
+    case paused
     case waiting
     case downloading(percent: Int?)
+
+    @MainActor
+    var announcement: String {
+      switch self {
+      case .paused: L("Download paused")
+      case .waiting: L("The update is waiting to download.")
+      case .downloading: L("Downloading the update…")
+      }
+    }
   }
 
   /// The notice's one button.
@@ -16,6 +26,7 @@ struct WorkshopUpdateNotice: Equatable {
     case showInDownloads
     /// The update's request waits for SteamCMD or the account: reopen the dialog.
     case continueSetup
+    case resume
     /// Ask for the update.
     case update
 
@@ -24,6 +35,7 @@ struct WorkshopUpdateNotice: Equatable {
       switch self {
       case .showInDownloads: L("Show in downloads")
       case .continueSetup: L("Continue setup")
+      case .resume: L("Resume download")
       case .update: L("Update")
       }
     }
@@ -34,7 +46,13 @@ struct WorkshopUpdateNotice: Equatable {
   let setupStage: WorkshopDownloadStage?
   /// Nil until the update is asked for.
   let progress: Progress?
-  let action: Action
+  var action: Action {
+    switch progress {
+    case .paused: .resume
+    case .waiting, .downloading: .showInDownloads
+    case nil: setupStage == nil ? .update : .continueSetup
+    }
+  }
   /// The item's change notes page on the Steam Workshop, when its id is a numeric Workshop id.
   let changelogURL: URL?
 
@@ -53,27 +71,28 @@ struct WorkshopUpdateNotice: Equatable {
     if let job, underway {
       let percent = job.clampedProgress.map { Int(($0 * 100).rounded()) }
       progress = job.isQueued ? .waiting : .downloading(percent: percent)
+    } else if let request {
+      progress = request.isPaused && request.stage == .ready ? .paused : nil
+    } else if job?.isPaused == true {
+      progress = .paused
     }
     let publishedFileID = id ?? update?.id ?? request?.id ?? job?.id
     return WorkshopUpdateNotice(
       updatedAt: effectiveUpdatedAt ?? update?.timeUpdated, setupStage: underway ? nil : request?.stage,
       progress: progress,
-      action: underway ? .showInDownloads : request != nil ? .continueSetup : .update,
       changelogURL: publishedFileID.flatMap(ExternalLink.workshopChangelog(id:)))
   }
 
   /// The notice's sentence. The date is the numeric one of `locale`.
   @MainActor
   func message(locale: Locale? = nil) -> String {
-    switch progress {
-    case .waiting?: return L("The update is waiting to download.")
-    case .downloading(let percent?)?: return L("Downloading the update… \(percent)%")
-    case .downloading(nil)?: return L("Downloading the update…")
-    case nil:
-      guard let updatedAt else { return L("Its author updated it on the Workshop.") }
-      let locale = locale ?? PanelLocale.shared.locale
-      let date = updatedAt.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
-      return L("Its author updated it on the Workshop on \(date).")
+    if case .downloading(let percent?) = progress {
+      return L("Downloading the update… \(percent)%")
     }
+    if let progress { return progress.announcement }
+    guard let updatedAt else { return L("Its author updated it on the Workshop.") }
+    let locale = locale ?? PanelLocale.shared.locale
+    let date = updatedAt.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(locale))
+    return L("Its author updated it on the Workshop on \(date).")
   }
 }

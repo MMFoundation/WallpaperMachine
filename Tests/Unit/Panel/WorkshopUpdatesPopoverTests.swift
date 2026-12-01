@@ -78,7 +78,8 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
     try await waitFor { !controller.workshopUpdates.isChecking }
     panel.store.librarySnapshot.wallpapers.removeAll { $0.id == "444" }
     controller.shell.popover(.workshopUpdates).wrappedValue = true
-    await controller.library.performWorkshopUpdateAction(for: "222")?.value
+    let first = try XCTUnwrap(controller.libraryRow(id: "222"))
+    await controller.library.performWorkshopUpdateAction(for: first)?.value
     XCTAssertEqual(controller.downloadRequestRows.map(\.id), ["222"])
     XCTAssertEqual(controller.workshopUpdateNotice(for: "222")?.action, .continueSetup)
     XCTAssertEqual(controller.workshopUpdateNotice(for: "222")?.setupStage, .setup)
@@ -88,7 +89,8 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
     XCTAssertEqual(Set(controller.downloadRequestRows.map(\.id)), ["123", "222"])
     XCTAssertTrue(controller.workshopUpdatesToRequest.isEmpty)
     XCTAssertEqual(controller.workshopUpdateRows.count, 2, "a retained request isn't an installed update")
-    await controller.library.performWorkshopUpdateAction(for: "123")?.value
+    let other = try XCTUnwrap(controller.libraryRow(id: "123"))
+    await controller.library.performWorkshopUpdateAction(for: other)?.value
     XCTAssertEqual(controller.downloads.target, "123")
     XCTAssertEqual(controller.downloads.resolution?.stage, .setup)
     XCTAssertNil(controller.shell.activePopover)
@@ -118,11 +120,93 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
     for id in [first.id, next.id] {
       let updates = controller.shell.popover(.workshopUpdates)
       updates.wrappedValue = true
-      XCTAssertNil(controller.library.performWorkshopUpdateAction(for: id))
+      let row = try XCTUnwrap(controller.libraryRow(id: id))
+      XCTAssertNil(controller.library.performWorkshopUpdateAction(for: row))
       updates.wrappedValue = false
       XCTAssertTrue(controller.downloads.isQueuePopoverOpen, "the older popover's dismissal must not close Downloads")
     }
     XCTAssertTrue(controller.downloadRequestRows.isEmpty)
+  }
+
+  private func restoringUpdateRequests() async throws -> PanelController {
+    let panel = try updatesPanel()
+    panel.store.librarySnapshot.wallpapers.removeAll { $0.id == "444" }
+    try await panel.controller.checkWorkshopUpdates()
+    try await waitFor { !panel.workshop.updates.isChecking }
+    try await panel.controller.updateAllWorkshopItems()
+
+    let steam = try FakeSteam(item: 123, files: [:])
+    steam.answersLogOn = false
+    let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()), timeout: .seconds(60))
+    let manager = WorkshopDownloadManager(
+      sessionDirectory: panel.root.appendingPathComponent("restored-session"),
+      maximumConcurrentDownloads: 1, downloadRegion: { .steamsChoice })
+    let workshop = WorkshopStore(
+      service: WorkshopService(session: OfflineSteamProtocol.session()), downloader: manager,
+      supportDirectory: panel.root, defaults: panel.controller.defaults,
+      updates: panel.workshop.updates, nativeSession: session)
+    let controller = PanelController(
+      store: panel.store, navigation: panel.controller.navigation, workshop: workshop, pixiv: panel.controller.pixiv,
+      defaults: panel.controller.defaults, dialogs: panel.dialogs, appLanguage: panel.controller.appLanguage,
+      searchTranslation: panel.controller.searchTranslation)
+    addTeardownBlock { @MainActor in
+      controller.stop()
+      await manager.shutdown()
+      await workshop.steamCMDSetup.shutdown()
+    }
+    return controller
+  }
+
+  func testRestoredUpdateOpensThePrerequisiteItStillNeeds() async throws {
+    let controller = try await restoringUpdateRequests()
+    let row = try XCTUnwrap(controller.libraryRow(id: "123"))
+    XCTAssertEqual(controller.downloadRequestRow(for: row.id)?.isPaused, true)
+    XCTAssertEqual(controller.workshopUpdateNotice(for: row.id)?.action, .continueSetup)
+    controller.library.performWorkshopUpdateAction(for: row)
+    XCTAssertEqual(controller.downloads.resolution?.stage, .setup)
+  }
+
+  func testReadyRestoredUpdateResumesWithoutOpeningSetup() async throws {
+    let controller = try await restoringUpdateRequests()
+    let row = try XCTUnwrap(controller.libraryRow(id: "123"))
+    let session = try XCTUnwrap(controller.workshop.nativeSession)
+    await session.restore()
+    XCTAssertEqual(controller.downloadRequestRow(for: row.id)?.stage, .ready)
+    XCTAssertEqual(controller.workshopUpdateNotice(for: row.id)?.action, .resume)
+    let resumed = try XCTUnwrap(controller.library.performWorkshopUpdateAction(for: row))
+    await resumed.value
+    XCTAssertNil(controller.downloadRequestRow(for: row.id))
+    XCTAssertEqual(controller.steamDownloadRow(for: row.id)?.isPending, true)
+    XCTAssertFalse(controller.downloads.isDialogOpen)
+    XCTAssertEqual(controller.downloadRequestRow(for: "222")?.isPaused, true)
+  }
+
+  func testUpdateAllResumesRestoredRequestsWithoutRestartingAnActiveUpdate() async throws {
+    let controller = try await restoringUpdateRequests()
+    await controller.workshop.nativeSession?.restore()
+    XCTAssertEqual(Set(controller.workshopUpdatesToRequest.map(\.id)), ["123", "222"])
+    try await controller.resumeDownload(id: "123")
+    let manager = controller.workshop.downloader
+    let running = try XCTUnwrap(manager.download(for: "123"))
+    XCTAssertEqual(controller.workshopUpdatesToRequest.map(\.id), ["222"])
+
+    await controller.library.updateAll().value
+    XCTAssertTrue(controller.downloadRequestRows.isEmpty)
+    XCTAssertTrue(controller.workshopUpdatesToRequest.isEmpty)
+    XCTAssertTrue(manager.download(for: "123") === running)
+    XCTAssertEqual(manager.download(for: "222")?.isQueued, true)
+    XCTAssertEqual(manager.downloads.count, 2)
+    XCTAssertNil(controller.errors.message)
+  }
+
+  func testUpdateAllKeepsRestoredRequestsWaitingWhenSetupIsStillMissing() async throws {
+    let controller = try await restoringUpdateRequests()
+    await controller.library.updateAll().value
+    let requests = controller.downloadRequestRows
+    XCTAssertEqual(Set(requests.map(\.id)), ["123", "222"])
+    XCTAssertTrue(requests.allSatisfy { !$0.isPaused && $0.stage == .setup })
+    XCTAssertTrue(controller.workshopUpdatesToRequest.isEmpty)
+    XCTAssertTrue(controller.steamDownloadRows.isEmpty)
   }
 
   func testPopoverControlsAreAccessibleAndActOnTheChosenUpdates() async throws {
@@ -144,6 +228,8 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
       return try XCTUnwrap(elements.first { $0.role == "AXButton" && $0.identifier == id }?.object)
     }
     let press = NSSelectorFromString("accessibilityPerformPress")
+    _ = try button("workshop-updates-details-222").perform(press)
+    XCTAssertEqual(controller.navigation.revealedWallpaperID, "222")
     let one = try button("workshop-updates-action-222")
     _ = one.perform(press)
     try await waitFor { controller.downloadRequestRows.map(\.id) == ["222"] }
@@ -159,7 +245,8 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
       shell.windowWidthChanged(.compact)
       shell.setFiltersShown(true)
       shell.popover(.workshopUpdates).wrappedValue = true
-      await shell.showWallpaperDetails("c").value
+      panel.navigation.revealWallpaper("c")
+      try await XCTUnwrap(shell.adoptWallpaperReveal()).value
       XCTAssertNil(shell.activePopover)
       XCTAssertTrue(shell.isInspectorShown)
       XCTAssertFalse(shell.areFiltersShown)

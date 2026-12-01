@@ -156,6 +156,9 @@ final class WorkshopUpdateNoticeTests: MediaPanelTestCase {
     let measured = try XCTUnwrap(WorkshopUpdateNotice.make(update: update(), request: nil, job: job(progress: 0.42)))
     XCTAssertEqual(measured.progress, .downloading(percent: 42))
     XCTAssertEqual(measured.message(), "Downloading the update… 42%")
+    XCTAssertNotEqual(waiting.progress?.announcement, measured.progress?.announcement)
+    XCTAssertEqual(unknown.progress?.announcement, measured.progress?.announcement,
+                   "the downloading phase is announced once, not again for each percentage")
     XCTAssertTrue(
       try XCTUnwrap(WorkshopUpdateNotice.make(update: update(), request: nil, job: nil)).canDismiss)
   }
