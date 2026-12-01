@@ -235,9 +235,7 @@ final class LockScreenModeScenesTests: XCTestCase {
       let world = try World(fixture, row)
       let rowService = try makeService(world)
       service = rowService
-      try await rowService.start()
-      if row.lockScreen != nil { rowService.setEnabled(true) }
-      if row.screenSaver != nil { rowService.setScreenSaverEnabled(true) }
+      try await start(rowService, switchingOn: row)
       await fixture.waitFor("the update") { !rowService.isBusy }
       if !rowService.isBusy { try await body(world, rowService) }
     } catch {
@@ -274,6 +272,14 @@ final class LockScreenModeScenesTests: XCTestCase {
       onlineDisplayIDs: world.row.online.map { online in { online } },
       persistConfiguration: { try world.persist($1, to: $0) }, runningExtensionBundles: { [] },
       readinessTimeout: 0.5)
+  }
+
+  /// Starts `service` and switches on each mode `row` has sources for.
+  @MainActor
+  private func start(_ service: LockScreenWallpaperService, switchingOn row: Row) async throws {
+    try await service.start()
+    if row.lockScreen != nil { service.setEnabled(true) }
+    if row.screenSaver != nil { service.setScreenSaverEnabled(true) }
   }
 
   private static func perDisplay(_ choices: [String: LockScreenSourceChoice]) -> LockScreenModeSources {
