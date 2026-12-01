@@ -305,6 +305,53 @@ final class LockScreenPublicationTests: XCTestCase {
     for row in rows { try await check(row) }
   }
 
+  /// A mode given back by an update that then waits for a display's UUID is published again once
+  /// its cause is gone and the display has its UUID, although the scenes are then those the last
+  /// completed update showed: the lock screen's or the screen saver's own wallpaper that failed to
+  /// load and loads again, and the lock screen switched off and on again. The extension is
+  /// prepared again for the mode shown again.
+  @MainActor
+  func testAModeGivenBackComesBackOnceItsCauseIsGone() async throws {
+    let failsWhileTwoHasNoUUID: Step = { world, _ in
+      world.wallpapers["w1"] = nil
+      world.uuids[2] = nil
+    }
+    let loadsOnceTwoHasItsUUID: Step = { world, _ in
+      world.wallpapers["w1"] = [1, 2]
+      world.uuids[2] = "two"
+    }
+    let rows = [
+      Row(
+        name: "the lock screen's wallpaper failed to load while a display had no UUID, then both came back",
+        desktop: [1, 2], lockScreen: Self.own("w1"), screenSaver: LockScreenModeSources(),
+        steps: [failsWhileTwoHasNoUUID, loadsOnceTwoHasItsUUID],
+        published: [
+          Shown(screenSaver: ["d@1", "d@2"]), Shown(lockScreen: ["w1@1", "w1@2"], screenSaver: ["d@1", "d@2"]),
+        ], desktopAsked: 2, prepared: 1, handedBack: 1),
+      Row(
+        name: "the screen saver's wallpaper failed to load while a display had no UUID, then both came back",
+        desktop: [1, 2], screenSaver: Self.own("w1"), steps: [failsWhileTwoHasNoUUID, loadsOnceTwoHasItsUUID],
+        published: [
+          Shown(lockScreen: ["d@1", "d@2"]), Shown(lockScreen: ["d@1", "d@2"], screenSaver: ["w1@1", "w1@2"]),
+        ], desktopAsked: 2, prepared: 1),
+      Row(
+        name: "the lock screen switched off and on again while a display had no UUID, which it then got",
+        desktop: [1, 2], screenSaver: Self.own("w1"),
+        steps: [
+          { world, service in
+            world.uuids[2] = nil
+            service.setEnabled(false)
+          },
+          { _, service in service.setEnabled(true) },
+          { world, _ in world.uuids[2] = "two" },
+        ],
+        published: [
+          Shown(screenSaver: ["w1@1", "w1@2"]), Shown(lockScreen: ["d@1", "d@2"], screenSaver: ["w1@1", "w1@2"]),
+        ], desktopAsked: 2, prepared: 1, handedBack: 1),
+    ]
+    for row in rows { try await check(row) }
+  }
+
   /// A mode whose own wallpaper has no scene where that mode may show is published off: the lock
   /// screen beside a screen saver switched on, which alone has the extension prepared, and a screen
   /// saver switched on beside the lock screen, which publishes nothing new.

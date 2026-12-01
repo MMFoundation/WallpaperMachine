@@ -367,6 +367,10 @@ is waiting for its first frame does not lose that choice or confirm the lock scr
 Disabled source fields are removed consistently from the committed and freshly
 prepared manifests. Returning display UUIDs or repeated refreshes therefore do not
 reload an unchanged surviving mode or restart its unfinished readiness timeout.
+A mode given back while a display UUID is still missing, because it was switched off
+or its own wallpaper failed to load, is published again once it is switched back on
+or its wallpaper loads and the UUID returns, even though the scenes are then the ones
+it last showed.
 
 A Desktop selection with no recoverable original is also a lock-screen-only
 failure: when Idle can still be selected, the screen saver stays on and keeps

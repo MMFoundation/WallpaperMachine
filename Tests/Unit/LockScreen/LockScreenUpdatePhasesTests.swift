@@ -8,9 +8,11 @@ import XCTest
 /// desktop's scenes, a preparation of the extension or a hand-off of the desktop takes no step of
 /// its own after that wait, a successful update starts over what the failures before it left, a
 /// failure is reported on the rows of the modes its update began with, a repair of another copy of
-/// the extension ends with the update it repairs, and, as the service behaves today, a repair of
-/// the extension's election that a failure offered outlives a screen-saver publication overtaken
-/// while its selection reloads when the next update finds it already shown.
+/// the extension ends with the update it repairs, a newer request that undoes an update it overtakes
+/// while that update's publication reloads the selection publishes again, and, as the service
+/// behaves today, a repair of the extension's election that a failure offered outlives a
+/// screen-saver publication overtaken while its selection reloads when the next update finds it
+/// already shown.
 final class LockScreenUpdatePhasesTests: XCTestCase {
   private typealias Mode = LockScreenServiceRig.Mode
   private typealias Action = @MainActor (LockScreenServiceRig, Steps) async throws -> Void
@@ -51,11 +53,17 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
     /// it with a refresh, and lets the step end, failing with `error` when given. A step that never
     /// comes fails the wait and is held no longer, so the refresh's update cannot hang on it.
     func overtake(_ step: String, throwing error: Error?, start: () -> Void = {}) async {
+      await overtake(step, throwing: error, start: start, by: { rig.service.refresh() })
+    }
+
+    /// Holds up the next `step` as `overtake(_:throwing:start:)` does, and overtakes the update
+    /// waiting on it with `newer` in place of a refresh.
+    func overtake(_ step: String, throwing error: Error?, start: () -> Void, by newer: () -> Void) async {
       held = step
       start()
       await rig.fixture.waitFor("the held \(step)") { self.waiting != nil }
       held = nil
-      rig.service.refresh()
+      newer()
       let waiting = waiting
       self.waiting = nil
       if let error { waiting?.resume(throwing: error) } else { waiting?.resume() }
@@ -94,6 +102,37 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
       }, log: [
         "scenes", "prepare", "beforeActivation", "scenes", "beforeActivation", "persist lock", "notify", "reload",
       ], enabled: true),
+    ])
+  }
+
+  /// A newer request that undoes an update it overtakes while that update's publication reloads the
+  /// selection publishes again, although it goes back to what the last completed update was for:
+  /// the lock screen switched back on while it is given back, and the desktop changed back while
+  /// the screen saver shows the change, which the screen saver then shows as it was.
+  @MainActor
+  func testANewerRequestThatUndoesAnOvertakenPublicationPublishesAgain() async throws {
+    try await check([
+      Row(name: "the lock screen switched back on while it is given back", committed: [.lockScreen, .screenSaver],
+        action: { rig, steps in
+          await steps.overtake(
+            "reload", throwing: nil, start: { rig.service.setEnabled(false) }, by: { rig.service.setEnabled(true) })
+          await rig.settle("the lock screen switched back on")
+        }, log: ["persist saver", "notify", "reload", "scenes", "prepare", "persist lock+saver", "notify", "reload"],
+        enabled: true),
+      Row(name: "the desktop changed back while the screen saver shows the change", committed: [.screenSaver],
+        action: { rig, steps in
+          let original = rig.record
+          await steps.overtake(
+            "reload", throwing: nil, start: { rig.changeWallpaper() },
+            by: {
+              rig.record = original
+              rig.service.refresh()
+            })
+          await rig.settle("the desktop changed back")
+          let shown = try rig.fixture.publishedConfiguration().scenes.map(\.propertiesJSON)
+          XCTAssertEqual(shown, [original.propertiesJson], "the desktop changed back")
+        }, log: ["scenes", "persist saver", "notify", "reload", "scenes", "persist saver", "notify", "reload"],
+        enabled: false),
     ])
   }
 
