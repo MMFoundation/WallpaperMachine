@@ -229,7 +229,7 @@ bool ProjectPropertyValueChanged(const RuntimeScalarValue& previous,
     switch (next.kind) {
     case RuntimeScalarValue::Kind::Bool: return previous.bool_value != next.bool_value;
     case RuntimeScalarValue::Kind::Float: return previous.float_value != next.float_value;
-    case RuntimeScalarValue::Kind::String: return previous.string_value != next.string_value;
+    case RuntimeScalarValue::Kind::String: return previous.is_color != next.is_color || previous.string_value != next.string_value;
     }
     return false;
 }
@@ -1190,6 +1190,13 @@ void SceneRuntimeContext::UnregisterNode(std::string_view view) {
 
     if (m_scene != nullptr && m_scene->paritileSys != nullptr) m_scene->paritileSys->RemoveLayer(name);
     ForgetModelDataLayer(name);
+    if (m_model_flags.erase(name) && m_scene && m_scene->shadows.enabled) {
+        std::erase_if(m_scene->shadows.casters, [&](const ShadowCasterPreparation& caster) {
+            const auto node = caster.node.lock();
+            return ! node || node->Name() == name;
+        });
+        m_scene->shadows.dirty = true;
+    }
     m_nodes.erase(name);
     std::erase(m_node_order, name);
     m_node_rank_valid           = false;
@@ -1868,17 +1875,24 @@ void SceneRuntimeContext::RegisterLayerTemplate(std::string                templ
                                                 std::shared_ptr<SceneNode> node,
                                                 linalg::Vector2f            size) {
     if (node == nullptr) return;
-    const std::string path = NormalizeTemplatePath(template_path);
+    StoreLayerTemplate(NormalizeTemplatePath(template_path), { std::move(node), size, {} });
+}
+
+void SceneRuntimeContext::RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory) {
+    if (factory) StoreLayerTemplate(NormalizeTemplatePath(template_path),
+                                    { nullptr, linalg::Vector2f::Zero(), std::move(factory) });
+}
+
+void SceneRuntimeContext::StoreLayerTemplate(std::string path, LayerTemplate value) {
     if (path.empty()) return;
     // The layer that goes by this node's name came from this path, which is how a script in a
     // layer of a workshop item finds the rest of the item.
-    if (! node->Name().empty()) m_node_template_paths[node->Name()] = path;
+    if (value.node && ! value.node->Name().empty()) m_node_template_paths[value.node->Name()] = path;
     // `<folder>/workshop/<id>/<rest>` is also reachable as `<folder>/<rest>`.
     if (const auto workshop = SplitWorkshopPath(path); workshop.has_value()) {
-        m_layer_templates.try_emplace(workshop->folder + "/" + workshop->rest,
-                                      LayerTemplate { node, size });
+        m_layer_templates.try_emplace(workshop->folder + "/" + workshop->rest, value);
     }
-    m_layer_templates.insert_or_assign(path, LayerTemplate { std::move(node), size });
+    m_layer_templates.insert_or_assign(std::move(path), std::move(value));
 }
 
 void SceneRuntimeContext::SetLayerTemplateLoader(std::function<bool(std::string_view)> loader) {
@@ -3235,8 +3249,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
 
     const auto find_template = [this](const std::string& at) -> const LayerTemplate* {
         const auto found = m_layer_templates.find(at);
-        return found != m_layer_templates.end() && found->second.node != nullptr ? &found->second
-                                                                                   : nullptr;
+        return found != m_layer_templates.end() ? &found->second : nullptr;
     };
     // The loader is asked once for a path, and never again for one that failed or while it is
     // being loaded already.
@@ -3298,22 +3311,36 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
 
     // A layer with an effect chain or layers below it is not copied: the model itself is loaded,
     // replacing the registration, so later calls copy it directly.
-    if (! IsCopyableTemplate(*entry->node)) {
+    if (entry->node && ! IsCopyableTemplate(*entry->node)) {
         if (! try_load(found_path)) return {};
         entry = find_template(found_path);
-        if (entry == nullptr || ! IsCopyableTemplate(*entry->node)) {
+        if (entry == nullptr || (entry->node && ! IsCopyableTemplate(*entry->node))) {
             m_failed_layer_templates.insert(found_path);
             return {};
         }
     }
 
+    SceneNode* parent = m_scene->sceneGraph.get();
+    if (const auto caller = m_nodes.find(std::string(current_layer_name));
+        caller != m_nodes.end() && caller->second != nullptr && caller->second->Parent() != nullptr) {
+        parent = caller->second->Parent();
+    }
+    const std::string key = "__generated_layer_" + std::to_string(m_next_generated_layer_key++) + ":" + found_path;
+    const auto id = m_next_generated_layer_id++;
+    if (entry->create) {
+        if (! entry->create(key, id, *parent)) return {};
+        m_script_created_layers.insert(key);
+        m_node_template_paths[key] = found_path;
+        MarkSceneGraphMutated("create-layer");
+        return key;
+    }
+
     // The copy: the same placement and drawing flags, its own name, id, geometry and materials.
     SceneNode&           source = *entry->node;
     const linalg::Vector2f size = entry->size;
-    const std::string    key    = "__generated_layer_" + std::to_string(m_next_generated_layer_key++) + ":" + found_path;
     auto                 copy   = std::make_shared<SceneNode>();
     copy->SetName(key);
-    copy->ID() = m_next_generated_layer_id++;
+    copy->ID() = id;
     copy->CopyTrans(source);
     copy->SetVisible(source.Visible());
     copy->SetSkipRenderPass(source.SkipRenderPass());
@@ -3346,12 +3373,6 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
         copy->AddMesh(mesh);
     }
 
-    // The last child of the layer that asked, or of the scene.
-    SceneNode* parent = m_scene->sceneGraph.get();
-    if (const auto caller = m_nodes.find(std::string(current_layer_name));
-        caller != m_nodes.end() && caller->second != nullptr && caller->second->Parent() != nullptr) {
-        parent = caller->second->Parent();
-    }
     parent->AppendChild(copy);
 
     RegisterNode(key, copy.get());

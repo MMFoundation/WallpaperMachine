@@ -19,6 +19,8 @@ use crate::response::{AliasEntry, ComboEntry, DefaultTexture, DefaultUniform, Me
 pub enum ExtractMode {
     /// Everything of R62 to R69.
     Full,
+    /// Defaults from the evaluated source that can introduce shader definitions.
+    CompileDefaults,
     /// The texture-switch scan of R70: combo annotations are ignored and a JSON
     /// annotation is used only on a texture-slot uniform.
     TextureSwitchOnly,
@@ -72,7 +74,7 @@ pub fn extract(
         match &item.kind {
             ItemKind::Annotation { text: annotation } => match annotation_kind(annotation) {
                 AnnotationKind::Combo => {
-                    if mode == ExtractMode::Full {
+                    if mode != ExtractMode::TextureSwitchOnly {
                         combo_annotation(annotation, &mut out)?;
                     }
                 }
@@ -142,7 +144,7 @@ fn uniform_annotation(
         }
     }
     match slot {
-        Some(slot) => texture_annotation(&json, default, slot, textures, out),
+        Some(slot) => texture_annotation(&json, default, slot, textures, mode, out),
         None => {
             let value = match default {
                 Default::Text(s) => Some(convert_default_text(s)?),
@@ -169,6 +171,7 @@ fn texture_annotation(
     default: Default<'_>,
     slot: u8,
     textures: &[TextureRecord],
+    mode: ExtractMode,
     out: &mut Metadata,
 ) -> Result<(), RequestError> {
     if let Default::Text(path) = default
@@ -180,7 +183,11 @@ fn texture_annotation(
     let fact = textures.iter().find(|t| t.slot == slot && t.present);
     if let Some(combo) = json.string("combo") {
         check_combo_name(combo)?;
-        merge_combo(&mut out.combos, combo, if fact.is_some() { "1" } else { "0" });
+        if fact.is_some() {
+            merge_combo(&mut out.combos, combo, "1");
+        } else if mode != ExtractMode::CompileDefaults {
+            merge_combo(&mut out.combos, combo, "0");
+        }
     }
     if let Some(fact) = fact
         && fact.enabled

@@ -98,6 +98,41 @@ struct ParticleStage {
 
 } // namespace
 
+TEST(ParticleScripts, CreatedParticleAssetsSimulateIndependentlyAndRetireWithTheirLayer)
+{
+    ParticleStage stage(0);
+    ASSERT_TRUE(stage.ok());
+    stage.Run(R"JS(
+        var asset = engine.registerAsset('sparks.json');
+        var first = thisScene.createLayer(asset);
+        first.name = 'first';
+        var second = thisScene.createLayer(asset);
+        second.name = 'second';
+        first.instance.size = 3;
+        first.emitParticles(2);
+        second.emitParticles(5);
+    )JS");
+    stage.Frame();
+    stage.Frame();
+    ASSERT_EQ(stage.rt().scriptErrorCount(), 0u);
+    auto& systems = stage.scene->paritileSys->subsystems;
+    ASSERT_EQ(systems.size(), 3u);
+    ASSERT_FALSE(systems[1]->Instances().empty());
+    ASSERT_FALSE(systems[2]->Instances().empty());
+    EXPECT_EQ(systems[1]->Instances().front()->Particles().size(), 2u);
+    EXPECT_EQ(systems[2]->Instances().front()->Particles().size(), 5u);
+    stage.Run(R"JS(
+        var first = thisScene.getLayer('first');
+        if (first.instance.size !== 3 || thisScene.getLayer('second').instance.size === 3)
+            throw new Error('particle overrides were shared');
+        thisScene.destroyLayer(first);
+    )JS");
+    stage.Frame();
+    EXPECT_EQ(stage.rt().scriptErrorCount(), 0u);
+    ASSERT_EQ(systems.size(), 2u);
+    EXPECT_EQ(systems.back()->Instances().front()->Particles().size(), 5u);
+}
+
 TEST(ParticleScripts, EmitParticlesEmitsAtOnceEvenWithNoRateOfItsOwn)
 {
     ParticleStage stage(0.0);

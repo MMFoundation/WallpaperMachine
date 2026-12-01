@@ -2831,11 +2831,11 @@ void ApplyDefaultDepthTarget(ParseContext& context) {
     }
 }
 
-void ApplySceneMultisampling(ParseContext& context, const SceneParseRequest& request) {
+void ApplySceneMultisampling(ParseContext& context, const std::function<uint32_t(uint32_t)>& select_samples) {
     auto* target = context.scene->FindRenderTarget(SpecTex_Default.data());
     if (target == nullptr || !context.uses_models || context.scene->quality.msaa <= 1) return;
     const auto requested = static_cast<uint32_t>(context.scene->quality.msaa);
-    const uint32_t selected = request.select_msaa_samples ? request.select_msaa_samples(requested) : requested;
+    const uint32_t selected = select_samples ? select_samples(requested) : requested;
     target->sample_count = selected <= requested && (selected == 2 || selected == 4 || selected == 8)
         ? selected : 1;
 }
@@ -3036,6 +3036,8 @@ struct LazyParseInputs {
     LayerObjectIndex index;
     bool             is_ortho { true };
     bool             uses_models { false };
+    bool             tint_after_retint { true };
+    std::function<uint32_t(uint32_t)> select_samples;
     wpscene::WPSceneGeneral general;
 };
 
@@ -3050,6 +3052,8 @@ ParseContext MakeLazyParseContext(const std::shared_ptr<Scene>& scene, fs::VFS& 
     lazy.bind_now                 = true;
     lazy.global_base_uniforms     = inputs.globals;
     lazy.is_ortho                 = inputs.is_ortho;
+    lazy.pixel_canvas             = inputs.general.pixelCanvas;
+    lazy.tint_after_retint        = inputs.tint_after_retint;
     lazy.uses_models              = inputs.uses_models;
     lazy.shadow_capable           = scene->shadows.enabled;
     lazy.shadow_mapping           = scene->shadows.active();
@@ -4805,7 +4809,8 @@ bool LoadModelEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         if (source.positions.empty()) continue;
         Slot slot;
         slot.source_mesh = static_cast<uint32_t>(&source - mdl.meshes.data());
-        if (auto material = ReadModelMaterial(*context.vfs, source.mat_json_file); material.has_value()) {
+        const auto& material_path = source.MaterialForSkin(model.skin);
+        if (auto material = ReadModelMaterial(*context.vfs, material_path); material.has_value()) {
             slot.authored = std::move(*material);
             WPMdlParser::AddPuppetMatInfo(slot.authored, mdl, slot.source_mesh);
             SceneMaterial scene_material;
@@ -4816,7 +4821,7 @@ bool LoadModelEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         }
         if (! slot.ok) {
             LOG_ERROR("model '%s': the material '%s' cannot be loaded", model.model.c_str(),
-                      source.mat_json_file.c_str());
+                      material_path.c_str());
             mesh->AddMaterial(SceneMaterial {});
             const std::size_t index = slots.size();
             if (index < mesh->Submeshes().size()) {
@@ -5015,7 +5020,6 @@ std::shared_ptr<ModelDataMaterial> MakeModelDataMaterial(
 void SetUpModelDataLayer(
     const std::weak_ptr<Scene>& weak, fs::VFS* vfs,
     const std::shared_ptr<LazyParseInputs>& inputs,
-    const std::function<uint32_t(uint32_t)>& select_samples,
     const std::shared_ptr<SceneNode>& node,
     const std::vector<std::shared_ptr<ModelDataMaterial>>& materials,
     const ModelDataLayerOptions&) {
@@ -5024,9 +5028,7 @@ void SetUpModelDataLayer(
     auto context = MakeLazyParseContext(scene, *vfs, *inputs);
     context.uses_models = true;
     ApplyDefaultDepthTarget(context);
-    SceneParseRequest request;
-    request.select_msaa_samples = select_samples;
-    ApplySceneMultisampling(context, request);
+    ApplySceneMultisampling(context, inputs->select_samples);
     if (!scene->shadows.enabled) return;
     std::erase_if(scene->shadows.casters, [&](const ShadowCasterPreparation& existing) {
         const auto owner = existing.node.lock();
@@ -5780,16 +5782,30 @@ bool ReadAssetObject(fs::VFS& vfs, const std::string& asset_path, nlohmann::json
     return ! text.empty() && wpscene::ParseBoundedJson(text, out) && out.is_object();
 }
 
-/// Builds the template a script's `createLayer(<model path>)` copies (P2 R8): the layer
-/// of an object that holds the model, visible and placed nowhere, built once and never
-/// attached to the scene. A model that gives no size takes the picture size of its first
-/// texture. False when there is no such model or it is a shape that cannot be copied.
+bool MakeScriptAssetLayer(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
+                          const std::shared_ptr<LazyParseInputs>& inputs, const std::string& path, EntryKind kind,
+                          const std::string& key, int32_t id, SceneNode& parent);
+
+/// Registers the asset for a script's `createLayer(path)`. Images get a detached template;
+/// particle and binary model layers are built per instance with their own runtime state.
 bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS* vfs,
-                       const LazyParseInputs& inputs, std::string_view requested) {
+                       const std::shared_ptr<LazyParseInputs>& inputs, std::string_view requested) {
     if (scene == nullptr || scene->runtime == nullptr || vfs == nullptr) return false;
     const std::string path(requested);
     nlohmann::json    model;
-    if (path.empty() || ! ReadAssetObject(*vfs, path, model)) return false;
+    if (path.empty()) return false;
+    const bool binary_model = path.ends_with(".mdl");
+    if (binary_model ? ! vfs->Contains("/assets/" + path) : ! ReadAssetObject(*vfs, path, model)) return false;
+    if (binary_model || model.contains("emitter")) {
+        scene->runtime->RegisterLayerAssetFactory(path,
+            [weak = std::weak_ptr<Scene>(scene), vfs, inputs, path,
+             kind = binary_model ? EntryKind::Model : EntryKind::Particle]
+            (const std::string& key, int32_t id, SceneNode& parent) {
+                const auto scene = weak.lock();
+                return scene && MakeScriptAssetLayer(scene, *vfs, inputs, path, kind, key, id, parent);
+            });
+        return true;
+    }
     const auto flag = [&model](const char* key) {
         const auto found = model.find(key);
         return found != model.end() && found->is_boolean() && found->get<bool>();
@@ -5810,8 +5826,8 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS* vfs,
     plan.admission = Admission::Object;
     plan.key       = "__we_template_" + path;
 
-    ParseContext lazy = MakeLazyParseContext(scene, *vfs, inputs);
-    LazyShaderParseScope scope(inputs.index);
+    ParseContext lazy = MakeLazyParseContext(scene, *vfs, *inputs);
+    LazyShaderParseScope scope(inputs->index);
     if (! model.contains("width")) {
         // The picture of the first texture of the model's material, when it can be read.
         nlohmann::json material;
@@ -5832,7 +5848,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS* vfs,
             }
         }
     }
-    if (! LoadImageEntry(lazy, 0, entry, plan, inputs.general) || lazy.layers.empty()) {
+    if (! LoadImageEntry(lazy, 0, entry, plan, inputs->general) || lazy.layers.empty()) {
         LOG_ERROR("createLayer: the template of '%s' could not be built", path.c_str());
         return false;
     }
@@ -6841,6 +6857,38 @@ bool LoadParticleEntry(ParseContext& context, std::size_t at, const nlohmann::js
     context.pending_prewarms.push_back(sub.get());
     scene.paritileSys->RegisterLayer(plan.key, sub.get(), over);
     scene.paritileSys->subsystems.push_back(std::move(sub));
+    return true;
+}
+
+bool MakeScriptAssetLayer(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
+                          const std::shared_ptr<LazyParseInputs>& inputs, const std::string& path, EntryKind kind,
+                          const std::string& key, int32_t id, SceneNode& parent) {
+    const bool model = kind == EntryKind::Model;
+    const nlohmann::json entry = { { model ? "model" : "particle", path }, { "id", id }, { "name", key } };
+    EntryPlan plan;
+    plan.kind = kind;
+    plan.admission = Admission::Object;
+    plan.key = key;
+    plan.id = id;
+    LazyShaderParseScope scope(inputs->index);
+    auto lazy = MakeLazyParseContext(scene, vfs, *inputs);
+    lazy.shadow_inputs = inputs;
+    const bool built = model ? LoadModelEntry(lazy, 0, entry, plan, inputs->general)
+                             : LoadParticleEntry(lazy, 0, entry, plan);
+    if (! built || lazy.layers.empty()) return false;
+    const auto& node = lazy.layers.back().node;
+    parent.AppendChild(node);
+    if (model) {
+        ApplyDefaultDepthTarget(lazy);
+        ApplySceneMultisampling(lazy, inputs->select_samples);
+        if (scene->shadows.enabled) scene->shadows.dirty = true;
+    } else {
+        PrewarmParticleSystems(lazy);
+    }
+    FlushPendingMetalTranslations(*scene);
+    AddLiveSceneUniformMaterials(*scene, node.get());
+    for (auto& [source, owner] : lazy.scene_scripts)
+        scene->runtime->RegisterSceneScript(std::move(source), std::move(owner));
     return true;
 }
 
@@ -8624,7 +8672,7 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
     FollowSchemeBorderColor(*scene);
     auto zoom = PlanSceneZoom(context, general);
     BuildCamerasAndTargets(context, wp, zoom.start);
-    ApplySceneMultisampling(context, request);
+    ApplySceneMultisampling(context, request.select_msaa_samples);
     InstallSceneZoom(context, std::move(zoom));
 
     // The layers other layers sample are known before any is built.
@@ -8704,22 +8752,24 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
         inputs.index       = index;
         inputs.is_ortho    = context.is_ortho;
         inputs.uses_models = context.uses_models;
+        inputs.tint_after_retint = context.tint_after_retint;
+        inputs.select_samples = request.select_msaa_samples;
         inputs.general     = general;
         const std::weak_ptr<Scene> weak = scene;
-        scene->runtime->SetLayerTemplateLoader(
-            [weak, vfs_pointer, inputs](std::string_view template_path) {
-                return LoadLayerTemplate(weak.lock(), vfs_pointer, inputs, template_path);
-            });
         const auto text_inputs = std::make_shared<LazyParseInputs>(std::move(inputs));
+        scene->runtime->SetLayerTemplateLoader(
+            [weak, vfs_pointer, text_inputs](std::string_view template_path) {
+                return LoadLayerTemplate(weak.lock(), vfs_pointer, text_inputs, template_path);
+            });
         scene->runtime->ConfigureModelData(
             [weak, vfs_pointer, text_inputs](std::string_view path, uint32_t format, std::string& error) {
                 return MakeModelDataMaterial(weak, vfs_pointer, text_inputs, std::string(path), format, error);
             },
-            [weak, vfs_pointer, text_inputs, select_samples = request.select_msaa_samples](
+            [weak, vfs_pointer, text_inputs](
                 const std::shared_ptr<SceneNode>& node,
                 const std::vector<std::shared_ptr<ModelDataMaterial>>& materials,
                 const ModelDataLayerOptions& options) {
-                SetUpModelDataLayer(weak, vfs_pointer, text_inputs, select_samples, node, materials, options);
+                SetUpModelDataLayer(weak, vfs_pointer, text_inputs, node, materials, options);
             });
         scene->runtime->SetSceneGeneralFactory(
             [weak, vfs_pointer, text_inputs, bloom_bindings,

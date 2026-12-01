@@ -8,6 +8,7 @@
 
 #include "Fs/MemBinaryStream.h"
 #include "Runtime/RuntimeImageSource.hpp"
+#include "Scene/SpecTexs.hpp"
 #include "Text/TextGlyphMesh.hpp"
 #include "Text/TextLayer.hpp"
 #include "Utils/Logging.h"
@@ -199,6 +200,26 @@ TEST(CreateLayerFromModel, ACopyableModelOfTheSameShapeIsMadeAsAControl)
     EXPECT_TRUE(run.rt().scriptErrors().empty());
     const auto names = run.RootNames();
     EXPECT_TRUE(std::any_of(names.begin(), names.end(), [](const std::string& name) { return name.rfind("__generated_layer_", 0) == 0; }));
+}
+
+TEST(CreateLayerFromModel, ARegisteredBinaryModelDrawsItsOwnSubmeshesAndEnablesSceneDepth)
+{
+    Played run(Json::array(), LeafModelAssets());
+    ASSERT_TRUE(run.ok());
+    const auto key = run.rt().CreateLayerFromTemplate("planet.mdl", "");
+    ASSERT_FALSE(key.empty());
+    auto* node = run.Root(key);
+    ASSERT_NE(node, nullptr);
+    ASSERT_NE(node->Mesh(), nullptr);
+    EXPECT_EQ(node->Mesh()->Submeshes().size(), 2u);
+    EXPECT_EQ(node->Mesh()->MaterialSlots().size(), 2u);
+    auto* target = run.scene().FindRenderTarget(SpecTex_Default);
+    ASSERT_NE(target, nullptr);
+    EXPECT_TRUE(target->withDepth);
+    EXPECT_EQ(run.rt().ModelFlag(key, "castshadow"), true);
+    EXPECT_TRUE(run.rt().DestroyLayer(key));
+    EXPECT_EQ(run.Root(key), nullptr);
+    EXPECT_FALSE(run.rt().ModelFlag(key, "castshadow").has_value());
 }
 
 // R-8.02 / B-8.02

@@ -143,6 +143,7 @@ static_assert(std::endian::native == std::endian::little, "mdl files are little-
 constexpr uint32_t kMinVersion        = 13;
 constexpr uint32_t kMaxVersion        = 23;
 constexpr uint32_t kMaxMeshes         = 4096;
+constexpr uint32_t kMaxSkins          = 4096;
 constexpr uint64_t kMaxVertices       = 1ull << 25;
 constexpr uint64_t kMaxTriangles      = 1ull << 24;
 constexpr uint64_t kMaxParts          = 1ull << 20;
@@ -332,8 +333,8 @@ uint64_t StrideOf(uint32_t flag) {
 }
 
 // What the smallest possible mesh record needs, by file version.
-uint64_t MinMeshBytes(uint32_t version) {
-    uint64_t bytes = 1 + 4 + 4 + 4; // material terminator, variant, vertex size, index size
+uint64_t MinMeshBytes(uint32_t version, uint32_t skin_count) {
+    uint64_t bytes = uint64_t(skin_count) + 4 + 4 + 4; // material terminators, variant, vertex size, index size
     if (version >= 17) bytes += 24;
     if (version >= 15) bytes += 4;
     if (version >= 21) bytes += 2;
@@ -342,10 +343,16 @@ uint64_t MinMeshBytes(uint32_t version) {
 }
 
 // One mesh record. On failure the reason has been logged.
-bool ReadMesh(Cursor& c, uint32_t version, uint32_t header_flag, const char* path,
-              WPMdl::Mesh& mesh) {
+bool ReadMesh(Cursor& c, uint32_t version, uint32_t header_flag, uint32_t skin_count,
+              const char* path, WPMdl::Mesh& mesh) {
     mesh.mat_json_file = c.cstr();
-    mesh.flag_a        = c.u32();
+    mesh.alternate_materials.reserve(skin_count - 1);
+    for (uint32_t i = 1; i < skin_count && c.ok; ++i) mesh.alternate_materials.push_back(c.cstr());
+    if (! c.ok) {
+        LOG_ERROR("model %s is not complete: a mesh material path is cut short", path);
+        return false;
+    }
+    mesh.flag_a = c.u32();
     // we_LoadMdlModel 0x140261880: from MDLV 4 the mesh flag word (mesh+24) is read, and bit 2
     // is followed by one more word. Bit 4 is SKINNING_ALPHA (0x140206AE0), bit 0x2000
     // MORPHING_MODIFIERS.
@@ -1240,16 +1247,16 @@ bool ParseModel(const std::vector<uint8_t>& file, const char* path, WPMdl& mdl) 
     }
     Cursor c { file.data(), 9, file.size() };
     const uint32_t header_flag = c.u32();
-    c.i32();
+    const uint32_t skin_count = static_cast<uint32_t>(std::max(c.i32(), 1));
     const uint32_t mesh_count = c.u32();
     if (! c.ok) {
         LOG_ERROR("model %s is not complete: the header is cut short", path);
         return false;
     }
     const auto v = static_cast<uint32_t>(version);
-    if (mesh_count == 0 || mesh_count > kMaxMeshes ||
-        static_cast<uint64_t>(mesh_count) * MinMeshBytes(v) > c.left()) {
-        LOG_ERROR("model %s declares %u meshes, which its %llu bytes cannot hold", path, mesh_count,
+    if (mesh_count == 0 || mesh_count > kMaxMeshes || skin_count > kMaxSkins ||
+        static_cast<uint64_t>(mesh_count) * MinMeshBytes(v, skin_count) > c.left()) {
+        LOG_ERROR("model %s: %u meshes with %u skins cannot fit in %llu bytes", path, mesh_count, skin_count,
                   static_cast<unsigned long long>(file.size()));
         return false;
     }
@@ -1265,7 +1272,7 @@ bool ParseModel(const std::vector<uint8_t>& file, const char* path, WPMdl& mdl) 
 
     mdl.meshes.resize(mesh_count);
     for (auto& mesh : mdl.meshes) {
-        if (! ReadMesh(c, v, header_flag, path, mesh)) return false;
+        if (! ReadMesh(c, v, header_flag, skin_count, path, mesh)) return false;
     }
 
     uint64_t pos = c.pos;

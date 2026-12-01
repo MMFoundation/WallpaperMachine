@@ -30,6 +30,7 @@ struct RuntimeScalarValue
     float       float_value { 0.0f };
     std::string string_value {};
     bool        is_user_shortcut { false };
+    bool        is_color { false };
 };
 
 using ProjectProperties = std::unordered_map<std::string, RuntimeScalarValue>;

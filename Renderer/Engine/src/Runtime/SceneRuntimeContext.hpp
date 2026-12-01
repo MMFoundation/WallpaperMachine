@@ -357,6 +357,8 @@ public:
     bool ResetPuppetBoneSimulation(std::string_view layer, int32_t bone);
     void          RegisterLayerTemplate(std::string template_path, std::shared_ptr<SceneNode> node,
                                         linalg::Vector2f size);
+    using LayerAssetFactory = std::function<bool(const std::string&, int32_t, SceneNode&)>;
+    void          RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory);
     // Called synchronously on a registry miss. The loader registers the requested
     // normalized template without attaching a drawable source to the scene graph.
     void          SetLayerTemplateLoader(std::function<bool(std::string_view)> loader);
@@ -1136,7 +1138,9 @@ private:
     struct LayerTemplate {
         std::shared_ptr<SceneNode> node;
         linalg::Vector2f           size { linalg::Vector2f::Zero() };
+        LayerAssetFactory          create;
     };
+    void StoreLayerTemplate(std::string path, LayerTemplate value);
     /// What the text worker finished for one layer.
     struct FinishedTextLayout {
         std::string     name;

@@ -265,6 +265,7 @@ struct WPTextObject : WPMiscObjectBase {
 struct WPModelObject : WPMiscObjectBase {
     std::string model;
     std::string attachment;
+    int32_t     skin { 0 };
     bool        perspective { false };
     bool        solid { true };
     bool        disablepropagation { false };
@@ -282,6 +283,7 @@ struct WPModelObject : WPMiscObjectBase {
         FromCommonJson(json);
         ReadMiscString(json, "model", model);
         ReadMiscString(json, "attachment", attachment);
+        if (json.contains("skin")) ReadInt32(UnwrapMiscSettingValue(json.at("skin")), skin);
         ReadMiscFlag(json, "perspective", perspective);
         ReadMiscFlag(json, "solid", solid);
         ReadMiscFlag(json, "disablepropagation", disablepropagation);

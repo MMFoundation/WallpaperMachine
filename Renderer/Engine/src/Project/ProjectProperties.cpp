@@ -171,14 +171,13 @@ bool ParseProjectProperties(
                 const auto         type   = member.find("type");
                 if (type != member.end() && type->is_string()) {
                     const std::string& kind = type->get_ref<const std::string&>();
-                    constexpr std::string_view kUserShortcut = "usershortcut";
-                    if (kind.size() == kUserShortcut.size() &&
-                        std::equal(kind.begin(), kind.end(), kUserShortcut.begin(),
-                                   [](unsigned char ch, char expected) {
-                                       return static_cast<char>(std::tolower(ch)) == expected;
-                                   })) {
-                        parsed.is_user_shortcut = true;
-                    }
+                    const auto is = [&](std::string_view name) {
+                        return kind.size() == name.size() &&
+                               std::equal(kind.begin(), kind.end(), name.begin(),
+                                          [](unsigned char ch, char expected) { return std::tolower(ch) == expected; });
+                    };
+                    parsed.is_user_shortcut = is("usershortcut");
+                    parsed.is_color = is("color");
                 }
                 table.insert_or_assign(name, std::move(parsed));
             }
@@ -217,6 +216,7 @@ ProjectProperties MergeProjectProperties(
         RuntimeScalarValue next = value;
         if (const auto authored = defaults.find(name); authored != defaults.end()) {
             next.is_user_shortcut = authored->second.is_user_shortcut;
+            next.is_color = authored->second.is_color;
         }
         merged.insert_or_assign(name, std::move(next));
     }

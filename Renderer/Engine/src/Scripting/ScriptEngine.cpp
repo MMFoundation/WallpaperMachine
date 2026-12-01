@@ -6,6 +6,7 @@
 #include "Scripting/ScriptLibraryScene.hpp"
 #include "Scripting/ScriptModuleSyntax.hpp"
 
+#include "Runtime/NumberText.hpp"
 #include "Runtime/SceneRuntimeContext.hpp"
 #include "Runtime/ScalarAnimation.hpp"
 #include "Utils/Logging.h"
@@ -1158,7 +1159,7 @@ bool ProjectPropertiesEqual(const ProjectProperties& a, const ProjectProperties&
             if (other->second.float_value != value.float_value) return false;
             break;
         case RuntimeScalarValue::Kind::String:
-            if (other->second.string_value != value.string_value) return false;
+            if (other->second.is_color != value.is_color || other->second.string_value != value.string_value) return false;
             break;
         }
     }
@@ -1657,7 +1658,13 @@ JSValue ScriptEngineContext::PropsToJs(const ProjectProperties& props) {
             js = JS_NewFloat64(ctx, static_cast<double>(value.float_value));
             break;
         case RuntimeScalarValue::Kind::String:
-            js = JS_NewStringLen(ctx, value.string_value.data(), value.string_value.size());
+            if (value.is_color) {
+                std::array<float, 3> lanes {};
+                ReadNumberList(value.string_value, lanes.data(), lanes.size());
+                js = NewVector(3, lanes[0], lanes[1], lanes[2], 0);
+            } else {
+                js = JS_NewStringLen(ctx, value.string_value.data(), value.string_value.size());
+            }
             break;
         }
         JS_SetPropertyStr(ctx, object, name.c_str(), js);

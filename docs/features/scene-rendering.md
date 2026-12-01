@@ -161,6 +161,10 @@ unchanged pictures return to the normal idle path.
 `thisScene.createLayer` reads its configuration like an object in the scene file:
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
 and writes degrees.
+Passing a registered particle asset creates a particle system with its own emitters,
+children, playback and instance overrides. Passing a binary model asset draws its
+mesh and materials. A model object's `skin` selects one of the material sets stored
+in its mesh records; the default is the first set.
 
 `layer.name` is the name the scene file gives the layer, empty for an unnamed one,
 whatever key the engine files it under, from the moment any script can reach the
@@ -567,6 +571,10 @@ widths use their shared leading components, a scalar beside a vector is repeated
 two scalars multiply. Fog effects can use a four-component sampled colour with three
 luminance weights without falling back to the error shader. These conversions happen
 during shader translation and add no rendering passes.
+
+A sampler annotation's `combo` is undefined in the shader when the material has
+not supplied that texture. Both `#ifndef` and `#if` can therefore select the
+untextured path. An explicit material combo, including zero, stays defined.
 
 A vertex shader may assign to its own inputs, as Wallpaper Engine's HLSL lets it (the
 Shadow effect's default `a_TexCoord *= atFactor`, a factor of 1 at its default
@@ -2033,6 +2041,10 @@ A combo whose `project.json` `value` is a number reaches the scene as a number, 
 a flag bound to it is on for any whole number but 0, `2` included, for as long as
 the combo keeps its authored value. A choice the app sends is the option's key, a
 string, and `2` is off then; the two differ only for choices other than 0 and 1.
+
+SceneScript receives a project's `color` property as a `Vec3`, through both
+`engine.userProperties` and `applyUserProperties`, including live colour edits.
+A text property containing the same RGB numbers stays a string.
 
 A running scene takes the document through the wallpaper property
 `project_property_preview_json`, one flat JSON object holding the whole state. The

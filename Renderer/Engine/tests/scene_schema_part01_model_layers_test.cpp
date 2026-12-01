@@ -215,6 +215,26 @@ TEST(ModelLayerParse, ANullOrthogonalProjectionMakesAPerspectiveScene)
 
 // ---- model material state ----------------------------------------------------------------
 
+TEST(ModelLayerParse, EachObjectSelectsItsOwnMaterialSkin)
+{
+    mdltest::MeshSpec mesh;
+    mesh.material = "mat/head.json";
+    mesh.alternateMaterials = { "mat/eyes.json" };
+    const auto model = mdltest::mdlFile(23, { mesh });
+    auto assets = LeafModelAssets();
+    assets["/planet.mdl"].assign(reinterpret_cast<const char*>(model.data().data()), model.size());
+    ParseRig rig(std::move(assets));
+    auto scene = rig.Parse(QuietScene(Json::array({ ModelObject(1, "default"),
+                                                    ModelObject(2, "alternate", { { "skin", 1 } }) })));
+    ASSERT_NE(scene, nullptr);
+    auto first = SlotsOf(*scene, "default");
+    auto second = SlotsOf(*scene, "alternate");
+    ASSERT_EQ(first.size(), 1u);
+    ASSERT_EQ(second.size(), 1u);
+    EXPECT_TRUE(first.front()->depth_write);
+    EXPECT_FALSE(second.front()->depth_write);
+}
+
 // R-1.13 / B-1.13
 TEST(ModelLayerParse, ModelMaterialsDefaultToOpaqueAndDepthTestedAndExplicitStateWins)
 {

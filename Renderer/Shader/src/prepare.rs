@@ -115,16 +115,18 @@ pub fn prepare_program_with(
         views.push(view.text);
     }
 
-    // 3: evaluated text for request plus texture-derived combos; annotation defaults that survive.
+    // 3: an absent sampler reports an off switch but does not define a macro. Request zeros do.
+    let mut defines = request.combos().to_vec();
+    defines.extend(compile_combos[defines.len()..].iter().filter(|c| c.value != "0").cloned());
     let mut discovered: Vec<(String, String)> = Vec::new();
     let mut first_pass = Vec::new();
     for stage in &inputs {
-        let evaluated = preprocess_stage_with(stage.kind, &stage.source, &compile_combos, &cache, Mode::Evaluated, prelude)
+        let evaluated = preprocess_stage_with(stage.kind, &stage.source, &defines, &cache, Mode::Evaluated, prelude)
             .map_err(|e| e.into_shader_error(name))?;
         let tokens = lex(&evaluated.text);
         let items = scan_items(&tokens, &evaluated.text, BraceMode::Compiled)
             .map_err(|e| e.into_shader_error(stage.kind, name, &evaluated.text))?;
-        let found = extract(&items, &evaluated.text, textures, ExtractMode::Full)?;
+        let found = extract(&items, &evaluated.text, textures, ExtractMode::CompileDefaults)?;
         discovered.extend(found.combos.into_iter().map(|c| (c.name, c.value)));
         first_pass.push(evaluated);
     }
@@ -133,12 +135,13 @@ pub fn prepare_program_with(
         add_if_absent(&mut compile_combos, n, v);
     }
     let changed = compile_combos.len() != before;
+    defines.extend_from_slice(&compile_combos[before..]);
 
     // 4: the final text.
     let mut stages = Vec::new();
     for ((stage, view), earlier) in inputs.iter().zip(views).zip(first_pass) {
         let evaluated = if changed {
-            preprocess_stage_with(stage.kind, &stage.source, &compile_combos, &cache, Mode::Evaluated, prelude)
+            preprocess_stage_with(stage.kind, &stage.source, &defines, &cache, Mode::Evaluated, prelude)
                 .map_err(|e| e.into_shader_error(name))?
         } else {
             earlier
