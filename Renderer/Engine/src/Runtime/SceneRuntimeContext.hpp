@@ -1111,6 +1111,7 @@ private:
     void CommitSceneGeneralChanges();
     void InstallModelDataLayer(std::string_view name, const std::shared_ptr<ModelDataResource>& resource);
     void ForgetModelDataLayer(std::string_view name);
+    void ForgetModelFlags(const std::string& name);
     std::optional<linalg::Vector3f> ModelDataLayerColor(std::string_view name) const;
     bool SetModelDataLayerColor(std::string_view name, const linalg::Vector3f& color);
     std::optional<linalg::Vector2f> ModelDataLayerBoxCentre(std::string_view name) const;
@@ -1139,8 +1140,17 @@ private:
         std::shared_ptr<SceneNode> node;
         linalg::Vector2f           size { linalg::Vector2f::Zero() };
         LayerAssetFactory          create;
+        bool NeedsReload() const;
     };
+    using LayerTemplates = std::unordered_map<std::string, LayerTemplate>;
+    using TemplateEntry = LayerTemplates::value_type;
     void StoreLayerTemplate(std::string path, LayerTemplate value);
+    const TemplateEntry* FindLayerTemplate(const std::string& path) const;
+    const TemplateEntry* FindWorkshopSiblingTemplate(const std::string& path, std::string_view caller) const;
+    bool TryLoadLayerTemplate(const std::string& path, std::string_view caller);
+    const TemplateEntry* FindOrLoadLayerTemplate(const std::string& path, std::string_view caller);
+    const TemplateEntry* ResolveLayerTemplate(std::string_view requested, std::string_view caller,
+                                             std::string_view workshop_id);
     /// What the text worker finished for one layer.
     struct FinishedTextLayout {
         std::string     name;
@@ -1528,7 +1538,7 @@ private:
         m_layer_effects;
     std::unordered_map<std::string, std::shared_ptr<ScalarAnimationPlayback>> m_setting_animations;
     uint64_t m_next_object_reference { 1 };
-    std::unordered_map<std::string, LayerTemplate> m_layer_templates;
+    LayerTemplates m_layer_templates;
     /// Layer key -> the template path the layer was made from (or the path a template node
     /// was registered under, which is how a script in a workshop layer finds its siblings).
     std::unordered_map<std::string, std::string> m_node_template_paths;

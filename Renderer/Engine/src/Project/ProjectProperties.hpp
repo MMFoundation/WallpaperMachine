@@ -24,6 +24,15 @@ struct RuntimeScalarValue
     bool               asBool() const;
     float              asFloat() const;
     const std::string& asString() const;
+    bool sameValueAs(const RuntimeScalarValue& other) const {
+        if (kind != other.kind) return false;
+        switch (kind) {
+        case Kind::Bool: return bool_value == other.bool_value;
+        case Kind::Float: return float_value == other.float_value;
+        case Kind::String: return is_color == other.is_color && string_value == other.string_value;
+        }
+        return true;
+    }
 
     Kind        kind { Kind::String };
     bool        bool_value { false };

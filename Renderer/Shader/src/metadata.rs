@@ -144,7 +144,10 @@ fn uniform_annotation(
         }
     }
     match slot {
-        Some(slot) => texture_annotation(&json, default, slot, textures, mode, out),
+        Some(slot) => {
+            record_default_texture(default, slot, out);
+            texture_annotation(&json, slot, textures, mode, out)
+        }
         None => {
             let value = match default {
                 Default::Text(s) => Some(convert_default_text(s)?),
@@ -165,30 +168,24 @@ fn uniform_annotation(
     }
 }
 
+fn record_default_texture(default: Default<'_>, slot: u8, out: &mut Metadata) {
+    let Default::Text(path) = default else { return };
+    if path.is_empty() || path.contains('\0') {
+        return;
+    }
+    out.default_textures.push(DefaultTexture { slot, path: path.to_string() });
+}
+
 /// R66 and R67.
 fn texture_annotation(
     json: &AnnotationJson<'_>,
-    default: Default<'_>,
     slot: u8,
     textures: &[TextureRecord],
     mode: ExtractMode,
     out: &mut Metadata,
 ) -> Result<(), RequestError> {
-    if let Default::Text(path) = default
-        && !path.is_empty()
-        && !path.contains('\0')
-    {
-        out.default_textures.push(DefaultTexture { slot, path: path.to_string() });
-    }
     let fact = textures.iter().find(|t| t.slot == slot && t.present);
-    if let Some(combo) = json.string("combo") {
-        check_combo_name(combo)?;
-        if fact.is_some() {
-            merge_combo(&mut out.combos, combo, "1");
-        } else if mode != ExtractMode::CompileDefaults {
-            merge_combo(&mut out.combos, combo, "0");
-        }
-    }
+    emit_sampler_combo(json.string("combo"), fact.is_some(), mode, out)?;
     if let Some(fact) = fact
         && fact.enabled
     {
@@ -200,6 +197,21 @@ fn texture_annotation(
             }
         }
     }
+    Ok(())
+}
+
+fn emit_sampler_combo(
+    combo: Option<&str>,
+    present: bool,
+    mode: ExtractMode,
+    out: &mut Metadata,
+) -> Result<(), RequestError> {
+    let Some(name) = combo else { return Ok(()) };
+    check_combo_name(name)?;
+    if !present && mode == ExtractMode::CompileDefaults {
+        return Ok(());
+    }
+    merge_combo(&mut out.combos, name, if present { "1" } else { "0" });
     Ok(())
 }
 

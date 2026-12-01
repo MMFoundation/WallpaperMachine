@@ -1150,18 +1150,7 @@ bool ProjectPropertiesEqual(const ProjectProperties& a, const ProjectProperties&
     if (a.size() != b.size()) return false;
     for (const auto& [name, value] : a) {
         const auto other = b.find(name);
-        if (other == b.end() || other->second.kind != value.kind) return false;
-        switch (value.kind) {
-        case RuntimeScalarValue::Kind::Bool:
-            if (other->second.bool_value != value.bool_value) return false;
-            break;
-        case RuntimeScalarValue::Kind::Float:
-            if (other->second.float_value != value.float_value) return false;
-            break;
-        case RuntimeScalarValue::Kind::String:
-            if (other->second.is_color != value.is_color || other->second.string_value != value.string_value) return false;
-            break;
-        }
+        if (other == b.end() || !other->second.sameValueAs(value)) return false;
     }
     return true;
 }

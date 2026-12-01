@@ -293,7 +293,7 @@
   "Renderer/Shader/src/legalize/stage.rs": 8.5,
   "Renderer/Shader/src/legalize/tests/corpus.rs": 8.4,
   "Renderer/Shader/src/lexer.rs": 8.4,
-  "Renderer/Shader/src/metadata.rs": 7.8,
+  "Renderer/Shader/src/metadata.rs": 8.3,
   "Renderer/Shader/src/pipeline/tests/corpus.rs": 8.6,
   "Renderer/Shader/src/point_geometry.rs": 5.9,
   "Renderer/Shader/src/point_geometry/rewrite.rs": 7.3,

@@ -133,9 +133,13 @@ inline float streamValue(uint32_t mask, int i, int k) {
     return static_cast<float>(__builtin_ctz(mask)) + 0.1f * static_cast<float>(i) + 0.01f * static_cast<float>(k);
 }
 
-inline void writeMesh(Bytes& b, int version, const MeshSpec& m, Marks* marks = nullptr) {
+inline void writeMeshMaterialPaths(Bytes& b, const MeshSpec& m) {
     b.cstr(m.material);
     for (const auto& material : m.alternateMaterials) b.cstr(material);
+}
+
+inline void writeMesh(Bytes& b, int version, const MeshSpec& m, Marks* marks = nullptr) {
+    writeMeshMaterialPaths(b, m);
     b.u32(m.flagA);
     if (m.flagA & 2) b.u32(1);
     if (version >= 17) {
