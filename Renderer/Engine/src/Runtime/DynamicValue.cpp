@@ -343,6 +343,11 @@ std::function<void()> DynamicValue::listen(const std::function<void(const Dynami
     };
 }
 
+std::size_t DynamicValue::SubscriberCount() const {
+    if (!m_hub) return 0;
+    return std::ranges::count_if(m_hub->slots, [](const Hub::Slot& slot) { return slot.callback != nullptr; });
+}
+
 void DynamicValue::propagate() const {
     if (m_hub == nullptr || m_hub->slots.empty()) return;
     // Keep the hub alive even if a callback destroys this value, and leave the notification
@@ -440,6 +445,11 @@ void DynamicValue::disconnect() {
             LOG_ERROR("DynamicValue: ending a tracking failed");
         }
     }
+}
+
+void DynamicValue::Retire() {
+    disconnect();
+    if (auto hub = std::move(m_hub)) hub->slots.clear();
 }
 
 void DynamicValue::attachCondition(const ConditionInfo& condition) { m_condition = condition; }

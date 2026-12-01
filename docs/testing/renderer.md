@@ -779,6 +779,14 @@ in the single-sample image, so a post-process copy cannot be overwritten by old 
 Off and model-free scenes allocate no MS attachments, and **Quality in force** reports
 the count actually drawn (0 for one sample).
 
+`ScriptedModelMsaa` in `scene_schema_part08_test` checks that creating a binary model or
+an `IModelData` layer enables depth without changing the sample count chosen at load.
+The existing image, the first model and the next model must all compile the same
+backbuffer branch; scenes with no authored model stay single-sampled. The 4K
+volumetrics depth test draws a scripted depth writer at both 1× and 4×, including
+a 4× request without an authored model that must still render at 1×. None of the
+cases adds a blit encoder.
+
 `BACKBUFFER_MS` follows that selected scene mode. Wallpaper Engine's default framebuffer
 reader has a one-sample `Texture2DMS` view after resolve: its sample-zero lookup is an
 unfiltered integer read. The shader request's physical `sample_count=1` maps this to a

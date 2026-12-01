@@ -965,10 +965,11 @@ function parentKeyOf(parent) {
 // (0x1401C1430), so its angles are radians, while the member is in degrees.
 var INDEPENDENT_OPTIONS = ['parallaxDepth', 'origin', 'scale', 'color', 'alpha', 'visible',
                            'alignment'];
-function applyCreateOptions(layer, cfg) {
+var PLACED_OPTIONS = ['parallaxDepth', 'color', 'alpha', 'visible', 'alignment'];
+function applyCreateOptions(layer, cfg, placed) {
   var st = layer[KEY];
   // The parent comes first so placement options are relative to it.
-  var parentKey = parentKeyOf(cfg.parent);
+  var parentKey = placed ? undefined : parentKeyOf(cfg.parent);
   if (parentKey !== undefined && parentKey !== st.key && n.hasNode(parentKey)) n.setParent(st.key, parentKey, -1, false);
   if (cfg.name !== undefined && cfg.name !== null) {
     n.renameLayer(st.key, String(cfg.name));
@@ -977,11 +978,12 @@ function applyCreateOptions(layer, cfg) {
     var extent = vec2Parts(cfg.size);
     n.setSize(st.key, extent[0], extent[1]);
   }
-  INDEPENDENT_OPTIONS.forEach(function (member) {
+  (placed ? PLACED_OPTIONS : INDEPENDENT_OPTIONS).forEach(function (member) {
     if (cfg[member] !== undefined && cfg[member] !== null) layer[member] = cfg[member];
   });
-  if (cfg.angles !== undefined && cfg.angles !== null) {
-    var turn = vec3Parts(cfg.angles);
+  var angles = placed ? undefined : cfg.angles;
+  if (angles != null) {
+    var turn = vec3Parts(angles);
     n.setRotation(st.key, turn[0], turn[1], turn[2]);
   }
   // Recorded once everything else has taken effect.
@@ -1052,7 +1054,7 @@ function createLayer(cfg, creatorKey, workshopId) {
       options.reflected !== false);
     if (!key) throw new Error('Unable to create model layer');
   } else if (template !== undefined) {
-    key = n.createFromTemplate(template, creatorKey, workshopId === undefined ? '' : String(workshopId));
+    key = createTemplate(template, creatorKey, workshopId, cfg);
     if (!key) throw new Error('Unable to create layer: ' + template);
   } else {
     key = n.createText(textConfig(options), creatorKey);
@@ -1060,8 +1062,19 @@ function createLayer(cfg, creatorKey, workshopId) {
   }
   var layer = layerFor(key);
   if (template !== undefined) layer.template = template;
-  applyCreateOptions(layer, options);
+  applyCreateOptions(layer, options, template !== undefined);
   return layer;
+}
+
+function placementLanes(value) {
+  return value == null ? [undefined, undefined, undefined] : vec3Parts(value);
+}
+
+function createTemplate(template, creatorKey, workshopId, cfg) {
+  var item = workshopId === undefined ? '' : String(workshopId);
+  if (typeof cfg === 'string') return n.createFromTemplate(template, creatorKey, item);
+  return n.createFromTemplate(template, creatorKey, item, parentKeyOf(cfg.parent) || '',
+    ...placementLanes(cfg.origin), ...placementLanes(cfg.scale), ...placementLanes(cfg.angles));
 }
 
 function destroyLayer(x) {

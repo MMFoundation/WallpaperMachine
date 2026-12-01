@@ -162,8 +162,13 @@ unchanged pictures return to the normal idle path.
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
 and writes degrees.
 Passing a registered particle asset creates a particle system with its own emitters,
-children, playback and instance overrides. Passing a binary model asset draws its
-mesh and materials. A model object's `skin` selects one of the material sets stored
+children, playback and instance overrides. The requested parent, origin, scale and
+angles are in effect before the engine positions children and simulates the asset's
+start time. Destroying the layer disconnects its live rope settings, including those
+of child systems and additional renderers.
+Passing a binary model asset draws its mesh and materials. The first scripted model
+can enable depth, but it does not change the sample count chosen when the scene
+loaded. A model object's `skin` selects one of the material sets stored
 in its mesh records; the default is the first set.
 
 `layer.name` is the name the scene file gives the layer, empty for an unnamed one,
@@ -2044,7 +2049,10 @@ string, and `2` is off then; the two differ only for choices other than 0 and 1.
 
 SceneScript receives a project's `color` property as a `Vec3`, through both
 `engine.userProperties` and `applyUserProperties`, including live colour edits.
-A text property containing the same RGB numbers stays a string.
+As in the project manifest, a colour string must contain exactly three components
+in the range 0–1, separated by whitespace (including Unicode spaces). A malformed
+string default stays a string; an invalid override falls back to the authored default.
+A text property containing valid RGB numbers still stays a string.
 
 A running scene takes the document through the wallpaper property
 `project_property_preview_json`, one flat JSON object holding the whole state. The

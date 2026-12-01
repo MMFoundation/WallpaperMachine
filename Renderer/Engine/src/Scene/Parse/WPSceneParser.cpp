@@ -2807,20 +2807,20 @@ SceneRuntimeContext::CameraShotTimeline ResolveCameraShotTimeline(
     return timeline;
 }
 
-void ApplyDefaultDepthTarget(ParseContext& context) {
-    auto* target = context.scene->FindRenderTarget(SpecTex_Default.data());
+void ApplyDefaultDepthTarget(Scene& scene, bool uses_models) {
+    auto* target = scene.FindRenderTarget(SpecTex_Default);
     if (target == nullptr) return;
-    if (context.uses_models ||
-        (context.scene->activeCamera != nullptr && context.scene->activeCamera->IsPerspective())) {
-        target->withDepth = true;
-        // A runtime-created model can turn an empty depth sentinel into a
-        // real scene-depth reader on the same graph rebuild.
-        if (auto* volume = context.scene->FindRenderTarget("_rt_volumetricsBack")) {
-            volume->width = target->width; volume->height = target->height;
-            volume->authored_width = target->authored_width;
-            volume->authored_height = target->authored_height;
-            volume->bind = target->bind; volume->unscaled = false;
-        }
+    if (!uses_models && (!scene.activeCamera || !scene.activeCamera->IsPerspective())) return;
+    target->withDepth = true;
+    // A runtime-created model can turn an empty depth sentinel into a
+    // real scene-depth reader on the same graph rebuild.
+    if (auto* volume = scene.FindRenderTarget("_rt_volumetricsBack")) {
+        volume->width = target->width;
+        volume->height = target->height;
+        volume->authored_width = target->authored_width;
+        volume->authored_height = target->authored_height;
+        volume->bind = target->bind;
+        volume->unscaled = false;
     }
 }
 
@@ -3028,9 +3028,7 @@ struct LazyParseInputs {
     ShaderValueMap   globals;
     LayerObjectIndex index;
     bool             is_ortho { true };
-    bool             uses_models { false };
     bool             tint_after_retint { true };
-    std::function<uint32_t(uint32_t)> select_samples;
     wpscene::WPSceneGeneral general;
 };
 
@@ -3047,7 +3045,6 @@ ParseContext MakeLazyParseContext(const std::shared_ptr<Scene>& scene, fs::VFS& 
     lazy.is_ortho                 = inputs.is_ortho;
     lazy.pixel_canvas             = inputs.general.pixelCanvas;
     lazy.tint_after_retint        = inputs.tint_after_retint;
-    lazy.uses_models              = inputs.uses_models;
     lazy.shadow_capable           = scene->shadows.enabled;
     lazy.shadow_mapping           = scene->shadows.active();
     lazy.effect_camera_node       = scene->cameras.at("effect")->GetAttachedNode();
@@ -3082,7 +3079,6 @@ std::shared_ptr<LazyParseInputs> ShadowParseInputs(ParseContext& context) {
         inputs->globals = context.global_base_uniforms;
         if (g_parse_layer_index != nullptr) inputs->index = *g_parse_layer_index;
         inputs->is_ortho = context.is_ortho;
-        inputs->uses_models = context.uses_models;
         context.shadow_inputs = std::move(inputs);
     }
     return context.shadow_inputs;
@@ -4941,7 +4937,6 @@ std::shared_ptr<ModelDataMaterial> MakeModelDataMaterial(
     if (!authored) return {};
     LazyShaderParseScope scope(inputs->index);
     auto context = MakeLazyParseContext(scene, *vfs, *inputs);
-    context.uses_models = true;
     if (caster) {
         context.shadow_mapping = true;
         context.shadow_variant_build = true;
@@ -4983,17 +4978,12 @@ std::shared_ptr<ModelDataMaterial> MakeModelDataMaterial(
 }
 
 void SetUpModelDataLayer(
-    const std::weak_ptr<Scene>& weak, fs::VFS* vfs,
-    const std::shared_ptr<LazyParseInputs>& inputs,
+    const std::weak_ptr<Scene>& weak,
     const std::shared_ptr<SceneNode>& node,
-    const std::vector<std::shared_ptr<ModelDataMaterial>>& materials,
-    const ModelDataLayerOptions&) {
+    const std::vector<std::shared_ptr<ModelDataMaterial>>& materials) {
     const auto scene = weak.lock();
     if (!scene || !node || !node->Mesh()) return;
-    auto context = MakeLazyParseContext(scene, *vfs, *inputs);
-    context.uses_models = true;
-    ApplyDefaultDepthTarget(context);
-    ApplySceneMultisampling(context, inputs->select_samples);
+    ApplyDefaultDepthTarget(*scene, true);
     if (!scene->shadows.enabled) return;
     std::erase_if(scene->shadows.casters, [&](const ShadowCasterPreparation& existing) {
         const auto owner = existing.node.lock();
@@ -5745,7 +5735,8 @@ struct ScriptAssetLayerFactory {
     std::string path;
     EntryKind kind;
 
-    bool operator()(const std::string& key, int32_t id, SceneNode& parent) const;
+    bool operator()(const std::string& key, int32_t id, SceneNode& parent,
+                    const SceneRuntimeContext::LayerPlacement& placement) const;
 };
 
 /// Registers the asset for a script's `createLayer(path)`. Images get a detached template;
@@ -6517,6 +6508,20 @@ std::shared_ptr<ParticleCopiedPointHistory> BindParentControlpointSource(
     return history;
 }
 
+void BindParticleRopeUv(ParticleSubSystem& target, const wpscene::ParticleRender& render,
+                        SceneRuntimeContext& runtime, std::string_view key) {
+    const std::array settings { &render.uvscale_setting, &render.uvscrolling_setting,
+                                &render.uvsmoothing_setting };
+    ParticleSubSystem::RopeUvInputs inputs;
+    for (std::size_t lane = 0; lane < settings.size(); ++lane) {
+        if (HasDynamicSetting(*settings[lane]))
+            inputs[lane] = ResolveFloatSetting(runtime, *settings[lane], key);
+    }
+    if (std::ranges::any_of(inputs, [](const auto& value) { return value != nullptr; }))
+        target.BindRopeUv(std::move(inputs), { render.uvscale, render.uvscrolling ? 1.0f : 0.0f,
+                                               render.uvsmoothing ? 1.0f : 0.0f });
+}
+
 /// Builds the subsystem of one prepared system, its mirrors and its children, hung from `node`.
 std::unique_ptr<ParticleSubSystem> CommitParticleSystem(
     ParticleCommit& commit, ParticleSystemBuild& build, const std::shared_ptr<SceneNode>& node,
@@ -6696,23 +6701,7 @@ std::unique_ptr<ParticleSubSystem> CommitParticleSystem(
         }
         // A bound `uvscale`, `uvscrolling` or `uvsmoothing` follows its value (R57).
         if (auto* runtime = scene.runtime.get(); runtime != nullptr && IsRopeKind(renderer.kind)) {
-            auto uv = std::make_shared<std::array<float, 3>>(std::array<float, 3> {
-                render.uvscale, render.uvscrolling ? 1.0f : 0.0f, render.uvsmoothing ? 1.0f : 0.0f });
-            const auto apply = [target, uv]() {
-                target->SetRopeUv((*uv)[0], (*uv)[1] != 0.0f, (*uv)[2] != 0.0f && (*uv)[1] == 0.0f);
-            };
-            const std::array<std::pair<const nlohmann::json*, std::size_t>, 3> settings { {
-                { &render.uvscale_setting, 0 }, { &render.uvscrolling_setting, 1 },
-                { &render.uvsmoothing_setting, 2 } } };
-            for (const auto& [setting, lane] : settings) {
-                if (! HasDynamicSetting(*setting)) continue;
-                runtime->RegisterDynamicValueListener(
-                    ResolveFloatSetting(*runtime, *setting, commit.key),
-                    [uv, lane = lane, apply](const DynamicValue& now) {
-                        (*uv)[lane] = now.getFloat();
-                        apply();
-                    });
-            }
+            BindParticleRopeUv(*target, render, *runtime, commit.key);
         }
         AttachParticleMesh(commit, drawn, renderer, perspective, drawn == commit.layer_node);
         if (mirror != nullptr) sub->AddMirror(std::move(mirror));
@@ -6799,7 +6788,8 @@ bool LoadParticleEntry(ParseContext& context, std::size_t at, const nlohmann::js
     return true;
 }
 
-bool ScriptAssetLayerFactory::operator()(const std::string& key, int32_t id, SceneNode& parent) const {
+bool ScriptAssetLayerFactory::operator()(const std::string& key, int32_t id, SceneNode& parent,
+                                         const SceneRuntimeContext::LayerPlacement& placement) const {
     const auto scene = owner.lock();
     if (!scene) return false;
     const bool model = kind == EntryKind::Model;
@@ -6813,9 +6803,9 @@ bool ScriptAssetLayerFactory::operator()(const std::string& key, int32_t id, Sce
     if (! built || lazy.layers.empty()) return false;
     const auto& node = lazy.layers.back().node;
     parent.AppendChild(node);
+    placement.Apply(*scene->runtime, key);
     if (model) {
-        ApplyDefaultDepthTarget(lazy);
-        ApplySceneMultisampling(lazy, inputs->select_samples);
+        ApplyDefaultDepthTarget(*scene, true);
         if (scene->shadows.enabled) scene->shadows.dirty = true;
     } else {
         PrewarmParticleSystems(lazy);
@@ -8501,8 +8491,8 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
 
     ParseContext context {};
     context.objects        = &objects;
-    // The device's model gate is known before the first material, including an
-    // image authored before the model. It does not change for runtime layer clones.
+    // MSAA is the authored scene's load-time mode. A scripted model can add depth
+    // but cannot change BACKBUFFER_MS in materials that have already been compiled.
     if (request.quality.msaa > 1) {
         context.uses_models = std::any_of(objects.begin(), objects.end(), [](const auto& object) {
             return object.is_object() && object.contains("model") && !object["model"].is_null();
@@ -8629,7 +8619,7 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
     SyncEffectFinals(context);
     FinishSceneShadows(context);
 
-    ApplyDefaultDepthTarget(context);
+    ApplyDefaultDepthTarget(*scene, context.uses_models);
     InstallVolumetrics(context);
     PrewarmParticleSystems(context);
     // WE builds bloom only for a scene with objects (sub_14017FA70 tests
@@ -8685,9 +8675,7 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
         inputs->globals           = context.global_base_uniforms;
         inputs->index             = index;
         inputs->is_ortho          = context.is_ortho;
-        inputs->uses_models       = context.uses_models;
         inputs->tint_after_retint = context.tint_after_retint;
-        inputs->select_samples    = request.select_msaa_samples;
         inputs->general           = general;
         const std::weak_ptr<Scene> weak = scene;
         scene->runtime->SetLayerTemplateLoader(
@@ -8698,11 +8686,11 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
             [weak, vfs_pointer, inputs](std::string_view path, uint32_t format, std::string& error) {
                 return MakeModelDataMaterial(weak, vfs_pointer, inputs, std::string(path), format, error);
             },
-            [weak, vfs_pointer, inputs](
+            [weak](
                 const std::shared_ptr<SceneNode>& node,
                 const std::vector<std::shared_ptr<ModelDataMaterial>>& materials,
-                const ModelDataLayerOptions& options) {
-                SetUpModelDataLayer(weak, vfs_pointer, inputs, node, materials, options);
+                const ModelDataLayerOptions&) {
+                SetUpModelDataLayer(weak, node, materials);
             });
         scene->runtime->SetSceneGeneralFactory(
             [weak, vfs_pointer, inputs, bloom_bindings,

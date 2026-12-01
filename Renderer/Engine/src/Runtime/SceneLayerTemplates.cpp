@@ -62,6 +62,13 @@ std::string MakeWorkshopAssetPath(std::string_view asset_path, std::string_view 
 }
 } // namespace
 
+void SceneRuntimeContext::LayerPlacement::Apply(SceneRuntimeContext& runtime, const std::string& key) const {
+    if (!parent.empty()) runtime.SetNodeParent(key, parent);
+    if (origin) runtime.SetNodeTranslate(key, *origin);
+    if (scale) runtime.SetNodeScale(key, *scale);
+    if (angles) runtime.SetNodeRotation(key, *angles);
+}
+
 void SceneRuntimeContext::RegisterLayerTemplate(std::string                template_path,
                                                 std::shared_ptr<SceneNode> node,
                                                 linalg::Vector2f            size) {

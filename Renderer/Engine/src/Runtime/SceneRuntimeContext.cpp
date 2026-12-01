@@ -1127,10 +1127,22 @@ void SceneRuntimeContext::ForgetModelFlags(const std::string& name) {
     m_scene->shadows.dirty = true;
 }
 
+SceneRuntimeContext::RetiredLayers& SceneRuntimeContext::PendingRetirements() {
+    m_retired_layers.pending = true;
+    return m_retired_layers;
+}
+
+void SceneRuntimeContext::RemoveLayerParticles(std::string_view name) {
+    if (!m_scene || !m_scene->paritileSys) return;
+    auto& unwinding = m_retired_layers.unwinding_inputs;
+    m_scene->paritileSys->RemoveLayer(name, m_script_engine->IsCalling(*this) ? &unwinding : nullptr);
+    if (!unwinding.empty()) m_retired_layers.pending = true;
+}
+
 void SceneRuntimeContext::UnregisterNode(std::string_view view) {
     const std::string name(view);
 
-    if (m_scene != nullptr && m_scene->paritileSys != nullptr) m_scene->paritileSys->RemoveLayer(name);
+    RemoveLayerParticles(name);
     ForgetModelDataLayer(name);
     ForgetModelFlags(name);
     m_nodes.erase(name);
@@ -3135,7 +3147,8 @@ int SceneRuntimeContext::NodeSiblingIndex(std::string_view name) const {
 
 std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view requested_template_path,
                                                          std::string_view current_layer_name,
-                                                         std::string_view script_workshop_id) {
+                                                         std::string_view script_workshop_id,
+                                                         const LayerPlacement& placement) {
     if (m_scene == nullptr || m_scene->sceneGraph == nullptr) return {};
     const auto* selected = ResolveLayerTemplate(requested_template_path, current_layer_name, script_workshop_id);
     if (!selected) return {};
@@ -3149,7 +3162,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
     const std::string key = "__generated_layer_" + std::to_string(m_next_generated_layer_key++) + ":" + found_path;
     const auto id = m_next_generated_layer_id++;
     if (entry.create) {
-        if (! entry.create(key, id, *parent)) return {};
+        if (! entry.create(key, id, *parent, placement)) return {};
         m_script_created_layers.insert(key);
         m_node_template_paths[key] = found_path;
         MarkSceneGraphMutated("create-layer");
@@ -3257,6 +3270,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
         for (const auto& material : mesh->MaterialSlots()) AddSceneUniformMaterial(material);
     }
 
+    placement.Apply(*this, key);
     MarkSceneGraphMutated("clone-layer");
     return key;
 }
@@ -3297,8 +3311,9 @@ bool SceneRuntimeContext::DestroyLayer(std::string_view name, std::vector<std::s
         std::erase_if(m_layer_aliases,
                       [&layer_name](const auto& alias) { return alias.second == layer_name; });
         if (m_text_layers.contains(layer_name)) {
-            m_retired_text_textures.push_back(TextAtlasName(layer_name));
-            m_retired_text_textures.push_back(TextColorAtlasName(layer_name));
+            auto& textures = PendingRetirements().text_textures;
+            textures.push_back(TextAtlasName(layer_name));
+            textures.push_back(TextColorAtlasName(layer_name));
         }
         // The scripts and clocks of a layer that is gone are over with it.
         ForgetLayerScripts(layer_name);
@@ -3318,21 +3333,21 @@ bool SceneRuntimeContext::DestroyLayer(std::string_view name, std::vector<std::s
         return child.get() == node;
     });
     if (entry == siblings.end()) return true;
-    m_retired_layers.push_back(*entry);
+    PendingRetirements().nodes.push_back(*entry);
     siblings.erase(entry);
     MarkSceneGraphMutated("destroy-layer");
     return true;
 }
 
 void SceneRuntimeContext::ReleaseRetiredLayers() {
-    if ((m_retired_layers.empty() && m_retired_text_textures.empty()) || m_scene_graph_mutated) {
-        return;
-    }
+    if (!m_retired_layers.pending) return;
+    m_retired_layers.unwinding_inputs.clear();
+    if (m_scene_graph_mutated) return;
     // Their copies of the template's material bindings write to materials
     // nothing draws any more. A retired layer takes the layers below it along,
     // and each of those is forgotten too.
     std::unordered_set<const SceneMaterial*> materials;
-    for (const auto& top : m_retired_layers) {
+    for (const auto& top : m_retired_layers.nodes) {
         for (SceneNode* node : SubtreeOf(*top)) {
             if (node->Mesh() != nullptr) {
                 for (const auto& slot : node->Mesh()->MaterialSlots()) {
@@ -3351,13 +3366,14 @@ void SceneRuntimeContext::ReleaseRetiredLayers() {
     // The rasters of text layers that no longer exist.
     if (m_scene != nullptr) {
         auto* runtime_images = dynamic_cast<RuntimeImageSource*>(m_scene->imageParser.get());
-        for (const auto& texture : m_retired_text_textures) {
+        for (const auto& texture : m_retired_layers.text_textures) {
             m_scene->textures.erase(texture);
             if (runtime_images != nullptr) runtime_images->RemoveImage(texture);
         }
     }
-    m_retired_text_textures.clear();
-    m_retired_layers.clear();
+    m_retired_layers.text_textures.clear();
+    m_retired_layers.nodes.clear();
+    m_retired_layers.pending = false;
 }
 
 void SceneRuntimeContext::ApplyModelDataMaterialTint(

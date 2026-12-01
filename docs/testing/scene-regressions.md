@@ -1498,7 +1498,11 @@ All in `script_runtime_compat_test` and `scene_schema_tests` unless noted.
   - *Script-created particle and model assets.*
     `ParticleScripts.CreatedParticleAssetsSimulateIndependentlyAndRetireWithTheirLayer`
     (`scene_schema_part11_test`) checks independent emission, overrides and teardown for
-    two layers created from one particle preset. In `scene_schema_part08_test`,
+    two layers created from one particle preset. In the same suite,
+    `DestroyingARopeLayerDisconnectsItsChildrenAndRendererMirrors` checks that no rope
+    binding survives removal. `ScriptParticlePlacement` (`scene_schema_part07_test`)
+    compares the child offset and prewarmed particles of an authored layer and a
+    script-created one with the same parent and transform. In `scene_schema_part08_test`,
     `CreateLayerFromModel.ARegisteredBinaryModelDrawsItsOwnSubmeshesAndEnablesSceneDepth`
     checks that a model loaded this way gets its materials and depth attachment.
   - *Text layers.* `.TextLayerStyleIsReadAndWrittenThroughTheLayer`,

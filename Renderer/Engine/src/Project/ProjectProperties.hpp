@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -24,6 +26,7 @@ struct RuntimeScalarValue
     bool               asBool() const;
     float              asFloat() const;
     const std::string& asString() const;
+    std::optional<std::array<float, 3>> asColor() const;
     bool sameValueAs(const RuntimeScalarValue& other) const {
         if (kind != other.kind) return false;
         switch (kind) {
