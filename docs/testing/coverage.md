@@ -907,7 +907,12 @@ or depend on a second physical monitor.
 
 - `LockScreenWallpaperTests` (selection journal) — per-display ownership with
   independent originals; external Desktop changes survive; a reload failure
-  leaves a recoverable journal; inherited, linked and system-copied selections
+  leaves a recoverable journal; fields a store write handed back before its reload
+  failed or was cancelled are taken again on request (behind an idle global choice
+  too) with a choice made meanwhile as their original, the next confirmed reload
+  archives them and prunes the journal, and a selection WallpaperAgent writes back
+  before reloading is still restored from the journal; inherited, linked and
+  system-copied selections
   restore, or stay recoverable after a reload failure; later global Desktop and
   Idle edits are preserved; malformed baselines are rejected without store
   writes; an unchanged journal is not rewritten; pre-write store races are retried

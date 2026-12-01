@@ -738,7 +738,12 @@ unchanged inputs also skip the compatibility check. A revision-only store update
 still need a service reload. The recovery union is persisted before the store changes
 and pruned only after a successful reload; failed writes, reloads or journal removal
 keep it for retry, and a malformed saved linked or inherited baseline fails recovery
-before the store changes or the journal is removed.
+before the store changes or the journal is removed. Fields a store write handed back stay
+in that union until a reload confirms the write. Until then the next attempt counts one as
+its own only where the store still shows the app's choice (WallpaperAgent can write its old
+selection back), so asking for a display again after a failed or cancelled reload takes its
+fields again instead of reporting them as changed outside the app, and journals the choices
+the store holds at that point as their originals.
 
 Reconciliation still covers every Space in the store, including historical and
 full-screen Spaces. Each pass indexes desired paths and journal entries for lookups

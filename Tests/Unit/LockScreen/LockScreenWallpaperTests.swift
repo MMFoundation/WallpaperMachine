@@ -103,6 +103,149 @@ final class LockScreenWallpaperTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
   }
 
+  /// A reload can fail, or a newer update can cancel it, after the store write has already handed
+  /// a display's fields back. Asking for that display again takes them again: the system's choices
+  /// there are not a change made outside the app, and the journal covers them throughout.
+  @MainActor
+  func testFieldsHandedBackBeforeAFailedReloadAreTakenAgain() async throws {
+    for cancelled in [true, false] {
+      for globalIdle in [false, true] {
+        var original = fixture()
+        if globalIdle {
+          original["AllSpacesAndDisplays"] = ["Type": "idle", "Idle": choice("default")]
+        }
+        try write(original)
+        let sleeper = ManualSleeper()
+        var failReload = false
+        let selection = LockScreenWallpaperSelection(
+          storeURL: store, journalURL: journal,
+          reload: {
+            guard failReload else { return }
+            if cancelled { try await sleeper.sleep(.seconds(1)) }
+            throw CocoaError(.executableRuntimeMismatch)
+          })
+        try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"])
+        let taken = try Data(contentsOf: journal)
+        failReload = true
+        let handingBack = Task {
+          try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+        }
+        if cancelled {
+          await sleeper.waitUntilPending()
+          handingBack.cancel()
+        }
+        await XCTAssertThrowsErrorAsync(try await handingBack.value) {
+          XCTAssertEqual($0 is CancellationError, cancelled)
+        }
+        XCTAssertEqual(try readStore() as NSDictionary, original as NSDictionary)
+        XCTAssertEqual(try Data(contentsOf: journal), taken)
+        try await assertDiskRecovery(restores: original)
+        failReload = false
+        await XCTAssertNoThrowAsync(
+          try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"]),
+          "cancelled: \(cancelled), global idle: \(globalIdle)")
+        let display = try XCTUnwrap((try readStore()["Displays"] as? [String: [String: Any]])?["one"])
+        XCTAssertEqual(provider(display, key: "Desktop"), LockScreenConfiguration.extensionIdentifier)
+        XCTAssertEqual(provider(display, key: "Idle"), LockScreenConfiguration.extensionIdentifier)
+        try await assertDiskRecovery(restores: original)
+        try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+        XCTAssertEqual(try readStore() as NSDictionary, original as NSDictionary)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+      }
+    }
+  }
+
+  /// The journal keeps fields a failed reload left handed back only until a later reload confirms
+  /// the store: that update archives them and prunes the journal to the fields still taken.
+  @MainActor
+  func testConfirmedReloadPrunesFieldsAFailedReloadLeftHandedBack() async throws {
+    let original = fixture()
+    try write(original)
+    var failReload = false
+    let selection = LockScreenWallpaperSelection(
+      storeURL: store, journalURL: journal,
+      reload: { if failReload { throw CocoaError(.executableRuntimeMismatch) } })
+    try await selection.synchronize(desktopDisplays: ["one", "two"], screenSaverDisplays: ["one", "two"])
+    let union = try Data(contentsOf: journal)
+    failReload = true
+    await XCTAssertThrowsErrorAsync(
+      try await selection.synchronize(desktopDisplays: ["two"], screenSaverDisplays: ["two"]))
+    XCTAssertEqual(try Data(contentsOf: journal), union)
+    failReload = false
+    try await selection.synchronize(desktopDisplays: ["two"], screenSaverDisplays: ["two"], revision: "two")
+    let journaled = try XCTUnwrap(PropertyListSerialization.propertyList(
+      from: Data(contentsOf: journal), format: nil) as? [[String: Any]])
+    XCTAssertFalse(journaled.contains { ($0["path"] as? [String])?.last == "one" })
+    let archive = journal.deletingLastPathComponent().appendingPathComponent("restored-" + journal.lastPathComponent)
+    let saved = try XCTUnwrap(PropertyListSerialization.propertyList(
+      from: Data(contentsOf: archive), format: nil) as? [[String: Any]])
+    let display = try XCTUnwrap(saved.first { $0["path"] as? [String] == ["Displays", "one"] })
+    XCTAssertEqual(Set(try XCTUnwrap(display["fields"] as? [String])), ["Desktop", "Idle"])
+    try await assertDiskRecovery(restores: original)
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+    XCTAssertEqual(try readStore() as NSDictionary, original as NSDictionary)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+  }
+
+  /// WallpaperAgent can write its old selection back before it reloads. The fields a failed reload
+  /// left handed back are then ours again, and the journal still restores them.
+  @MainActor
+  func testSelectionWrittenBackBeforeTheReloadIsStillRestored() async throws {
+    for takeAgain in [false, true] {
+      let original = fixture()
+      try write(original)
+      var failReload = false
+      let selection = LockScreenWallpaperSelection(
+        storeURL: store, journalURL: journal,
+        reload: { if failReload { throw CocoaError(.executableRuntimeMismatch) } })
+      try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"])
+      let stale = try Data(contentsOf: store)
+      failReload = true
+      await XCTAssertThrowsErrorAsync(
+        try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: []))
+      try stale.write(to: store, options: .atomic)
+      try await assertDiskRecovery(restores: original)
+      failReload = false
+      if takeAgain {
+        try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"])
+        XCTAssertEqual(try Data(contentsOf: store), stale)
+        try await assertDiskRecovery(restores: original)
+      }
+      try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+      XCTAssertEqual(try readStore() as NSDictionary, original as NSDictionary)
+      XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+    }
+  }
+
+  /// A choice made in System Settings while a hand-back's reload was failing is what the union
+  /// journals when the fields are taken again, so recovery and the next hand-back restore it.
+  @MainActor
+  func testChoiceMadeBeforeHandedBackFieldsAreTakenAgainIsTheOneRestored() async throws {
+    let original = fixture()
+    try write(original)
+    var failReload = false
+    let selection = LockScreenWallpaperSelection(
+      storeURL: store, journalURL: journal,
+      reload: { if failReload { throw CocoaError(.executableRuntimeMismatch) } })
+    try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"])
+    failReload = true
+    await XCTAssertThrowsErrorAsync(
+      try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: []))
+    var changed = try readStore()
+    var displays = try XCTUnwrap(changed["Displays"] as? [String: [String: Any]])
+    displays["one"]?["Desktop"] = choice("latest-desktop")
+    changed["Displays"] = displays
+    try write(changed)
+    await XCTAssertThrowsErrorAsync(
+      try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: ["one"])
+    ) { XCTAssertTrue($0 is CocoaError) }
+    try await assertDiskRecovery(restores: changed)
+    failReload = false
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+    XCTAssertEqual(try readStore() as NSDictionary, changed as NSDictionary)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+  }
+
   /// The poster ledger keeps a poster the journal still names (it was on the desktop when the
   /// lock screen took that selection over), so the journal says which picture files it writes back.
   @MainActor
