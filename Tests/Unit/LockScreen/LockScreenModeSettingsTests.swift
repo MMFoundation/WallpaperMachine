@@ -131,6 +131,32 @@ final class LockScreenModeSettingsTests: XCTestCase {
     try fixture?.tearDown()
   }
 
+  @MainActor
+  func testAMonitorRefreshLeavesSettingsAvailableButASnapshotCannotFinishAPendingUserChange() async throws {
+    let rig = LockScreenServiceRig(fixture)
+    try await rig.start([.lockScreen, .screenSaver])
+    let delay = ManualSleeper()
+    rig.before = { step in
+      if step == "scenes" { try await delay.sleep(.seconds(1)) }
+    }
+    let timer = try XCTUnwrap(fixture.timers.last)
+    timer.fire()
+    await delay.waitUntilPending()
+    XCTAssertFalse(rig.service.isChangingSettings)
+    timer.fire()
+    XCTAssertEqual(delay.cancelledCount, 0, "A second tick must leave the background read alone")
+
+    rig.service.retry(lockScreen: false)
+    await delay.waitUntilPending()
+    rig.service.refresh()
+    await delay.waitUntilPending()
+    XCTAssertTrue(rig.service.isChangingSettings, "The snapshot is still applying the user's retry")
+    XCTAssertEqual(delay.cancelledCount, 2)
+    delay.fireNext()
+    await rig.settle("the retry interrupted by a snapshot")
+    XCTAssertFalse(rig.service.isChangingSettings)
+  }
+
   /// A change of a mode's sources writes them twice: as JSON, and the all-displays wallpaper under
   /// the older key, which goes when there is none; a reset removes both. A choice that changes
   /// nothing, or an invalid one, writes neither. The other mode's keys are left alone.

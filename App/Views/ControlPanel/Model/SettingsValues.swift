@@ -100,7 +100,7 @@ struct LockScreenState: Equatable, Sendable {
   var isRequested: Bool
   /// False without the service (before macOS 26, or when it could not start); the switch is disabled.
   var isAvailable: Bool
-  /// The service is working on a change, and so both switches wait.
+  /// Both switches wait while a change the user requested is being applied.
   var isBusy: Bool
   /// What the service reports, or why there is none ("Requires macOS 26 or later" / "Unavailable").
   var status: String
@@ -150,12 +150,12 @@ struct LockScreenState: Equatable, Sendable {
     switch kind {
     case .lockScreen:
       return LockScreenState(
-        kind: kind, isRequested: service.isRequested, isAvailable: true, isBusy: service.isBusy,
+        kind: kind, isRequested: service.isRequested, isAvailable: true, isBusy: service.isChangingSettings,
         status: service.status, error: service.errorMessage)
     case .screenSaver:
       return LockScreenState(
         kind: kind, isRequested: service.screenSaverRequested, isAvailable: true,
-        isBusy: service.isBusy, status: service.screenSaverStatus, error: service.screenSaverError)
+        isBusy: service.isChangingSettings, status: service.screenSaverStatus, error: service.screenSaverError)
     }
   }
 }
