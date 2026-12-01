@@ -66,7 +66,8 @@ actor SteamContentClient {
             case .itemUnavailable(let id, let eresult): "Workshop item \(id) is not available (EResult \(eresult))"
             case .notDepotContent(let id): "Workshop item \(id) has no Steam depot content"
             case .noContentServers: "Steam listed no content server"
-            case .http(let status, let url): "Steam's content server answered HTTP \(status) for \(url.path)"
+            case .http(let status, let url):
+                "Steam content server \(url.host() ?? "?") answered HTTP \(status) for the \(url.pathComponents.contains("manifest") ? "manifest" : "chunk")"
             case .unsafePath(let path): "Steam listed a file outside the download folder: \(path)"
             case .chunkMismatch(let id): "A downloaded piece did not match Steam's checksum (\(id))"
             }
@@ -304,7 +305,7 @@ actor SteamContentClient {
             } catch {
                 lastError = error
                 if error is CancellationError { throw error }
-                AppLog.debug("Steam content server \(server.base.host() ?? "?") failed for \(path) (\(error.localizedDescription))")
+                AppLog.debug("Steam content server \(server.base.host() ?? "?") failed (\(error.localizedDescription))")
             }
         }
         // Rotate so the next request starts with a different server.

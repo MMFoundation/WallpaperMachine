@@ -9,6 +9,12 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-29 — Linked updates across renames, cloud eviction and in-place edits
+
+- 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
+- python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
+- The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.
+
 ## 2026-11-29 — Linked-folder identity checks and collision-safe library moves
 
 - Reproduced a source directory replaced after scanning: the old importer overwrote the installed project with unrelated bytes. After the fix the installed directory and its contents survive; source replacement during staging also defers publication.

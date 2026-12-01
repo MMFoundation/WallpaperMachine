@@ -51,6 +51,29 @@ final class NativeWorkshopDownloadTests: DownloaderTestCase {
     XCTAssertEqual(leftovers, [], "staging is removed once the item is in the library")
   }
 
+  func testAManifestHTTPFailureIdentifiesTheJobAndServerWithoutSavingItsRequestCode() async throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let steam = try FakeSteam(item: itemID, files: [:], failingHost: "cdn.test")
+    let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()))
+    await session.restore()
+    let manager = WorkshopDownloadManager(
+      sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider(),
+      downloadRegion: { .steamsChoice })
+
+    manager.startNative(item: item(), session: session, library: root.appendingPathComponent("Library")) {
+      XCTFail("a failed manifest must not be imported")
+    }
+    try await waitUntil { !manager.isRunning }
+
+    let output = try XCTUnwrap(manager.failureLog.read())
+    XCTAssertTrue(output.contains(String(itemID)))
+    XCTAssertTrue(output.contains("manifest"))
+    XCTAssertTrue(output.contains("cdn.test"))
+    XCTAssertTrue(output.contains("503"))
+    XCTAssertFalse(output.contains("999"), "the manifest request code must not reach the failure log")
+  }
+
   func testDownloadsShareOneSteamConnection() async throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }

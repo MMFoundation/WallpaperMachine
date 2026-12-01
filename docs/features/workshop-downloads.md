@@ -1175,8 +1175,12 @@ sign-ins limited (a logon refused for its rate), sign-in failed (any other logon
 refusal), session ended (Steam logged the session off, as when the account signs in
 elsewhere), item not offered (its details refused), content servers failed (a
 manifest code, the product info or another key refusal, or the servers themselves)
-and content did not match, with the technical detail in the log and the failure log
-(`NativeWorkshopDownloader.message(for:)`). Native jobs keep no partial download: a
+and content did not match (`NativeWorkshopDownloader.message(for:)`). When several
+failures share a message, the [diagnostics report](diagnostics.md#diagnostics-report)
+identifies the native job by Workshop ID or scene assets and records its phase.
+A CDN HTTP failure names the last server, HTTP status and whether it was fetching
+a manifest or a chunk, without the temporary manifest request code. A refused
+Steam request records its operation and EResult instead. Native jobs keep no partial download: a
 paused or interrupted one fetches the item again when it resumes. **Try again**,
 **Retry failed** and a tile's retry ring count the QR sign-in as ready, as they count
 an installed SteamCMD (`PanelController.steamDownloadsReady`).
