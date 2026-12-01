@@ -126,7 +126,7 @@
   "Renderer/Core/src/engine/runtime.rs": 6.8,
   "Renderer/Core/src/media/audio/capture.rs": 5.2,
   "Renderer/Core/src/media/audio/capture_recovery_tests.rs": 8.8,
-  "Renderer/Core/src/media/audio/mod.rs": 4.0,
+  "Renderer/Core/src/media/audio/mod.rs": 5.2,
   "Renderer/Core/src/owe/backend.rs": 6.9,
   "Renderer/Core/src/project/scene.rs": 6.8,
   "Renderer/Core/src/render/cache.rs": 8.9,
