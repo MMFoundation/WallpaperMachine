@@ -81,11 +81,10 @@ extension LibraryCollectionCoordinator {
   }
 
   func scrollWheel(_ event: NSEvent) {
-    if event.phase == .began || event.phase == .changed || event.momentumPhase == .began
-      || event.momentumPhase == .changed {
+    let phases = event.phase.union(event.momentumPhase)
+    if !phases.isDisjoint(with: [.began, .changed]) {
       setUserScrolling(true)
-    }
-    if event.momentumPhase == .ended || event.phase == .cancelled {
+    } else if !phases.isDisjoint(with: [.ended, .cancelled]) {
       setUserScrolling(false)
     }
   }

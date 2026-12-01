@@ -188,6 +188,72 @@ final class LibraryCollectionTests: PanelTestCase {
     XCTAssertTrue(model.isChecked(coordinator.rows[2].id), "the ending click cannot undo the sweep")
   }
 
+  func testScrollPhasesSuspendAndRestoreTileHitTestingAndHover() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel, count: 12)
+    let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+    defer { hosted.close() }
+    try await hosted.settle(0.3)
+    let coordinator = try XCTUnwrap(grid(in: hosted.hosting.view))
+    let collection = coordinator.collection
+    let item = try XCTUnwrap(coordinator.item(for: coordinator.rows[0].id))
+    let center = NSPoint(x: item.view.bounds.midX, y: item.view.bounds.midY)
+    let hitPoint = item.view.convert(center, to: collection.superview)
+    let windowPoint = item.view.convert(center, to: nil)
+
+    func assertInteractive(_ expected: Bool, line: UInt = #line) {
+      let hit = collection.hitTest(hitPoint)
+      if expected {
+        XCTAssertTrue(hit?.isDescendant(of: item.view) == true, line: line)
+      } else {
+        XCTAssertTrue(hit === collection, line: line)
+      }
+      coordinator.pointerMoved(windowPoint)
+      XCTAssertEqual(item.tile.isHovering, expected, line: line)
+    }
+
+    final class ScrollEvent: NSEvent, @unchecked Sendable {
+      var gesture: Phase = []
+      var momentum: Phase = []
+      override var phase: Phase { gesture }
+      override var momentumPhase: Phase { momentum }
+    }
+    func scroll(_ gesture: NSEvent.Phase = [], momentum: NSEvent.Phase = []) {
+      let event = ScrollEvent()
+      event.gesture = gesture
+      event.momentum = momentum
+      coordinator.scrollWheel(event)
+    }
+
+    scroll() // A discrete wheel tick has no phases.
+    assertInteractive(true)
+    scroll(.began)
+    assertInteractive(false)
+    scroll(.changed)
+    scroll(.ended)
+    assertInteractive(true)
+
+    scroll(momentum: .began)
+    assertInteractive(false)
+    scroll(momentum: .changed)
+    scroll(momentum: .ended)
+    assertInteractive(true)
+    scroll(momentum: .began)
+    scroll(momentum: .cancelled)
+    assertInteractive(true)
+    scroll(momentum: .began)
+    scroll(.began, momentum: .cancelled)
+    assertInteractive(false)
+    scroll(.cancelled)
+    assertInteractive(true)
+
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: coordinator.scrollView)
+    assertInteractive(false)
+    NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: coordinator.scrollView)
+    assertInteractive(true)
+  }
+
   func testShiftArrowExtendsContractsAndReversesContiguousSelectionWhileKeepingReturnAndSelectAll()
     async throws
   {
