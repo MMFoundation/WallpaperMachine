@@ -41,6 +41,9 @@ struct LockScreenPublicationLedger {
   var lastContentRevision: UInt64?
   var lastLockScreenRequested: Bool?
   var lastScreenSaverRequested = false
+  /// The revision the last completed update left published. A mode given back since, by an update
+  /// that stopped before it completed, is published under another revision.
+  var lastPublishedRevision: String?
 
   /// The displays the published configuration shows a scene on, in either mode.
   var shownDisplays: Set<UInt32> {
@@ -60,10 +63,11 @@ struct LockScreenPublicationLedger {
   }
 
   /// The published configuration when an update for `target` has nothing new to do: the last
-  /// completed update was for the same inputs, content and modes, no new revision is owed and the
-  /// published first frame has arrived.
+  /// completed update was for the same inputs, content and modes and left this configuration
+  /// published, no new revision is owed and the published first frame has arrived.
   func steadyPublication(for target: LockScreenPublishTarget) -> LockScreenConfiguration? {
-    guard target.inputs == lastInputs, !forceRepublish, let published, !isAwaitingFirstFrame(of: published),
+    guard target.inputs == lastInputs, !forceRepublish, let published, published.revision == lastPublishedRevision,
+      !isAwaitingFirstFrame(of: published),
       lastContentRevision == target.contentRevision, lastLockScreenRequested == target.lockScreenRequested,
       lastScreenSaverRequested == target.screenSaverRequested
     else { return nil }
@@ -91,12 +95,14 @@ struct LockScreenPublicationLedger {
         || (configuration.screenSaverEnabled && published?.screenSaverEnabled != true))
   }
 
-  /// Records `target` as what the last completed update was for.
+  /// Records `target` as what the last completed update was for, and the configuration published
+  /// now as what it left published.
   mutating func remember(_ target: LockScreenPublishTarget) {
     lastInputs = target.inputs
     lastContentRevision = target.contentRevision
     lastLockScreenRequested = target.lockScreenRequested
     lastScreenSaverRequested = target.screenSaverRequested
+    lastPublishedRevision = published?.revision
   }
 
   /// The displays an update keeps the committed scenes for: those the published configuration shows

@@ -28,7 +28,7 @@ final class LockScreenPublicationLedgerTests: XCTestCase {
 
   /// An update for the target the last completed update remembered finds the published configuration
   /// when no new revision is owed and its first frame has arrived; any other inputs, content or
-  /// modes, a forgotten request or nothing completed finds none.
+  /// modes, a forgotten request, a configuration published since or nothing completed finds none.
   func testOnlyTheRememberedTargetFindsTheSteadyPublication() {
     typealias Change = (inout LockScreenPublicationLedger, inout LockScreenPublishTarget) -> Void
     let rows: [(name: String, change: Change, steady: Bool)] = [
@@ -43,6 +43,7 @@ final class LockScreenPublicationLedgerTests: XCTestCase {
       ("the lock-screen request forgotten", { ledger, _ in ledger.lastLockScreenRequested = nil }, false),
       ("the screen saver asked for", { _, target in target.screenSaverRequested = true }, false),
       ("the inputs forgotten", { ledger, _ in ledger.lastInputs = nil }, false),
+      ("a configuration published since", { ledger, _ in ledger.published?.revision = "q" }, false),
     ]
     for row in rows {
       var ledger = LockScreenPublicationLedger()
