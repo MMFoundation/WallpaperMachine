@@ -533,7 +533,7 @@ gtest_discover_tests(
     PROPERTIES TIMEOUT 30
     DISCOVERY_TIMEOUT 60
 )
-add_executable(particle_parity_test particle_parity_test.cpp)
+add_executable(particle_parity_test particle_parity_test.cpp particle_initializer_draws_test.cpp)
 target_link_libraries(particle_parity_test PRIVATE ${PROJECT_NAME} wpScene wpParticle wpAudio wpFs nlohmann_json::nlohmann_json GTest::gtest_main)
 target_include_directories(particle_parity_test PRIVATE .)
 target_compile_features(particle_parity_test PRIVATE cxx_std_20)
