@@ -6,8 +6,10 @@ import XCTest
 /// What an update of the service does at the phases it reaches, through whole updates on a
 /// `LockScreenServiceRig`: an update a newer request overtakes while it waits on a step takes no
 /// step of its own after that wait, a successful update starts over what the failures before it
-/// left, a failure is reported on the rows of the modes its update began with, and a repair of
-/// another copy of the extension ends with the update it repairs.
+/// left, a failure is reported on the rows of the modes its update began with, a repair of another
+/// copy of the extension ends with the update it repairs, and, as the service behaves today, a
+/// repair of the extension's election that a failure offered outlives a screen-saver publication
+/// overtaken while its selection reloads when the next update finds it already shown.
 final class LockScreenUpdatePhasesTests: XCTestCase {
   private typealias Mode = LockScreenServiceRig.Mode
   private typealias Action = @MainActor (LockScreenServiceRig, Steps) async throws -> Void
@@ -187,6 +189,35 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
         await Self.repairCopy(rig) { rig.nextFailure = Self.broken }
       }, log: handingBack + ["persist lock without scenes", "notify", "reload", "afterDeactivation"], enabled: false,
         error: Self.broken.localizedDescription),
+    ])
+  }
+
+  /// Pins today's behaviour, not a design: a repair of the extension's election that a failure
+  /// offered outlives a screen-saver publication a newer request overtakes while its selection
+  /// reloads, when the newer update finds that publication already shown. The overtaken update
+  /// stops before it settles and the newer one publishes nothing, so neither starts over what the
+  /// failure left, and a Retry clicked as the lock screen is switched back on still repairs the
+  /// election.
+  @MainActor
+  func testTheRepairOfferOutlivesASupersededScreenSaverPublicationFollowedByTheSamePublication() async throws {
+    let turnedOff = LockScreenWallpaperFailure(message: "turned off", reason: .extensionTurnedOff)
+    try await check([
+      Row(name: "a repair offered before an overtaken screen-saver publication", committed: [], action: { rig, steps in
+        await steps.overtake("prepare", throwing: turnedOff) { rig.service.setEnabled(true) }
+        await rig.settle("the activation that finds the extension turned off")
+        rig.clearLog()
+        await steps.overtake("reload", throwing: nil) {
+          rig.service.setScreenSaverEnabled(true)
+          rig.service.setEnabled(false)
+        }
+        await rig.settle("the update that finds the screen saver already shown")
+        XCTAssertEqual(rig.log, ["scenes", "prepare", "persist saver", "notify", "reload", "scenes"])
+        rig.clearLog()
+        rig.service.setEnabled(true)
+        rig.service.retry(lockScreen: true)
+        await rig.settle("the lock screen switched back on and retried")
+      }, log: ["scenes", "enable", "prepare", "beforeActivation", "persist lock+saver", "notify", "reload"],
+        enabled: true),
     ])
   }
 

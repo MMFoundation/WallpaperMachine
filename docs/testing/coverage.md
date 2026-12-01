@@ -985,7 +985,10 @@ or depend on a second physical monitor.
   desktop or enabled as it began, and on the lock screen's row when it found none; and a repair of
   another copy of the extension ends with the update it repairs: a refresh while it hands the
   desktop back ends it without a failure or the attempt it would have started, and a hand-back
-  that fails is the failure the row reports.
+  that fails is the failure the row reports; and, as the service behaves today rather than by
+  design, a repair of the extension's election that a failure offered outlives a screen-saver
+  publication overtaken while its selection reloads when the next update finds it already shown,
+  so a Retry clicked as the lock screen is switched back on still repairs the election.
 - `LockScreenTransientRetryTests`, `LockScreenRendererWatchTests` and
   `LockScreenReadinessReaderTests` — the types recovery goes through: a steady update retries a
   transient failure or a renderer that never answered, an activation only a transient failure
