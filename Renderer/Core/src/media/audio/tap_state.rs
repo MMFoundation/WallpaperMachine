@@ -53,6 +53,7 @@ pub(super) enum TapStep {
 /// The step that brings the backend to what is `wanted`. Unwanted capture
 /// stops whatever the backend holds. Wanted capture starts again while cleanup
 /// is pending or a rebuild is owed, and otherwise keeps a tap that has settled.
+#[allow(clippy::single_call_fn)]
 pub(super) fn next_step(wanted: bool, tap: TapState, rebuild_owed: bool) -> TapStep {
     if !wanted {
         return if tap.holds_resources() {
