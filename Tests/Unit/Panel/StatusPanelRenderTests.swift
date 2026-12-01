@@ -98,6 +98,49 @@ final class StatusPanelRenderTests: PanelTestCase {
                    "A display with no active playlist shows no playlist badge")
   }
 
+  func testSavedPlanPickerIsReachableOnAnEmptyDisplay() throws {
+    try pinPanelLanguageToEnglish()
+    var fixture = input(displays: 1)
+    fixture.menu.displays[0].wallpaperID = nil
+    fixture.savedPlaylists = [.init(id: "rain", name: "**Rain**", playlist: DisplayPlaylist())]
+    let (hosting, _) = host(Source(fixture))
+    let elements = AccessibilityElement.everything(in: hosting)
+    let pickers = elements.filter { $0.identifier == "status-panel-playlist" }
+    XCTAssertTrue(pickers.contains { $0.role == "AXMenuButton" && $0.value == "Saved playlists" },
+                  String(describing: pickers.map { [$0.role, $0.label, $0.value, $0.help] }))
+
+  }
+
+  func testPlaylistMenuUsesOpaqueAAColorsInEveryToneAndSeason() {
+    let themes = [PanelAppearance.light, .dark].flatMap(playlistBadgeThemes(for:))
+    for theme in themes {
+      assertOpaqueAAContrast(for: theme, active: true)
+      assertOpaqueAAContrast(for: theme, active: false)
+    }
+  }
+
+  private func playlistBadgeThemes(for appearance: PanelAppearance) -> [PanelTheme] {
+    let seasonal = Season.allCases.map { PanelTheme(season: $0, appearance: appearance) }
+    let tones: [AppThemePreferences.Tone] = [.neutral, .warm, .cool]
+    let accents = [AccentPalette.defaultAccent, "#777777", "#ffff00", "#000000", "#ffffff"]
+    let custom = tones.flatMap { tone in
+      accents.map { accent -> PanelTheme in
+        var preferences = AppThemePreferences()
+        preferences.tone = tone
+        preferences.accent = accent
+        return PanelTheme(preferences: preferences, appearance: appearance)
+      }
+    }
+    return seasonal + custom
+  }
+
+  private func assertOpaqueAAContrast(for theme: PanelTheme, active: Bool, line: UInt = #line) {
+    let colors = StatusPanelPlaylistBadge.colors(active: active, theme: theme)
+    XCTAssertEqual(colors.ink.alpha, 1, line: line)
+    XCTAssertEqual(colors.fill.alpha, 1, line: line)
+    XCTAssertGreaterThanOrEqual(colors.ink.contrast(with: colors.fill), 4.5, line: line)
+  }
+
   func testThreeDisplaysSwitchToTheCompactDisplayMenuWithoutGrowingWider() throws {
     try pinPanelLanguageToEnglish()
     let (three, controller) = host(Source(input(displays: 3)))

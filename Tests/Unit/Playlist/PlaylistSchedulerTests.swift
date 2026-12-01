@@ -1192,6 +1192,26 @@ final class PlaylistSchedulerTests: XCTestCase {
         XCTAssertTrue(applied.isEmpty, "it keeps waiting, however long")
     }
 
+    func testExplicitPauseKeepsTheShownWallpaperAcrossDeadlinesUntilResume() async {
+        store.update("primary") { $0.mode = .rotate }
+        let scheduler = makeScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        shown["primary"] = "a"
+        store.setHold(.userPaused, on: "primary")
+        clock.addTimeInterval(24 * 60 * 60)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertEqual(store.holds["primary"], .userPaused)
+        XCTAssertNil(store.nextChange["primary"])
+
+        scheduler.resume("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertNil(store.holds["primary"])
+    }
+
     /// Whoever puts a wallpaper on the display again ends the wait, and the rotation then counts
     /// a whole interval from there instead of a deadline it kept while the display was empty.
     func testTheHoldEndsWhenAnyWallpaperIsOnTheDisplayAgain() async {
@@ -2028,5 +2048,53 @@ final class PlaylistSchedulerTests: XCTestCase {
         await settle()
         XCTAssertEqual(timer.pendingCount, 0)
         XCTAssertEqual(sleepTimerPauses, 0)
+    }
+
+    func testSkipAdvancesOnceWithoutLiftingExplicitUserPause() async throws {
+        store.update("primary") {
+            $0.mode = .rotate
+            $0.source = .list
+            $0.order = .sequential
+            $0.wallpaperIDs = ["a", "b", "c"]
+            $0.interval = 5
+        }
+        let scheduler = makeScheduler(library: ["a", "b", "c"])
+        scheduler.start()
+        defer { scheduler.stop() }
+        store.setHold(.userPaused, on: "primary")
+        scheduler.evaluate()
+        XCTAssertNil(store.nextChange["primary"])
+
+        XCTAssertTrue(scheduler.skip("primary"))
+        await settle()
+        XCTAssertEqual(shown["primary"], "b", "Next Wallpaper still advances once while paused")
+        XCTAssertEqual(store.holds["primary"], .userPaused, "Next Wallpaper keeps the explicit pause active")
+        XCTAssertNil(store.nextChange["primary"], "A paused rotation schedules no automatic timer after a manual step")
+
+        scheduler.resume("primary")
+        await settle()
+        XCTAssertNil(store.holds["primary"])
+        XCTAssertEqual(shown["primary"], "c")
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(5 * 60))
+    }
+
+    func testApplyingSavedTimedPlanFillsAnEmptyDisplay() async throws {
+        shown["primary"] = nil
+        var manual = DisplayPlaylist()
+        manual.mode = .rotate
+        manual.source = .list
+        manual.order = .sequential
+        manual.wallpaperIDs = ["b", "c"]
+        manual.interval = 10
+        let plan = try store.savePlan(name: "Timed", playlist: manual)
+        let scheduler = makeScheduler(library: ["a", "b", "c"])
+        scheduler.start()
+        defer { scheduler.stop() }
+
+        try store.applyPlan(plan.id, to: "primary")
+        await settle()
+        XCTAssertEqual(shown["primary"], "b")
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(10 * 60))
     }
 }

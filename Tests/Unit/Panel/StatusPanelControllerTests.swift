@@ -28,6 +28,7 @@ final class StatusPanelControllerTests: PanelTestCase {
     @ObservationIgnored var optionsReads: [String] = []
     @ObservationIgnored var failure: Error?
     @ObservationIgnored var log: [String] = []
+    @ObservationIgnored var playlistFixture: PanelFixture?
     @ObservationIgnored var energy: MenuBarEnergyMeter?
 
     init(_ input: StatusPanelModel.Input) { self.input = input }
@@ -42,6 +43,11 @@ final class StatusPanelControllerTests: PanelTestCase {
       log.append("perform")
       if let failure { throw failure }
       switch command {
+      case .playlist(let action, let display):
+        if let fixture = playlistFixture {
+          try await action.perform(on: display, bridge: fixture.store, playlists: fixture.playlists,
+                                   collections: fixture.collections, automations: fixture.automations)
+        }
       case .setVolume(let id, let fraction): volumes[id]?.volume = fraction
       case .setScalingMode(let id, let display, let mode): scaling[id]?[display]?.mode = mode
       case .setScalingFactor(let id, let display, let factor): scaling[id]?[display]?.factor = factor
@@ -115,6 +121,80 @@ final class StatusPanelControllerTests: PanelTestCase {
   }
 
   // MARK: Commands
+
+  func testSavedPlaylistsAndPlaybackControlsAffectOnlyTheChosenDisplay() async throws {
+    let fixture = try makeController()
+    addTeardownBlock { @MainActor in await fixture.shutdown() }
+    fixture.store.settingsSnapshot.displays.append(OrganizationFixtures.display("2"))
+    var manual = DisplayPlaylist()
+    manual.mode = .rotate
+    manual.source = .list
+    manual.wallpaperIDs = ["w2", "w1"]
+    var smart = manual
+    smart.source = .smart
+    smart.smartQuery = SmartPlaylistQuery(requiredTags: ["forest"])
+    var schedule = DisplayPlaylist()
+    schedule.mode = .dayNight
+    schedule.dayWallpaperID = "w1"
+    schedule.nightWallpaperID = "w2"
+    for (name, playlist) in [("List", manual), ("Smart", smart), ("Schedule", schedule)] {
+      try fixture.playlists.savePlan(name: name, playlist: playlist)
+    }
+    fixture.playlists.resumeHandler = { fixture.playlists.setHold(nil, on: $0) }
+    defer { fixture.playlists.resumeHandler = nil }
+    let source = Source(input())
+    source.playlistFixture = fixture
+    source.input.savedPlaylists = fixture.playlists.plans
+    let controller = makeController(source)
+    controller.start()
+    controller.chooseDisplay("2")
+    let display = try XCTUnwrap(controller.panel.displayID)
+    XCTAssertNil(controller.panel.playlist)
+    XCTAssertEqual(controller.panel.savedPlaylists.count, 3)
+    for plan in controller.panel.savedPlaylists {
+      try await controller.controlPlaylist(.apply(plan: plan.id), on: display)
+      var expected = plan.playlist
+      expected.planID = plan.id
+      XCTAssertEqual(fixture.controller.playlistState(for: "2").playlist, expected)
+      try await controller.controlPlaylist(.pause, on: display)
+      XCTAssertEqual(fixture.controller.playlistState(for: "2").hold, .userPaused)
+      try await controller.controlPlaylist(.resume, on: display)
+      XCTAssertNil(fixture.controller.playlistState(for: "2").hold)
+      XCTAssertEqual(fixture.playlists.playlist(for: "2"), expected)
+    }
+    try await controller.controlPlaylist(.stop, on: display)
+    XCTAssertEqual(fixture.playlists.playlist(for: "2").mode, .off)
+    XCTAssertNil(fixture.playlists.playlists["primary"])
+    XCTAssertNil(fixture.playlists.holds["primary"])
+  }
+
+  func testPausingPlaylistDoesNotMarkManualChoiceWhileApplyAndStopDo() async throws {
+    let fixture = try makeController()
+    addTeardownBlock { @MainActor in await fixture.shutdown() }
+    var manualChoices: [String] = []
+    fixture.automations.manualChoice = { manualChoices.append($0) }
+    var manual = DisplayPlaylist()
+    manual.mode = .rotate
+    manual.source = .list
+    manual.wallpaperIDs = ["w1", "w2"]
+    let plan = try fixture.playlists.savePlan(name: "Focus Plan", playlist: manual)
+
+    try await PlaylistPlaybackAction.apply(plan: plan.id).perform(
+      on: "primary", bridge: fixture.store, playlists: fixture.playlists,
+      collections: fixture.collections, automations: fixture.automations)
+    XCTAssertEqual(manualChoices, ["primary"])
+
+    try await PlaylistPlaybackAction.pause.perform(
+      on: "primary", bridge: fixture.store, playlists: fixture.playlists,
+      collections: fixture.collections, automations: fixture.automations)
+    XCTAssertEqual(fixture.playlists.holds["primary"], .userPaused)
+    XCTAssertEqual(manualChoices, ["primary"], "Pause must not pin a temporary Focus wallpaper")
+
+    try await PlaylistPlaybackAction.stop.perform(
+      on: "primary", bridge: fixture.store, playlists: fixture.playlists,
+      collections: fixture.collections, automations: fixture.automations)
+    XCTAssertEqual(manualChoices, ["primary", "primary"])
+  }
 
   func testTheButtonsAskForTheMenusOwnCommandsOnTheChosenDisplay() async throws {
     let source = Source(input())

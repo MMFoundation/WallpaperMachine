@@ -9,6 +9,13 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-29 — Linked-folder identity checks and collision-safe library moves
+
+- Reproduced a source directory replaced after scanning: the old importer overwrote the installed project with unrelated bytes. After the fix the installed directory and its contents survive; source replacement during staging also defers publication.
+- Targeted macOS tests: 165 passed for import, planner, scanner, coordinator and cleanup; 38 passed for the final scanner, storage copier and move suites.
+- python3 scripts/test.py — 37 Python test modules passed; 5,544 native tests passed, 0 failed, 70 skipped.
+- Filesystem regressions used temporary directories on APFS. No physical disk remount, desktop UI test or Release build was performed.
+
 ## 2026-11-29 — Linked-folder recovery across storage moves and removals
 
 - The linked-folder, import, storage and panel suites passed 182 focused tests; the final coordinator, move and panel run passed 53 after the last retry changes.

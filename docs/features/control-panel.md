@@ -836,7 +836,10 @@ target display, else the main one. Below the picker:
   16:9 artwork or title closes the popover, opens the Control Panel with that display targeted,
   opens the inspector, and selects the wallpaper. When the display runs a rotating playlist or
   **Day and night**, a compact badge below the state line names it (`repeat` / `shuffle` /
-  `sunrise`, plus **Playlist paused** when held). The line
+  `sunrise`, plus **Playlist paused** when held). Click the badge to pause, resume or stop that
+  display's playlist, or choose any saved playlist, including smart playlists and schedules.
+  When the display has no active playlist, **Saved playlists** opens the same picker if any
+  plans are saved. The line
   says **Playback running**; **Playback paused** for your own Pause, named before any rule;
   **Changing wallpaper…** while a switch for that display waits or runs. Of what else holds
   every wallpaper, it names the most specific first: **The wallpaper library’s drive is

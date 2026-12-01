@@ -37,7 +37,7 @@ extension PanelController {
     let smartCount = playlist.source == .smart ? smartCandidateCount(for: playlist) : 0
     return PlaylistState(
       display: display, playlist: playlist, nextChange: playlists.nextChange[display],
-      clipWaitLimit: playlists.clipWaits[display], isHeld: playlists.holds[display] != nil,
+      clipWaitLimit: playlists.clipWaits[display], hold: playlists.holds[display],
       skipped: (playlists.skipped[display] ?? [:]).sorted { $0.key < $1.key }.map {
         PlaylistState.SkippedWallpaper(id: $0.key, message: $0.value.message, retryAfter: $0.value.retryAfter)
       },
@@ -103,6 +103,10 @@ extension PanelController {
   /// playlists too, and an edit made while one is in flight must not be overwritten by it, nor may
   /// two edits made in a row coalesce. Counts as a manual choice for the automatic selection.
   func editPlaylist(_ edit: PlaylistEdit, display: String? = nil) async throws {
+    if case .mode(.off) = edit {
+      try await controlPlaylist(.stop, display: display)
+      return
+    }
     try validate(edit)
     try await changePlaylist(display) { display in try apply(edit, to: display) }
   }
@@ -162,7 +166,7 @@ extension PanelController {
 
   /// `playlistResume`: a playlist that waits because its display was emptied fills the display.
   func resumePlaylist(display: String? = nil) async throws {
-    try await run(.immediate) { playlists.resumeHandler?(try standaloneDisplayID(display)) }
+    try await controlPlaylist(.resume, display: display)
   }
 
   /// `playlistPlay`: Installed's Play button and a collection's Play and Shuffle. The display
@@ -181,7 +185,8 @@ extension PanelController {
       }
       playlists.update(display) { $0 = playlist }
       // Already showing the only wallpaper it has is not a failure: the rotation is set either way.
-      if playlists.skipHandler?(display) != true { playlists.setHold(nil, on: display) }
+      _ = playlists.skipHandler?(display)
+      playlists.setHold(nil, on: display)
     }
   }
 
@@ -234,13 +239,12 @@ extension PanelController {
   /// for the display to present again. Takes the display's turn in the activation queue, like a
   /// wallpaper switch, and counts as a manual choice for the automatic selection.
   func applyPlaylistPlan(_ id: String, display: String? = nil) async throws {
-    let display = try standaloneDisplayID(display)
-    try await run(.immediateQueued, slot: BridgeStore.activationSlot(displayId: display)) {
-      _ = try standaloneDisplayID(display)
-      try WallpaperAutomationController.applyPlaylist(
-        id, to: display, playlists: playlists, collections: collections)
-      automations.manualChoice?(display)
-    }
+    try await controlPlaylist(.apply(plan: id), display: display)
+  }
+
+  private func controlPlaylist(_ action: PlaylistPlaybackAction, display: String?) async throws {
+    try await action.perform(on: display ?? navigation.targetDisplayID, bridge: store, playlists: playlists,
+                             collections: collections, automations: automations)
   }
 
   // MARK: Helpers

@@ -518,11 +518,15 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(playlist.interval, 60)
     XCTAssertEqual(asked, ["primary"], "the target display changes now")
 
+    panel.playlists.setHold(.userPaused, on: "primary")
     try await controller.playPlaylist(.all, order: .sequential, display: "primary")
     playlist = panel.playlists.playlist(for: "primary")
     XCTAssertEqual(playlist.source, .all)
     XCTAssertEqual(playlist.order, .sequential)
     XCTAssertEqual(asked.count, 2)
+    XCTAssertFalse(
+      controller.playlistState(for: "primary").isHeld,
+      "Play lifts an explicit pause even when skip advances to another wallpaper")
 
     panel.playlists.skipHandler = { _ in false }
     panel.playlists.setHold(.removedWallpaper, on: "primary")

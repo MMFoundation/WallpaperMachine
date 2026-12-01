@@ -9,9 +9,9 @@ struct PlaylistState: Equatable, Sendable {
   let nextChange: Date?
   /// While a change that fell due waits for the video on screen to finish: when it is made anyway.
   var clipWaitLimit: Date? = nil
-  /// The playlist waits because the user removed this display's wallpaper, until a wallpaper is put
-  /// on it or the playlist is resumed.
-  let isHeld: Bool
+  /// Why the playlist waits, either for an explicit resume or for a cleared display to be filled.
+  let hold: PlaylistStore.Hold?
+  var isHeld: Bool { hold != nil }
   /// Wallpapers a rotation skips for a while because they failed to load, by id.
   let skipped: [SkippedWallpaper]
   /// How many wallpapers of the display's own list are still in the library, the count the

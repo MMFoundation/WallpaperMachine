@@ -318,6 +318,47 @@ final class PlaylistScheduler {
         if let unlock { handledUnlock[display] = unlock.id }
     }
 
+    private func shouldHold(_ display: String, playlist: DisplayPlaylist, at date: Date) -> Bool {
+        guard let hold = store.holds[display] else { return false }
+        // A wallpaper on the display again, from anyone, ends a removed-wallpaper wait, while an
+        // explicit pause stays held until resumed or turned off.
+        guard playlist.mode == .off || (hold == .removedWallpaper && current(display) != nil) else {
+            // Nothing is due while the display waits, so no deadline or timer exists, and
+            // an unlock does not fill it, nor change what is put there before it ends.
+            store.schedule(display, at: nil)
+            settle(display, nil)
+            answerUnlock(display)
+            return true
+        }
+        // Settle the period before lifting: lifting posts the store's notification.
+        if playlist.mode == .dayNight {
+            let until = PlaylistPlanner.phase(
+                at: date, dayStart: playlist.dayStart, nightStart: playlist.nightStart, calendar: calendar).until
+            settle(display, (until, store.revisions[display] ?? 0))
+        }
+        store.setHold(nil, on: display)
+        AppLog.info("playlist: display \(display) has a wallpaper again, so its playlist carries on")
+        return false
+    }
+
+    private func clearRemovedWallpaperHold(on display: String) {
+        if store.holds[display] == .removedWallpaper {
+            store.setHold(nil, on: display)
+        }
+    }
+
+    private func mayRunWithHold(_ display: String, reason: PlaylistChangeReason) -> Bool {
+        switch store.holds[display] {
+        case nil:
+            return true
+        case .userPaused:
+            if case .requested = reason { return true }
+            return requestedWhileInFlight.contains(display)
+        case .removedWallpaper:
+            return false
+        }
+    }
+
     /// Makes every change that is due, dates the next ones and arms the timer for the earliest.
     func evaluate() {
         guard !observers.isEmpty else { return }
@@ -340,29 +381,7 @@ final class PlaylistScheduler {
             guard !recoveringDeletions.contains(display) else { continue }
             let playlist = store.playlist(for: display)
             let running = isRunning(display)
-            if store.holds[display] != nil {
-                // A wallpaper on the display again, from anyone, ends the wait: the user, a
-                // rule, a Space or a Focus put it there, and each is a choice. The playlist then
-                // counts a whole interval from now (or, for day and night, leaves what is on
-                // screen until its next boundary), never a deadline it kept while the display
-                // was empty.
-                guard playlist.mode == .off || current(display) != nil else {
-                    // Nothing is due while the display waits, so no deadline or timer exists, and
-                    // an unlock does not fill it, nor change what is put there before it ends.
-                    store.schedule(display, at: nil)
-                    settle(display, nil)
-                    answerUnlock(display)
-                    continue
-                }
-                // Settle the period before lifting: lifting posts the store's notification.
-                if playlist.mode == .dayNight {
-                    let until = PlaylistPlanner.phase(
-                        at: date, dayStart: playlist.dayStart, nightStart: playlist.nightStart, calendar: calendar).until
-                    settle(display, (until, store.revisions[display] ?? 0))
-                }
-                store.setHold(nil, on: display)
-                AppLog.info("playlist: display \(display) has a wallpaper again, so its playlist carries on")
-            }
+            if shouldHold(display, playlist: playlist, at: date) { continue }
             switch playlist.mode {
             case .off:
                 store.schedule(display, at: nil)
@@ -560,7 +579,7 @@ final class PlaylistScheduler {
         // Asking for a change answers an unlock that is still waiting to give one.
         answerUnlock(display)
         if inFlight.contains(display) {
-            store.setHold(nil, on: display)
+            clearRemovedWallpaperHold(on: display)
             requestedWhileInFlight.insert(display)
             return true
         }
@@ -571,8 +590,8 @@ final class PlaylistScheduler {
             && playlist.effectiveSmartQuery.needsManifestMetadata
             && hasUncachedManifest(for: library())
         guard needsWarm || canSkip(display) else { return false }
-        // Asking for a change is asking a display the user emptied to be filled.
-        store.setHold(nil, on: display)
+        // Asking for a change fills a display the user emptied, while keeping an explicit pause held.
+        clearRemovedWallpaperHold(on: display)
         rotate(display, playlist: playlist, reason: .requested)
         return true
     }
@@ -585,7 +604,7 @@ final class PlaylistScheduler {
         guard store.holds[display] != nil else { return }
         settle(display, nil)
         store.setHold(nil, on: display)
-        AppLog.info("playlist: display \(display) resumed after its wallpaper was removed")
+        AppLog.info("playlist: display \(display) resumed")
         if store.playlist(for: display).mode == .rotate, skip(display) { return }
         evaluate()
     }
@@ -640,8 +659,8 @@ final class PlaylistScheduler {
                             displays().contains(display),
                             reason.mayRun(askedMeanwhile: requestedWhileInFlight.contains(display),
                                 isPlaying: { isRunning(display) }, isOutOfSight: { isUnseen(display) }),
-                            // The user may have emptied the display while this change waited.
-                            store.holds[display] == nil
+                            // The user may have emptied the display or paused the playlist while this change waited.
+                            mayRunWithHold(display, reason: reason)
                         else { return nil }
                         // Resolve membership when the command runs, not when its timer fired.
                         let latest = store.playlist(for: display)

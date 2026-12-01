@@ -86,7 +86,7 @@ extension AppDelegate: StatusPanelSource {
         return StatusPanelModel.Input(
             menu: menu, library: library, favorites: PanelPreferences.favorites(),
             hold: statusPanelHold(store: store), switching: Set(switching),
-            playlists: playlists,
+            playlists: playlists, savedPlaylists: PlaylistStore.shared.plans,
             targetDisplayID: controlPanelNavigation.targetDisplayID,
             snapshotRevision: store.snapshotRevision, libraryRevision: store.libraryRefreshRevision,
             update: AppUpdateNotice(status: updates.status))
@@ -103,6 +103,24 @@ extension AppDelegate: StatusPanelSource {
             }
         case .setWallpapersMuted(let muted):
             try await performStatusPanelAutomation(muted ? .mute : .unmute)
+        case .playlist(let action, let display):
+            try await action.perform(on: display, bridge: statusPanelStore(), playlists: .shared,
+                                     collections: .shared, automations: .shared)
+        case .toggleFavorite, .setVolume, .setMuted, .setScalingMode, .setScalingFactor:
+            try await performStatusPanelWallpaper(command)
+        case .openWallpaperInInspector(let wallpaper, let display):
+            openStatusPanelWallpaperInInspector(wallpaper, on: display)
+        case .openSettings:
+            openSettings()
+        case .openUpdates:
+            checkForUpdates()
+        case .quit:
+            exitApplication()
+        }
+    }
+
+    private func performStatusPanelWallpaper(_ command: StatusPanelModel.Command) async throws {
+        switch command {
         case .toggleFavorite(let id):
             // Not a renderer command, so it does not wait behind one, as the panel's heart does not.
             try PanelPreferences.toggleFavorite(try statusPanelWallpaper(id, store: statusPanelStore()),
@@ -140,21 +158,19 @@ extension AppDelegate: StatusPanelSource {
                     wallpaperId: wallpaper, displayId: display, factor: value, keepingOpenOptions: true)
                 try await store.applyWallpaperOptionsAsync(wallpaperId: wallpaper, keepingOpenOptions: true)
             }
-        case .openWallpaperInInspector(let wallpaper, let display):
-            if let store, store.settingsSnapshot.displays.contains(where: {
-                $0.displayId == display && $0.isIndependent
-            }) {
-                controlPanelNavigation.targetDisplayID = display
-            }
-            controlPanelNavigation.revealWallpaper(wallpaper)
-            showControlPanel(selection: .wallpaper)
-        case .openSettings:
-            openSettings()
-        case .openUpdates:
-            checkForUpdates()
-        case .quit:
-            exitApplication()
+        default:
+            break
         }
+    }
+
+    private func openStatusPanelWallpaperInInspector(_ wallpaper: String, on display: String) {
+        if let store, store.settingsSnapshot.displays.contains(where: {
+            $0.displayId == display && $0.isIndependent
+        }) {
+            controlPanelNavigation.targetDisplayID = display
+        }
+        controlPanelNavigation.revealWallpaper(wallpaper)
+        showControlPanel(selection: .wallpaper)
     }
 
     func statusPanelOptions(of wallpaperID: String) async throws -> StatusPanelModel.Options {

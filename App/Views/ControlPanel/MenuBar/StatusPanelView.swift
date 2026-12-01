@@ -313,8 +313,8 @@ private struct StatusPanelNowPlaying: View {
             .foregroundStyle(theme.surface.onGlass.color)
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
-          if let playlist = panel.playlist {
-            StatusPanelPlaylistBadge(badge: playlist)
+          if let display = panel.displayID, panel.playlist != nil || !panel.savedPlaylists.isEmpty {
+            StatusPanelPlaylistBadge(display: display, badge: panel.playlist, plans: panel.savedPlaylists)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -335,32 +335,67 @@ private struct StatusPanelNowPlaying: View {
   }
 }
 
-/// Compact badge naming the display's active playlist rotation or Day and night schedule.
-private struct StatusPanelPlaylistBadge: View {
-  let badge: StatusPanelModel.PlaylistBadge
+/// The display's playlist menu, available on an empty display as soon as a plan is saved.
+struct StatusPanelPlaylistBadge: View {
+  let display: String
+  let badge: StatusPanelModel.PlaylistBadge?
+  let plans: [PlaylistPlan]
 
+  @Environment(StatusPanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
 
+  static func colors(active: Bool, theme: PanelTheme) -> (ink: PanelColor, fill: PanelColor) {
+    active ? (theme.accent.onPrimary, theme.accent.primary) : (theme.surface.text, theme.surface.badge)
+  }
+
   var body: some View {
-    HStack(spacing: 4) {
-      Image(systemName: badge.systemImage)
-        .font(.panel(.mark))
-      Text(verbatim: badge.isPaused ? "\(badge.title) · \(L("Playlist paused"))" : badge.title)
-        .font(.panel(.badge))
-        .lineLimit(1)
-        .truncationMode(.tail)
+    let colors = Self.colors(active: badge?.isPaused == false, theme: theme)
+    let label = badge?.accessibilityText ?? L("Saved playlists")
+    Menu {
+      if let badge {
+        if badge.isPaused {
+          Button("Resume playlist") { perform(.resume) }
+        } else {
+          Button("Pause") { perform(.pause) }
+        }
+        Button("Stop") { perform(.stop) }
+      }
+      if !plans.isEmpty {
+        Section("Saved playlists") {
+          ForEach(plans) { plan in
+            Button { perform(.apply(plan: plan.id)) } label: { Text(verbatim: plan.name) }
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: badge?.systemImage ?? "list.bullet")
+        Text(verbatim: badge.map { $0.isPaused ? "\($0.title) · \(L("Playlist paused"))" : $0.title } ?? label)
+          .lineLimit(1)
+        Image(systemName: "chevron.down")
+      }
+      .font(.panel(.badge))
+      .foregroundStyle(colors.ink.color)
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .background(colors.fill.color, in: Capsule())
+      .overlay { Capsule().strokeBorder(theme.surface.muted.color, lineWidth: 1) }
+      .contentShape(Capsule())
     }
-    .foregroundStyle(badge.isPaused ? theme.surface.onGlass.color : theme.accent.accent.color)
-    .padding(.horizontal, 7)
-    .padding(.vertical, 2)
-    .background(
-      badge.isPaused ? theme.surface.hover.color : theme.accent.accent.color.opacity(0.14),
-      in: Capsule()
-    )
-    .help(badge.accessibilityText)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(verbatim: badge.accessibilityText))
+    .menuStyle(.button)
+    .menuIndicator(.hidden)
+    .buttonStyle(.plain)
+    .disabled(controller.isBusy(controller.key("playlist")))
+    .help(label)
+    .accessibilityLabel(Text("Playlist"))
+    .accessibilityValue(Text(verbatim: label))
     .accessibilityIdentifier("status-panel-playlist")
+  }
+
+  private func perform(_ action: PlaylistPlaybackAction) {
+    controller.launch(controller.key("playlist")) {
+      try await controller.controlPlaylist(action, on: display)
+    }
   }
 }
 

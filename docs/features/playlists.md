@@ -256,6 +256,11 @@ state that is never saved; it posts `PlaylistStore.clipWaitsDidChangeNotificatio
 the panel follows, so noting a wait never runs the scheduler's evaluation again from inside
 itself.
 
+The menu bar panel's playlist menu can pause an individual rotation or Day and night schedule.
+Its wallpaper stays on screen and continues playing. The pause survives relaunch and appears in
+Settings → Displays and Now Playing, where **Resume playlist** also works. Choosing a saved
+playlist starts it on the selected display. **Stop** turns that display's playlist off.
+
 ### A display you cleared
 
 Taking the wallpaper off a display (**Eject** in Settings → Displays, **Remove from

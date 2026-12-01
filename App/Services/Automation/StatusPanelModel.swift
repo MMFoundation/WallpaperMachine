@@ -69,7 +69,7 @@ enum StatusPanelModel {
         }
 
         var kind: Kind
-        /// The playlist waits because the user removed this display's wallpaper.
+        /// The user paused the playlist or removed this display's wallpaper.
         var isPaused: Bool = false
 
         /// The symbol matching `NowPlayingRotation.systemImage`.
@@ -87,6 +87,7 @@ enum StatusPanelModel {
         case menu(StatusMenuModel.Command)
         /// Mutes every wallpaper (`true`) or lets them play their saved sound again (`false`).
         case setWallpapersMuted(Bool)
+        case playlist(PlaylistPlaybackAction, display: String)
         case toggleFavorite(wallpaper: String)
         /// The wallpaper's own saved volume, from 0 to 1, as the inspector's slider sets it.
         case setVolume(wallpaper: String, volume: Double)
@@ -148,6 +149,7 @@ enum StatusPanelModel {
         var switching: Set<String> = []
         /// Each display's active playlist badge, when rotating or following Day and night.
         var playlists: [String: PlaylistBadge] = [:]
+        var savedPlaylists: [PlaylistPlan] = []
         /// The control panel's target display, which the panel starts on when it can.
         var targetDisplayID: String? = nil
         /// Moves with every renderer snapshot, so the shown wallpaper's volume is read again.
@@ -177,6 +179,7 @@ enum StatusPanelModel {
         var state = State.unavailable
         /// Active playlist rotation or Day and night schedule on this display, nil when off.
         var playlist: PlaylistBadge? = nil
+        var savedPlaylists: [PlaylistPlan] = []
         var isFavorite = false
         var canPrevious = false
         var canNext = false
@@ -254,6 +257,7 @@ enum StatusPanelModel {
         panel.wallpaper = display.wallpaperID.flatMap { installed[$0] }
         panel.state = state(of: display, in: input)
         panel.playlist = input.playlists[display.id]
+        panel.savedPlaylists = input.savedPlaylists
         panel.isFavorite = panel.wallpaper.map { input.favorites.contains($0.id) } ?? false
         panel.canPrevious = display.canPrevious
         panel.canNext = display.canNext

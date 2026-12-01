@@ -439,6 +439,10 @@ final class StatusPanelController {
     try await send(.menu(.apply(wallpaper: wallpaperID, display: try chosenDisplay())))
   }
 
+  func controlPlaylist(_ action: PlaylistPlaybackAction, on display: String) async throws {
+    try await send(.playlist(action, display: display))
+  }
+
   /// Play/Pause acts on every display, as the menu's does.
   func togglePlayback() async throws { try await send(.menu(.playPause)) }
   func setWallpapersMuted(_ muted: Bool) async throws { try await send(.setWallpapersMuted(muted)) }

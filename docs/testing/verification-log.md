@@ -25,6 +25,12 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-01 — Menu bar playlist controls and badge contrast
+
+- The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
+- Offscreen SwiftUI renders inspected in light and dark. Default text contrast measured 4.63:1 while running, 13.16:1 paused in light and 8.14:1 paused in dark. The render suite also checks custom accents, tones and seasons.
+- python3 scripts/test.py passed the Python gate and 5,721 native tests. 70 cases skipped, including private media, live Steam and opt-in render checks. Xcode reported two main-thread runtime warnings. Live desktop interaction was not exercised.
+
 ## 2026-11-30 — Scene renderer battery and memory optimizations (stacked)
 
 - check_rust.py: passed (core 447, bridge 1004, core-integration 20, shader 1094; 0 failed; opt-in desktop window tests skipped).
@@ -101,10 +107,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - 178 targeted native tests passed across the scanner, planner, coordinator, importer, FSEvents watcher and panel removal suites.
 - python3 scripts/test.py — all 37 Python test modules passed; 5,553 native tests passed, 0 failed, 70 skipped. A previous run on the case-only change spanned system sleep; its four failures passed in isolation and on an unchanged full rerun.
 - The real FSEvents regression moved a temporary parent and observed a subsequent file edit. Cloud placeholder cases used temporary APFS files, not a live iCloud service. No physical remount, desktop UI test or Release build.
-
-## 2026-11-29 — Linked-folder identity checks and collision-safe library moves
-
-- Reproduced a source directory replaced after scanning: the old importer overwrote the installed project with unrelated bytes. After the fix the installed directory and its contents survive; source replacement during staging also defers publication.
-- Targeted macOS tests: 165 passed for import, planner, scanner, coordinator and cleanup; 38 passed for the final scanner, storage copier and move suites.
-- python3 scripts/test.py — 37 Python test modules passed; 5,544 native tests passed, 0 failed, 70 skipped.
-- Filesystem regressions used temporary directories on APFS. No physical disk remount, desktop UI test or Release build was performed.

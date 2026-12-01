@@ -162,7 +162,7 @@ final class PlaylistEditTests: XCTestCase {
 
   func testAnUndatedChangeHasNoText() {
     let state = PlaylistState(
-      display: "primary", playlist: DisplayPlaylist(), nextChange: nil, isHeld: false, skipped: [], listedCount: 0,
+      display: "primary", playlist: DisplayPlaylist(), nextChange: nil, hold: nil, skipped: [], listedCount: 0,
       source: .all)
     XCTAssertNil(state.nextChangeText(locale: Locale(identifier: "en_US")))
   }

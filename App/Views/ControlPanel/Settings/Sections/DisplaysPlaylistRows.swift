@@ -28,7 +28,8 @@ struct DisplaysPlaylistDisclosure: View {
       DisplaysPlaylistModeRow(display: display, state: state, off: off, forced: forced)
       if state.showsResume {
         DisplaysRow(
-          item: DisplaysSettingsSection.playlistHeld, forced: forced, identity: display.id,
+          item: DisplaysSettingsSection.playlistHeld, note: state.hold == .userPaused ? "" : nil,
+          forced: forced, identity: display.id,
           labelsControl: false
         ) {
           Button("Resume playlist") {

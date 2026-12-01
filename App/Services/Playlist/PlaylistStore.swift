@@ -31,12 +31,10 @@ final class PlaylistStore {
     /// When each display changes next. Kept across launches, so a relaunch neither restarts a
     /// long interval nor skips a change that fell due while the app was closed.
     private(set) var nextChange: [String: Date]
-    /// Why a display's playlist is waiting instead of changing its wallpaper. The only reason is
-    /// that the user removed the wallpaper: a display they emptied stays empty until a wallpaper
-    /// is put on it again, or they resume the playlist. Kept across launches, so a relaunch does
-    /// not fill a display that was cleared, and left out of backups like the other run state.
-    enum Hold: String, Codable {
-        case removedWallpaper
+    /// Kept across launches. A removed wallpaper waits until the display is filled again,
+    /// while an explicit pause keeps the playlist waiting with its wallpaper still on screen.
+    enum Hold: String, Codable, Sendable {
+        case removedWallpaper, userPaused
     }
     private(set) var holds: [String: Hold]
     /// What each display has shown this shuffle round, so every wallpaper comes round before one

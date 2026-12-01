@@ -1222,7 +1222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // it again or they resume it. A rule that is current is marked as handled, so it does
         // not fill the display the moment it was cleared.
         store.onUserWallpaperRemoved = { [weak controller] _, display in
-            if PlaylistStore.shared.playlist(for: display).mode != .off {
+            if PlaylistStore.shared.playlist(for: display).mode != .off, PlaylistStore.shared.holds[display] == nil {
                 PlaylistStore.shared.setHold(.removedWallpaper, on: display)
                 AppLog.info("playlist: display \(display) waits, since its wallpaper was removed")
             }
