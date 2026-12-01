@@ -52,8 +52,7 @@ final class LockScreenWallpaperService {
   /// Settle delay after unlock or screensaver exit before low-priority playlist rotation publishes
   /// to `LockScreenExchange`, keeping unlock animations completely free of I/O or IPC stutter.
   static let defaultRotationSettleDelay: Duration = .seconds(3)
-  @ObservationIgnored private let scenes: () async throws -> [BridgeLockScreenScene]
-  @ObservationIgnored private let wallpaperScenes: (String) async throws -> [BridgeLockScreenScene]
+  @ObservationIgnored private let sceneResolver: LockScreenSceneResolver
   @ObservationIgnored private let selection: LockScreenWallpaperSelection
   @ObservationIgnored private let exchange: URL
   @ObservationIgnored private let lockScreenPreferences: LockScreenModePreferences
@@ -186,8 +185,9 @@ final class LockScreenWallpaperService {
     renderScale: @escaping @MainActor () -> Double = { 1.0 },
     language: (@MainActor () -> String)? = nil
   ) {
-    self.scenes = scenes
-    self.wallpaperScenes = wallpaperScenes
+    sceneResolver = LockScreenSceneResolver(
+      desktopScenes: scenes, wallpaperScenes: wallpaperScenes, playlists: playlistResolver,
+      displayUUID: displayUUID, onlineDisplayIDs: onlineDisplayIDs)
     self.selection = selection
     self.exchange = exchange
     lockScreenPreferences = LockScreenModePreferences(
@@ -599,185 +599,27 @@ final class LockScreenWallpaperService {
         rendererFailure = nil
         throw LockScreenWallpaperFailure(message: failure)
       }
-      var lockSourceError: String?
-      var saverSourceError: String?
-      var desktopRecords: [BridgeLockScreenScene] = []
-      let saverMayFollowDesktop =
-        screenSaverSources.allDisplays == .sameAsDesktop || screenSaverSources.usesPerDisplay
-      if isRequested || (screenSaverRequested && saverMayFollowDesktop) {
-        do { desktopRecords = try await scenes() }
-        catch is CancellationError { throw CancellationError() }
-        catch {
-          if isRequested { lockSourceError = error.localizedDescription }
-          if screenSaverRequested, screenSaverSources.alwaysFollowsDesktop {
-            saverSourceError = error.localizedDescription
-          }
-        }
-      }
-      var fetchedWallpaperScenes: [String: [BridgeLockScreenScene]] = [:]
-      func loadScenes(forWallpaperID wallpaperID: String) async throws -> [BridgeLockScreenScene] {
-        if let cached = fetchedWallpaperScenes[wallpaperID] { return cached }
-        let loaded = try await wallpaperScenes(wallpaperID)
-        fetchedWallpaperScenes[wallpaperID] = loaded
-        return loaded
-      }
-      func resolveWallpaperID(
-        for choice: LockScreenSourceChoice, lockScreen: Bool, scope: String
-      ) async throws -> String? {
-        switch choice {
-        case .sameAsDesktop:
-          return nil
-        case .wallpaper(let id):
-          return id
-        case .playlist(let planID):
-          guard let resolver = playlistResolver else {
-            throw LockScreenWallpaperFailure(
-              message: String(localized: "Saved playlist selection is unavailable.")
-            )
-          }
-          return try await resolver.resolveWallpaperID(
-            planID: planID, lockScreen: lockScreen, scope: scope, advance: false)
-        }
-      }
-
-      var records = desktopRecords.map { (LockScreenContent.desktop, $0) }
-      var lockScreenUsesIndependentScenes = false
-      if isRequested, lockSourceError == nil {
-        do {
-          let desktopByDisplay = desktopRecords.map { record in
-            (record, displayUUID(record.displayId))
-          }
-          let choices = desktopByDisplay.map { (record, uuid) in
-            (record, uuid, lockScreenSources.effectiveChoice(for: uuid))
-          }
-          let needsExplicit = choices.contains { $0.2 != .sameAsDesktop }
-          if needsExplicit {
-            lockScreenUsesIndependentScenes = true
-            let desktopDisplays = Set(desktopRecords.map(\.displayId))
-            if !lockScreenSources.usesPerDisplay {
-              let choice = lockScreenSources.allDisplays
-              if let wallpaperID = try await resolveWallpaperID(
-                for: choice, lockScreen: true, scope: "all")
-              {
-                records += try await loadScenes(forWallpaperID: wallpaperID)
-                  .filter { desktopDisplays.contains($0.displayId) }
-                  .map { (.lockScreen, $0) }
-              }
-            } else {
-              for (desktopRecord, uuid, choice) in choices {
-                switch choice {
-                case .sameAsDesktop:
-                  records.append((.lockScreen, desktopRecord))
-                case .wallpaper, .playlist:
-                  let scope = uuid ?? String(desktopRecord.displayId)
-                  if let wallpaperID = try await resolveWallpaperID(
-                    for: choice, lockScreen: true, scope: scope),
-                    let scene = try await loadScenes(forWallpaperID: wallpaperID)
-                      .first(where: { $0.displayId == desktopRecord.displayId })
-                  {
-                    records.append((.lockScreen, scene))
-                  }
-                }
-              }
-            }
-          }
-        } catch is CancellationError { throw CancellationError() }
-        catch { lockSourceError = error.localizedDescription }
-      }
-
-      var screenSaverUsesIndependentScenes = false
-      if screenSaverRequested {
-        do {
-          if !screenSaverSources.usesPerDisplay {
-            let choice = screenSaverSources.allDisplays
-            if choice != .sameAsDesktop {
-              screenSaverUsesIndependentScenes = true
-              if let wallpaperID = try await resolveWallpaperID(
-                for: choice, lockScreen: false, scope: "all")
-              {
-                records += try await loadScenes(forWallpaperID: wallpaperID)
-                  .map { (.screenSaver, $0) }
-              }
-            }
-          } else {
-            var candidateDisplayIDs: [UInt32] = []
-            var seenDisplayIDs = Set<UInt32>()
-            func addDisplayID(_ id: UInt32) {
-              if seenDisplayIDs.insert(id).inserted { candidateDisplayIDs.append(id) }
-            }
-            for record in desktopRecords { addDisplayID(record.displayId) }
-            if let online = onlineDisplayIDs?() {
-              for id in online { addDisplayID(id) }
-            } else if candidateDisplayIDs.isEmpty {
-              // When no explicit online list or desktop scene exists (e.g. independent screensaver
-              // with an empty desktop), discover displays by loading the configured independent choices.
-              var probes: [(scope: String, choice: LockScreenSourceChoice)] = []
-              if screenSaverSources.allDisplays != .sameAsDesktop {
-                probes.append(("all", screenSaverSources.allDisplays))
-              }
-              for (uuid, choice) in screenSaverSources.perDisplay.sorted(by: { $0.key < $1.key })
-              where choice != .sameAsDesktop {
-                probes.append((uuid, choice))
-              }
-              for probe in probes {
-                if let wallpaperID = try await resolveWallpaperID(
-                  for: probe.choice, lockScreen: false, scope: probe.scope)
-                {
-                  for scene in try await loadScenes(forWallpaperID: wallpaperID) {
-                    addDisplayID(scene.displayId)
-                  }
-                }
-              }
-            }
-            let displayChoices = candidateDisplayIDs.map { id -> (UInt32, String?, LockScreenSourceChoice) in
-              let uuid = displayUUID(id)
-              return (id, uuid, screenSaverSources.effectiveChoice(for: uuid))
-            }
-            let needsExplicit = displayChoices.contains { $0.2 != .sameAsDesktop }
-            if needsExplicit {
-              screenSaverUsesIndependentScenes = true
-              for (displayID, uuid, choice) in displayChoices {
-                switch choice {
-                case .sameAsDesktop:
-                  if let desktopRecord = desktopRecords.first(where: { $0.displayId == displayID }) {
-                    records.append((.screenSaver, desktopRecord))
-                  }
-                case .wallpaper, .playlist:
-                  let scope = uuid ?? String(displayID)
-                  if let wallpaperID = try await resolveWallpaperID(
-                    for: choice, lockScreen: false, scope: scope),
-                    let scene = try await loadScenes(forWallpaperID: wallpaperID)
-                      .first(where: { $0.displayId == displayID })
-                  {
-                    records.append((.screenSaver, scene))
-                  }
-                }
-              }
-            }
-          }
-        } catch is CancellationError { throw CancellationError() }
-        catch { saverSourceError = error.localizedDescription }
-      }
-
-      if (!isRequested || lockSourceError != nil), screenSaverUsesIndependentScenes {
-        records.removeAll { $0.0 == .desktop }
+      let resolution = try await sceneResolver.resolve {
+        LockScreenSceneResolver.Requests(
+          lockScreen: isRequested, screenSaver: screenSaverRequested,
+          lockScreenSources: lockScreenSources, screenSaverSources: screenSaverSources)
       }
       try Task.checkCancellation()
       guard generation == revision else { return }
-      lockScreenSourceError = lockSourceError
-      screenSaverSourceError = saverSourceError
+      lockScreenSourceError = resolution.lockScreenError
+      screenSaverSourceError = resolution.screenSaverError
       disablingPublishedMode = disablingPublishedMode
-        || (published?.lockScreenEnabled == true && lockSourceError != nil)
-        || (published?.screenSaverEnabled == true && saverSourceError != nil)
+        || (published?.lockScreenEnabled == true && resolution.lockScreenError != nil)
+        || (published?.screenSaverEnabled == true && resolution.screenSaverError != nil)
       try await relinquishModes(
-        lockScreen: isRequested && lockSourceError == nil,
-        screenSaver: screenSaverRequested && saverSourceError == nil)
+        lockScreen: isRequested && resolution.lockScreenError == nil,
+        screenSaver: screenSaverRequested && resolution.screenSaverError == nil)
       // A display that sleeps or drops off while the Mac is locked or dark is not removed:
       // that would hand its lock screen back to macOS just before the user wakes it. Asked
       // only when a display left: the session's state is a window-server round trip, and
       // the monitor's steady ticks find every display still named.
       if let publishedInputs, let published {
-        let named = Set(records.map { $0.1.displayId })
+        let named = Set(resolution.scenes.map { $0.record.displayId })
         let active = Set((published.scenes(for: .lockScreen) + published.scenes(for: .screenSaver)).map(\.displayID))
         let departed = publishedInputs.map(\.displayID).filter { active.contains($0) && !named.contains($0) }
         if !departed.isEmpty, displaysAreAway() {
@@ -788,7 +630,7 @@ final class LockScreenWallpaperService {
       let currentRenderScale = LockScreenScene.clampedRenderScale(renderScale())
       let currentLanguage = WebWallpaperProtocol.generalLanguage(forTag: language())
       var inputs: [LockScreenPublishInput] = []
-      for (content, record) in records {
+      for (content, record) in resolution.scenes {
         guard let uuid = displayUUID(record.displayId) else {
           // Keep the last complete mapping while Core Graphics settles during wake.
           if isRequested, errorMessage == nil {
@@ -806,23 +648,11 @@ final class LockScreenWallpaperService {
         case .lockScreen: followsDesktop = lockScreenSources.effectiveChoice(for: uuid) == .sameAsDesktop
         case .screenSaver: followsDesktop = screenSaverSources.effectiveChoice(for: uuid) == .sameAsDesktop
         }
-        inputs.append(LockScreenPublishInput(
-          content: content,
-          followsDesktop: followsDesktop,
-          displayID: record.displayId,
-          displayUUID: uuid,
-          wallpaperID: record.wallpaperId, title: record.title,
-          projectPath: record.projectPath, assetsPath: record.assetsPath, fps: record.fps,
-          scalingMode: record.scalingMode.rendererValue, scalingFactor: record.scalingFactor,
-          framing: LockScreenFraming(panX: record.framing.panX, panY: record.framing.panY),
-          propertiesJSON: record.propertiesJson, paused: record.paused,
-          engineOptions: record.engineOptions.map(WallpaperEngineOptions.init),
-          sceneQuality: record.sceneQuality.map(SceneQualitySettings.init),
-          borderColor: record.borderColor.map { [Double($0.red), Double($0.green), Double($0.blue)] },
-          mediaIntegrationEnabled: record.mediaIntegrationEnabled,
-          audioResponseEnabled: record.audioResponseEnabled,
-          renderScale: currentRenderScale,
-          language: currentLanguage))
+        var input = LockScreenPublishInput(
+          record: record, content: content, followsDesktop: followsDesktop, displayUUID: uuid)
+        input.renderScale = currentRenderScale
+        input.language = currentLanguage
+        inputs.append(input)
       }
       inputs.sort { ($0.content.rawValue, $0.displayID) < ($1.content.rawValue, $1.displayID) }
       let currentContentRevision = contentRevision()
@@ -868,16 +698,17 @@ final class LockScreenWallpaperService {
       try Task.checkCancellation()
       guard generation == revision, anyRequested else { return }
       var configuration = prepared.configuration
-      if isRequested, lockScreenUsesIndependentScenes, configuration.lockScreenScenes == nil {
+      if isRequested, resolution.lockScreenIsIndependent, configuration.lockScreenScenes == nil {
         configuration.lockScreenScenes = []
       }
-      if screenSaverRequested, screenSaverUsesIndependentScenes, configuration.screenSaverScenes == nil {
+      if screenSaverRequested, resolution.screenSaverIsIndependent, configuration.screenSaverScenes == nil {
         configuration.screenSaverScenes = []
       }
-      configuration.lockScreenEnabled = isRequested && lockScreenActivationError == nil && lockSourceError == nil
+      configuration.lockScreenEnabled = isRequested && lockScreenActivationError == nil
+        && resolution.lockScreenError == nil
         && !configuration.scenes.isEmpty
         && !(configuration.lockScreenScenes ?? configuration.scenes).isEmpty
-      configuration.screenSaverEnabled = screenSaverRequested && saverSourceError == nil
+      configuration.screenSaverEnabled = screenSaverRequested && resolution.screenSaverError == nil
         && !(configuration.screenSaverScenes ?? configuration.scenes).isEmpty
       configuration.removeDisabledSources()
       if (configuration.lockScreenEnabled || configuration.screenSaverEnabled)
