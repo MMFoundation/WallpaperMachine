@@ -282,6 +282,7 @@ final class WorkshopStore {
     restoreBrowseFilters()
     updateSteamCMD = { [steamCMDSetup] in await steamCMDSetup.updateIfOutdated(within: $0) }
     downloader.onUnexplainedSignInFailure = { [weak self] job in self?.checkSteamCMD(after: job) }
+    downloader.onRateLimit = { [weak self] in self?.pauseQueuedRequests() }
     nativeSession?.onChange = { [weak self] in self?.steamQRSignInChanged() }
   }
 
@@ -441,10 +442,14 @@ final class WorkshopStore {
   }
 
   func pauseAllDownloads() {
+    pauseQueuedRequests()
+    downloader.pauseAll()
+  }
+
+  private func pauseQueuedRequests() {
     let waiting = downloadRequests.indices.filter { isQueued(downloadRequests[$0]) }
     for index in waiting { downloadRequests[index].isPaused = true }
     if !waiting.isEmpty { persistDownloadRequests() }
-    downloader.pauseAll()
   }
 
   /// Cancels every waiting download without disturbing active transfers, dropping their apply intents.

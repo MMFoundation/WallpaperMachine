@@ -477,7 +477,7 @@ extension PanelController {
       }
       try await store.commands.run(choosing: slots) {
         let report = try await store.deleteWallpapersAsync(
-          ids: validIDs, recycle: recycleWallpaperFolder)
+          ids: validIDs, recycle: trashLibraryWallpaper(at:))
         result = report
         if !report.deleted.isEmpty {
           storageHealthModel?.recordDeletedWallpapers(Set(report.deleted))

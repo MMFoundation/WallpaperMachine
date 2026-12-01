@@ -261,16 +261,12 @@ extension WorkshopUpdatesPopoverTests {
     let root: URL
     let controller: PanelController
 
-    func finish(_ id: String) throws {
-      try Data().write(to: root.appendingPathComponent("finish-\(id)"))
+    func finish(_ id: String, failure: String = "") throws {
+      try Data(failure.utf8).write(to: root.appendingPathComponent("finish-\(id)"), options: .atomic)
     }
   }
 
-  private func restoringTransfer(_ id: String) async throws -> RestoredTransfer {
-    let panel = try updatesPanel()
-    let root = panel.root
-    let executable = root.appendingPathComponent("steamcmd")
-    let script = """
+  private static let transferScript = """
       #!/bin/sh
       set -eu
       item=''
@@ -279,19 +275,25 @@ extension WorkshopUpdatesPopoverTests {
         shift
       done
       if [ -z "$item" ]; then exit 0; fi
-      printf 'Waiting for user info...OK\\nDownloading item %s ...\\n' "$item"
       parts="steamapps/workshop/downloads/431960"
       mkdir -p "$parts"
       if [ ! -f "$parts/$item.partial" ]; then cat ../phase > "$parts/$item.partial"; fi
       touch "../started-$item"
       while [ ! -e "../finish-$item" ]; do /bin/sleep 0.02; done
+      if [ -s "../finish-$item" ]; then cat "../finish-$item"; exit 1; fi
+      printf 'Waiting for user info...OK\\nDownloading item %s ...\\n' "$item"
       content="steamapps/workshop/content/431960/$item"
       mkdir -p "$content"
       printf '{"type":"video","file":"movie.mp4"}' > "$content/project.json"
       cat "$parts/$item.partial" > "$content/movie.mp4"
       printf 'Success. Downloaded item %s\\n' "$item"
       """
-    try Data(script.utf8).write(to: executable)
+
+  private func restoringTransfer(_ id: String) async throws -> RestoredTransfer {
+    let panel = try updatesPanel()
+    let root = panel.root
+    let executable = root.appendingPathComponent("steamcmd")
+    try Data(Self.transferScript.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     let phase = root.appendingPathComponent("phase")
     try Data("before relaunch".utf8).write(to: phase)
@@ -303,6 +305,9 @@ extension WorkshopUpdatesPopoverTests {
         maximumConcurrentDownloads: 1, downloadRegion: { .steamsChoice })
     }
     let original = manager()
+    addTeardownBlock { @MainActor in
+      if original.isRunning { await original.shutdown() }
+    }
     original.configurePersistence(at: ClientPaths.workshopDownloadsURL(in: root))
     original.start(item: old, username: "private-user", executable: executable,
                    library: root.appendingPathComponent("Library"), rememberSession: false) {}
@@ -442,6 +447,46 @@ extension WorkshopUpdatesPopoverTests {
     XCTAssertEqual(manager.download(for: "444")?.isCancelled, true)
     XCTAssertEqual(manager.download(for: "123")?.worker.completedSuccessfully, true)
     XCTAssertEqual(Set(controller.workshop.updates.available.keys), ["222", "444"])
+  }
+
+  private func deferredPrivateUpdate() async throws -> RestoredTransfer {
+    let fixture = try await readyTransfer("222")
+    try await fixture.controller.updateWorkshopItem(id: "123")
+    try await fixture.controller.updateWorkshopItem(id: "222")
+    XCTAssertEqual(fixture.controller.downloadRequestRows.map(\.id), ["222"])
+    return fixture
+  }
+
+  func testTrashingAWallpaperCancelsItsDeferredUpdate() async throws {
+    let fixture = try await deferredPrivateUpdate()
+    let controller = fixture.controller
+    let manager = controller.workshop.downloader
+    let folder = fixture.root.appendingPathComponent("Library/222")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let dialogs = try XCTUnwrap(controller.dialogs as? RecordingDialogs)
+    dialogs.confirmAnswer = true
+    controller.recycleWallpaperFolder = { try FileManager.default.removeItem(at: $0) }
+    try await controller.delete("222")
+    XCTAssertTrue(controller.downloadRequestRows.isEmpty)
+
+    try fixture.finish("222")
+    try fixture.finish("123")
+    try await waitFor { !manager.isRunning && controller.downloadRequestRows.isEmpty }
+    XCTAssertEqual(manager.download(for: "123")?.worker.completedSuccessfully, true)
+    XCTAssertNil(manager.download(for: "222"))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+  }
+
+  func testRateLimitedSignInPausesADeferredUpdateWithoutStartingIt() async throws {
+    let fixture = try await deferredPrivateUpdate()
+    let controller = fixture.controller
+    let manager = controller.workshop.downloader
+    try fixture.finish("123", failure: "Logging in user to Steam Public...ERROR (Rate Limit Exceeded)\n")
+    try await waitFor { manager.download(for: "123")?.isPending == false }
+    XCTAssertEqual(manager.download(for: "123")?.errorMessage, SteamCMDReportedFailure.rateLimited.message)
+    XCTAssertEqual(controller.downloadRequestRow(for: "222")?.isPaused, true)
+    controller.workshop.resumeDownloadRequests(bridge: controller.store)
+    XCTAssertNil(manager.download(for: "222"))
   }
 
   func testResumingAPausedTransferOpensMissingSetupOnTheSameClick() async throws {

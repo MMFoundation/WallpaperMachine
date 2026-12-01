@@ -108,6 +108,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// Called when a job's SteamCMD ended before Steam accepted the sign-in and Steam gave no
   /// reason, which is how an outdated SteamCMD fails; the store checks for a newer one.
   @ObservationIgnored var onUnexplainedSignInFailure: (@MainActor (WorkshopDownload) -> Void)?
+  @ObservationIgnored var onRateLimit: (@MainActor () -> Void)?
 
   private struct SavedDownload: Codable {
     let id: String
@@ -500,6 +501,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// another sign-in; running ones finish on their own and a person resumes the rest.
   private func settleRateLimit(for job: WorkshopDownload) {
     guard job.worker.endedByRateLimit, !isShuttingDown else { return }
+    onRateLimit?()
     let waiting = downloads.filter { $0.isQueued && !$0.isPaused }
     guard !waiting.isEmpty else { return }
     AppLog.warn("Steam is limiting sign-ins (download \(job.id)); \(waiting.count) queued Workshop downloads paused")

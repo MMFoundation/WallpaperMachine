@@ -1393,8 +1393,9 @@ Resumed SteamCMD updates reuse the checkpoint, account and sign-in choice from
 before the pause, but install the latest checked Workshop details. Fresh updates
 joining a private batch don't save its sign-in. An update with a different sign-in
 choice waits for the current batch to finish; **Pause all** and **Cancel queued**
-include it while it waits. Resuming a paused transfer that still needs setup
-opens that step directly.
+include it while it waits. Moving the wallpaper to the Trash cancels that update.
+If Steam limits sign-ins, waiting updates stay paused until you resume them.
+Resuming a paused transfer that still needs setup opens that step directly.
 Finishing an update removes its row. If the last one finishes while the popover is
 open, it shows the empty result and its toolbar button disappears when you close it.
 

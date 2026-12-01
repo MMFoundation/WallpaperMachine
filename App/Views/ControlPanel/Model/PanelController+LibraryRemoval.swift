@@ -2,6 +2,11 @@ import Foundation
 
 /// Moving wallpapers to the Trash and forgetting everything the app kept about them.
 extension PanelController {
+  func trashLibraryWallpaper(at folder: URL) throws {
+    try recycleWallpaperFolder(folder)
+    workshop.removeDownloadRequest(id: folder.lastPathComponent)
+  }
+
   /// `delete`: asks first, trashes the managed copy and replaces it on affected displays,
   /// then forgets its metadata. A panel with no window cannot ask, so it deletes nothing.
   ///
@@ -19,7 +24,7 @@ extension PanelController {
           button: L("Move to Trash"))
       else { return }
       try await store.commands.run(choosing: deletionDisplaySlots) {
-        let report = try await store.deleteWallpapersAsync(ids: [id], recycle: recycleWallpaperFolder)
+        let report = try await store.deleteWallpapersAsync(ids: [id], recycle: trashLibraryWallpaper(at:))
         try await forgetLibraryMetadata(report.deleted)
         if let failure = report.failures.first {
           throw deletionError(failure.error, playback: report.playbackError)
@@ -45,7 +50,7 @@ extension PanelController {
           button: L("Move to Trash"))
       else { return }
       try await store.commands.run(choosing: deletionDisplaySlots) {
-        let report = try await store.deleteWallpapersAsync(ids: ids, recycle: recycleWallpaperFolder)
+        let report = try await store.deleteWallpapersAsync(ids: ids, recycle: trashLibraryWallpaper(at:))
         try await forgetLibraryMetadata(report.deleted)
         if !report.failures.isEmpty {
           let titles = Dictionary(
@@ -93,7 +98,7 @@ extension PanelController {
           guard stillDue().contains(id), let expected = removal.destinations[id],
                 LinkedFolderDestinationIdentity.read(url) == expected,
                 removal.sourceStillAllowsTrash(id) else { throw CancellationError() }
-          try recycleWallpaperFolder(url)
+          try trashLibraryWallpaper(at: url)
           moved.append(id)
         }
         let deleted = Set(report.deleted)
