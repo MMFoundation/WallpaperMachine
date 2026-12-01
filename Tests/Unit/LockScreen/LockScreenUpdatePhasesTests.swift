@@ -47,11 +47,13 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
     }
 
     /// Holds up the next `step` the rig takes once `start` has run, overtakes the update waiting on
-    /// it with a refresh, and lets the step end, failing with `error` when given.
+    /// it with a refresh, and lets the step end, failing with `error` when given. A step that never
+    /// comes fails the wait and is held no longer, so the refresh's update cannot hang on it.
     func overtake(_ step: String, throwing error: Error?, start: () -> Void = {}) async {
       held = step
       start()
       await rig.fixture.waitFor("the held \(step)") { self.waiting != nil }
+      held = nil
       rig.service.refresh()
       let waiting = waiting
       self.waiting = nil
@@ -161,10 +163,8 @@ final class LockScreenUpdatePhasesTests: XCTestCase {
         row.trigger(rig.service)
         await rig.settle("the failed update")
         let service = try XCTUnwrap(rig.service)
-        XCTAssertEqual([
-          service.status == failed && service.errorMessage != nil,
-          service.screenSaverStatus == failed && service.screenSaverError != nil,
-        ], row.reported, row.name)
+        XCTAssertEqual([service.errorMessage != nil, service.screenSaverError != nil], row.reported, row.name)
+        XCTAssertEqual([service.status == failed, service.screenSaverStatus == failed], row.reported, row.name)
       }
     }
   }
