@@ -9,6 +9,17 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-30 — Scene renderer battery and memory optimizations (stacked)
+
+- check_rust.py: passed (core 447, bridge 1004, core-integration 20, shader 1094; 0 failed; opt-in desktop window tests skipped).
+- check_renderer.py: passed (109 binaries, 12/12 pooled-vs-isolated generated pixel comparisons, 8x2 reload cycles; opt-in local clip/corpus tests skipped).
+- test.py: passed (40/40 Python suites including 111 perf/power harness tests; 5617 passed, 0 failed, 70 skipped native tests).
+- perf_bench.py identity --require-comparable (origin/main vs integrated, 3456x2234@2): 18/18 byte-identical across 6 deterministic scenes.
+- perf_bench.py cost --saturated --counters (5-pair ABBA on AC, 3456x2234@2): 3798584436 post-burst -273 mW (-10.1%), CPU -26.3%, peak RAM -113 MB, passes 24->21.
+- perf_bench.py cost (3784370784, 4 clean pairs): -1,982 mW (-15.7%), CPU -22.6%, peak RAM -257 MB, blits 11->0 (520.5 MB->0), FPS 59.12->60.00.
+- perf_bench.py cost (3808922316, 5 clean pairs): passes 111->107, sat GPU p50 5.57->5.00 ms, render targets -7.08 MB, peak RAM -34 MB.
+- Release app not rebuilt (PR-only); desktop power_ab.py / powermetrics not run.
+
 ## 2026-11-30 — Menu bar panel scaling mode and Scale percentage (#280)
 
 The menu bar panel gains a scaling row for a scene or video on the chosen display: a Scaling mode menu (saved at once) and the Scale percentage slider (edited and applied at once, as Settings → Displays does), keeping an open inspector on its own wallpaper.

@@ -25,6 +25,18 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-03 — Native Workshop downloads: host-only redirects, interim responses, an 8 MiB manifest limit (#305 review)
+
+Three changes from the review of pull request #339, as local commits `dac6676a1`, `bc55bead0` and `24435021d` on top of `17aa3cc37`: a plain content server's redirect may change only the host and the port, interim (1xx) responses ahead of an answer are skipped, and a manifest may unpack to 8 MiB instead of 32.
+
+- `python3 scripts/test.py` on `24435021d` — exit 0; 47 Python modules OK; 5920 tests: 5850 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build warning; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness.", the same two as in the earlier gates of this series.
+- Redirects: `python3 scripts/test.py --only SteamPlainHTTPTests` with the new `testARedirectThatChangesMoreThanTheHostIsNotFollowed` before the rule — 15 passed, 1 failed of 16: the redirects to another path and to another, an added and a dropped query were followed, the one to HTTPS was tried until `URLSession` timed out, and the second server had received 5 requests. After — 16 of 16, and that server received none. The older redirect tests now redirect to the request's own path, and the `file:` redirect is asked for at the file's own path, so that only its scheme refuses it.
+- Interim responses: the same class with `testInterimResponsesAheadOfAnAnswerAreSkipped` and `testAnAnswerThatFollowsAnInterimResponseIsDelivered` before the change — 16 passed, 2 failed of 18: a `103` and a `200` in one buffer were no response until the connection ended, and over the loopback the fetch failed with `http(status: 103)`. After — 18 of 18.
+- Manifest limit: no new test. `testAManifestThatUnpacksPastTheLimitIsFetchedFromTheNextServer` and `testAManifestThatUnpacksToTheLimitIsTaken` use the constant and pass unchanged; `--only SteamContentClientTests --only SteamDepotManifestTests --only SteamPlainHTTPTests` — 47 of 47.
+- What parsing a manifest at the limit costs, measured outside the app with a probe compiled from `SteamProto.swift` and `SteamDepotManifest.swift` (`swiftc -O` and `-Onone`, one process for each shape, peak physical footprint above the footprint before parsing), for 14 shapes of 8 MiB: empty entries 673 MiB, entries with one empty chunk each 675 MiB, entries with a size 546 MiB, one file of 4 million empty chunks 446 MiB, top-level fields with a number of their own 209 MiB, the others between 398 and 571 MiB; the two builds within 4 MiB of each other. 32 MiB of the first two: 2690 and 2699 MiB. The 1062 MiB peak once seen for entries with a size was the lifetime peak of a process that had parsed the empty entries first.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue; `python3 scripts/tests/test_doc_links.py` — OK.
+- Not run: a real download over plain HTTP, so the app met no redirect and no interim response of a real CDN; the redirects and refusals the feature doc quotes are the maintainer's probes. No real manifest was measured against the limit: 150 bytes a file and 45 a chunk follow from the format. No Release build.
+
 ## 2026-12-03 — Native Workshop downloads: one idle timer for each plain HTTP request (#305)
 
 A finished plain HTTP request kept its whole response in memory until its idle timeout. Local commit `859ee6cea`, on top of `aad4dfcb7`, gives each request one timer that is moved when data arrives and cancelled when the request ends.
@@ -110,14 +122,3 @@ The inspector shows the calendar day from the same measured folder timestamp as 
 - The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
 - Offscreen SwiftUI renders inspected in light and dark. Default text contrast measured 4.63:1 while running, 13.16:1 paused in light and 8.14:1 paused in dark. The render suite also checks custom accents, tones and seasons.
 - python3 scripts/test.py passed the Python gate and 5,721 native tests. 70 cases skipped, including private media, live Steam and opt-in render checks. Xcode reported two main-thread runtime warnings. Live desktop interaction was not exercised.
-
-## 2026-11-30 — Scene renderer battery and memory optimizations (stacked)
-
-- check_rust.py: passed (core 447, bridge 1004, core-integration 20, shader 1094; 0 failed; opt-in desktop window tests skipped).
-- check_renderer.py: passed (109 binaries, 12/12 pooled-vs-isolated generated pixel comparisons, 8x2 reload cycles; opt-in local clip/corpus tests skipped).
-- test.py: passed (40/40 Python suites including 111 perf/power harness tests; 5617 passed, 0 failed, 70 skipped native tests).
-- perf_bench.py identity --require-comparable (origin/main vs integrated, 3456x2234@2): 18/18 byte-identical across 6 deterministic scenes.
-- perf_bench.py cost --saturated --counters (5-pair ABBA on AC, 3456x2234@2): 3798584436 post-burst -273 mW (-10.1%), CPU -26.3%, peak RAM -113 MB, passes 24->21.
-- perf_bench.py cost (3784370784, 4 clean pairs): -1,982 mW (-15.7%), CPU -22.6%, peak RAM -257 MB, blits 11->0 (520.5 MB->0), FPS 59.12->60.00.
-- perf_bench.py cost (3808922316, 5 clean pairs): passes 111->107, sat GPU p50 5.57->5.00 ms, render targets -7.08 MB, peak RAM -34 MB.
-- Release app not rebuilt (PR-only); desktop power_ab.py / powermetrics not run.
