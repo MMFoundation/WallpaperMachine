@@ -42,9 +42,14 @@ struct URLSessionSteamContentFetcher: SteamContentFetching {
             }
             let response = try await plain.get(url)
             if response.status == 200 { return response.body }
+            // A redirect may change the host and the port and nothing else. Steam's partner CDNs
+            // redirect to an edge node with the path and the query as they came; a redirect that
+            // could change those too would let whoever answers for a plain server choose what the
+            // app asks of an address they also choose.
             guard [301, 302, 303, 307, 308].contains(response.status), let location = response.headers["location"],
-                  let next = URL(string: location, relativeTo: url)?.absoluteURL,
-                  ["http", "https"].contains(next.scheme?.lowercased()) else {
+                  let next = URL(string: location, relativeTo: url)?.absoluteURL, next.scheme?.lowercased() == "http",
+                  next.path(percentEncoded: true) == url.path(percentEncoded: true),
+                  next.query(percentEncoded: true) == url.query(percentEncoded: true) else {
                 throw SteamContentClient.Failure.http(status: response.status, url: url)
             }
             url = next

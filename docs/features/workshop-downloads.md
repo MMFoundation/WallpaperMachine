@@ -1225,21 +1225,44 @@ app does not set. These servers answer no other way: asked over HTTPS they faile
 the handshake or refused the request.
 
 `URLSessionSteamContentFetcher` follows such a server's redirects, five at most
-(`redirectLimit`), to any HTTP or HTTPS address, on another host as well, and to
-nothing else. Staying on the listed host would not do: these CDNs answer with a
-redirect to an edge node instead of the content. Asked on 2 December 2026 without a
-token for `/depot/431960/manifest/1/5/0`, `dl.steam.clngaa.com` answered a probe
-from Guangzhou (China Mobile) with `302 Location:
+(`redirectLimit`), and a redirect may change the host and the port only. Its target
+has to be an `http` address with the path and the query of the request, compared
+in their percent-encoded form (a target without a query matches a request without
+one); a `Location` without a host is resolved against the request's address and
+held to the same rule. Any other target, with another path, with another, an added
+or a dropped query, over `https` or of any other scheme, is not contacted: the
+request fails with the redirect's status, and that server has failed like any
+other.
+
+Staying on the listed host would not do: these CDNs answer with a redirect to an
+edge node instead of the content, on a host under another domain as well. Following
+a redirect wherever it leads would not do either: whoever answers for a plain
+server could then have the app send a GET of their choosing to an address of their
+choosing, `http://127.0.0.1:8080/anything?they=choose` or one inside the person's
+network. The three redirects seen from mainland probes all keep the request and
+change only the host. Asked on 2 December 2026 without a token for
+`/depot/431960/manifest/1/5/0`, `dl.steam.clngaa.com` answered a probe from
+Guangzhou (China Mobile) with `302 Location:
 http://dl1.steam.clngaa.com/depot/431960/manifest/1/5/0`, and `st.dl.eccdnx.com`
 answered one from Shanghai (China Unicom) with `302 Location:
 http://gstore.val.smogfly.com/depot/431960/manifest/1/5/0`, a host under another
-domain.
+domain. Asked the same day at 17:20 UTC with a query, for
+`/depot/431960/chunk/0123456789abcdef0123456789abcdef01234567?token=abc123&x=1`,
+`dl.steam.clngaa.com` answered a probe from Chengdu (Alibaba's network) with `302
+Location:
+http://yif.gdtstream.com/depot/431960/chunk/0123456789abcdef0123456789abcdef01234567?token=abc123&x=1`:
+the same path and the same query, byte for byte, on a host under another domain.
+No other probe of that request met a redirect: two more of that host (from Beijing
+and Changsha) and three of `st.dl.eccdnx.com` (from Ningbo, Guangzhou and Nanjing)
+answered 403 to the made-up token, and three of `xz.pphimalayanrt.com` answered 403
+with `X-block-reason: no-authkey`.
 
 Plain HTTP leaves this open. Whoever is on the network path of such a server can
 replace the manifest and, with the depot key, which Steam gives every owner of
 Wallpaper Engine, the chunks too, so a wallpaper fetched this way is as untrusted
-as an unknown Workshop item. They can send the app to an address of their choosing
-through a redirect (a GET without the app's Steam sign-in, whose answer is
+as an unknown Workshop item. Through a redirect they can still have the same
+request sent to a host and port of their choosing, one inside the person's network
+included (a GET without the app's Steam sign-in, whose answer is
 discarded unless it checks out), and they can see which depot content is asked for
 and the CDN token in the request. This holds anyway: nothing is written outside
 the download folder, links are not created, a manifest that does not add up or

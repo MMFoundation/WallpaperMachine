@@ -1,4 +1,5 @@
 import Network
+import os
 import XCTest
 @testable import WallpaperMachine
 
@@ -54,11 +55,14 @@ final class SteamPlainHTTPTests: XCTestCase {
         XCTAssertTrue(head.contains("\r\nHost: 127.0.0.1:\(server.port)\r\n"), head)
     }
 
+    /// A `Location` without a host names the same server, and counts when it names the request's
+    /// path.
     func testAPlainServersRedirectIsFollowed() async throws {
-        let server = try LoopbackHTTPServer { head in
-            head.hasPrefix("GET /moved/chunk ")
-                ? .answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
-                : .answer("HTTP/1.1 302 Found\r\nLocation: /moved/chunk\r\nContent-Length: 0\r\n\r\n")
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let server = try LoopbackHTTPServer { _ in
+            asked.withLock { $0 += 1; return $0 } == 1
+                ? .answer("HTTP/1.1 302 Found\r\nLocation: /depot/431960/chunk/ab\r\nContent-Length: 0\r\n\r\n")
+                : .answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
         }
         defer { server.stop() }
 
@@ -69,7 +73,7 @@ final class SteamPlainHTTPTests: XCTestCase {
     }
 
     /// Steam's partner CDNs in mainland China answer a request with a redirect to an edge node
-    /// on another host, so a plain server's redirect is followed wherever it leads.
+    /// on another host, so a plain server's redirect is followed there with the request as it was.
     func testAPlainServersRedirectToAnotherServerIsFollowed() async throws {
         let edge = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nedge") }
         defer { edge.stop() }
@@ -107,8 +111,37 @@ final class SteamPlainHTTPTests: XCTestCase {
         }
     }
 
-    /// A redirect leads to another HTTP or HTTPS address and nowhere else: whoever answers for a
-    /// plain server must not be able to point the app at a file on this Mac.
+    /// A redirect may name another host and port and nothing else. Whoever answers for a plain
+    /// server could otherwise have the app send a request of their choosing to an address of their
+    /// choosing, one inside the person's network included.
+    func testARedirectThatChangesMoreThanTheHostIsNotFollowed() async throws {
+        let other = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nother") }
+        defer { other.stop() }
+        let rows: [(name: String, asked: String, location: String)] = [
+            ("another path", "depot/431960/chunk/ab", other.url("admin/restart").absoluteString),
+            ("another query", "depot/431960/chunk/ab?token=1", other.url("depot/431960/chunk/ab?token=2").absoluteString),
+            ("an added query", "depot/431960/chunk/ab", other.url("depot/431960/chunk/ab?do=1").absoluteString),
+            ("a dropped query", "depot/431960/chunk/ab?token=1", other.url("depot/431960/chunk/ab").absoluteString),
+            ("HTTPS", "depot/431960/chunk/ab?token=1", "https://127.0.0.1:\(other.port)/depot/431960/chunk/ab?token=1"),
+        ]
+        for row in rows {
+            let listed = try LoopbackHTTPServer { [location = row.location] _ in
+                .answer("HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\n\r\n")
+            }
+            defer { listed.stop() }
+            let url = listed.url(row.asked)
+            do {
+                _ = try await URLSessionSteamContentFetcher().fetch(url)
+                XCTFail("the redirect to \(row.name) was followed")
+            } catch {
+                XCTAssertEqual(error as? SteamContentClient.Failure, .http(status: 302, url: url), "\(row.name): \(error)")
+            }
+        }
+        XCTAssertEqual(other.requests.count, 0, "the address the redirects named was asked for something")
+    }
+
+    /// Nor may it leave HTTP: with the request's own path it must still not point the app at a
+    /// file on this Mac.
     func testARedirectToAnythingButHTTPIsRefused() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "SteamPlainHTTP-\(UUID().uuidString).txt")
         try Data("on this Mac".utf8).write(to: file)
@@ -117,7 +150,7 @@ final class SteamPlainHTTPTests: XCTestCase {
             .answer("HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\n\r\n")
         }
         defer { server.stop() }
-        let url = server.url("depot/431960/chunk/ab")
+        let url = server.url(String(file.path(percentEncoded: true).dropFirst()))
         do {
             let data = try await URLSessionSteamContentFetcher().fetch(url)
             XCTFail("the redirect was followed to \(data.count) bytes")
@@ -128,7 +161,9 @@ final class SteamPlainHTTPTests: XCTestCase {
     }
 
     func testRedirectsThatNeverEndStopAtALimit() async throws {
-        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n") }
+        let server = try LoopbackHTTPServer { _ in
+            .answer("HTTP/1.1 302 Found\r\nLocation: /depot/431960/chunk/ab\r\nContent-Length: 0\r\n\r\n")
+        }
         defer { server.stop() }
         do {
             _ = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab"))
