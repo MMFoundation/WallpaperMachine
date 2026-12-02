@@ -2047,12 +2047,15 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   next connection server when one cannot be reached, a cancelled request, and
   requests refused before the logon. `SteamKeyValuesTests` — product info in both
   manifest shapes, and unbalanced text.
-- `SteamContentClientTests` — depot encryption; a manifest's files and decrypted
-  names, and one refused because it does not add up (file sizes that overflow, a
-  chunk past the end of its file) or unpacks past the size limit; destinations kept
-  inside the download folder; a chunk checked against its checksum; an item written
-  from its chunks, one of another app and one that does not fit refused before any
-  chunk; HTTPS unless a server offers none, and a directory of servers without it;
+- `SteamDepotManifestTests` — depot encryption, a manifest's files and decrypted
+  names, and a manifest that does not add up (file sizes that overflow, a chunk
+  past the end of its file) not parsing.
+- `SteamContentClientTests` — destinations kept inside the download folder; a chunk
+  checked against its checksum; an item written from its chunks, one of another app
+  and one that does not fit refused before any chunk; a manifest that does not add
+  up or unpacks past the size limit left for the next server's, and one of exactly
+  the limit taken; HTTPS unless a server offers none, and a directory of servers
+  without it;
   the CDN token asked for on a 403, replaced past its expiry and never carried in a
   failure, with the next server where Steam issues none; the rounds of servers (a
   server that failed going last, one beyond the first three, one in passing

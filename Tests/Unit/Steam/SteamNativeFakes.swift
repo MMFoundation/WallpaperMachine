@@ -255,3 +255,54 @@ enum SteamTestToken {
         try! SteamRefreshToken(jwt(steamID: steamID), accountName: "tester")
     }
 }
+
+/// The depot the scripted Steam serves, with its key and its manifests in Steam's sectioned format.
+enum SteamTestDepot {
+    static let key = Data((0..<32).map { UInt8($0) })
+    static let iv = Data((100..<116).map { UInt8($0) })
+    static let appID: UInt32 = 431_960
+    static let manifestID: UInt64 = 6_161_419_052_622_875_408
+
+    /// A depot manifest. `chunks[i]` lists each chunk of file `i` with its offset, and
+    /// `paddedTo` makes the manifest that many bytes in all.
+    static func manifest(names: [String], encrypted: Bool, chunks: [[(Data, UInt64)]],
+                         sizes: [UInt64]? = nil, flags: [UInt32]? = nil, paddedTo total: Int? = nil) throws -> Data {
+        var payload = SteamProto.Writer()
+        for (index, name) in names.enumerated() {
+            var mapping = SteamProto.Writer()
+            let stored = encrypted
+                ? try SteamDepotCrypto.encrypt(Data(name.utf8) + Data([0]), key: key, iv: iv).base64EncodedString()
+                : name
+            mapping.string(1, stored)
+            mapping.varint(2, sizes?[index] ?? 0)
+            mapping.varint(3, UInt64(flags?[index] ?? 0))
+            for (data, offset) in chunks[index] {
+                var chunk = SteamProto.Writer()
+                chunk.bytes(1, SteamDepotCrypto.sha1(data))
+                chunk.varint(3, offset)
+                chunk.varint(4, UInt64(data.count))
+                chunk.varint(5, UInt64(data.count))
+                mapping.message(6, chunk)
+            }
+            payload.message(1, mapping)
+        }
+        var metadata = SteamProto.Writer()
+        metadata.varint(1, UInt64(appID))
+        metadata.varint(2, manifestID)
+        metadata.bool(4, encrypted)
+        var sections = [(SteamDepotManifest.payloadMagic, payload.data), (SteamDepotManifest.metadataMagic, metadata.data)]
+        if let total {
+            // Steam signs a manifest in a section of its own, which the app does not read.
+            let size = sections.reduce(4) { $0 + 8 + $1.1.count }
+            sections.append((SteamDepotManifest.signatureMagic, Data(count: total - size - 8)))
+        }
+        var data = Data()
+        for (magic, section) in sections {
+            withUnsafeBytes(of: magic.littleEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: UInt32(section.count).littleEndian) { data.append(contentsOf: $0) }
+            data.append(section)
+        }
+        withUnsafeBytes(of: SteamDepotManifest.endMagic.littleEndian) { data.append(contentsOf: $0) }
+        return data
+    }
+}

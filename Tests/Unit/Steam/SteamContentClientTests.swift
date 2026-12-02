@@ -1,57 +1,13 @@
 import XCTest
 @testable import WallpaperMachine
 
-/// Depot manifests, chunk handling and a whole Workshop download against a scripted Steam.
+/// Chunk handling, content servers and whole Workshop downloads against a scripted Steam.
 final class SteamContentClientTests: XCTestCase {
-    private let key = Data((0..<32).map { UInt8($0) })
-    private let iv = Data((100..<116).map { UInt8($0) })
-    private let appID: UInt32 = 431_960
+    private let key = SteamTestDepot.key
+    private let iv = SteamTestDepot.iv
+    private let appID = SteamTestDepot.appID
     private let itemID: UInt64 = 3_521_337_568
-    private let manifestID: UInt64 = 6_161_419_052_622_875_408
-
-    func testSteamEncryptionRoundTripsAndRejectsTheWrongKey() throws {
-        let plain = Data("scene.pkg".utf8)
-        let encrypted = try SteamDepotCrypto.encrypt(plain, key: key, iv: iv)
-        XCTAssertEqual(try SteamDepotCrypto.decrypt(encrypted, key: key), plain)
-        // A wrong key fails the padding or yields other bytes; chunks are caught by their SHA-1.
-        XCTAssertNotEqual(try? SteamDepotCrypto.decrypt(encrypted, key: Data(repeating: 9, count: 32)), plain)
-        XCTAssertThrowsError(try SteamDepotCrypto.decrypt(Data(count: 5), key: key))
-    }
-
-    func testManifestReadsFilesAndDecryptsTheirNames() throws {
-        let names = [#"materials\sky.png"#, "project.json"]
-        var manifest = try SteamDepotManifest(try manifestData(names: names, encrypted: true, chunks: [[], []]))
-        XCTAssertTrue(manifest.filenamesEncrypted)
-        try manifest.decryptFilenames(key: key)
-        XCTAssertEqual(manifest.files.map(\.path), ["materials/sky.png", "project.json"])
-        XCTAssertEqual(manifest.depotID, appID)
-        XCTAssertEqual(manifest.manifestID, manifestID)
-        XCTAssertThrowsError(try SteamDepotManifest(Data([1, 2, 3, 4, 5, 6, 7, 8])))
-    }
-
-    /// A manifest read from a plain server is whatever the network path delivered, and a
-    /// download takes its figures for the room it checks and makes: one whose figures do not
-    /// add up must not parse.
-    func testAManifestWhoseFileSizesDoNotFitTogetherDoesNotParse() throws {
-        let half: UInt64 = 1 << 63
-        XCTAssertThrowsError(try SteamDepotManifest(try manifestData(names: ["a", "b"], encrypted: false,
-                                                                     chunks: [[], []], sizes: [half, half])))
-        let largest = try SteamDepotManifest(try manifestData(names: ["a", "b"], encrypted: false,
-                                                              chunks: [[], []], sizes: [half, half - 1]))
-        XCTAssertEqual(largest.totalSize, .max)
-    }
-
-    func testAManifestWithAChunkPastTheEndOfItsFileDoesNotParse() throws {
-        let piece = Data(repeating: 7, count: 10)
-        func manifest(size: UInt64, offset: UInt64) throws -> SteamDepotManifest {
-            try SteamDepotManifest(try manifestData(names: ["a.bin"], encrypted: false,
-                                                    chunks: [[(piece, offset)]], sizes: [size]))
-        }
-        XCTAssertEqual(try manifest(size: 30, offset: 20).files.first?.chunks.count, 1, "a chunk may end where its file ends")
-        XCTAssertThrowsError(try manifest(size: 30, offset: 21), "one byte past the end")
-        XCTAssertThrowsError(try manifest(size: 1, offset: 1 << 40), "far past the end")
-        XCTAssertThrowsError(try manifest(size: .max, offset: .max - 4), "an end that wraps past UInt64.max")
-    }
+    private let manifestID = SteamTestDepot.manifestID
 
     func testDestinationsStayInsideTheDownloadFolder() throws {
         let root = URL(fileURLWithPath: "/tmp/item")
@@ -331,8 +287,8 @@ final class SteamContentClientTests: XCTestCase {
     func testAManifestThatDoesNotAddUpIsFetchedFromTheNextServer() async throws {
         let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server))
         defer { steam.cleanUp() }
-        let forged = try manifestData(names: ["scene.pkg"], encrypted: true,
-                                      chunks: [[(Data(steam.big.prefix(1000)), 4096)]], sizes: [1])
+        let forged = try SteamTestDepot.manifest(names: ["scene.pkg"], encrypted: true,
+                                                 chunks: [[(Data(steam.big.prefix(1000)), 4096)]], sizes: [1])
         steam.fetcher.faults["bad.test"] = .sends(PrefixDecompressor.pack(forged), inPlaceOf: "manifest")
 
         _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
@@ -347,8 +303,9 @@ final class SteamContentClientTests: XCTestCase {
     func testAManifestThatUnpacksPastTheLimitIsFetchedFromTheNextServer() async throws {
         let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server))
         defer { steam.cleanUp() }
-        let oversized = try manifestData(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
-                                         sizes: [UInt64(steam.small.count)], paddedTo: SteamContentClient.manifestLimit + 1)
+        let oversized = try SteamTestDepot.manifest(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
+                                                    sizes: [UInt64(steam.small.count)],
+                                                    paddedTo: SteamContentClient.manifestLimit + 1)
         steam.fetcher.faults["bad.test"] = .sends(PrefixDecompressor.pack(oversized), inPlaceOf: "manifest")
 
         _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
@@ -361,8 +318,9 @@ final class SteamContentClientTests: XCTestCase {
     func testAManifestThatUnpacksToTheLimitIsTaken() async throws {
         let steam = try await scriptedDownload(servers: ["large.test", "cdn.test"].map(server))
         defer { steam.cleanUp() }
-        let largest = try manifestData(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
-                                       sizes: [UInt64(steam.small.count)], paddedTo: SteamContentClient.manifestLimit)
+        let largest = try SteamTestDepot.manifest(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
+                                                  sizes: [UInt64(steam.small.count)],
+                                                  paddedTo: SteamContentClient.manifestLimit)
         steam.fetcher.faults["large.test"] = .sends(PrefixDecompressor.pack(largest), inPlaceOf: "manifest")
 
         _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
@@ -509,10 +467,10 @@ final class SteamContentClientTests: XCTestCase {
         let small = Data("{\"title\":\"Lucy\"}".utf8)
         let bigChunks = [big.prefix(1000), big.dropFirst(1000).prefix(1000), big.dropFirst(2000)].map { Data($0) }
         let fetcher = FakeSteamContentFetcher(failingHost: failingHost)
-        let manifest = try manifestData(names: ["scene.pkg", "materials", #"materials\project.json"#], encrypted: true,
-                                        chunks: [bigChunks.enumerated().map { ($0.element, UInt64($0.offset * 1000)) },
-                                                 [], [(small, 0)]],
-                                        sizes: [3000, 0, UInt64(small.count)], flags: [0, 64, 0])
+        let manifest = try SteamTestDepot.manifest(
+            names: ["scene.pkg", "materials", #"materials\project.json"#], encrypted: true,
+            chunks: [bigChunks.enumerated().map { ($0.element, UInt64($0.offset * 1000)) }, [], [(small, 0)]],
+            sizes: [3000, 0, UInt64(small.count)], flags: [0, 64, 0])
         fetcher.serve("depot/\(appID)/manifest/\(manifestID)/5/777", PrefixDecompressor.pack(manifest))
         for piece in bigChunks + [small] {
             let id = SteamDepotCrypto.sha1(piece).map { String(format: "%02x", $0) }.joined()
@@ -567,49 +525,6 @@ final class SteamContentClientTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return ScriptedDownload(client: client, connection: connection, socket: steam, fetcher: fetcher, pauses: pauses,
                                 folder: folder, big: big, small: small)
-    }
-
-    /// A depot manifest in Steam's sectioned format. `chunks[i]` lists each chunk of file `i`
-    /// with its offset. `paddedTo` makes it that many bytes in all.
-    private func manifestData(names: [String], encrypted: Bool, chunks: [[(Data, UInt64)]],
-                              sizes: [UInt64]? = nil, flags: [UInt32]? = nil, paddedTo total: Int? = nil) throws -> Data {
-        var payload = SteamProto.Writer()
-        for (index, name) in names.enumerated() {
-            var mapping = SteamProto.Writer()
-            let stored = encrypted
-                ? try SteamDepotCrypto.encrypt(Data(name.utf8) + Data([0]), key: key, iv: iv).base64EncodedString()
-                : name
-            mapping.string(1, stored)
-            mapping.varint(2, sizes?[index] ?? 0)
-            mapping.varint(3, UInt64(flags?[index] ?? 0))
-            for (data, offset) in chunks[index] {
-                var chunk = SteamProto.Writer()
-                chunk.bytes(1, SteamDepotCrypto.sha1(data))
-                chunk.varint(3, offset)
-                chunk.varint(4, UInt64(data.count))
-                chunk.varint(5, UInt64(data.count))
-                mapping.message(6, chunk)
-            }
-            payload.message(1, mapping)
-        }
-        var metadata = SteamProto.Writer()
-        metadata.varint(1, UInt64(appID))
-        metadata.varint(2, manifestID)
-        metadata.bool(4, encrypted)
-        var sections = [(SteamDepotManifest.payloadMagic, payload.data), (SteamDepotManifest.metadataMagic, metadata.data)]
-        if let total {
-            // Steam signs a manifest in a section of its own, which the app does not read.
-            let size = sections.reduce(4) { $0 + 8 + $1.1.count }
-            sections.append((SteamDepotManifest.signatureMagic, Data(count: total - size - 8)))
-        }
-        var data = Data()
-        for (magic, section) in sections {
-            withUnsafeBytes(of: magic.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: UInt32(section.count).littleEndian) { data.append(contentsOf: $0) }
-            data.append(section)
-        }
-        withUnsafeBytes(of: SteamDepotManifest.endMagic.littleEndian) { data.append(contentsOf: $0) }
-        return data
     }
 }
 
