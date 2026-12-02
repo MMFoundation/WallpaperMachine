@@ -48,7 +48,7 @@ final class PosterNameTests: XCTestCase {
     func testEveryCombinationOfDisplayOriginalAndFrameHasANameOfItsOwn() throws {
         var beach = Self.sonoma
         beach.url = URL(fileURLWithPath: "/Users/Shared/Wallpapers/Beach.jpg")
-        let combinations = ["1", "2"].flatMap { display in
+        let combinations: [(String, DesktopPicture, UInt8)] = ["1", "2"].flatMap { display in
             [Self.sonoma, beach].flatMap { original in [UInt8(1), 2].map { (display, original, $0) } }
         }
         var names: Set<String> = []
