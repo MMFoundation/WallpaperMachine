@@ -1218,11 +1218,13 @@ relax it (its `Info.plist` exempts web content only). `SteamPlainHTTP` therefore
 makes each such request on a TCP connection of its own through Network framework:
 one GET, the connection closed after the answer, the body read by its stated
 length, in chunks or to the end of the connection (256 MiB at most), and a minute
-of silence allowed before the server is given up on. A web proxy set in System
-Settings still carries it: checked with an HTTP proxy configured, a connection to
-port 80 went through the proxy, and direct only with `preferNoProxies`, which the
-app does not set. These servers answer no other way: asked over HTTPS they failed
-the handshake or refused the request.
+of silence allowed before the server is given up on. Interim responses ahead of
+the answer (any 1xx but 101, such as `103 Early Hints`) are skipped, as HTTP
+requires, eight at most (`interimLimit`); none of the three CDNs was seen sending
+one. A web proxy set in System Settings still carries the request: checked with an
+HTTP proxy configured, a connection to port 80 went through the proxy, and direct
+only with `preferNoProxies`, which the app does not set. These servers answer no
+other way: asked over HTTPS they failed the handshake or refused the request.
 
 `URLSessionSteamContentFetcher` follows such a server's redirects, five at most
 (`redirectLimit`), and a redirect may change the host and the port only. Its target

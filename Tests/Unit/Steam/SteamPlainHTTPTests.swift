@@ -43,6 +43,36 @@ final class SteamPlainHTTPTests: XCTestCase {
         XCTAssertEqual(response.body, Data())
     }
 
+    /// A server may send interim responses, such as `103 Early Hints`, ahead of its answer (RFC
+    /// 9110, section 15.2). Each is a head alone, and the answer is what follows them.
+    func testInterimResponsesAheadOfAnAnswerAreSkipped() throws {
+        let hints = "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n"
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"
+        let response = try SteamPlainHTTP.response(in: Data((hints + answer).utf8), atEnd: false)
+        XCTAssertEqual(response?.status, 200)
+        XCTAssertEqual(response?.headers, ["content-length": "5"])
+        XCTAssertEqual(response?.body, Data("hello".utf8))
+
+        // The answer may still be on its way when the interim response is here, and it is
+        // missing if the connection ends there.
+        let arriving = [hints, hints + "HTTP/1.1 200 OK\r\nContent-Le", hints + "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"]
+        for bytes in arriving {
+            XCTAssertNil(try SteamPlainHTTP.response(in: Data(bytes.utf8), atEnd: false), bytes)
+            XCTAssertThrowsError(try SteamPlainHTTP.response(in: Data(bytes.utf8), atEnd: true), bytes)
+        }
+
+        // As many as the limit are skipped, and one more is no response.
+        let most = String(repeating: "HTTP/1.1 100 Continue\r\n\r\n", count: SteamPlainHTTP.interimLimit)
+        XCTAssertEqual(try SteamPlainHTTP.response(in: Data((most + answer).utf8), atEnd: false)?.status, 200)
+        XCTAssertThrowsError(try SteamPlainHTTP.response(in: Data((hints + most + answer).utf8), atEnd: false)) {
+            XCTAssertEqual(($0 as? URLError)?.code, .badServerResponse)
+        }
+
+        // 101 is no interim response: the server leaves HTTP with it, so it is the answer.
+        let switching = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: h2c\r\nContent-Length: 0\r\n\r\n"
+        XCTAssertEqual(try SteamPlainHTTP.response(in: Data((switching + answer).utf8), atEnd: false)?.status, 101)
+    }
+
     func testAPlainServerDeliversWhatWasAskedOfIt() async throws {
         let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello") }
         defer { server.stop() }
@@ -53,6 +83,18 @@ final class SteamPlainHTTPTests: XCTestCase {
         let head = try XCTUnwrap(server.requests.first)
         XCTAssertTrue(head.hasPrefix("GET /depot/431960/chunk/ab?key=1-0-0-ff HTTP/1.1\r\n"), head)
         XCTAssertTrue(head.contains("\r\nHost: 127.0.0.1:\(server.port)\r\n"), head)
+    }
+
+    /// An interim response and the answer behind it need not arrive together.
+    func testAnAnswerThatFollowsAnInterimResponseIsDelivered() async throws {
+        let pieces = ["HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n",
+                      "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"]
+        let server = try LoopbackHTTPServer { _ in .pieces(pieces, every: 0.3) }
+        defer { server.stop() }
+
+        let data = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab"))
+
+        XCTAssertEqual(data, Data("hello".utf8))
     }
 
     /// A `Location` without a host names the same server, and counts when it names the request's

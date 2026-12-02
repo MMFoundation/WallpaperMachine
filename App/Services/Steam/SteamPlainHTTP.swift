@@ -18,6 +18,10 @@ struct SteamPlainHTTP: Sendable {
     /// Far more than a manifest or a chunk (1 MiB at most) takes, so a server cannot fill memory.
     static let responseLimit = 256 << 20
 
+    /// The most interim responses skipped ahead of an answer. What has arrived is parsed anew at
+    /// every arrival, so a server must not get to send them without end.
+    static let interimLimit = 8
+
     private let idleTimeout: Duration
 
     /// `idleTimeout` is how long the server may stay silent: the minute `URLSession` allows.
@@ -52,12 +56,20 @@ struct SteamPlainHTTP: Sendable {
 
     /// The response `buffer` holds, or nil while more of it is to come. `atEnd` says the
     /// server closed the connection, which is also how a body without a stated length ends.
-    static func response(in buffer: Data, atEnd: Bool) throws -> Response? {
+    /// Interim responses ahead of it are skipped, `interimLeft` of them at most.
+    static func response(in buffer: Data, atEnd: Bool, interimLeft: Int = interimLimit) throws -> Response? {
         let headEnd = buffer.range(of: Data("\r\n\r\n".utf8))
         // A head that never ends is no response, whether the server closed or keeps sending.
         if headEnd == nil, atEnd || buffer.count >= 64 << 10 { throw URLError(.badServerResponse) }
         guard let headEnd else { return nil }
         let (status, headers) = try head(buffer[..<headEnd.lowerBound])
+        // An interim response (1xx) is a head alone, and the answer follows it (RFC 9110, section
+        // 15.2). 101 is none: the server leaves HTTP with it, which nothing here asked for, so it
+        // stands as the answer and fails like every status but 200.
+        if (100..<200).contains(status), status != 101 {
+            guard interimLeft > 0 else { throw URLError(.badServerResponse) }
+            return try response(in: buffer[headEnd.upperBound...], atEnd: atEnd, interimLeft: interimLeft - 1)
+        }
         let body = try body(buffer[headEnd.upperBound...], headers: headers, atEnd: atEnd)
         if body == nil, atEnd { throw URLError(.networkConnectionLost) }
         return body.map { Response(status: status, headers: headers, body: $0) }
