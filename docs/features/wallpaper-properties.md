@@ -643,10 +643,11 @@ for video, asynchronously checks native admission for the selected display: whet
 macOS can open the file, since a clip plays at its own frame rate. Checks are explicit
 and version/configuration-bound. A scene's entry is the scene package or the scene file
 the renderer resolves from the manifest's `file` (`scene.pkg` or `scene.json` for
-`scene.json`, `main.pkg` or `main.json` for `main`), not the file the manifest names: an
-item that keeps a Windows program there reads as missing its entry, and the renderer is not
-asked to read it. The project's own `project.json` is never that scene file, so `project.exe`
-resolves to `project.pkg` alone.
+`scene.json`, `main.pkg` or `main.json` for `main` or `main.exe`), whether or not that is
+the file the manifest names. A scene that holds neither reads as missing its entry, even
+when the file its manifest names is there, as with an item that ships only a Windows
+program, and the renderer is not asked to read it. The project's own `project.json` is
+never that scene file, so `project.exe` resolves to `project.pkg` alone.
 
 For a scene, **Check compatibility** also reads the whole scene through the renderer, the
 way loading it does (its saved options, the shared resources, the parser and the Metal

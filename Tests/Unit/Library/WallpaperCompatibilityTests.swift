@@ -226,9 +226,10 @@ final class WallpaperCompatibilityTests: XCTestCase {
   }
 
   /// A scene's entry is what the renderer resolves from its manifest: the package or the scene file
-  /// named after the entry, never the file the manifest happens to name. An item that keeps a
-  /// program there has no entry, and the renderer is not asked to read it. The manifest itself is
-  /// never that scene file, though an entry called `project` resolves to its name.
+  /// named after the entry, whether or not the manifest names that file. An item that holds neither
+  /// has no entry, even with the program its manifest names in place, and the renderer is not asked
+  /// to read it. The manifest itself is never that scene file, though an entry called `project`
+  /// resolves to its name.
   func testASceneEntryIsThePackageOrSceneFileTheRendererResolves() async throws {
     let assets = try installSharedScene()
     let reads = ProbeRecorder()
