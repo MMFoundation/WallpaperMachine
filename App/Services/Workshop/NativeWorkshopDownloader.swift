@@ -239,7 +239,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
              SteamContentClient.Failure.wrongApp:
             return String(localized: "Steam does not offer this Workshop item for download. It may be private, removed, or not a Wallpaper Engine item.")
         case SteamContentClient.Failure.http, SteamContentClient.Failure.noContentServers:
-            return String(localized: "Steam’s download servers did not deliver this wallpaper. Try again later.")
+            return String(localized: "Steam’s download servers did not deliver this wallpaper. Try again later. If it keeps failing, export a diagnostics report from Settings.")
         case is SteamContentClient.Failure, is SteamDepotCrypto.Failure, is SteamProto.DecodingError, is BridgeError:
             return String(localized: "A downloaded file did not match what Steam listed, so nothing was installed. Try again.")
         case SteamCMConnection.Failure.logOnRefused(84):
@@ -251,8 +251,8 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
         case SteamCMConnection.Failure.requestFailed(SteamContentClient.itemDetailsMethod, _):
             return String(localized: "Steam does not offer this Workshop item for download. It may be private, removed, or not a Wallpaper Engine item.")
         case SteamCMConnection.Failure.requestFailed:
-            // Steam answered but declined a manifest code, the product info or a depot key.
-            return String(localized: "Steam’s download servers did not deliver this wallpaper. Try again later.")
+            // Steam answered but declined a manifest code, a CDN token, the product info or a depot key.
+            return String(localized: "Steam’s download servers did not deliver this wallpaper. Try again later. If it keeps failing, export a diagnostics report from Settings.")
         case is URLError, is SteamCMConnection.Failure, is SteamWebAPIError:
             return String(localized: "Could not reach Steam. Check your internet connection and try again.")
         default:
