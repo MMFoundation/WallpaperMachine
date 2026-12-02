@@ -147,7 +147,7 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
     private let lock = NSLock()
     private let failingHost: String?
     private var files: [String: Data] = [:]
-    private var requested: [(host: String, path: String)] = []
+    private var requested: [URL] = []
 
     /// Every request to `failingHost` fails the way an unhealthy content server would.
     init(failingHost: String? = nil) {
@@ -156,15 +156,18 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
 
     func serve(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
 
-    var requests: [String] { lock.withLock { requested.map(\.path) } }
+    /// Every address asked for, in order.
+    var urls: [URL] { lock.withLock { requested } }
 
-    var hosts: [String] { lock.withLock { requested.map(\.host) } }
+    var requests: [String] { urls.map { String($0.path.dropFirst()) } }
+
+    var hosts: [String] { urls.map { $0.host() ?? "" } }
 
     func fetch(_ url: URL) async throws -> Data {
         let path = String(url.path.dropFirst())
         let host = url.host() ?? ""
         let data = lock.withLock { () -> Data? in
-            requested.append((host, path))
+            requested.append(url)
             return host == failingHost ? nil : files[path]
         }
         guard let data else { throw SteamContentClient.Failure.http(status: host == failingHost ? 503 : 404, url: url) }

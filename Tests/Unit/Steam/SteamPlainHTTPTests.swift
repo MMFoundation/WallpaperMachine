@@ -1,0 +1,234 @@
+import XCTest
+@testable import WallpaperMachine
+
+/// Plain HTTP against a server on this Mac's loopback: reading a response however its body
+/// ends, following a plain server's redirects, and giving up at once on a server that fails
+/// or a download that is cancelled.
+final class SteamPlainHTTPTests: XCTestCase {
+    func testAResponseIsReadHoweverItsBodyEnds() throws {
+        let complete: [(name: String, bytes: String, atEnd: Bool)] = [
+            ("a stated length", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", false),
+            ("more than the stated length", "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello, world", false),
+            ("chunks", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2;x=1\r\nlo\r\n0\r\nExpires: 0\r\n\r\n", false),
+            ("the end of the connection", "HTTP/1.0 200 OK\r\n\r\nhello", true),
+        ]
+        for row in complete {
+            let response = try SteamPlainHTTP.response(in: Data(row.bytes.utf8), atEnd: row.atEnd)
+            XCTAssertEqual(response?.status, 200, row.name)
+            XCTAssertEqual(response?.body, Data("hello".utf8), row.name)
+        }
+        let arriving = [
+            "HTTP/1.1 200 OK\r\nContent-Le",
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n",
+            "HTTP/1.0 200 OK\r\n\r\nhel",
+        ]
+        for bytes in arriving {
+            XCTAssertNil(try SteamPlainHTTP.response(in: Data(bytes.utf8), atEnd: false), bytes)
+        }
+        // The same bytes are a failure once the server has closed the connection, as is anything
+        // that is not HTTP; a body that states no length is the one that ends there.
+        for bytes in arriving.dropLast() + ["SSH-2.0-OpenSSH_9.9\r\n\r\n", "HTTP/1.1 OK\r\n\r\n"] {
+            XCTAssertThrowsError(try SteamPlainHTTP.response(in: Data(bytes.utf8), atEnd: true), bytes)
+        }
+    }
+
+    func testARefusalKeepsItsStatusAndHeaderFields() throws {
+        let bytes = "HTTP/1.1 403 Forbidden\r\nX-Block-Reason:  no-authkey \r\nContent-Length: 0\r\n\r\n"
+        let response = try XCTUnwrap(try SteamPlainHTTP.response(in: Data(bytes.utf8), atEnd: false))
+        XCTAssertEqual(response.status, 403)
+        XCTAssertEqual(response.headers["x-block-reason"], "no-authkey")
+        XCTAssertEqual(response.body, Data())
+    }
+
+    func testAPlainServerDeliversWhatWasAskedOfIt() async throws {
+        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello") }
+        defer { server.stop() }
+
+        let data = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab?key=1-0-0-ff"))
+
+        XCTAssertEqual(data, Data("hello".utf8))
+        let head = try XCTUnwrap(server.requests.first)
+        XCTAssertTrue(head.hasPrefix("GET /depot/431960/chunk/ab?key=1-0-0-ff HTTP/1.1\r\n"), head)
+        XCTAssertTrue(head.contains("\r\nHost: 127.0.0.1:\(server.port)\r\n"), head)
+    }
+
+    func testAPlainServersRedirectIsFollowed() async throws {
+        let server = try LoopbackHTTPServer { head in
+            head.hasPrefix("GET /moved/chunk ")
+                ? .answer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")
+                : .answer("HTTP/1.1 302 Found\r\nLocation: /moved/chunk\r\nContent-Length: 0\r\n\r\n")
+        }
+        defer { server.stop() }
+
+        let data = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab"))
+
+        XCTAssertEqual(data, Data("ok".utf8))
+        XCTAssertEqual(server.requests.count, 2)
+    }
+
+    func testRedirectsThatNeverEndStopAtALimit() async throws {
+        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n") }
+        defer { server.stop() }
+        do {
+            _ = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab"))
+            XCTFail("expected the redirects to be given up on")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .httpTooManyRedirects)
+        }
+        XCTAssertEqual(server.requests.count, URLSessionSteamContentFetcher.redirectLimit + 1)
+    }
+
+    func testAPlainServersRefusalIsReportedWithItsStatus() async throws {
+        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\n\r\nForbidden") }
+        defer { server.stop() }
+        let url = server.url("depot/431960/chunk/ab")
+        do {
+            _ = try await URLSessionSteamContentFetcher().fetch(url)
+            XCTFail("expected the refusal")
+        } catch {
+            XCTAssertEqual(error as? SteamContentClient.Failure, .http(status: 403, url: url))
+        }
+    }
+
+    func testABodyCutShortIsAFailureNotAShortBody() async throws {
+        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc") }
+        defer { server.stop() }
+        do {
+            _ = try await SteamPlainHTTP().get(server.url("depot/431960/chunk/ab"))
+            XCTFail("expected the cut connection to fail")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+        }
+    }
+
+    func testAServerThatGoesSilentIsGivenUpOn() async throws {
+        let server = try LoopbackHTTPServer { _ in .silence }
+        defer { server.stop() }
+        do {
+            _ = try await SteamPlainHTTP(idleTimeout: .milliseconds(200)).get(server.url("depot/431960/chunk/ab"))
+            XCTFail("expected the timeout")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+    }
+
+    func testAPortNobodyListensOnFailsWithoutWaiting() async throws {
+        let server = try LoopbackHTTPServer { _ in .silence }
+        let url = server.url("depot/431960/chunk/ab")
+        server.stop()
+        do {
+            _ = try await SteamPlainHTTP().get(url)
+            XCTFail("expected the refused connection")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .cannotConnectToHost)
+        }
+    }
+
+    func testCancellingStopsWaitingForTheServer() async throws {
+        let server = try LoopbackHTTPServer { _ in .silence }
+        defer { server.stop() }
+        let url = server.url("depot/431960/chunk/ab")
+        let started = ContinuousClock.now
+        let request = Task { try await SteamPlainHTTP().get(url) }
+        while server.requests.isEmpty, ContinuousClock.now - started < .seconds(10) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(server.requests.count, 1)
+
+        request.cancel()
+
+        switch await request.result {
+        case .success: XCTFail("a cancelled request has no answer")
+        case .failure(let error): XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(20), "the minute's timeout was not waited for")
+    }
+}
+
+/// A server on this Mac's loopback that reads one request per connection and answers it as
+/// `respond` says.
+private final class LoopbackHTTPServer: @unchecked Sendable {
+    enum Reply {
+        /// Sends the bytes and closes the connection.
+        case answer(String)
+        /// Says nothing and keeps the connection open until the server stops.
+        case silence
+    }
+
+    let port: UInt16
+    private let listener: Int32
+    private let lock = NSLock()
+    private let finished = DispatchSemaphore(value: 0)
+    private var heads: [String] = []
+    private var silent: [Int32] = []
+    private var stopping = false
+
+    init(respond: @escaping @Sendable (_ head: String) -> Reply) throws {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let listening = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, length) == 0 && listen(descriptor, 8) == 0 && getsockname(descriptor, $0, &length) == 0
+            }
+        }
+        guard listening else {
+            close(descriptor)
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        listener = descriptor
+        port = UInt16(bigEndian: address.sin_port)
+        Thread.detachNewThread { [self] in serve(respond) }
+    }
+
+    /// The head of every request received, in order.
+    var requests: [String] { lock.withLock { heads } }
+
+    func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)/\(path)")! }
+
+    /// Returns once the port is closed.
+    func stop() {
+        let alreadyStopping = lock.withLock { () -> Bool in
+            defer { stopping = true }
+            return stopping
+        }
+        guard !alreadyStopping else { return }
+        finished.wait()
+    }
+
+    private func serve(_ respond: @Sendable (String) -> Reply) {
+        while !lock.withLock({ stopping }) {
+            var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            guard poll(&waiting, 1, 20) > 0 else { continue }
+            let peer = accept(listener, nil, nil)
+            guard peer >= 0 else { continue }
+            var on: Int32 = 1
+            setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            var head = Data()
+            var bytes = [UInt8](repeating: 0, count: 2048)
+            while head.range(of: Data("\r\n\r\n".utf8)) == nil {
+                let count = recv(peer, &bytes, bytes.count, 0)
+                guard count > 0 else { break }
+                head.append(contentsOf: bytes[..<count])
+            }
+            let text = String(decoding: head, as: UTF8.self)
+            lock.withLock { heads.append(text) }
+            switch respond(text) {
+            case .answer(let answer):
+                let data = Array(answer.utf8)
+                _ = send(peer, data, data.count, 0)
+                close(peer)
+            case .silence:
+                lock.withLock { silent.append(peer) }
+            }
+        }
+        for peer in lock.withLock({ silent }) { close(peer) }
+        close(listener)
+        finished.signal()
+    }
+}

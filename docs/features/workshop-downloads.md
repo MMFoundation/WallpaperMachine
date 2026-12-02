@@ -734,7 +734,8 @@ tried with a real account before the app's daily check brings it to everyone.
 
 The app has no proxy setting of its own: every connection follows the macOS
 system proxy (System Settings → Network → Details → Proxies). Browsing, thumbnails,
-pixiv and updates use `URLSession`/WebKit defaults. SteamCMD reads the same settings
+pixiv and updates use `URLSession`/WebKit defaults, and so do QR sign-in downloads
+(Network framework for a content server without HTTPS). SteamCMD reads the same settings
 itself: Valve's `steamclient.dylib` calls `SCDynamicStoreCopyProxies` and
 `CFNetworkCopyProxiesForURL`, so its HTTP requests and its WebSocket connection
 to Steam's servers both go through a configured HTTP/HTTPS system proxy. It
@@ -781,7 +782,10 @@ before. Elsewhere the config is not touched. The implementation is
 `WorkshopDownloader.run`. Downloads on the [QR sign-in](#signing-in-with-a-qr-code)
 get the same hint without a config: `SteamCMConnection` lists connection servers for
 the mainland cell and puts it in the logon (`cell_id`), and the content servers then
-come from the cell Steam answers with, narrowed or, from abroad, replaced.
+come from the cell Steam answers with, narrowed or, from abroad, replaced. For a
+mainland cell asked from a mainland address those are the same three partner CDNs,
+which the app's client reads over plain HTTP as SteamCMD does
+([Content servers](#content-servers)).
 
 Where a site is reachable only through a proxy, a request that goes direct usually
 fails before the site answers: the network resets or drops the TLS handshake, which
@@ -1149,9 +1153,8 @@ its connection when it answers instead of adopting it. The client asks the
 connection manager for the item's details, then the depot key (first, so that an
 account without Wallpaper Engine learns it before anything is fetched) and the
 manifest request code, and fetches the manifest and chunks from Steam's
-content servers over HTTPS only: a server that lists no HTTPS support is skipped,
-and one that answers after another failed is tried first from then on
-(`SteamContentClient`). An item must belong to Wallpaper Engine (app 431960), since
+[content servers](#content-servers) (`SteamContentClient`). An item must belong to
+Wallpaper Engine (app 431960), since
 a preset's base comes from an author-written file. Before anything is written, the
 manifest's exact size must fit on the library's disk with the same allowance a
 SteamCMD download gets (`WorkshopDownloader.requiredFreeBytes`); otherwise the job
@@ -1186,6 +1189,40 @@ Steam request records its operation and EResult instead. Native jobs keep no par
 paused or interrupted one fetches the item again when it resumes. **Try again**,
 **Retry failed** and a tile's retry ring count the QR sign-in as ready, as they count
 an installed SteamCMD (`PanelController.steamDownloadsReady`).
+
+### Content servers
+
+The manifest and the chunks come from the servers Steam's directory lists for the
+session's cell (`IContentServerDirectoryService/GetServersForSteamPipe`, those of
+type `CDN` or `SteamCache`), over HTTPS wherever a server offers it. A server that
+answers after another failed is tried first from then on.
+
+A server that lists no HTTPS support (`https_support` `unavailable`) is read over
+plain HTTP. Steam's partner CDNs in mainland China list none, and for a mainland
+cell the directory lists a mainland address nothing else: asked from Beijing,
+Shanghai, Nanjing, Wuhan and Chengdu in December 2026 for cell 47, for cell 0 and
+for no cell, and from Chengdu, Shanghai and Guangzhou for cell 202, it answered
+every time with exactly `st.dl.eccdnx.com`, `dl.steam.clngaa.com` and
+`xz.pphimalayanrt.com`, all three without HTTPS. (For Singapore's cell 35 the one
+answer, from Nanjing, listed servers abroad that offer HTTPS.) A client that skips
+servers without HTTPS has none left on a direct mainland connection whose sign-in
+got a mainland cell, and every download there ends with "Steam's download servers
+did not deliver this wallpaper".
+
+App Transport Security keeps `URLSession` from plain HTTP, and the app does not
+relax it (its `Info.plist` exempts web content only). `SteamPlainHTTP` therefore
+makes each such request on a TCP connection of its own through Network framework:
+one GET, the connection closed after the answer, the body read by its stated
+length, in chunks or to the end of the connection (256 MiB at most), and a minute
+of silence allowed before the server is given up on. A web proxy set in System
+Settings still carries it: checked with an HTTP proxy configured, a connection to
+port 80 went through the proxy, and direct only with `preferNoProxies`, which the
+app does not set. `URLSessionSteamContentFetcher` follows such a server's
+redirects, five at most. These servers answer no other way: asked over HTTPS they
+failed the handshake or refused the request, so plain HTTP is how SteamCMD reads
+them too. A chunk is still accepted only when it decrypts with the depot
+key and matches its SHA-1; a manifest fetched this way is as trustworthy as the
+network path, as it is for SteamCMD on the same servers.
 
 ## Prompt and retry handling
 

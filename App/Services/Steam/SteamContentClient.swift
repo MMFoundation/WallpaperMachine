@@ -12,23 +12,44 @@ struct BridgeSteamContentDecompressor: SteamContentDecompressing {
     }
 }
 
-/// Plain HTTP GETs against Steam's CDN. Injected so tests never reach the network.
+/// GETs against Steam's CDN. Injected so tests never reach the network.
 protocol SteamContentFetching: Sendable {
     func fetch(_ url: URL) async throws -> Data
 }
 
+/// Steam's CDN as the app reaches it: HTTPS through `URLSession`, and a server that offers
+/// none through `SteamPlainHTTP`.
 struct URLSessionSteamContentFetcher: SteamContentFetching {
-    private let session: URLSession
+    static let redirectLimit = 5
 
-    init(session: URLSession = .shared) {
+    private let session: URLSession
+    private let plain: SteamPlainHTTP
+
+    init(session: URLSession = .shared, plain: SteamPlainHTTP = SteamPlainHTTP()) {
         self.session = session
+        self.plain = plain
     }
 
     func fetch(_ url: URL) async throws -> Data {
-        let (data, response) = try await session.data(from: url)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw SteamContentClient.Failure.http(status: status, url: url) }
-        return data
+        var url = url
+        // `URLSession` follows an HTTPS server's redirects itself; a plain server's are followed here.
+        for _ in 0...Self.redirectLimit {
+            guard url.scheme?.lowercased() == "http" else {
+                let (data, response) = try await session.data(from: url)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200 else { throw SteamContentClient.Failure.http(status: status, url: url) }
+                return data
+            }
+            let response = try await plain.get(url)
+            if response.status == 200 { return response.body }
+            guard [301, 302, 303, 307, 308].contains(response.status), let location = response.headers["location"],
+                  let next = URL(string: location, relativeTo: url)?.absoluteURL,
+                  ["http", "https"].contains(next.scheme?.lowercased()) else {
+                throw SteamContentClient.Failure.http(status: response.status, url: url)
+            }
+            url = next
+        }
+        throw URLError(.httpTooManyRedirects)
     }
 }
 
@@ -346,9 +367,11 @@ actor SteamContentClient {
             let response: Response
         }
         return try JSONDecoder().decode(Directory.self, from: data).response.servers.compactMap { server in
-            // Content travels over HTTPS only; a server that cannot serve it is skipped.
-            guard server.type == "CDN" || server.type == "SteamCache", server.https_support != "unavailable" else { return nil }
-            return URL(string: "https://\(server.host)/").map(ContentServer.init)
+            guard server.type == "CDN" || server.type == "SteamCache" else { return nil }
+            // HTTPS wherever a server offers it. Steam's partner CDNs in mainland China offer
+            // none, and the directory lists nothing else to an address there.
+            let scheme = server.https_support == "unavailable" ? "http" : "https"
+            return URL(string: "\(scheme)://\(server.host)/").map(ContentServer.init)
         }
     }
 }

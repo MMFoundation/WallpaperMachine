@@ -122,7 +122,7 @@ final class SteamContentClientTests: XCTestCase {
         }
     }
 
-    func testContentServersAreReachedOverHTTPSOnly() throws {
+    func testAContentServerIsReachedOverHTTPSUnlessItOffersNone() throws {
         let json = #"""
             {"response":{"servers":[
             {"type":"CDN","host":"a.test","https_support":"mandatory"},
@@ -132,7 +132,26 @@ final class SteamContentClientTests: XCTestCase {
             {"type":"CDN","host":"c.test"}]}}
             """#
         let servers = try SteamContentClient.contentServers(fromJSON: Data(json.utf8))
-        XCTAssertEqual(servers.map(\.base.absoluteString), ["https://a.test/", "https://b.test/", "https://c.test/"])
+        XCTAssertEqual(servers.map(\.base.absoluteString),
+                       ["https://a.test/", "https://b.test/", "http://plain.test/", "https://c.test/"])
+    }
+
+    /// The directory's whole answer to an address in mainland China, for its cells and for none
+    /// (read in December 2026): Steam's partner CDNs there, none of which offers HTTPS.
+    func testADirectoryThatListsOnlyServersWithoutHTTPSStillDelivers() async throws {
+        let steam = try await scriptedDownload(servers: [
+            #"{"type":"CDN","source_id":29,"load":0,"weighted_load":50,"num_entries_in_client_list":1,"host":"st.dl.eccdnx.com","vhost":"st.dl.eccdnx.com","https_support":"unavailable","priority_class":5}"#,
+            #"{"type":"CDN","source_id":30,"load":0,"weighted_load":50,"num_entries_in_client_list":1,"host":"dl.steam.clngaa.com","vhost":"dl.steam.clngaa.com","https_support":"unavailable","priority_class":4}"#,
+            #"{"type":"CDN","source_id":33,"load":0,"weighted_load":50,"num_entries_in_client_list":1,"host":"xz.pphimalayanrt.com","vhost":"xz.pphimalayanrt.com","https_support":"unavailable","priority_class":5}"#,
+        ])
+        defer { steam.cleanUp() }
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "materials/project.json")), steam.small)
+        XCTAssertEqual(Set(steam.fetcher.urls.map { $0.scheme ?? "" }), ["http"])
+        await steam.connection.disconnect()
     }
 
     func testTheCurrentDepotManifestComesFromTheAppsProductInfo() async throws {
