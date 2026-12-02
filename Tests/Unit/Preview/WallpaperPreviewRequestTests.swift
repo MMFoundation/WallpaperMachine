@@ -107,28 +107,36 @@ final class WallpaperPreviewRequestTests: XCTestCase {
         _ = try await loader.validate(WallpaperPreviewRequest(descriptor(kind: .video, entry: "clip.webm")))
     }
 
-    func testASceneWhoseEntryIsAProgramIsRejectedByPreview() async throws {
-        try writeProject(type: "scene", entry: "app_wallpaper.exe")
-        try Data("MZ".utf8).write(to: project.appendingPathComponent("app_wallpaper.exe"))
-        let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "app_wallpaper.exe"))
-        do {
-            _ = try await WallpaperPreviewLoader(libraryURL: library).validate(request)
-            XCTFail("a program was accepted as a scene entry")
-        } catch let error as WallpaperPreviewFailure {
-            XCTAssertTrue(error.message.contains("entry file is missing"), error.message)
+    /// The shared scene resources, so that a scene's own content is all a preview can still lack.
+    private func installSharedResources() throws {
+        for marker in ["shaders/genericimage2.vert", "shaders/genericimage2.frag", "materials/util/effectpassthrough.json"] {
+            let file = root.appendingPathComponent("Assets").appendingPathComponent(marker)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
         }
     }
 
+    func testASceneWhoseEntryIsAProgramIsRejectedByPreview() async throws {
+        try installSharedResources()
+        try writeProject(type: "scene", entry: "app_wallpaper.exe")
+        try Data("MZ".utf8).write(to: project.appendingPathComponent("app_wallpaper.exe"))
+        let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "app_wallpaper.exe"))
+        let loader = WallpaperPreviewLoader(libraryURL: library)
+        do { _ = try await loader.validate(request); XCTFail("a program was accepted as a scene entry") } catch {}
+        // The package the renderer resolves from that entry is what was missing, nothing else.
+        try Data("PKGV".utf8).write(to: project.appendingPathComponent("app_wallpaper.pkg"))
+        let validated = try await loader.validate(request)
+        XCTAssertEqual(validated, request)
+    }
+
     func testASceneEntryWithoutAnExtensionIsNotTakenForAMissingEntry() async throws {
+        try installSharedResources()
         try writeProject(type: "scene", entry: "main")
         try Data("{}".utf8).write(to: project.appendingPathComponent("main.json"))
         let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "main"))
-        do { _ = try await WallpaperPreviewLoader(libraryURL: library).validate(request) }
-        catch let error as WallpaperPreviewFailure {
-            // The renderer resolves `main` to main.json, so the entry is present; what can still stop
-            // the preview here is the shared resources it needs.
-            XCTAssertFalse(error.message.contains("entry file is missing"), error.message)
-        }
+        // The renderer resolves `main` to main.json, so the entry is present and nothing stops the preview.
+        let validated = try await WallpaperPreviewLoader(libraryURL: library).validate(request)
+        XCTAssertEqual(validated, request)
     }
 
     func testPreviewCopiesUnappliedTextAndScaleWithoutMutatingDesktopOrDrafts() async throws {
