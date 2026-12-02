@@ -482,7 +482,11 @@ A preview image or a web viewport never supplies the wallpaper's resolution.
 When local dimensions cannot be read, the Workshop's resolution tag is used;
 otherwise the row is omitted. Packed scenes do not need to be unpacked or rendered.
 
-Below Resolution, the Installed inspector shows **Usage**: how many times the
+**Date added** shows the day the wallpaper's folder entered the library, using the
+same timestamp as the Installed sort. It falls back to the folder's creation date
+and stays hidden if neither date is known.
+
+The **Usage** row shows how many times the
 wallpaper has been used and its total active duration (or **Not used yet** before
 any use is recorded). `WallpaperUsageStore` keeps these per-wallpaper counts and
 durations in `UsageStats.json` under app support, local to this Mac (not included

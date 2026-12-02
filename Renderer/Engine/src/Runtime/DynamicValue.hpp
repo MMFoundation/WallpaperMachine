@@ -86,6 +86,7 @@ public:
     virtual void update();
 
     std::function<void()> listen(const std::function<void(const DynamicValue&)>& callback);
+    [[nodiscard]] std::size_t SubscriberCount() const;
     /// Follows `other`. With `read_now` false the value keeps what it holds until `other`
     /// next changes (a property the project has not declared has nothing to read yet).
     void                  connect(DynamicValue* other, bool read_now = true);
@@ -93,6 +94,7 @@ public:
     void                  connectVec3(DynamicValue* other, bool read_now = true);
     void                  connectVec4(DynamicValue* other, bool read_now = true);
     void                  disconnect();
+    virtual void          Retire();
     void                  attachCondition(const ConditionInfo& condition);
     /// Whether the value follows a choice through a condition (`attachCondition`): what it
     /// holds is then the flag "the choice equals the condition", of kind Boolean.

@@ -254,6 +254,28 @@ final class LockScreenRecoveryTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testAReleasedRendererRepublishesWithoutChangingTheCommittedSettingsReadings() async throws {
+    let rig = LockScreenServiceRig(fixture, readinessTimeout: 5)
+    rig.rendererProcess = 999_930
+    try await rig.start([.lockScreen, .screenSaver])
+    let readings = [rig.service.status, rig.service.screenSaverStatus]
+    let ended = try XCTUnwrap(rig.acknowledgedProcess)
+    try Data().write(to: fixture.exchange.appendingPathComponent(LockScreenHostRelease.fileName(processID: ended)))
+    rig.clearLog()
+    rig.answering = false
+    try XCTUnwrap(rig.watches[ended])()
+    await fixture.waitFor("the renderer's replacement selection to reload") { rig.log.contains("reload") }
+    XCTAssertTrue(rig.service.isBusy, "The replacement has not drawn a frame yet")
+    XCTAssertFalse(rig.service.isChangingSettings)
+    XCTAssertEqual([rig.service.status, rig.service.screenSaverStatus], readings)
+
+    try rig.acknowledge(fixture.publishedConfiguration())
+    await rig.settle("the replacement's first frame")
+    XCTAssertTrue(rig.service.isEnabled && rig.service.screenSaverEnabled)
+    XCTAssertNil(rig.service.errorMessage)
+  }
+
   /// A renderer process that ends while another live process already serves every display of the
   /// committed lock screen was replaced, not lost: nothing is published again, and no release
   /// marker is read or removed, its own or another ended process's.
