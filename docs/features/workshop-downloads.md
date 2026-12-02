@@ -1244,8 +1244,9 @@ discarded unless it checks out), and they can see which depot content is asked f
 and the CDN token in the request. This holds anyway: nothing is written outside
 the download folder, links are not created, a manifest that does not add up or
 unpacks past the size limit is refused (both below), and what a download writes
-into its files is bounded by the sizes the free-space check counted. SteamCMD reads
-the same servers the same way.
+into its files is bounded by the sizes the free-space check counted. SteamCMD has no
+other way to read these servers either, since they offer nothing but plain HTTP; its
+traffic was not captured, so what it checks of a manifest is not known.
 
 Those CDNs also refuse a request that carries no CDN token: asked without one,
 `xz.pphimalayanrt.com` answered 403 with `X-block-reason: no-authkey`. So the first
