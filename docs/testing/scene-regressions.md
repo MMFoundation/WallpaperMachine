@@ -518,6 +518,10 @@ Playback, backend, host and startup areas are in
 
 ## Scene scripts and property bindings
 
+- **Colour project properties** — `ScriptVectorNumbers.ProjectColourPropertiesReachScriptsAsVectorsAtLoadAndAfterAnEdit`
+  in `scenescript_behavior_test` reads a colour through both the engine snapshot and the
+  change handler, before and after a live edit. Text that looks like RGB remains text.
+
 - **Interactive layer handoff** — `InteractiveLayerState.*` in `scenescript_behavior_test`
   runs a click-driven fade to completion, then applies the resulting visibility and alpha
   to a second scene by authored layer ID. It checks switching back, leaves unrelated animation
@@ -1491,6 +1495,16 @@ All in `script_runtime_compat_test` and `scene_schema_tests` unless noted.
     `playbackmode`, `attenuation`, `mindistance`, `muteineditor`, `startsilent` and
     `spatialization` read the file; a `mintime`/`maxtime` write sets the silence before the
     next random file (they were plain script properties; `A-7j.md`).
+  - *Script-created particle and model assets.*
+    `ParticleScripts.CreatedParticleAssetsSimulateIndependentlyAndRetireWithTheirLayer`
+    (`scene_schema_part11_test`) checks independent emission, overrides and teardown for
+    two layers created from one particle preset. In the same suite,
+    `DestroyingARopeLayerDisconnectsItsChildrenAndRendererMirrors` checks that no rope
+    binding survives removal. `ScriptParticlePlacement` (`scene_schema_part07_test`)
+    compares the child offset and prewarmed particles of an authored layer and a
+    script-created one with the same parent and transform. In `scene_schema_part08_test`,
+    `CreateLayerFromModel.ARegisteredBinaryModelDrawsItsOwnSubmeshesAndEnablesSceneDepth`
+    checks that a model loaded this way gets its materials and depth attachment.
   - *Text layers.* `.TextLayerStyleIsReadAndWrittenThroughTheLayer`,
     `.TextStyleOnAnotherKindOfLayerStaysAPlainProperty`,
     `.TextStyleRejectsValuesTheLayerCannotUse`, `.TextAlignmentUnknownWordsUseTheRegistryDefaults`,
@@ -1671,7 +1685,10 @@ texture entrances are not decoded-image or native-rendering evidence.
   and `.BonesReachEveryMaterialAndTheBindPoseIsTheIdentity` in `scene_schema_part01_test`.
   Model materials default to normal blending, back-face culling and enabled
   depth test/write; explicit pass settings win, and image defaults are
-  unchanged. Skeletal models share one `WPPuppetLayer` playback across material
+  unchanged. `MdlMesh.EachMeshReadsItsSkinMaterialsBeforeItsGeometry` (`mdl_parse_tests`)
+  and `ModelLayerParse.EachObjectSelectsItsOwnMaterialSkin` cover models with multiple
+  skin paths per mesh: all paths precede the vertex record, and each object's skin
+  selects which material to draw. Skeletal models share one `WPPuppetLayer` playback across material
   slots, attachments and runtime animation controls, including bind-pose uploads
   when no clip matches, with no extra render passes or texture allocations.
   `MdlSkeleton.VersionThreeSkeletonKeepsHierarchyAndPivotsForMeshVersions`
@@ -4385,7 +4402,9 @@ shader sources; the corpus sweeps skip asset-dependent cases with a printed reas
 - **A sampler slot's `combo` answers whether the material bound a texture there**,
   which is not the same as whether the slot is bound. An annotation's `default`
   exists so an unused sampler still reads something sane; `WPSceneParser` binds
-  it, then reports the slot as unbound to the compiler so the combo stays 0.
+  it, then reports the slot as unbound to the compiler so the combo reads as 0.
+  `an_absent_samplers_switch_is_undefined_in_the_shader` checks that the
+  implicit switch is undefined for `#ifndef` too; an explicit zero remains defined.
   Feeding the defaulted list back turns every `{"combo":…,"default":…}` sampler
   permanently on (a `rounded_mask` then reads its corner radius from a white
   default instead of `u_Radius`). A slot the combo leaves unsampled is cleared

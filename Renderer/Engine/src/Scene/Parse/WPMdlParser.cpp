@@ -12,6 +12,7 @@
 #include "Fs/IBinaryStream.h"
 #include "Fs/VFS.h"
 
+#include "MdlMeshLayout.hpp"
 #include "SpecTexs.hpp"
 #include "WPShaderParser.hpp"
 #include "WPPuppetPhysics.hpp"
@@ -20,6 +21,7 @@
 #include "wpscene/WPMaterial.h"
 
 using namespace wallpaper;
+using namespace wallpaper::mdl_layout;
 
 namespace
 {
@@ -142,7 +144,6 @@ static_assert(std::endian::native == std::endian::little, "mdl files are little-
 // triangles) and are always applied together with the bytes actually present.
 constexpr uint32_t kMinVersion        = 13;
 constexpr uint32_t kMaxVersion        = 23;
-constexpr uint32_t kMaxMeshes         = 4096;
 constexpr uint64_t kMaxVertices       = 1ull << 25;
 constexpr uint64_t kMaxTriangles      = 1ull << 24;
 constexpr uint64_t kMaxParts          = 1ull << 20;
@@ -284,84 +285,53 @@ uint64_t SkipZeros(const std::vector<uint8_t>& file, uint64_t pos) {
     return pos;
 }
 
-// The 26 vertex bits of a mesh flag word in Wallpaper Engine's record order: mask table
-// xmmword_140484A20 / size table xmmword_1404849B0, summed by sub_1400EA5B0 for the stride and
-// by sub_140266FA0 for an attribute's offset; semantics from the input layout sub_1400D7B60
-// (B-D7). A bit outside the table adds nothing to the record, as in WE.
-constexpr std::array<WPMdlVertexBit, 26> kVertexBits { {
-    { 0x00000001u, 12, "a_Position" },
-    { 0x00010000u, 16, "a_PositionVec4" },
-    { 0x02000000u, 12, "a_PositionC1" },
-    { 0x00000002u, 12, "a_Normal" },
-    { 0x00000004u, 16, "a_Tangent4" },
-    { 0x00800000u, 16, "a_BlendIndices" },
-    { 0x01000000u, 16, "a_BlendWeights" },
-    { 0x00000008u, 8, "a_TexCoord" },
-    { 0x00000010u, 12, "a_TexCoordVec3" },
-    { 0x00000020u, 16, "a_TexCoordVec4" },
-    { 0x00000040u, 8, "a_TexCoordC1" },
-    { 0x00000080u, 12, "a_TexCoordVec3C1" },
-    { 0x00000100u, 16, "a_TexCoordVec4C1" },
-    { 0x00000200u, 8, "a_TexCoordC2" },
-    { 0x00000400u, 12, "a_TexCoordVec3C2" },
-    { 0x00000800u, 16, "a_TexCoordVec4C2" },
-    { 0x00001000u, 8, "a_TexCoordC3" },
-    { 0x00002000u, 12, "a_TexCoordVec3C3" },
-    { 0x00004000u, 16, "a_TexCoordVec4C3" },
-    { 0x00020000u, 8, "a_TexCoordC4" },
-    { 0x00040000u, 12, "a_TexCoordVec3C4" },
-    { 0x00080000u, 16, "a_TexCoordVec4C4" },
-    { 0x00100000u, 8, "a_TexCoordC5" },
-    { 0x00200000u, 12, "a_TexCoordVec3C5" },
-    { 0x00400000u, 16, "a_TexCoordVec4C5" },
-    { 0x00008000u, 16, "a_Color" },
-} };
-
-constexpr uint32_t kBitPosition     = 0x00000001u;
-constexpr uint32_t kBitPositionVec4 = 0x00010000u;
-constexpr uint32_t kBitNormal       = 0x00000002u;
-constexpr uint32_t kBitTangent      = 0x00000004u;
-constexpr uint32_t kBitBones        = 0x00800000u;
-constexpr uint32_t kBitWeights      = 0x01000000u;
-
-uint64_t StrideOf(uint32_t flag) {
-    uint64_t stride = 0;
-    for (const auto& bit : kVertexBits)
-        if ((flag & bit.mask) != 0) stride += bit.bytes;
-    return stride;
+bool ReadMeshTableHeader(Cursor& c, uint32_t version, const char* path, MeshTableHeader& header) {
+    header = { version, c.u32(), static_cast<uint32_t>(std::max(c.i32(), 1)), c.u32() };
+    if (! c.ok) {
+        LOG_ERROR("model %s is not complete: the header is cut short", path);
+        return false;
+    }
+    if (header.fits(c.left())) return true;
+    LOG_ERROR("model %s: %u meshes with %u skins cannot fit in %llu bytes", path, header.mesh_count,
+              header.skin_count, static_cast<unsigned long long>(c.limit));
+    return false;
 }
 
-// What the smallest possible mesh record needs, by file version.
-uint64_t MinMeshBytes(uint32_t version) {
-    uint64_t bytes = 1 + 4 + 4 + 4; // material terminator, variant, vertex size, index size
-    if (version >= 17) bytes += 24;
-    if (version >= 15) bytes += 4;
-    if (version >= 21) bytes += 2;
-    if (version >= 22) bytes += 4;
-    return bytes;
-}
-
-// One mesh record. On failure the reason has been logged.
-bool ReadMesh(Cursor& c, uint32_t version, uint32_t header_flag, const char* path,
-              WPMdl::Mesh& mesh) {
+bool ReadMeshMaterialPaths(Cursor& c, uint32_t skin_count, WPMdl::Mesh& mesh) {
     mesh.mat_json_file = c.cstr();
-    mesh.flag_a        = c.u32();
+    mesh.alternate_materials.reserve(skin_count - 1);
+    for (uint32_t i = 1; i < skin_count && c.ok; ++i) mesh.alternate_materials.push_back(c.cstr());
+    return c.ok;
+}
+
+std::optional<uint32_t> ReadMeshHeader(Cursor& c, const MeshTableHeader& header, const char* path,
+                                       WPMdl::Mesh& mesh) {
+    if (! ReadMeshMaterialPaths(c, header.skin_count, mesh)) {
+        LOG_ERROR("model %s is not complete: a mesh material path is cut short", path);
+        return std::nullopt;
+    }
+    mesh.flag_a = c.u32();
     // we_LoadMdlModel 0x140261880: from MDLV 4 the mesh flag word (mesh+24) is read, and bit 2
     // is followed by one more word. Bit 4 is SKINNING_ALPHA (0x140206AE0), bit 0x2000
     // MORPHING_MODIFIERS.
-    if (c.ok && (mesh.flag_a & 2) != 0) mesh.has_flag_a2_one = c.u32() == 1;
-    if (version >= 17) {
+    if ((mesh.flag_a & 2) != 0) mesh.has_flag_a2_one = c.u32() == 1;
+    if (header.version >= 17) {
         for (float& v : mesh.aabb_min) v = c.f32();
         for (float& v : mesh.aabb_max) v = c.f32();
         mesh.has_aabb = c.ok;
     }
-    mesh.flag = version >= 15 ? c.u32() : header_flag;
+    mesh.flag = header.version >= 15 ? c.u32() : header.flag;
     const uint32_t vertex_bytes = c.u32();
-    if (! c.ok) {
-        LOG_ERROR("model %s is not complete: the mesh header is cut short", path);
-        return false;
-    }
+    if (c.ok) return vertex_bytes;
+    LOG_ERROR("model %s is not complete: the mesh header is cut short", path);
+    return std::nullopt;
+}
 
+// One mesh record. On failure the reason has been logged.
+bool ReadMesh(Cursor& c, const MeshTableHeader& header, const char* path, WPMdl::Mesh& mesh) {
+    const auto vertex_size = ReadMeshHeader(c, header, path, mesh);
+    if (! vertex_size) return false;
+    const uint32_t vertex_bytes = *vertex_size;
     const uint64_t stride = StrideOf(mesh.flag);
     if (stride == 0 ? vertex_bytes != 0 : vertex_bytes % stride != 0) {
         LOG_ERROR("model %s: vertex data of %u bytes is not a whole number of %u-byte vertices",
@@ -483,7 +453,7 @@ bool ReadMesh(Cursor& c, uint32_t version, uint32_t header_flag, const char* pat
     }
     c.pos += index_bytes;
 
-    if (version >= 21) {
+    if (header.version >= 21) {
         const uint8_t extras = c.u8();
         if (! c.ok) {
             LOG_ERROR("model %s is not complete: the parts header is missing", path);
@@ -535,7 +505,7 @@ bool ReadMesh(Cursor& c, uint32_t version, uint32_t header_flag, const char* pat
         }
     }
 
-    if (version >= 22) {
+    if (header.version >= 22) {
         const uint32_t mask_count = c.u32();
         // A mask record is at least: three words, a terminator and two list counts.
         if (! c.ok || mask_count > kMaxMasks || static_cast<uint64_t>(mask_count) * 21 > c.left()) {
@@ -1239,33 +1209,21 @@ bool ParseModel(const std::vector<uint8_t>& file, const char* path, WPMdl& mdl) 
         }
     }
     Cursor c { file.data(), 9, file.size() };
-    const uint32_t header_flag = c.u32();
-    c.i32();
-    const uint32_t mesh_count = c.u32();
-    if (! c.ok) {
-        LOG_ERROR("model %s is not complete: the header is cut short", path);
-        return false;
-    }
-    const auto v = static_cast<uint32_t>(version);
-    if (mesh_count == 0 || mesh_count > kMaxMeshes ||
-        static_cast<uint64_t>(mesh_count) * MinMeshBytes(v) > c.left()) {
-        LOG_ERROR("model %s declares %u meshes, which its %llu bytes cannot hold", path, mesh_count,
-                  static_cast<unsigned long long>(file.size()));
-        return false;
-    }
+    MeshTableHeader header;
+    if (! ReadMeshTableHeader(c, static_cast<uint32_t>(version), path, header)) return false;
     mdl.mdlv                  = version;
     mdl.mdl_header.mdlv       = version;
-    mdl.mdl_header.mesh_count = mesh_count;
-    mdl.mdl_header.mdl_flag   = header_flag;
-    if (header_flag == 9) {
+    mdl.mdl_header.mesh_count = header.mesh_count;
+    mdl.mdl_header.mdl_flag   = header.flag;
+    if (header.flag == 9) {
         // 9 is not a layout from version 15 on, where each mesh states its own.
         if (version > 14) LOG_INFO("model %s: header flag value 9 is not meaningful from version 15; using 0", path);
         mdl.mdl_header.mdl_flag = 0;
     }
 
-    mdl.meshes.resize(mesh_count);
+    mdl.meshes.resize(header.mesh_count);
     for (auto& mesh : mdl.meshes) {
-        if (! ReadMesh(c, v, header_flag, path, mesh)) return false;
+        if (! ReadMesh(c, header, path, mesh)) return false;
     }
 
     uint64_t pos = c.pos;
@@ -1277,7 +1235,7 @@ bool ParseModel(const std::vector<uint8_t>& file, const char* path, WPMdl& mdl) 
         const uint64_t at = SkipZeros(file, pos);
         const StampKind kind = LookAtStamp(file, at, "MDLS", mdls_version);
         if (kind == StampKind::Absent) {
-            LOG_INFO("model %s: MDL version %d, %u meshes, no skeleton", path, version, mesh_count);
+            LOG_INFO("model %s: MDL version %d, %u meshes, no skeleton", path, version, header.mesh_count);
             return true;
         }
         pos = at;

@@ -27,9 +27,19 @@ entry's recorded result is not allowed.
 
 ## 2026-12-02 — Native Workshop failure diagnostics
 
-- `python3 scripts/test.py --only NativeWorkshopDownloadTests --only DiagnosticsRedactorTests --only SteamContentClientTests`: 38 passed. Before the fix, the two new cases failed: a manifest HTTP failure lost the job and host, and its temporary request code survived export.
+- `python3 scripts/test.py --only NativeWorkshopDownloadTests --only DiagnosticsRedactorTests --only SteamContentClientTests`: 39 passed. Before the fix, the new cases failed: a manifest HTTP failure lost the job and host, its temporary request code survived export, and retry timeouts lost the manifest/chunk label.
 - `python3 scripts/we_reference.py fetch 2985290493 --download --into artifacts/issue-305`: the saved SteamCMD sign-in downloaded all 523,515,135 bytes. This tests a different transport from the reported QR failure; no live QR session was used.
-- `python3 scripts/check_code_health.py`: all six changed Swift files met the ratchet. No download or retry behavior changed.
+- `python3 scripts/test.py`: 888 Python tests passed; 5,781 native passed, 70 skipped, 0 failed. `python3 scripts/check_code_health.py`: all seven changed Swift files met the ratchet. No download or retry behavior changed.
+
+## 2026-12-02 — Date added in the Installed inspector
+
+The inspector shows the calendar day from the same measured folder timestamp as the Date added sort; it does not substitute a Workshop update date.
+
+- `python3 scripts/test.py --python-only`: all 47 Python suites passed (888 tests run), including panel strings and the existing Date added translations.
+- Targeted `scripts/test.py --only` run: 7 passed, including folder measurement, row propagation, sort order, locale formatting and header presentation with and without a date. The dated header was exercised offscreen in six languages and both appearances.
+- `python3 scripts/test.py` under the shared gate lock: 5,780 native tests passed, 0 failed, 70 skipped on the rerun. The first run failed only the WebKit replaced-navigation test (“Cannot open file”); it passed in isolation and in the full rerun without edits.
+- `python3 scripts/check_code_health.py`: all four changed Swift files met the ratchet.
+- Media, live Steam, reference-render and snapshot cases were skipped; no desktop visual check or Release build.
 
 ## 2026-12-01 — Menu bar playlist controls and badge contrast
 
@@ -99,11 +109,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - The scanner recovers from a file added during enumeration without a second watcher event; an offline root waits for an event. Preset fallback is covered beside a regular file, directory symlink and temporary cloud placeholder.
 - Focused run: 184 passed in ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests, LinkedFolderCoordinatorTests and PanelLibraryRemovalTests.
 - Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,564 native tests, 0 failed, 70 skipped; two runtime warnings. No live iCloud, desktop UI or Release build.
-
-## 2026-11-29 — Linked presets and renamed sources
-
-- Three preset regression tests failed before the fix: a changing sibling base could be copied, a late sibling could replace the installed fallback, and base-only edits did not settle the preset again.
-- Planner regressions reproduced missed departures after deleting a renamed backup and blocked updates beside a differently cased library sibling.
-- The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
-- Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
-- The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.

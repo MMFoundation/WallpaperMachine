@@ -2756,7 +2756,7 @@ final class LockScreenWallpaperServiceTests: XCTestCase {
     XCTAssertNil(service.screenSaverError)
 
     answerLock = true
-    service.refresh(retryingLockScreen: true)
+    service.retry(lockScreen: true)
     await waitFor("explicit lock retry") { !service.isBusy }
     XCTAssertTrue(service.isEnabled)
     XCTAssertTrue(service.screenSaverEnabled)
@@ -2792,7 +2792,7 @@ final class LockScreenWallpaperServiceTests: XCTestCase {
     let retained = try publishedConfiguration()
 
     online = false
-    service.refresh(retryingLockScreen: true)
+    service.retry(lockScreen: true)
     await waitFor("lock retry waiting for display identity") { !service.isBusy }
     XCTAssertEqual(try publishedConfiguration(), retained)
     XCTAssertFalse(service.isEnabled)
@@ -3327,7 +3327,7 @@ final class LockScreenWallpaperServiceTests: XCTestCase {
     XCTAssertNotNil(service.errorMessage)
     XCTAssertFalse(service.canRefreshAutomatically)
     XCTAssertEqual(try selectedProvider("Desktop"), "display-one-desktop")
-    service.refresh(retryingLockScreen: true)
+    service.retry(lockScreen: true)
     await waitFor("explicit retry") { !service.isBusy }
     XCTAssertEqual(preparations, 4, "An explicit retry allows one new recovery attempt")
     XCTAssertFalse(service.isEnabled)
