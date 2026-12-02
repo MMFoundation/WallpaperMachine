@@ -2255,7 +2255,11 @@ unless `scripts/we_reference.py render` hands it real pages to draw. Detail and 
 
 - Queue: private terminals per job; transfers side by side up to the slot limit
   once the first sign-in is accepted; serial order without a saved sign-in; a
-  "logged in elsewhere" kick re-queuing the job and turning the queue serial; the
+  "logged in elsewhere" kick re-queuing the job and turning the queue serial; a
+  sign-in refused for Steam's limit (the stand-in's line, never a limit Steam itself
+  sets; the QR sign-in's refusal is in `NativeWorkshopDownloadTests`) pausing the
+  jobs still waiting, none of them taking a slot a sibling frees while the refused
+  download is still stopping; the
   ceiling changing mid-queue (raising starts waiting jobs, lowering never stops a
   running one); FIFO handoff after failure or cancel; shutdown never launching
   queued work. The ceiling is clamped to 1–6, persists across relaunch and
