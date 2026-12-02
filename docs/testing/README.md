@@ -483,14 +483,22 @@ they do not establish.
    calls `AccessibilityClient.connect()` in its own `setUp`. Behaviour of an unshown window that only macOS 27 shows
    (toolbar overflow, sidebar arrow keys) skips earlier with
    `PanelTestSupport.skipBeforeMacOS27`, which leaves it unverified there.
-   Three native tests fail on that runner and pass on macOS 27:
+   Two native tests fail on that runner and pass on macOS 27 because of what the
+   system itself returns there:
    `DesktopWidgetTests/testADateCanBeWrittenInAnotherCalendarInThatCalendarsOwnWords`,
-   where the widget writes the Chinese calendar's day as `30` rather than `三十`;
-   `WebWallpaperErrorStackTests/testStacksReadAsV8WritesThem`, where a page's error
-   stack keeps the shim's own `Wrapped` frame (`Shared/WebWallpaperErrorStacks.swift`);
-   and `PlaylistSchedulerTests/testSmartPlaylistEvaluatesManifestTagsCustomTagsTypeRatingEnergyAndMatureWithoutControlPanel`,
-   where the smart playlist applies nothing (not yet traced). The first two are what
-   macOS 26 users get, so they are open defects there, not runner noise.
+   where the widget's date formatter writes the Chinese calendar's day as `30` rather
+   than `三十`; and `WebWallpaperErrorStackTests/testStacksReadAsV8WritesThem`, where the
+   stack of a wrapped `TypeError` keeps the shim's own `construct` and `Wrapped` frames
+   and the stack of a class extending `Error` lacks that class's frame (the shim leaves
+   dropping its frames to WebKit's `Error.captureStackTrace`,
+   `Shared/WebWallpaperErrorStacks.swift`). Both are what macOS 26 users get, so they
+   are open defects there, not runner noise. A third fails there too and races the
+   scheduler on any macOS:
+   `PlaylistSchedulerTests/testSmartPlaylistEvaluatesManifestTagsCustomTagsTypeRatingEnergyAndMatureWithoutControlPanel`
+   asserts after the fixed number of main-actor turns `settle()` waits, while the
+   scheduler makes the change only after a detached read of each `project.json`
+   (`SmartPlaylistManifestCache.refresh`); a read slower than that wait fails the same
+   assertion on macOS 27.
    `gh workflow run test.yml --ref <branch>` runs the gate on that runner
    ([release.md](../release.md#test-testyml)).
 6. **Record the result** when the change calls for a log entry (a feature or
