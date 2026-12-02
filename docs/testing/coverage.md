@@ -630,7 +630,11 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   without an extension beside its `.json` are imported; a download of such an
   item is never published, and one that arrives as an update is refused before the
   library is touched, replacing or not, with the installed copy's files as they
-  were. Where a chosen folder is searched (a
+  were. The two refusals are told apart by the file they name, not by their
+  wording: a scene folder that has nothing to load and lacks the file its manifest
+  names as well is an incomplete copy, and its failure names that file, chosen by
+  hand or downloaded, replacing or not, while the failure for a folder that keeps
+  a Windows program there names none. Where a chosen folder is searched (a
   Steam library, `steamapps`, a Wallpaper Engine install or a copy of it, its
   `projects` folder and either half), a chosen `project.json`, `scene.json` or
   `.pkg` standing for its folder, and links refused in the file, its folder and

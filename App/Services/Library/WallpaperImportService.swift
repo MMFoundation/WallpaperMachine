@@ -1032,10 +1032,13 @@ actor WallpaperImportService {
             // name as `.json` beside it, so check exactly those: a Workshop item that ships a Windows
             // program in their place used to import and then fail in the engine when it was applied.
             let resolved = SceneEntryPaths.resolved(for: entry)
-            guard isRegularContent(resolved.package) || isRegularContent(resolved.description) else {
+            let loadable = isRegularContent(resolved.package) || isRegularContent(resolved.description)
+            // Such an item holds the file its manifest names, so copying more would not help. A folder
+            // that lacks that file as well is an incomplete copy, and is told what is missing below.
+            guard loadable || !present else {
                 throw ImportError(message: String(localized: "A scene wallpaper needs its entry as a scene package (.pkg) or a scene file (.json). This item has neither, so it cannot be played."))
             }
-            present = true
+            present = loadable
         }
         guard present else {
             throw ImportError(message: String(localized: "Missing project content: \(entry). Copy the complete wallpaper folder, not just project.json."))

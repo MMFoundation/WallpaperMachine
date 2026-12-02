@@ -1003,6 +1003,34 @@ final class ImportTests: XCTestCase {
         }
     }
 
+    /// The two refusals are told apart by the file they name, which no translation changes. A scene
+    /// folder that has nothing to load and lacks the file its manifest names as well is an incomplete
+    /// copy, refused for that file, chosen by hand or downloaded. One that holds the named file and
+    /// still nothing to load is whole: nothing is reported missing from it.
+    func testAnIncompleteSceneCopyIsRefusedForTheFileItLacks() async throws {
+        let cases: [(id: String, entry: String, files: [String: String], incomplete: Bool)] = [
+            ("336", "scene.json", [:], true),
+            ("337", "app_wallpaper.exe", ["app_wallpaper.exe": "MZ"], false),
+        ]
+        for (id, entry, files, incomplete) in cases {
+            let staging = root.appendingPathComponent("download-\(id)")
+            let folder = try downloadedScene(id, staging: staging, entry: entry, files: files)
+            let report = try await importReport(of: folder)
+            XCTAssertEqual(report.failures.count, 1, entry)
+            XCTAssertEqual(report.failures.first?.contains(entry), incomplete, "chosen by hand: \(report.failures)")
+            for replacing in [false, true] {
+                do {
+                    try await importer.importDownloadedItem(id, from: staging, into: library, replacing: replacing)
+                    XCTFail("a scene with nothing to load was published: \(entry), replacing: \(replacing)")
+                } catch {
+                    XCTAssertEqual(error.localizedDescription.contains(entry), incomplete,
+                                   "downloaded, replacing: \(replacing): \(error.localizedDescription)")
+                }
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent(id).path), entry)
+        }
+    }
+
     func testProjectFileWithoutSiblingManifestIsStillRefused() async throws {
         let loose = root.appendingPathComponent("loose")
         try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
