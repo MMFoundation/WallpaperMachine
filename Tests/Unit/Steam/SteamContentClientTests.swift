@@ -342,6 +342,36 @@ final class SteamContentClientTests: XCTestCase {
         await steam.connection.disconnect()
     }
 
+    /// Parsing a manifest takes many times its size, so what one unpacks to is bounded before
+    /// it is parsed: past the limit it is its server's failure, however well formed.
+    func testAManifestThatUnpacksPastTheLimitIsFetchedFromTheNextServer() async throws {
+        let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        let oversized = try manifestData(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
+                                         sizes: [UInt64(steam.small.count)], paddedTo: SteamContentClient.manifestLimit + 1)
+        steam.fetcher.faults["bad.test"] = .sends(PrefixDecompressor.pack(oversized), inPlaceOf: "manifest")
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: steam.folder.path).sorted(), ["materials", "scene.pkg"])
+        XCTAssertEqual(steam.fetcher.hosts.filter { $0 == "bad.test" }.count, 1, "its manifest was refused and nothing more asked of it")
+        await steam.connection.disconnect()
+    }
+
+    func testAManifestThatUnpacksToTheLimitIsTaken() async throws {
+        let steam = try await scriptedDownload(servers: ["large.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        let largest = try manifestData(names: ["other.json"], encrypted: true, chunks: [[(steam.small, 0)]],
+                                       sizes: [UInt64(steam.small.count)], paddedTo: SteamContentClient.manifestLimit)
+        steam.fetcher.faults["large.test"] = .sends(PrefixDecompressor.pack(largest), inPlaceOf: "manifest")
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: steam.folder.path), ["other.json"])
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "other.json")), steam.small)
+        await steam.connection.disconnect()
+    }
+
     func testACancelledRequestAsksNoFurtherServer() async throws {
         let steam = try await scriptedDownload(servers: ["slow.test", "cdn.test"].map(server))
         defer { steam.cleanUp() }
@@ -540,9 +570,9 @@ final class SteamContentClientTests: XCTestCase {
     }
 
     /// A depot manifest in Steam's sectioned format. `chunks[i]` lists each chunk of file `i`
-    /// with its offset.
+    /// with its offset. `paddedTo` makes it that many bytes in all.
     private func manifestData(names: [String], encrypted: Bool, chunks: [[(Data, UInt64)]],
-                              sizes: [UInt64]? = nil, flags: [UInt32]? = nil) throws -> Data {
+                              sizes: [UInt64]? = nil, flags: [UInt32]? = nil, paddedTo total: Int? = nil) throws -> Data {
         var payload = SteamProto.Writer()
         for (index, name) in names.enumerated() {
             var mapping = SteamProto.Writer()
@@ -566,8 +596,14 @@ final class SteamContentClientTests: XCTestCase {
         metadata.varint(1, UInt64(appID))
         metadata.varint(2, manifestID)
         metadata.bool(4, encrypted)
+        var sections = [(SteamDepotManifest.payloadMagic, payload.data), (SteamDepotManifest.metadataMagic, metadata.data)]
+        if let total {
+            // Steam signs a manifest in a section of its own, which the app does not read.
+            let size = sections.reduce(4) { $0 + 8 + $1.1.count }
+            sections.append((SteamDepotManifest.signatureMagic, Data(count: total - size - 8)))
+        }
         var data = Data()
-        for (magic, section) in [(SteamDepotManifest.payloadMagic, payload.data), (SteamDepotManifest.metadataMagic, metadata.data)] {
+        for (magic, section) in sections {
             withUnsafeBytes(of: magic.littleEndian) { data.append(contentsOf: $0) }
             withUnsafeBytes(of: UInt32(section.count).littleEndian) { data.append(contentsOf: $0) }
             data.append(section)

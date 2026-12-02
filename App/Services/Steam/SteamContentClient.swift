@@ -217,6 +217,13 @@ actor SteamContentClient {
         return key
     }
 
+    /// The most a manifest may unpack to. A manifest spends about 150 bytes on a file and 45 on
+    /// a chunk, so one of 100,000 files or of 500 GB of content stays under this, far beyond
+    /// any Workshop item. The decoder's own cap is 512 MiB, and parsing takes many times a
+    /// manifest's size, because it keeps a value for every field and a `File` for every entry:
+    /// 8 MiB of empty entries, two bytes each, measured 673 MiB for their 4 million files.
+    static let manifestLimit = 32 << 20
+
     func manifest(app: UInt32, depot: UInt32, manifestID: UInt64, branch: String = "public") async throws -> SteamDepotManifest {
         // The key comes first although only encrypted names and the chunks need it: Steam gives
         // it only to an account that owns the app, so a refusal says so before anything else.
@@ -233,7 +240,11 @@ actor SteamContentClient {
         }
         return try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)", app: app,
                                             depot: depot) { [decompressor] packed in
-            var manifest = try SteamDepotManifest(try decompressor.decompress(packed))
+            let unpacked = try decompressor.decompress(packed)
+            guard unpacked.count <= Self.manifestLimit else {
+                throw SteamProto.DecodingError(reason: "manifest of \(unpacked.count) bytes")
+            }
+            var manifest = try SteamDepotManifest(unpacked)
             if manifest.filenamesEncrypted {
                 try manifest.decryptFilenames(key: key)
             }
