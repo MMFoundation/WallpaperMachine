@@ -483,6 +483,11 @@ they do not establish.
    calls `AccessibilityClient.connect()` in its own `setUp`. Behaviour of an unshown window that only macOS 27 shows
    (toolbar overflow, sidebar arrow keys) skips earlier with
    `PanelTestSupport.skipBeforeMacOS27`, which leaves it unverified there.
+   Two native tests are known to fail on that runner:
+   `DesktopWidgetTests/testADateCanBeWrittenInAnotherCalendarInThatCalendarsOwnWords`
+   (the Chinese calendar's day reads `30`, not `三十`) and
+   `WebWallpaperErrorStackTests/testStacksReadAsV8WritesThem` (JavaScriptCore's
+   stack text); a run that fails on these two alone has found nothing new.
    `gh workflow run test.yml --ref <branch>` runs the gate on that runner
    ([release.md](../release.md#test-testyml)).
 6. **Record the result** when the change calls for a log entry (a feature or
