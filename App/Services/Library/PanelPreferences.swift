@@ -53,6 +53,14 @@ enum PanelPreferences {
     defaults.object(forKey: libraryPreviewsOnHoverKey) as? Bool ?? false
   }
 
+  static let previewModeDidChangeNotification = Notification.Name("WallpaperMachine.previewModeDidChange")
+
+  /// Passing nil restores the default without keeping an explicit choice in backups.
+  static func setLibraryPreviewsOnHover(_ onHover: Bool?, in defaults: UserDefaults) {
+    defaults.set(onHover, forKey: libraryPreviewsOnHoverKey)
+    NotificationCenter.default.post(name: previewModeDidChangeNotification, object: nil)
+  }
+
   /// The tile zoom step, held to the steps there are; anything unreadable is the standard size.
   static func tileZoom(in defaults: UserDefaults = ClientPreferences.defaults) -> Int {
     TileZoom.clamped(defaults.object(forKey: tileZoomKey) as? Int ?? 0)

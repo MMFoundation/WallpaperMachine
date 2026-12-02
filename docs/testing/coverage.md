@@ -1857,7 +1857,10 @@ never to `.shared`.
   percentage at the top, two key steps taken at once both sent, the width in every language with
   the longest scaling mode and a height under 820 pt). `InspectorInputTests` covers the slider's
   readout rule (`ScaleSlider.readout`). The pure model
-  is `StatusPanelModelTests` (Automation). Not covered: the real status item and popover (click
+  is `StatusPanelModelTests` (Automation). `StatusPanelPreviewTests` covers the stamped preview
+  file, eligibility under Reduce Motion, hover winning over keyboard focus across placements,
+  sharing between visible copies, keeping a single-frame still without rereading it on scroll,
+  and releasing the players on close. Not covered: the real status item and popover (click
   routing, the closing click, the first click while the app is inactive, Escape and Tab, VoiceOver's
   Show Menu action), actual process termination, `AppDelegate+StatusPanel`'s answers over the live
   stores, and how the panel fits under the menu bar of a real screen; those need a desktop run.

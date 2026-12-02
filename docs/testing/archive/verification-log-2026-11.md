@@ -9,6 +9,14 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-29 — Wallpaper usage tracking, Most used sort, and Inspector Usage row (#269)
+
+Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, and the Inspector Usage row with 6-language localizations and docs.
+
+- `python3 scripts/build.py --renderer-only` — exit 0 (built libwallpaper_bridge.a for worktree tests; no bridge diff)
+- `python3 scripts/test.py` (Homebrew Python 3.15) — exit 0; all 37 Python suites passed; XcodeGen regenerated project; native suite 5455 passed, 0 failed, 70 skipped of 5525 in 198s (including 148 tests across WallpaperUsageStoreTests, LibrarySortTests, InstalledBrowserModelTests, InspectorWordingTests, InspectorRenderTests, WallpaperHistoryStoreTests, WallpaperReapplyTests)
+- Gaps: live desktop UI inspection and Release app build were not run (not requested); visual layout verified via InspectorRenderTests across all 6 shipped languages.
+
 ## 2026-11-29 — Linked-folder removal and transient scan recovery
 
 - Two regression tests reproduced a queued Workshop replacement being authorized for Trash while its original project name was back but unreadable. Tests now cover persisted ownership, a missing/partial manifest, evicted content, and recovery without blocking unrelated known replacements.

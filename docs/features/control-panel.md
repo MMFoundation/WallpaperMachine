@@ -843,7 +843,7 @@ height computed from the anchor screen's `visibleFrame`, while taller screens si
 naturally to its content. It opens on the display it showed last, else the control panel's
 target display, else the main one. Below the picker:
 
-- The display's wallpaper: its still at 16:9, its title, its kind and a state line. Clicking the
+- The display's wallpaper: its preview at 16:9, its title, its kind and a state line. Clicking the
   16:9 artwork or title closes the popover, opens the Control Panel with that display targeted,
   opens the inspector, and selects the wallpaper. When the display runs a rotating playlist or
   **Day and night**, a compact badge below the state line names it (`repeat` / `shuffle` /
@@ -914,9 +914,16 @@ target display, else the main one. Below the picker:
 An active control panel can offer a once-a-day reminder. Postponing it keeps the menu
 entry available without following you across panel pages.
 
-Nothing of it runs while it is closed: it follows the stores, reads the stamps of the covers on
-show (from the Installed covers' cache, never a full-size preview or a live render) and reads
-the selected display's wallpaper options (its volume, and its scaling on each display) first,
+The 16:9 artwork, quick switcher and **Recently used** show the Installed cover first. If the
+wallpaper has a budget-fitting GIF, WebP or APNG preview, it plays over the still while that
+cover is in view. **Play Library previews only on hover** plays one cover after a short dwell:
+the one under the pointer, or the one with keyboard focus when the pointer leaves. Reduce Motion
+always keeps the still. Copies of the same preview share one load. Scrolling back to a
+single-frame or over-budget file can reuse its rejection until the file changes or the popover
+closes. Closing releases the animations; none is a live render.
+
+Nothing of it runs while it is closed: it follows the stores and reads the stamps of the covers on
+show. It reads the selected display's wallpaper options (its volume, and its scaling on each display) first,
 then prefetches the cover thumbnail and options of the wallpapers assigned to any other displays
 while the panel stays open (sharing one read when displays show the same wallpaper, reusing an
 in-flight read if you switch early, and keeping the **Volume** and scaling rows steady until the
@@ -926,7 +933,7 @@ without AppKit; `StatusPanelController` and `StatusPanelView` (`App/Views/Contro
 hold and draw it; `AppDelegate+StatusPanel` routes the click and carries out its commands.
 The artwork button keeps its inner cover non-hit-testing and clips its hit area strictly to the
 16:9 frame so aspect-filled covers never intercept clicks on the display picker above it.
-Tests: `StatusPanelModelTests`, `StatusPanelControllerTests` and `StatusPanelRenderTests`.
+Tests: `StatusPanelModelTests`, `StatusPanelControllerTests`, `StatusPanelPreviewTests` and `StatusPanelRenderTests`.
 
 #### Energy use in the menu bar
 

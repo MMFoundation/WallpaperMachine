@@ -25,6 +25,15 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Menu bar wallpaper preview playback
+
+The Now Playing artwork, switcher and Recently used play eligible local previews while visible. They share reads, prioritize hover over keyboard focus, avoid repeated rejected reads and honor Reduce Motion and the Library’s hover-only setting.
+
+- Targeted menu bar, player and preview-file suites (`scripts/test.py --only`): 69 passed, none skipped. Offscreen hosting checked all three placements, hover-over-focus priority, single-frame fallback and teardown.
+- Full `python3 scripts/test.py` under the shared Xcode gate: 888 Python checks passed; 5,785 native tests passed, 70 skipped, none failed.
+- `python3 scripts/check_code_health.py`: all 15 changed source files met the ratchet.
+- No live desktop or popover visual check; no Release build.
+
 ## 2026-12-02 — Liquid Glass tab selection and menu bar entrance
 
 - `python3 scripts/test.py --only PanelTransitionTests --only StatusPanelRenderTests --only ShellModelTests/testSeveralQuickClicksEndOnTheLastPage --only ShellRenderTests/testCommandFPutsTheKeyboardInTheSearchFieldOfEveryPage` — 16 passed offscreen, including navigation, accessibility and popover sizing.
@@ -102,11 +111,3 @@ On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and ru
 - The case-only source rename failed before the fix on case-insensitive APFS: an incomplete project was eligible and a readable replacement could not retire its old copy. The panel regression passes with temporary source and library directories.
 - The five focused scanner, planner, coordinator, panel removal and watcher suites passed all 113 tests. Real bookmarks cover moving a parent during enumeration; deleted, replaced and trashed roots stay unavailable.
 - The full macOS gate (`python3 scripts/test.py`) passed all 37 Python modules and 5,572 native tests; 0 failed, 70 skipped, 2 runtime warnings. No live iCloud, physical remount, UI run or Release build.
-
-## 2026-11-29 — Wallpaper usage tracking, Most used sort, and Inspector Usage row (#269)
-
-Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, and the Inspector Usage row with 6-language localizations and docs.
-
-- `python3 scripts/build.py --renderer-only` — exit 0 (built libwallpaper_bridge.a for worktree tests; no bridge diff)
-- `python3 scripts/test.py` (Homebrew Python 3.15) — exit 0; all 37 Python suites passed; XcodeGen regenerated project; native suite 5455 passed, 0 failed, 70 skipped of 5525 in 198s (including 148 tests across WallpaperUsageStoreTests, LibrarySortTests, InstalledBrowserModelTests, InspectorWordingTests, InspectorRenderTests, WallpaperHistoryStoreTests, WallpaperReapplyTests)
-- Gaps: live desktop UI inspection and Release app build were not run (not requested); visual layout verified via InspectorRenderTests across all 6 shipped languages.
