@@ -549,6 +549,85 @@ final class DownloadQueueTests: DownloaderTestCase {
     }
   }
 
+  /// A refused download keeps its slot while its SteamCMD is stopped (up to two seconds); a sibling
+  /// that finishes in that window must not hand its slot to another sign-in.
+  func testASiblingFinishingBeforeTheRefusedDownloadStopsStartsNoSignIn() async throws {
+    let root = try makeRuntime(
+      """
+      set -eu
+      trap '' TERM
+      account=''
+      item=''
+      while [ "$#" -gt 0 ]; do
+          case "$1" in
+              +login) shift; account="$1" ;;
+              +workshop_download_item) shift; shift; item="$1" ;;
+          esac
+          shift
+      done
+      if [ -f config/config.vdf ]; then
+          printf 'Logging in using cached credentials\\n'
+      else
+          printf 'password: '
+          IFS= read -r password
+          [ "$password" = local-password ] || exit 85
+          mkdir -p config
+          printf 'token:%s' "$account" > config/config.vdf
+          chmod 644 config/config.vdf
+      fi
+      touch "../launched-$item"
+      printf '\\nWaiting for user info...OK\\n'
+      case "$item" in
+          1)
+              while [ ! -f ../launched-2 ]; do sleep 0.02; done
+              printf 'Logging in user to Steam Public...ERROR (Rate Limit Exceeded)\\n'
+              while :; do sleep 0.02; done
+              ;;
+          2)
+              while [ ! -f ../release-2 ]; do sleep 0.02; done
+              content="steamapps/workshop/content/431960/$item"
+              mkdir -p "$content"
+              printf '{"type":"video","file":"movie.mp4"}' > "$content/project.json"
+              printf 'content-%s' "$item" > "$content/movie.mp4"
+              printf 'Success. Downloaded item %s\\n' "$item"
+              ;;
+          *) exit 1 ;;
+      esac
+      """)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let manager = WorkshopDownloadManager(
+      sessionDirectory: root.appendingPathComponent("SteamSession"),
+      runtimeProvider: ShellRuntimeProvider(), maximumConcurrentDownloads: 2, downloadRegion: { .steamsChoice })
+    var imported = Set<String>()
+    let jobs = try ["1", "2", "3"].map { id in
+      manager.start(
+        item: WorkshopItem(
+          id: id, title: id, creator: "Test", summary: "", previewURL: nil, tags: ["Video"], size: 0,
+          subscriptions: 0),
+        username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+        library: root.appendingPathComponent("Library")
+      ) { imported.insert(id) }
+      return try XCTUnwrap(manager.download(for: id))
+    }
+    let launched = { (id: String) in
+      FileManager.default.fileExists(atPath: root.appendingPathComponent("launched-\(id)").path)
+    }
+    do {
+      try await authenticate(jobs[0].worker, guardCode: false)
+      try await waitUntil { launched("2") && jobs[0].worker.endedByRateLimit }
+      XCTAssertTrue(jobs[0].isPending, "the refused download still holds its slot")
+      try Data().write(to: root.appendingPathComponent("release-2"))
+      try await waitUntil { !manager.isRunning }
+      XCTAssertEqual(imported, ["2"])
+      XCTAssertTrue(jobs[2].isPaused)
+      XCTAssertFalse(launched("3"), "no sign-in while the refused download still holds its slot")
+      try assertNoStaging(in: root)
+    } catch {
+      await manager.shutdown()
+      throw error
+    }
+  }
+
   func testPendingDownloadsPreventSessionPreferenceChanges() async throws {
     let root = try makeSessionRuntime()
     defer { try? FileManager.default.removeItem(at: root) }
