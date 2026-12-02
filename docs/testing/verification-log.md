@@ -25,6 +25,20 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-03 — Native Workshop downloads: manifests that add up, a manifest size limit, redirect tests (#305 follow-ups)
+
+Follow-ups to the content server fixes, as local commits `56146b2fc` to `efe6b27fe` on top of them: a manifest that does not add up or unpacks past 32 MiB is refused, and the real fetcher's redirects to other hosts are tested.
+
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5915 tests: 5845 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build or runtime warning.
+- `python3 scripts/test.py --only SteamContentClientTests` before the manifest check — 24 passed, 3 failed of 27: a forged manifest had 5096 bytes written for a 3000-byte item, and sizes that overflow and a chunk past its file's end both parsed. After — 27 of 27.
+- The same class before the size limit was enforced — 28 passed, 1 failed of 29: the oversized manifest's file was what got installed. After — 29 of 29, with a manifest of exactly the limit taken.
+- `python3 scripts/test.py --only SteamPlainHTTPTests` — 13 of 13 with the three redirect tests, which describe behaviour that existed. With the scheme check removed 1 failed (the `file:` address was read and answered as status 0); with redirects kept to one server 2 failed.
+- After moving the manifest tests to `SteamDepotManifestTests`: the three classes together, 42 of 42.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue.
+- `python3 scripts/tests/test_doc_links.py` — OK.
+- Measured for the limit: 8 MiB of empty two-byte manifest entries parsed into 4,194,304 files with 673 MiB of memory in 7.4 s (debug build).
+- Not run: a download through a mainland content server, which needs a Steam sign-in there. The two redirects in the feature doc are the maintainer's probes of 2 December 2026; asked from this Mac, those two hosts gave no answer within 12 s. No Release build.
+
 ## 2026-12-02 — Native Workshop downloads: content servers without HTTPS, CDN tokens, bounded failover (#305)
 
 Issue #305: to a direct mainland China connection Steam's directory lists only three partner CDNs without HTTPS, which the QR sign-in downloader skipped. Five fix commits; the four that change download behavior each failed first in `SteamContentClientTests`. macOS arm64, Debug.
@@ -104,18 +118,3 @@ The menu bar panel gains a scaling row for a scene or video on the chosen displa
 - `python3 scripts/test.py --only StatusPanelControllerTests --only StatusPanelRenderTests --only StatusPanelModelTests --only InspectorInputTests` — 78 passed. A first layout overflowed the 820 pt height budget (en 833, ja/ko/pt-BR 847); the row was compacted to the Volume row's shape.
 - `python3 scripts/test.py` — first run: 5624 passed, 1 failed, 70 skipped; the failure was EnergyUsageMonitorTests/testKernelCountersForThisProcessAdvanceWithGPUWork (1.94 mW < 10 mW), the asynchronous-attribution case coverage.md documents. Isolated case passed; gate rerun: 5625 passed, 0 failed, 70 skipped.
 - Not checked: the real popover on a desktop (menu look, the glyph's hover, VoiceOver on the live status item), and the scaling change on real displays; see the new manual smoke item. The app was not rebuilt.
-
-## 2026-11-30 — Code health check (#284)
-
-On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and rule sets, and the `cs` row in `scripts/check_dev_tools.py`. Python and documentation only, checked on an Apple silicon Mac with `cs` 1.0.58.
-
-- `python3 scripts/tests/test_check_code_health.py` and `python3 scripts/tests/test_check_dev_tools.py` — exit 0; 47 and 8 tests passed, and again with `cs` off `PATH`. Five of them run git in a temporary repository and one starts a stand-in `cs` shell script as a real process.
-- `python3 scripts/test.py --python-only` — exit 0; 39 modules OK in 12 seconds.
-- `python3 scripts/check_code_health.py --all --enforce` — exit 0 in 18 seconds: 2269 of 2269 files reviewed, 0 below the ratchet, 0 improved, 239 without a score, so the committed baseline (390 entries) needs no update.
-- The same command with one tracked file deleted and not staged — exit 0: 2268 of 2268 reviewed, and the deleted file reported as a baseline entry that is gone.
-- `python3 scripts/check_code_health.py --enforce` (the files changed since `origin/main`) — exit 0; 5 of 5 reviewed, each at 10.0.
-- `cs delta origin/main` — no new issue; `scripts/check_dev_tools.py` went from 9.53 to 10.0.
-- Rule sets: over the 2,266 first-party files at `f4e14490`, `.codescene/code-health-rules.json` raised 135 scores and lowered none; files below 9.0 went from 447 to 390 and the line-weighted mean from 7.60 to 7.83.
-- Hosted: the Checks workflow (`python3 scripts/test.py --python-only` on ubuntu-latest, where `cs` is not installed) passed before the review changes. No workflow runs the check itself.
-- Not run: the native phase of `python3 scripts/test.py` (no Swift, Rust or C++ changed), a Release build, any desktop run.
-- Not verified: a signed-out or failing real `cs` (those paths are tested against fakes, and `cs auth` was never run), a CLI version other than 1.0.58, `cs` itself on Linux.
