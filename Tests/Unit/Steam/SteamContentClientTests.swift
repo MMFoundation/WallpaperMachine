@@ -109,6 +109,19 @@ final class SteamContentClientTests: XCTestCase {
         await steam.connection.disconnect()
     }
 
+    func testCDNTimeoutsIdentifyTheResourceWithoutIncludingTheRequestPath() {
+        for (kind, path) in [("manifest", "123/5/987654321"), ("chunk", "abcdef0123456789")] {
+            let url = URL(string: "https://cdn.test/depot/42/\(kind)/\(path)")!
+            let error = URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: "Timeout fetching \(url)"])
+            let detail = SteamContentClient.requestFailure(at: url, error: error)
+            XCTAssertTrue(detail.contains(kind))
+            XCTAssertTrue(detail.contains("cdn.test"))
+            XCTAssertTrue(detail.contains(String(URLError.Code.timedOut.rawValue)))
+            XCTAssertFalse(detail.contains("depot/"))
+            XCTAssertFalse(detail.contains(url.lastPathComponent))
+        }
+    }
+
     func testContentServersAreReachedOverHTTPSOnly() throws {
         let json = #"""
             {"response":{"servers":[

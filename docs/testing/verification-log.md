@@ -25,6 +25,12 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Native Workshop failure diagnostics
+
+- `python3 scripts/test.py --only NativeWorkshopDownloadTests --only DiagnosticsRedactorTests --only SteamContentClientTests`: 39 passed. Before the fix, the new cases failed: a manifest HTTP failure lost the job and host, its temporary request code survived export, and retry timeouts lost the manifest/chunk label.
+- `python3 scripts/we_reference.py fetch 2985290493 --download --into artifacts/issue-305`: the saved SteamCMD sign-in downloaded all 523,515,135 bytes. This tests a different transport from the reported QR failure; no live QR session was used.
+- `python3 scripts/test.py`: 888 Python tests passed; 5,781 native passed, 70 skipped, 0 failed. `python3 scripts/check_code_health.py`: all seven changed Swift files met the ratchet. No download or retry behavior changed.
+
 ## 2026-12-02 — Date added in the Installed inspector
 
 The inspector shows the calendar day from the same measured folder timestamp as the Date added sort; it does not substitute a Workshop update date.
@@ -103,11 +109,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - The scanner recovers from a file added during enumeration without a second watcher event; an offline root waits for an event. Preset fallback is covered beside a regular file, directory symlink and temporary cloud placeholder.
 - Focused run: 184 passed in ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests, LinkedFolderCoordinatorTests and PanelLibraryRemovalTests.
 - Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,564 native tests, 0 failed, 70 skipped; two runtime warnings. No live iCloud, desktop UI or Release build.
-
-## 2026-11-29 — Linked presets and renamed sources
-
-- Three preset regression tests failed before the fix: a changing sibling base could be copied, a late sibling could replace the installed fallback, and base-only edits did not settle the preset again.
-- Planner regressions reproduced missed departures after deleting a renamed backup and blocked updates beside a differently cased library sibling.
-- The focused run of ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests and LinkedFolderCoordinatorTests passed all 165 tests.
-- Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,558 native tests, 0 failed, 70 skipped; one runtime warning.
-- The tests used temporary files and a simulated case-sensitive installed-ID set; no live iCloud, physical remount, desktop UI or Release build.

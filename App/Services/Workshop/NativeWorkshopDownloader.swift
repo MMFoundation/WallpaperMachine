@@ -59,7 +59,8 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
             errorMessage = String(localized: "Choose a valid Workshop wallpaper. Application wallpapers execute Windows programs and cannot be used on macOS.")
             return
         }
-        run(root: library.deletingLastPathComponent(), requesting: String(localized: "Signed in; requesting your Workshop download…")) { client, staging in
+        run(label: item.id, root: library.deletingLastPathComponent(),
+            requesting: String(localized: "Signed in; requesting your Workshop download…")) { client, staging in
             try await self.fetch(id, with: client, into: staging)
             // A Workshop preset is only property values; the wallpaper it is based on comes too.
             if let base = try await WallpaperImportService().presetBaseToDownload(item.id, in: staging, library: library),
@@ -78,7 +79,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
     }
 
     func installAssets(destination: URL, onInstalled: @escaping @MainActor () throws -> Void) {
-        run(root: destination.deletingLastPathComponent(),
+        run(label: "scene assets", root: destination.deletingLastPathComponent(),
             requesting: String(localized: "Signed in; requesting Wallpaper Engine’s shared assets…")) { client, staging in
             let depot = staging.appending(path: "depot_\(Self.sceneAssetsDepot)", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: depot, withIntermediateDirectories: false)
@@ -96,7 +97,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
 
     // MARK: - Running
 
-    private func run(root: URL, requesting: String,
+    private func run(label: String, root: URL, requesting: String,
                      body: @escaping @MainActor (SteamContentClient, URL) async throws -> Void) {
         guard !isRunning else { return }
         isRunning = true
@@ -132,7 +133,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
                 self.completedSuccessfully = true
                 self.wallpaperEngineOwnership = .owned
             } catch {
-                self.fail(with: error)
+                self.fail(with: error, label: label)
             }
             if holdsClient { self.session.release() }
             if claim >= 0 { close(claim) }
@@ -191,14 +192,15 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
         transferStarted = nil
     }
 
-    private func fail(with error: any Error) {
+    private func fail(with error: any Error, label: String) {
         clearTransferFigures()
         if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
             status = wasCancelled ? String(localized: "Download cancelled") : String(localized: "Download paused")
             return
         }
-        AppLog.warn("Steam download failed (\(error.localizedDescription))")
-        failureOutput = "native Steam client: \(error.localizedDescription)"
+        let detail = "Native Steam download \(label) failed while \(phase.rawValue): \(error.localizedDescription)"
+        AppLog.warn(detail)
+        failureOutput = detail
         if Self.meansNotOwned(error) { wallpaperEngineOwnership = .notOwned }
         if case SteamCMConnection.Failure.logOnRefused(84)? = error as? SteamCMConnection.Failure {
             endedByRateLimit = true

@@ -66,7 +66,7 @@ actor SteamContentClient {
             case .itemUnavailable(let id, let eresult): "Workshop item \(id) is not available (EResult \(eresult))"
             case .notDepotContent(let id): "Workshop item \(id) has no Steam depot content"
             case .noContentServers: "Steam listed no content server"
-            case .http(let status, let url): "Steam's content server answered HTTP \(status) for \(url.path)"
+            case .http(_, let url): SteamContentClient.requestFailure(at: url, error: self)
             case .unsafePath(let path): "Steam listed a file outside the download folder: \(path)"
             case .chunkMismatch(let id): "A downloaded piece did not match Steam's checksum (\(id))"
             }
@@ -289,13 +289,26 @@ actor SteamContentClient {
 
     // MARK: - Content servers
 
+    static func requestFailure(at url: URL, error: any Error) -> String {
+        let kind = url.pathComponents.contains("manifest") ? "manifest" : "chunk"
+        let reason: String
+        if case Failure.http(let status, _) = error {
+            reason = "HTTP \(status)"
+        } else {
+            let failure = error as NSError
+            reason = "\(failure.domain) \(failure.code)"
+        }
+        return "Steam content server \(url.host() ?? "?") failed to deliver the \(kind) (\(reason))"
+    }
+
     /// Tries each content server in turn (up to three), so one bad server does not fail the download.
     private func fetchFromAnyServer(_ path: String) async throws -> Data {
         let servers = try await contentServers()
         var lastError: any Error = Failure.noContentServers
         for (index, server) in servers.prefix(3).enumerated() {
+            let url = server.base.appending(path: path)
             do {
-                let data = try await fetcher.fetch(server.base.appending(path: path))
+                let data = try await fetcher.fetch(url)
                 // A server that answered after others failed goes first for the requests that follow.
                 if index > 0, let current = self.servers.firstIndex(of: server), current > 0 {
                     self.servers.insert(self.servers.remove(at: current), at: 0)
@@ -304,7 +317,7 @@ actor SteamContentClient {
             } catch {
                 lastError = error
                 if error is CancellationError { throw error }
-                AppLog.debug("Steam content server \(server.base.host() ?? "?") failed for \(path) (\(error.localizedDescription))")
+                AppLog.debug(Self.requestFailure(at: url, error: error))
             }
         }
         // Rotate so the next request starts with a different server.
