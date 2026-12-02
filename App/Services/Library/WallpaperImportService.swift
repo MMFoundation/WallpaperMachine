@@ -1027,8 +1027,15 @@ actor WallpaperImportService {
             return !requireNonemptyContent || metadata.st_size > 0
         }
         var present = isRegularContent(entry)
-        if !present, type == "scene" {
-            present = isRegularContent((entry as NSString).deletingPathExtension + ".pkg")
+        if type == "scene" {
+            // The renderer resolves a scene's entry with its extension replaced by `.pkg`, and the same
+            // name as `.json` beside it, so check exactly those: a Workshop item that ships a Windows
+            // program in their place used to import and then fail in the engine when it was applied.
+            let resolved = SceneEntryPaths.resolved(for: entry)
+            guard isRegularContent(resolved.package) || isRegularContent(resolved.description) else {
+                throw ImportError(message: String(localized: "A scene wallpaper needs its entry as a scene package (.pkg) or a scene file (.json). This item has neither, so it cannot be played."))
+            }
+            present = true
         }
         guard present else {
             throw ImportError(message: String(localized: "Missing project content: \(entry). Copy the complete wallpaper folder, not just project.json."))

@@ -920,6 +920,43 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(report.failures, [])
     }
 
+    func testASceneNeedsAPackageOrSceneFileForItsEntry() async throws {
+        // Some Workshop items ship a Windows program as the scene's entry and no package at all. They
+        // used to import and only fail in the engine when applied.
+        let program = root.appendingPathComponent("sources/program-scene")
+        try FileManager.default.createDirectory(at: program, withIntermediateDirectories: true)
+        try Data("MZ".utf8).write(to: program.appendingPathComponent("app_wallpaper.exe"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "app_wallpaper.exe"])
+            .write(to: program.appendingPathComponent("project.json"))
+        try await assertRefused(program)
+
+        // The package is the entry with its extension replaced by .pkg.
+        let packed = root.appendingPathComponent("sources/packed-scene")
+        try FileManager.default.createDirectory(at: packed, withIntermediateDirectories: true)
+        try Data("PKGV".utf8).write(to: packed.appendingPathComponent("custom.pkg"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "custom.json"])
+            .write(to: packed.appendingPathComponent("project.json"))
+        let packedIDs = try await idsImported(from: packed)
+        XCTAssertEqual(packedIDs, ["packed-scene"])
+
+        // A package under another name is not this entry's package, so the engine could not load it.
+        let misnamed = root.appendingPathComponent("sources/misnamed-scene")
+        try FileManager.default.createDirectory(at: misnamed, withIntermediateDirectories: true)
+        try Data("PKGV".utf8).write(to: misnamed.appendingPathComponent("scene.pkg"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "custom.json"])
+            .write(to: misnamed.appendingPathComponent("project.json"))
+        try await assertRefused(misnamed)
+
+        // An entry without an extension resolves to the .json beside it.
+        let loose = root.appendingPathComponent("sources/loose-scene")
+        try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: loose.appendingPathComponent("main.json"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "main"])
+            .write(to: loose.appendingPathComponent("project.json"))
+        let looseIDs = try await idsImported(from: loose)
+        XCTAssertEqual(looseIDs, ["loose-scene"])
+    }
+
     func testProjectFileWithoutSiblingManifestIsStillRefused() async throws {
         let loose = root.appendingPathComponent("loose")
         try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)

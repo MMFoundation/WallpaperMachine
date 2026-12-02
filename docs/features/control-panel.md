@@ -1294,7 +1294,12 @@ Pictures may be `jpg`, `jpeg`, `png`, `gif`, `webp`, `heic`,
 format is not one a web view shows as it is (`jpg`, `png`, `gif`, `webp`) or the
 long side exceeds 8,192 px. Its **Image fit** and **Background color** labels are
 translated like pixiv's. A picture ImageIO cannot measure or scale is reported and
-not imported. A Workshop preset folder is imported as one self-contained wallpaper
+not imported. A project is refused when its manifest's `file` names something its
+folder does not hold, with one exception: a scene may keep its entry inside a
+package, so it must bring that entry with `.pkg` in place of its extension, or the
+same name as `.json` beside it. A Workshop item that ships a Windows program in
+their place is reported and never installed.
+A Workshop preset folder is imported as one self-contained wallpaper
 built on its base, found next to it (a Steam library) or already in the library; see
 [Workshop presets](workshop-downloads.md#workshop-presets). Files and folders dropped on
 the Installed page are imported with the popover's duplicate policy (the page shows an

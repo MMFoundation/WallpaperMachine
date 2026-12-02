@@ -2,8 +2,9 @@ import XCTest
 
 @testable import WallpaperMachine
 
-/// What a library wallpaper must have before any display changes to it. Scenes are left out:
-/// their check reads the shared resources wherever this Mac has them installed.
+/// What a library wallpaper must have before any display changes to it. A scene's entry is
+/// checked where it lives; the shared resources it also needs are read from wherever this Mac
+/// has them installed.
 @MainActor
 final class WallpaperPlaybackPreflightTests: XCTestCase {
     private var library: URL!
@@ -43,6 +44,12 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         try await check()
         try write([:])
         try await check()
+    }
+
+    func testASceneWithoutAPackageOrSceneFileIsRefusedBeforeItsResourcesAreRead() async throws {
+        try write(["type": "scene", "file": "app_wallpaper.exe"])
+        try Data("MZ".utf8).write(to: library.appendingPathComponent("item/app_wallpaper.exe"))
+        await assertFailure(.missingSceneEntry)
     }
 
     func testAVideoFormatNothingPlaysIsARefusalThatNamesIt() async throws {

@@ -107,6 +107,30 @@ final class WallpaperPreviewRequestTests: XCTestCase {
         _ = try await loader.validate(WallpaperPreviewRequest(descriptor(kind: .video, entry: "clip.webm")))
     }
 
+    func testASceneWhoseEntryIsAProgramIsRejectedByPreview() async throws {
+        try writeProject(type: "scene", entry: "app_wallpaper.exe")
+        try Data("MZ".utf8).write(to: project.appendingPathComponent("app_wallpaper.exe"))
+        let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "app_wallpaper.exe"))
+        do {
+            _ = try await WallpaperPreviewLoader(libraryURL: library).validate(request)
+            XCTFail("a program was accepted as a scene entry")
+        } catch let error as WallpaperPreviewFailure {
+            XCTAssertTrue(error.message.contains("entry file is missing"), error.message)
+        }
+    }
+
+    func testASceneEntryWithoutAnExtensionIsNotTakenForAMissingEntry() async throws {
+        try writeProject(type: "scene", entry: "main")
+        try Data("{}".utf8).write(to: project.appendingPathComponent("main.json"))
+        let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "main"))
+        do { _ = try await WallpaperPreviewLoader(libraryURL: library).validate(request) }
+        catch let error as WallpaperPreviewFailure {
+            // The renderer resolves `main` to main.json, so the entry is present; what can still stop
+            // the preview here is the shared resources it needs.
+            XCTAssertFalse(error.message.contains("entry file is missing"), error.message)
+        }
+    }
+
     func testPreviewCopiesUnappliedTextAndScaleWithoutMutatingDesktopOrDrafts() async throws {
         let bridge = PreviewInputsBridge(noPointer: .init())
         var input = descriptor()
