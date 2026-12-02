@@ -2073,8 +2073,9 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   refusal with its status and header fields, a redirect followed on the same server
   and to another one, a refusal behind a redirect reported with its own status, a
   redirect to anything but HTTP or HTTPS refused, redirects that never end stopped
-  at the limit, a body cut short, a silent server given up on, a closed port, and
-  cancellation.
+  at the limit, a body cut short, a silent server given up on while an answer that
+  keeps arriving outlasts the idle timeout, a closed port, cancellation, and an
+  answered request released at once instead of being held until its idle timeout.
 
 Not covered: whether Valve's current distribution passes this Mac's policy. The
 opt-in `SteamCMDLiveInstallTests` check that with a temporary native package

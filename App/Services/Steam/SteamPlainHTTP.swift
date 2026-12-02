@@ -115,14 +115,14 @@ struct SteamPlainHTTP: Sendable {
     }
 
     /// One request and its response on a connection. Every member is used on `queue` only.
-    private final class Exchange: @unchecked Sendable {
+    final class Exchange: @unchecked Sendable {
         private let connection: NWConnection
         private let request: Data
         private let idleTimeout: DispatchTimeInterval
         private let queue = DispatchQueue(label: "app.wallpapermachine.steam-plain-http")
         private var continuation: CheckedContinuation<Response, any Error>?
         private var received = Data()
-        private var watchdog: DispatchWorkItem?
+        private var watchdog: DispatchSourceTimer?
         private var isConnected = false
         private var isFinished = false
 
@@ -183,11 +183,18 @@ struct SteamPlainHTTP: Sendable {
             }
         }
 
+        /// Starts the wait for the server's next sign of life over. One timer serves the whole
+        /// exchange, is moved at every arrival and cancelled in `finish`, and holds the exchange
+        /// weakly: a block queued for each arrival cannot be taken back, so it would stay queued
+        /// until its own deadline and keep what it captured, the response read so far, until then.
         private func restartWatchdog() {
-            watchdog?.cancel()
-            let item = DispatchWorkItem { [self] in finish(.failure(URLError(.timedOut))) }
-            watchdog = item
-            queue.asyncAfter(deadline: .now() + idleTimeout, execute: item)
+            let deadline = DispatchTime.now() + idleTimeout
+            if let watchdog { return watchdog.schedule(deadline: deadline) }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self] in self?.finish(.failure(URLError(.timedOut))) }
+            timer.schedule(deadline: deadline)
+            timer.activate()
+            watchdog = timer
         }
 
         private func finish(_ result: Result<Response, any Error>) {

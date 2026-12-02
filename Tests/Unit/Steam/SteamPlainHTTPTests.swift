@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import WallpaperMachine
 
@@ -172,6 +173,39 @@ final class SteamPlainHTTPTests: XCTestCase {
         }
     }
 
+    /// The idle timeout limits the server's silence, not the time its whole answer takes: every
+    /// arrival starts it over.
+    func testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout() async throws {
+        let pieces = ["HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", "ab", "cd", "ef", "gh"]
+        let server = try LoopbackHTTPServer { _ in .pieces(pieces, every: 0.3) }
+        defer { server.stop() }
+
+        let response = try await SteamPlainHTTP(idleTimeout: .seconds(1)).get(server.url("depot/431960/chunk/ab"))
+
+        XCTAssertEqual(response.body, Data("abcdefgh".utf8))
+    }
+
+    /// An exchange holds the whole response it read, so it has to go once its request is
+    /// answered. One kept until its idle timeout would have a download hold a minute's worth of
+    /// everything it fetched.
+    func testAnAnsweredRequestIsLetGoOfLongBeforeItsIdleTimeout() async throws {
+        let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello") }
+        defer { server.stop() }
+        weak var exchange: SteamPlainHTTP.Exchange?
+        do {
+            let port = try XCTUnwrap(NWEndpoint.Port(rawValue: server.port))
+            let started = SteamPlainHTTP.Exchange(connection: NWConnection(host: "127.0.0.1", port: port, using: .tcp),
+                                                  request: SteamPlainHTTP.request(for: server.url("depot/431960/chunk/ab")),
+                                                  idleTimeout: .seconds(60))
+            exchange = started
+            let response = try await withCheckedThrowingContinuation { started.start($0) }
+            XCTAssertEqual(response.body, Data("hello".utf8))
+        }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while exchange != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(exchange, "the answered exchange, and the response it read, are still held")
+    }
+
     func testAPortNobodyListensOnFailsWithoutWaiting() async throws {
         let server = try LoopbackHTTPServer { _ in .silence }
         let url = server.url("depot/431960/chunk/ab")
@@ -211,6 +245,8 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     enum Reply {
         /// Sends the bytes and closes the connection.
         case answer(String)
+        /// Sends the pieces one at a time, that many seconds apart, and closes the connection.
+        case pieces([String], every: TimeInterval)
         /// Says nothing and keeps the connection open until the server stops.
         case silence
     }
@@ -278,16 +314,23 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
             let text = String(decoding: head, as: UTF8.self)
             lock.withLock { heads.append(text) }
             switch respond(text) {
-            case .answer(let answer):
-                let data = Array(answer.utf8)
-                _ = send(peer, data, data.count, 0)
-                close(peer)
-            case .silence:
-                lock.withLock { silent.append(peer) }
+            case .answer(let answer): deliver([answer], every: 0, to: peer)
+            case .pieces(let pieces, let interval): deliver(pieces, every: interval, to: peer)
+            case .silence: lock.withLock { silent.append(peer) }
             }
         }
         for peer in lock.withLock({ silent }) { close(peer) }
         close(listener)
         finished.signal()
+    }
+
+    /// Sends the pieces one at a time, `interval` seconds apart, and closes the connection.
+    private func deliver(_ pieces: [String], every interval: TimeInterval, to peer: Int32) {
+        for (index, piece) in pieces.enumerated() {
+            if index > 0 { Thread.sleep(forTimeInterval: interval) }
+            let data = Array(piece.utf8)
+            _ = send(peer, data, data.count, 0)
+        }
+        close(peer)
     }
 }
