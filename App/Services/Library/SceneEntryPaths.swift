@@ -12,8 +12,17 @@ enum SceneEntryPaths {
   static let defaultEntry = "scene.json"
 
   /// The entry's package and scene description, relative to the project folder.
+  ///
+  /// The extension is whatever follows the last dot of the entry's file name, unless that dot
+  /// begins the name, and the rest of the entry is kept as written: that is all the renderer's
+  /// own extension replacement does. Foundation's path extension refuses a space, a trailing dot
+  /// or a text-direction mark and drops a trailing slash, so it names files the renderer never
+  /// opens.
   static func resolved(for entry: String) -> (package: String, description: String) {
-    let stem = ((entry.isEmpty ? defaultEntry : entry) as NSString).deletingPathExtension
-    return (stem + ".pkg", stem + ".json")
+    let declared = (entry.isEmpty ? defaultEntry : entry).unicodeScalars
+    let name = declared[(declared.lastIndex(of: "/").map(declared.index(after:)) ?? declared.startIndex)...]
+    var stem = declared[...]
+    if let dot = name.lastIndex(of: "."), dot != name.startIndex { stem = declared[..<dot] }
+    return (String(stem) + ".pkg", String(stem) + ".json")
   }
 }
