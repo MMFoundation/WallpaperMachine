@@ -192,6 +192,12 @@ when the drive is connected again; it has no button and goes once they play agai
 
 ## Pages and Settings
 
+Choosing a tab moves one accent capsule to the new tab with a short spring. On macOS 26
+and later it uses the toolbar's Liquid Glass material; macOS 15 uses a tint, and Reduce
+Transparency uses an opaque, outlined capsule. With Reduce Motion the selection changes
+immediately. The page itself changes without a crossfade so the outgoing grid and its
+keyboard controls don't linger.
+
 The tabs open the pages:
 
 - **Library** shows the local library on the Installed page. Its chips choose
@@ -476,7 +482,11 @@ A preview image or a web viewport never supplies the wallpaper's resolution.
 When local dimensions cannot be read, the Workshop's resolution tag is used;
 otherwise the row is omitted. Packed scenes do not need to be unpacked or rendered.
 
-Below Resolution, the Installed inspector shows **Usage**: how many times the
+**Date added** shows the day the wallpaper's folder entered the library, using the
+same timestamp as the Installed sort. It falls back to the folder's creation date
+and stays hidden if neither date is known.
+
+The **Usage** row shows how many times the
 wallpaper has been used and its total active duration (or **Not used yet** before
 any use is recorded). `WallpaperUsageStore` keeps these per-wallpaper counts and
 durations in `UsageStats.json` under app support, local to this Mac (not included
@@ -820,8 +830,9 @@ Clicking the menu bar icon** chooses **Shows the panel** (the default) or **Show
 which makes a left click open the menu on the press, as before the panel existed. The choice is
 saved as `WallpaperMachine.statusItemClick`, kept by a [backup](backup-restore.md), and **Reset
 all settings** returns it to the panel.
-Opening the panel does not bring the app forward; the buttons that open a window or quit close
-it first.
+Opening the panel does not bring the app forward. Its contents settle in from the menu bar
+with a short spring while the system opens the popover. Reduce Motion turns both animations
+off. The buttons that open a window or quit close the panel first.
 
 The panel is about one display at a time. With two displays that can show their own wallpaper
 (the menu's displays, in its order) it starts with a segmented picker of their names, the
@@ -1113,7 +1124,7 @@ applies or the sidebar is open, and VoiceOver reads the count and whether it is 
 The sidebar is a 260-point column at the page's leading edge, a floating panel (glass
 from macOS 26), with the search bar and grid narrowing beside it. It slides out from
 the window's leading edge and back
-(a fade under Reduce Motion). Its header holds **Filters**, the count, **Clear** and,
+(immediately under Reduce Motion). Its header holds **Filters**, the count, **Clear** and,
 at its top-right corner, the sidebar button that closes it. One sidebar serves the
 window: it stays open from one library page to the next, showing that page's
 filters, and waits out Settings, which has none. In a window under 960 points
