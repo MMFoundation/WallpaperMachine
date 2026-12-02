@@ -1221,18 +1221,40 @@ length, in chunks or to the end of the connection (256 MiB at most), and a minut
 of silence allowed before the server is given up on. A web proxy set in System
 Settings still carries it: checked with an HTTP proxy configured, a connection to
 port 80 went through the proxy, and direct only with `preferNoProxies`, which the
-app does not set. `URLSessionSteamContentFetcher` follows such a server's
-redirects, five at most. These servers answer no other way: asked over HTTPS they
-failed the handshake or refused the request, so plain HTTP is how SteamCMD reads
-them too. A chunk is still accepted only when it decrypts with the depot
-key and matches its SHA-1; a manifest fetched this way is as trustworthy as the
-network path, as it is for SteamCMD on the same servers.
+app does not set. These servers answer no other way: asked over HTTPS they failed
+the handshake or refused the request.
+
+`URLSessionSteamContentFetcher` follows such a server's redirects, five at most
+(`redirectLimit`), to any HTTP or HTTPS address, on another host as well, and to
+nothing else. Staying on the listed host would not do: these CDNs answer with a
+redirect to an edge node instead of the content. Asked on 2 December 2026 without a
+token for `/depot/431960/manifest/1/5/0`, `dl.steam.clngaa.com` answered a probe
+from Guangzhou (China Mobile) with `302 Location:
+http://dl1.steam.clngaa.com/depot/431960/manifest/1/5/0`, and `st.dl.eccdnx.com`
+answered one from Shanghai (China Unicom) with `302 Location:
+http://gstore.val.smogfly.com/depot/431960/manifest/1/5/0`, a host under another
+domain.
+
+Plain HTTP leaves this open. Whoever is on the network path of such a server can
+replace the manifest and, with the depot key, which Steam gives every owner of
+Wallpaper Engine, the chunks too, so a wallpaper fetched this way is as untrusted
+as an unknown Workshop item. They can send the app to an address of their choosing
+through a redirect (a GET without the app's Steam sign-in, whose answer is
+discarded unless it checks out), and they can see which depot content is asked for
+and the CDN token in the request. This holds anyway: nothing is written outside
+the download folder, links are not created, a manifest that does not add up or
+unpacks past the size limit is refused (both below), and what a download writes
+into its files is bounded by the sizes the free-space check counted. SteamCMD reads
+the same servers the same way.
 
 Those CDNs also refuse a request that carries no CDN token: asked without one,
 `xz.pphimalayanrt.com` answered 403 with `X-block-reason: no-authkey`. So the first
 403 a server gives for a depot makes the client ask the connection manager for that
 server's token (`ContentServerDirectory.GetCDNAuthToken`, by app, depot and host)
-and repeat the request once with the token as its query. Later requests to that
+and repeat the request once with the token as its query. The refusal can come from
+the edge node a listed server redirected to: the fetcher reports the status of the
+last answer, so it is the same 403, and it is answered with the token of the
+listed host, which the repeated request goes to again. Later requests to that
 server carry it until it expires; the first refusal after that fetches a new one.
 Where Steam issues no token, or the server refuses the token as well, the server
 has failed like any other and the next one is asked. A token is never logged: a
