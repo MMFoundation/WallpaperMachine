@@ -12,6 +12,137 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.18.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.17.0...v1.18.0) (2026-12-02)
+
+### English
+
+This release brings the Library and menu bar panel closer to how you use them every day, with lighter scene wallpapers and updates that no longer get stuck
+
+#### Highlights
+
+- Link folders of your own wallpapers and the Library keeps itself in sync automatically (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- See and install every pending Workshop update from one button in the Library toolbar (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- The menu bar panel now runs playlists, changes scaling and plays animated previews, so you rarely need the control panel (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280), closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291), closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1), [7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a), [5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- Animated scene wallpapers need less GPU, CPU and memory while looking exactly the same ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- Find the wallpapers you love with the new Most used sort and usage stats in the inspector (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+
+#### Features
+
+- Link folders of your own wallpapers in Settings under Library & Steam, and the Library imports new and changed files automatically and can mirror deletions (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- A new Workshop updates button in the Library toolbar lists every wallpaper with an update and lets you update them one by one or all at once (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- Start, pause, resume or stop a saved playlist or Day and night schedule from the menu bar panel, even on an empty display (closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1))
+- Change the scaling mode and scale percentage of a scene or video wallpaper right from the menu bar panel, without opening the control panel (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280)) ([7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a))
+- Sort installed wallpapers by Most used, and see in the inspector how often and how long each wallpaper has played (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+- Hide the menu bar icon with a new switch under General in Settings, then reopen the app from Applications or Spotlight to reach the control panel (closes [#281](https://github.com/MMFoundation/WallpaperMachine/issues/281)) ([f4e1449](https://github.com/MMFoundation/WallpaperMachine/commit/f4e14490ab7a9d05444e8146a7427d331d633ad3))
+- Wallpaper previews in the menu bar panel now play animated, respecting Reduce Motion and the Library's hover-only preview setting (closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291)) ([5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- The inspector shows the date each wallpaper was added to the Library (closes [#292](https://github.com/MMFoundation/WallpaperMachine/issues/292)) ([0aeee86](https://github.com/MMFoundation/WallpaperMachine/commit/0aeee86c22d4839a2546dfabb8443bdb4934e6a4))
+
+#### Improvements
+
+- Animated scene wallpapers use less GPU, CPU and memory while every frame looks exactly the same ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- Switching control panel tabs glides with a Liquid Glass highlight, and the menu bar panel settles gently into place when it opens (closes [#290](https://github.com/MMFoundation/WallpaperMachine/issues/290)) ([b94a197](https://github.com/MMFoundation/WallpaperMachine/commit/b94a1976439e327a55d906ac422a52665af6406a))
+
+#### Bug Fixes
+
+- Updates now install even when your previous desktop wallpaper cannot be restored in time, instead of getting stuck on a version that needs attention ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- With the experimental animated lock screen on, quitting no longer fails with an error saying your original macOS wallpaper could not be recovered ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- More scene wallpapers look as intended, including script-created particles and models, script-switched lighting and time-of-day effects, and textures at lower quality settings (closes [#270](https://github.com/MMFoundation/WallpaperMachine/issues/270), closes [#271](https://github.com/MMFoundation/WallpaperMachine/issues/271), closes [#317](https://github.com/MMFoundation/WallpaperMachine/issues/317)) ([3f90fec](https://github.com/MMFoundation/WallpaperMachine/commit/3f90feca7121f726e3ec2574b3900431a3fc3909), [8d60c5b](https://github.com/MMFoundation/WallpaperMachine/commit/8d60c5b33e89c24b7b9059e46d77bb18241fd6c3), [5536e8d](https://github.com/MMFoundation/WallpaperMachine/commit/5536e8d92b65ee5096accb795183d265b917cb6f))
+- The experimental animated lock screen and screen saver now come back after being turned off briefly, without wrongly reporting a change made outside WallpaperMachine ([65c40e2](https://github.com/MMFoundation/WallpaperMachine/commit/65c40e254450e8629ea4e02fae10960f2466af51), [85e11f0](https://github.com/MMFoundation/WallpaperMachine/commit/85e11f0256998a9c9f67c3cac9a8548e569ab80c))
+- Settings controls no longer flash disabled when the lock screen or screen saver refreshes in the background (closes [#315](https://github.com/MMFoundation/WallpaperMachine/issues/315)) ([2b78c46](https://github.com/MMFoundation/WallpaperMachine/commit/2b78c46cbe0dd5e0ca2d4fc509729e5d353aa19c))
+- Wallpaper tiles in the Library respond to clicks and hover again right after a trackpad scroll stops (closes [#314](https://github.com/MMFoundation/WallpaperMachine/issues/314)) ([8092544](https://github.com/MMFoundation/WallpaperMachine/commit/8092544fdfa26544b2a0518bedd5a37ad9c2d810))
+- When Steam rejects a saved login, the app now asks you to sign in again (closes [#320](https://github.com/MMFoundation/WallpaperMachine/issues/320)) ([81770ad](https://github.com/MMFoundation/WallpaperMachine/commit/81770adeb41d4e0f0423c5b2a8f2e29664278d23))
+- Switching displays in the menu bar panel no longer flashes a placeholder cover or a missing Volume row (closes [#273](https://github.com/MMFoundation/WallpaperMachine/issues/273)) ([8cdca79](https://github.com/MMFoundation/WallpaperMachine/commit/8cdca79c77947365c05eea3e1a0a24456b67561e))
+- The control panel keeps its translucent Liquid Glass look when another window or menu bar app takes focus (closes [#272](https://github.com/MMFoundation/WallpaperMachine/issues/272)) ([abc84e7](https://github.com/MMFoundation/WallpaperMachine/commit/abc84e7ddff9bc659275218b598a2685bc8ac5b2))
+- AV1 videos with 4:2:2 color are now refused right away with their format named, as other 4:2:2 videos already were ([60d9eba](https://github.com/MMFoundation/WallpaperMachine/commit/60d9ebac8a211bb5c12ad0e497b000b9add4e8a8))
+
+Thanks to [@CagesThrottleUs](https://github.com/CagesThrottleUs) and [@Copilot](https://github.com/Copilot) for contributing to this release.
+
+### 简体中文
+
+本次更新让壁纸库和菜单栏面板更贴合日常使用，场景壁纸占用更少资源，更新也不会再卡住
+
+#### 亮点
+
+- 关联你自己的壁纸文件夹后，壁纸库会自动保持同步 (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- 在壁纸库工具栏中一键查看并安装所有待更新的创意工坊壁纸 (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- 菜单栏面板现在可以控制播放列表、调整缩放并播放动态预览，很少需要再打开控制面板 (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280), closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291), closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1), [7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a), [5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- 动态场景壁纸在画面不变的情况下占用更少的 GPU、CPU 和内存 ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- 借助新的“最常使用”排序和检查器中的使用统计，快速找到常用的壁纸 (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+
+#### 新功能
+
+- 可在“设置”的“壁纸库与 Steam”中关联存放自有壁纸的文件夹，壁纸库会自动导入新增或更新的文件，并可同步删除 (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- 壁纸库工具栏新增创意工坊更新按钮，列出所有可更新的壁纸，可逐个更新或一键全部更新 (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- 现在可在菜单栏面板中启动、暂停、继续或停止已保存的播放列表或日夜计划，空白显示器上也可以 (closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1))
+- 无需打开控制面板，直接在菜单栏面板中调整场景或视频壁纸的缩放模式和缩放比例 (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280)) ([7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a))
+- 已安装壁纸可按“最常使用”排序，检查器中还会显示每张壁纸的使用次数和总播放时长 (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+- 在“设置”的“通用”中可隐藏菜单栏图标，之后从“应用程序”或聚焦搜索重新打开应用即可进入控制面板 (closes [#281](https://github.com/MMFoundation/WallpaperMachine/issues/281)) ([f4e1449](https://github.com/MMFoundation/WallpaperMachine/commit/f4e14490ab7a9d05444e8146a7427d331d633ad3))
+- 菜单栏面板中的壁纸预览现在会播放动画，并遵循“减弱动态效果”和壁纸库的仅悬停预览设置 (closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291)) ([5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- 检查器现在会显示每张壁纸加入壁纸库的日期 (closes [#292](https://github.com/MMFoundation/WallpaperMachine/issues/292)) ([0aeee86](https://github.com/MMFoundation/WallpaperMachine/commit/0aeee86c22d4839a2546dfabb8443bdb4934e6a4))
+
+#### 改进
+
+- 动态场景壁纸占用的 GPU、CPU 和内存更少，画面完全不变 ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- 切换控制面板标签时 Liquid Glass 高亮会平滑滑动，菜单栏面板打开时也会轻柔落定 (closes [#290](https://github.com/MMFoundation/WallpaperMachine/issues/290)) ([b94a197](https://github.com/MMFoundation/WallpaperMachine/commit/b94a1976439e327a55d906ac422a52665af6406a))
+
+#### 问题修复
+
+- 即使之前的桌面壁纸无法及时恢复，更新现在也能正常安装，不会再卡在“需要处理”的版本上 ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- 开启实验性的动态锁定屏幕后，退出应用不再因无法恢复原有 macOS 壁纸而报错失败 ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- 更多场景壁纸能正确显示，包括脚本创建的粒子和模型、脚本切换的光照与时段效果，以及低画质下的纹理 (closes [#270](https://github.com/MMFoundation/WallpaperMachine/issues/270), closes [#271](https://github.com/MMFoundation/WallpaperMachine/issues/271), closes [#317](https://github.com/MMFoundation/WallpaperMachine/issues/317)) ([3f90fec](https://github.com/MMFoundation/WallpaperMachine/commit/3f90feca7121f726e3ec2574b3900431a3fc3909), [8d60c5b](https://github.com/MMFoundation/WallpaperMachine/commit/8d60c5b33e89c24b7b9059e46d77bb18241fd6c3), [5536e8d](https://github.com/MMFoundation/WallpaperMachine/commit/5536e8d92b65ee5096accb795183d265b917cb6f))
+- 实验性的动态锁定屏幕和屏幕保护程序短暂关闭后现在会正常恢复，不再误报壁纸在 WallpaperMachine 之外被更改 ([65c40e2](https://github.com/MMFoundation/WallpaperMachine/commit/65c40e254450e8629ea4e02fae10960f2466af51), [85e11f0](https://github.com/MMFoundation/WallpaperMachine/commit/85e11f0256998a9c9f67c3cac9a8548e569ab80c))
+- 锁定屏幕或屏幕保护程序在后台刷新时，设置中的控件不再闪烁变灰 (closes [#315](https://github.com/MMFoundation/WallpaperMachine/issues/315)) ([2b78c46](https://github.com/MMFoundation/WallpaperMachine/commit/2b78c46cbe0dd5e0ca2d4fc509729e5d353aa19c))
+- 触控板滚动停止后，壁纸库中的壁纸缩略图会立即恢复响应点按和悬停 (closes [#314](https://github.com/MMFoundation/WallpaperMachine/issues/314)) ([8092544](https://github.com/MMFoundation/WallpaperMachine/commit/8092544fdfa26544b2a0518bedd5a37ad9c2d810))
+- Steam 拒绝已保存的登录信息时，应用现在会提示你重新登录 (closes [#320](https://github.com/MMFoundation/WallpaperMachine/issues/320)) ([81770ad](https://github.com/MMFoundation/WallpaperMachine/commit/81770adeb41d4e0f0423c5b2a8f2e29664278d23))
+- 在菜单栏面板中切换显示器时，不再闪现占位封面或缺失的音量一栏 (closes [#273](https://github.com/MMFoundation/WallpaperMachine/issues/273)) ([8cdca79](https://github.com/MMFoundation/WallpaperMachine/commit/8cdca79c77947365c05eea3e1a0a24456b67561e))
+- 其他窗口或菜单栏应用获得焦点时，控制面板仍保持 Liquid Glass 半透明效果 (closes [#272](https://github.com/MMFoundation/WallpaperMachine/issues/272)) ([abc84e7](https://github.com/MMFoundation/WallpaperMachine/commit/abc84e7ddff9bc659275218b598a2685bc8ac5b2))
+- 4:2:2 色度的 AV1 视频现在会像其他 4:2:2 视频一样被直接拒绝，并注明格式 ([60d9eba](https://github.com/MMFoundation/WallpaperMachine/commit/60d9ebac8a211bb5c12ad0e497b000b9add4e8a8))
+
+感谢 [@CagesThrottleUs](https://github.com/CagesThrottleUs) 和 [@Copilot](https://github.com/Copilot) 为本版本做出的贡献。
+
+### 한국어
+
+이번 릴리스는 보관함과 메뉴 막대 패널을 일상적인 사용 방식에 더 가깝게 다듬고, 장면 배경화면을 더 가볍게 만들며 업데이트가 멈추는 문제를 해결합니다
+
+#### 주요 변경 사항
+
+- 내 배경화면 폴더를 연결하면 보관함이 자동으로 동기화됩니다 (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- 보관함 도구 막대의 버튼 하나로 대기 중인 창작마당 업데이트를 모두 확인하고 설치할 수 있습니다 (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- 이제 메뉴 막대 패널에서 재생목록 제어, 크기 조절, 움직이는 미리보기를 모두 할 수 있어 제어판을 열 일이 줄었습니다 (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280), closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291), closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1), [7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a), [5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- 움직이는 장면 배경화면이 똑같은 화면을 유지하면서 GPU, CPU, 메모리를 덜 씁니다 ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- 새로운 많이 사용한 순 정렬과 인스펙터의 사용 통계로 자주 쓰는 배경화면을 쉽게 찾을 수 있습니다 (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+
+#### 새로운 기능
+
+- 설정의 보관함 및 Steam에서 내 배경화면 폴더를 연결하면 보관함이 새 파일과 변경된 파일을 자동으로 가져오고 삭제도 반영할 수 있습니다 (closes [#274](https://github.com/MMFoundation/WallpaperMachine/issues/274)) ([8d4b2d5](https://github.com/MMFoundation/WallpaperMachine/commit/8d4b2d54b5c86850c99a49e11f464f72bea3d123))
+- 보관함 도구 막대의 새 창작마당 업데이트 버튼에서 업데이트가 있는 배경화면을 모두 확인하고 하나씩 또는 한꺼번에 업데이트할 수 있습니다 (closes [#289](https://github.com/MMFoundation/WallpaperMachine/issues/289)) ([8308640](https://github.com/MMFoundation/WallpaperMachine/commit/8308640455b9f1df0936f259cade54e471726711))
+- 메뉴 막대 패널에서 저장된 재생목록이나 낮과 밤 일정을 시작, 일시 정지, 재개, 중지할 수 있으며 비어 있는 디스플레이에서도 가능합니다 (closes [#309](https://github.com/MMFoundation/WallpaperMachine/issues/309)) ([abf901a](https://github.com/MMFoundation/WallpaperMachine/commit/abf901af1214c069fbe88553942d3c7a15194dd1))
+- 제어판을 열지 않고도 메뉴 막대 패널에서 장면 또는 비디오 배경화면의 크기 조절 방식과 비율을 바로 바꿀 수 있습니다 (closes [#280](https://github.com/MMFoundation/WallpaperMachine/issues/280)) ([7ccd065](https://github.com/MMFoundation/WallpaperMachine/commit/7ccd0656dc07efb46e1163f9ac0a96542b96ea4a))
+- 설치된 배경화면을 많이 사용한 순으로 정렬하고, 인스펙터에서 각 배경화면의 사용 횟수와 총 재생 시간을 확인할 수 있습니다 (closes [#269](https://github.com/MMFoundation/WallpaperMachine/issues/269)) ([a0a06b6](https://github.com/MMFoundation/WallpaperMachine/commit/a0a06b6d6967f4b5ea8ff9e7647173fbba9471f1))
+- 설정의 일반에서 메뉴 막대 아이콘을 숨길 수 있으며, 응용 프로그램이나 Spotlight에서 앱을 다시 열면 제어판이 나타납니다 (closes [#281](https://github.com/MMFoundation/WallpaperMachine/issues/281)) ([f4e1449](https://github.com/MMFoundation/WallpaperMachine/commit/f4e14490ab7a9d05444e8146a7427d331d633ad3))
+- 메뉴 막대 패널의 배경화면 미리보기가 이제 움직이며, 동작 줄이기와 보관함의 마우스를 올릴 때만 미리보기 설정을 따릅니다 (closes [#291](https://github.com/MMFoundation/WallpaperMachine/issues/291)) ([5ccb3d0](https://github.com/MMFoundation/WallpaperMachine/commit/5ccb3d0b1fc463f226da67aeeceb4e9576d7cf9f))
+- 인스펙터에 각 배경화면이 보관함에 추가된 날짜가 표시됩니다 (closes [#292](https://github.com/MMFoundation/WallpaperMachine/issues/292)) ([0aeee86](https://github.com/MMFoundation/WallpaperMachine/commit/0aeee86c22d4839a2546dfabb8443bdb4934e6a4))
+
+#### 개선 사항
+
+- 움직이는 장면 배경화면이 화면은 그대로 유지하면서 GPU, CPU, 메모리를 덜 사용합니다 ([72efce1](https://github.com/MMFoundation/WallpaperMachine/commit/72efce177d375a42e321a6bf431c70ab8b3433f2))
+- 제어판 탭을 전환하면 Liquid Glass 강조 표시가 부드럽게 이동하고, 메뉴 막대 패널은 열릴 때 자연스럽게 자리 잡습니다 (closes [#290](https://github.com/MMFoundation/WallpaperMachine/issues/290)) ([b94a197](https://github.com/MMFoundation/WallpaperMachine/commit/b94a1976439e327a55d906ac422a52665af6406a))
+
+#### 버그 수정
+
+- 이전 데스크톱 배경화면을 제때 복원하지 못해도 업데이트가 설치되며, 더 이상 확인이 필요한 버전에 멈춰 있지 않습니다 ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- 실험적 기능인 움직이는 잠금 화면을 켠 상태에서도 원래 macOS 배경화면을 복구할 수 없다는 오류로 종료에 실패하지 않습니다 ([4bb8544](https://github.com/MMFoundation/WallpaperMachine/commit/4bb85443215f3d0cf9315220fccc7f39c16e5c12))
+- 스크립트로 만든 파티클과 모델, 스크립트로 바뀌는 조명과 시간대 효과, 낮은 품질 설정의 텍스처 등 더 많은 장면 배경화면이 의도대로 표시됩니다 (closes [#270](https://github.com/MMFoundation/WallpaperMachine/issues/270), closes [#271](https://github.com/MMFoundation/WallpaperMachine/issues/271), closes [#317](https://github.com/MMFoundation/WallpaperMachine/issues/317)) ([3f90fec](https://github.com/MMFoundation/WallpaperMachine/commit/3f90feca7121f726e3ec2574b3900431a3fc3909), [8d60c5b](https://github.com/MMFoundation/WallpaperMachine/commit/8d60c5b33e89c24b7b9059e46d77bb18241fd6c3), [5536e8d](https://github.com/MMFoundation/WallpaperMachine/commit/5536e8d92b65ee5096accb795183d265b917cb6f))
+- 실험적 기능인 움직이는 잠금 화면과 화면 보호기가 잠시 꺼졌다가 다시 정상적으로 돌아오며, WallpaperMachine 밖에서 변경되었다는 잘못된 알림도 나타나지 않습니다 ([65c40e2](https://github.com/MMFoundation/WallpaperMachine/commit/65c40e254450e8629ea4e02fae10960f2466af51), [85e11f0](https://github.com/MMFoundation/WallpaperMachine/commit/85e11f0256998a9c9f67c3cac9a8548e569ab80c))
+- 잠금 화면이나 화면 보호기가 백그라운드에서 새로 고쳐질 때 설정의 컨트롤이 잠깐 비활성화되는 현상이 사라졌습니다 (closes [#315](https://github.com/MMFoundation/WallpaperMachine/issues/315)) ([2b78c46](https://github.com/MMFoundation/WallpaperMachine/commit/2b78c46cbe0dd5e0ca2d4fc509729e5d353aa19c))
+- 트랙패드 스크롤이 멈추면 보관함의 배경화면 타일이 곧바로 클릭과 마우스 오버에 다시 반응합니다 (closes [#314](https://github.com/MMFoundation/WallpaperMachine/issues/314)) ([8092544](https://github.com/MMFoundation/WallpaperMachine/commit/8092544fdfa26544b2a0518bedd5a37ad9c2d810))
+- Steam이 저장된 로그인을 거부하면 이제 다시 로그인하라는 안내가 표시됩니다 (closes [#320](https://github.com/MMFoundation/WallpaperMachine/issues/320)) ([81770ad](https://github.com/MMFoundation/WallpaperMachine/commit/81770adeb41d4e0f0423c5b2a8f2e29664278d23))
+- 메뉴 막대 패널에서 디스플레이를 전환할 때 임시 표지가 보이거나 볼륨 항목이 사라졌다 나타나지 않습니다 (closes [#273](https://github.com/MMFoundation/WallpaperMachine/issues/273)) ([8cdca79](https://github.com/MMFoundation/WallpaperMachine/commit/8cdca79c77947365c05eea3e1a0a24456b67561e))
+- 다른 창이나 메뉴 막대 앱으로 초점이 옮겨가도 제어판이 반투명한 Liquid Glass 모습을 유지합니다 (closes [#272](https://github.com/MMFoundation/WallpaperMachine/issues/272)) ([abc84e7](https://github.com/MMFoundation/WallpaperMachine/commit/abc84e7ddff9bc659275218b598a2685bc8ac5b2))
+- 4:2:2 색상 형식의 AV1 비디오는 이제 다른 4:2:2 비디오처럼 형식이 표시된 채 바로 거부됩니다 ([60d9eba](https://github.com/MMFoundation/WallpaperMachine/commit/60d9ebac8a211bb5c12ad0e497b000b9add4e8a8))
+
+이번 릴리스에 기여해 주신 [@CagesThrottleUs](https://github.com/CagesThrottleUs), [@Copilot](https://github.com/Copilot) 님께 감사드립니다.
+
 ## [1.17.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.16.0...v1.17.0) (2026-11-27)
 
 ### English
