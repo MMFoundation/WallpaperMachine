@@ -492,13 +492,7 @@ they do not establish.
    and the stack of a class extending `Error` lacks that class's frame (the shim leaves
    dropping its frames to WebKit's `Error.captureStackTrace`,
    `Shared/WebWallpaperErrorStacks.swift`). Both are what macOS 26 users get, so they
-   are open defects there, not runner noise. A third fails there too and races the
-   scheduler on any macOS:
-   `PlaylistSchedulerTests/testSmartPlaylistEvaluatesManifestTagsCustomTagsTypeRatingEnergyAndMatureWithoutControlPanel`
-   asserts after the fixed number of main-actor turns `settle()` waits, while the
-   scheduler makes the change only after a detached read of each `project.json`
-   (`SmartPlaylistManifestCache.refresh`); a read slower than that wait fails the same
-   assertion on macOS 27.
+   are open defects there, not runner noise.
    `gh workflow run test.yml --ref <branch>` runs the gate on that runner
    ([release.md](../release.md#test-testyml)).
 6. **Record the result** when the change calls for a log entry (a feature or
