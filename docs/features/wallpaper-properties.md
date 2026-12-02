@@ -641,7 +641,11 @@ taken again after the move.
 An installed wallpaper's **Compatibility check** reads entry/shared resources and,
 for video, asynchronously checks native admission for the selected display: whether
 macOS can open the file, since a clip plays at its own frame rate. Checks are explicit
-and version/configuration-bound.
+and version/configuration-bound. A scene's entry is the scene package or the scene file
+the renderer resolves from the manifest's `file` (`scene.pkg` or `scene.json` for
+`scene.json`, `main.pkg` or `main.json` for `main`), not the file the manifest names: an
+item that keeps a Windows program there reads as missing its entry, and the renderer is not
+asked to read it.
 
 For a scene, **Check compatibility** also reads the whole scene through the renderer, the
 way loading it does (its saved options, the shared resources, the parser and the Metal

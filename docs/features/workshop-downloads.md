@@ -1294,6 +1294,13 @@ optional extra validation pass. These choices reduce local disk work; network
 throughput still depends on Steam and your connection. Manual file imports remain
 non-destructive copies.
 
+The validation is the import's
+([Downloads and import](control-panel.md#downloads-and-import)). A download that does
+not pass it ends as a failed download that says why, and nothing is added to the
+library; when it was an update, the installed version stays as it was. One such case is
+an item whose manifest calls it a scene and that brings a Windows program in place of a
+scene package or a scene file: nothing here can play it, so it is never installed.
+
 A download interrupted by a crash leaves staging behind. The app checks only
 directories named `.WallpaperMachine-workshop-<UUID>` and reclaims them only
 when unclaimed and quiet. A renamed backup with an added suffix is left alone.

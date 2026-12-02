@@ -1298,7 +1298,10 @@ not imported. A project is refused when its manifest's `file` names something it
 folder does not hold, with one exception: a scene may keep its entry inside a
 package, so it must bring that entry with `.pkg` in place of its extension, or the
 same name as `.json` beside it. A Workshop item that ships a Windows program in
-their place is reported and never installed.
+their place is reported and never installed. One already in the library is refused
+when it is applied, before any display changes, and when it is previewed, and its
+[Compatibility check](wallpaper-properties.md#compatibility-check) reads the entry
+as missing.
 A Workshop preset folder is imported as one self-contained wallpaper
 built on its base, found next to it (a Steam library) or already in the library; see
 [Workshop presets](workshop-downloads.md#workshop-presets). Files and folders dropped on
