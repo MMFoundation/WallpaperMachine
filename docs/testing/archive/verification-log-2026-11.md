@@ -9,6 +9,13 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-29 — Linked-folder removal and transient scan recovery
+
+- Two regression tests reproduced a queued Workshop replacement being authorized for Trash while its original project name was back but unreadable. Tests now cover persisted ownership, a missing/partial manifest, evicted content, and recovery without blocking unrelated known replacements.
+- The scanner recovers from a file added during enumeration without a second watcher event; an offline root waits for an event. Preset fallback is covered beside a regular file, directory symlink and temporary cloud placeholder.
+- Focused run: 184 passed in ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests, LinkedFolderCoordinatorTests and PanelLibraryRemovalTests.
+- Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,564 native tests, 0 failed, 70 skipped; two runtime warnings. No live iCloud, desktop UI or Release build.
+
 ## 2026-11-29 — Linked presets and renamed sources
 
 - Three preset regression tests failed before the fix: a changing sibling base could be copied, a late sibling could replace the installed fallback, and base-only edits did not settle the preset again.

@@ -25,6 +25,14 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Liquid Glass tab selection and menu bar entrance
+
+- `python3 scripts/test.py --only PanelTransitionTests --only StatusPanelRenderTests --only ShellModelTests/testSeveralQuickClicksEndOnTheLastPage --only ShellRenderTests/testCommandFPutsTheKeyboardInTheSearchFieldOfEveryPage` — 16 passed offscreen, including navigation, accessibility and popover sizing.
+- `python3 scripts/test.py` under the shared gate lock — Python passed; the native retry on macOS 27.3 passed 5,781, failed 0 and skipped 70 (including local-asset and live-service tests).
+- On the first full run the unrelated `PixivStoreTests` prefetch test requested page 3 twice. The single test passed with `PanelTransitionTests` on an isolated rerun, then in the full retry without changing Pixiv code.
+- `python3 scripts/check_code_health.py` — five files reviewed, none below the baseline.
+- The target compiled for macOS 15; no macOS 15 runtime, desktop animation check or Release build was run.
+
 ## 2026-12-02 — Native Workshop failure diagnostics
 
 - `python3 scripts/test.py --only NativeWorkshopDownloadTests --only DiagnosticsRedactorTests --only SteamContentClientTests`: 39 passed. Before the fix, the new cases failed: a manifest HTTP failure lost the job and host, its temporary request code survived export, and retry timeouts lost the manifest/chunk label.
@@ -102,10 +110,3 @@ Added WallpaperUsageStore (UsageStats.json), Installed library Most used sort, a
 - `python3 scripts/build.py --renderer-only` — exit 0 (built libwallpaper_bridge.a for worktree tests; no bridge diff)
 - `python3 scripts/test.py` (Homebrew Python 3.15) — exit 0; all 37 Python suites passed; XcodeGen regenerated project; native suite 5455 passed, 0 failed, 70 skipped of 5525 in 198s (including 148 tests across WallpaperUsageStoreTests, LibrarySortTests, InstalledBrowserModelTests, InspectorWordingTests, InspectorRenderTests, WallpaperHistoryStoreTests, WallpaperReapplyTests)
 - Gaps: live desktop UI inspection and Release app build were not run (not requested); visual layout verified via InspectorRenderTests across all 6 shipped languages.
-
-## 2026-11-29 — Linked-folder removal and transient scan recovery
-
-- Two regression tests reproduced a queued Workshop replacement being authorized for Trash while its original project name was back but unreadable. Tests now cover persisted ownership, a missing/partial manifest, evicted content, and recovery without blocking unrelated known replacements.
-- The scanner recovers from a file added during enumeration without a second watcher event; an offline root waits for an event. Preset fallback is covered beside a regular file, directory symlink and temporary cloud placeholder.
-- Focused run: 184 passed in ImportTests, LinkedFolderScannerTests, LinkedFolderPlannerTests, LinkedFolderCoordinatorTests and PanelLibraryRemovalTests.
-- Full gate: `python3 scripts/test.py` passed 37 Python modules and 5,564 native tests, 0 failed, 70 skipped; two runtime warnings. No live iCloud, desktop UI or Release build.
