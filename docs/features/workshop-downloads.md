@@ -1302,12 +1302,15 @@ files must sum without overflowing, and every chunk must end inside its file. A
 download makes room for the sizes the files state and writes each chunk at its
 offset, so without this a manifest could have a single genuine chunk written far
 past everything the free-space check counted. What a manifest unpacks to is bounded
-too, before it is parsed: 32 MiB (`SteamContentClient.manifestLimit`), past which
-it is that server's failure like any manifest that does not parse. The decoder
-itself stops only at 512 MiB, and parsing takes many times a manifest's size in
-memory (8 MiB of empty entries measured 673 MiB). A manifest spends about 150 bytes
-on a file and 45 on a chunk, so 100,000 files or 500 GB of content fit under the
-limit.
+too, before it is parsed: 8 MiB (`SteamContentClient.manifestLimit`), past which
+it is that server's failure like any manifest that does not parse. A manifest
+spends about 150 bytes on a file and 45 on a chunk, so roughly 50,000 files or
+180 GB of content fit under the limit. It is no higher because parsing takes many
+times a manifest's size in memory: the costliest manifests found, 8 MiB of empty
+entries and 8 MiB of entries with one empty chunk each, measured 673 and 675 MiB,
+and 32 MiB of either four times as much. At 8 MiB a hostile manifest costs the
+order of the decoder's own cap of 512 MiB, which a hostile server can make the
+decoder fill anyway.
 A request that both rounds leave without an answer fails the download with the
 last server's failure. A download that is paused or cancelled asks no further
 server and does not wait out the pause.
