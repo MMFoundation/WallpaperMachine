@@ -125,8 +125,8 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         let suite = try TemporaryDefaults.make(for: self).suite
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent("playback-preflight-home-\(UUID().uuidString)", isDirectory: true)
-        let saved = ["WALLPAPER_MACHINE_HOME", "WALLPAPER_MACHINE_ASSETS_ROOT", ClientPreferences.suiteEnvironmentKey]
-            .map { name in (name, getenv(name).map { String(cString: $0) }) }
+        let names = ["WALLPAPER_MACHINE_HOME", "WALLPAPER_MACHINE_ASSETS_ROOT", ClientPreferences.suiteEnvironmentKey]
+        let saved = names.map { name in (name, getenv(name).map { String(cString: $0) }) }
         addTeardownBlock {
             for (name, value) in saved {
                 if let value { setenv(name, value, 1) } else { unsetenv(name) }
