@@ -49,7 +49,7 @@ extension PanelController {
   func workshopUpdateNotice(for id: String) -> WorkshopUpdateNotice? {
     WorkshopUpdateNotice.make(
       update: workshopUpdate(for: id), request: downloadRequestRow(for: id),
-      job: steamDownloadRow(for: id), id: id)
+      job: steamDownloadRow(for: id), id: id, effectiveUpdatedAt: workshop.updates.remoteUpdatedDate(for: id))
   }
 
   /// Why a wallpaper that arrived through **Download and apply** was left alone ("you chose another
@@ -75,11 +75,32 @@ extension PanelController {
       return installed.kind != .unknown && mediaApplyTarget.canShowWallpaper ? .apply : .select
     }
     if steamDownloadRow(for: item.id)?.isPending == true { return .select }
-    return downloadRequestRow(for: item.id) != nil ? .continueSetup : .requestDownload
+    return downloadRequestRow(for: item.id).map { $0.isQueued ? .select : .continueSetup } ?? .requestDownload
   }
 
   /// The check for updates of installed Workshop wallpapers.
-  var workshopUpdates: WorkshopUpdatesState { WorkshopUpdatesState(workshop.updates) }
+  var workshopUpdates: WorkshopUpdatesState {
+    WorkshopUpdatesState(workshop.updates, count: installedWorkshopUpdates.count)
+  }
+
+  /// A saved update can outlive a wallpaper removed outside the app. Intersect the two lists
+  /// only when either changes; toolbar reads and download progress never walk the library.
+  var installedWorkshopUpdates: [WorkshopItem] {
+    let library = store.libraryPresentationRevision
+    let updates = workshop.updates.availableRevision
+    if let cache = installedUpdatesCache, cache.library == library, cache.updates == updates {
+      return cache.items
+    }
+    let items = workshop.updates.available.values.filter { mediaLibraryContains($0.id) }
+    installedUpdatesCache = (library, updates, items)
+    return items
+  }
+
+  var workshopUpdatesToRequest: [WorkshopItem] {
+    let requested = Set(workshop.downloadRequests.lazy.filter { !$0.isPaused }.map(\.id))
+      .union(workshop.downloader.downloads.lazy.filter(\.isPending).map(\.id))
+    return installedWorkshopUpdates.filter { !requested.contains($0.id) }
+  }
 
   // MARK: Browsing
 
@@ -419,8 +440,11 @@ extension PanelController {
     let id = try installedWallpaperID(id)
     try await run(.queued) {
       guard let item = workshop.updates.available[id] else { throw InvalidControlValue() }
-      workshop.requestDownload(item: item, rememberSession: remembersSession, bridge: store)
-      try checkDownloadError()
+      let resumingJob = workshop.downloader.download(for: id)?.isPaused == true
+      try requestWorkshopUpdate(item)
+      if resumingJob, let target = downloadDialogTarget(afterRequesting: id) {
+        downloads.openDialog(for: target)
+      }
     }
   }
 
@@ -435,15 +459,25 @@ extension PanelController {
     }
   }
 
-  /// Updates every installed wallpaper that has an update, by title, skipping any already downloading.
+  /// Updates every installed wallpaper that has an update, by title, leaving active requests and transfers alone.
   func updateAllWorkshopItems() async throws {
     try await run(.queued) {
-      for item in workshop.updates.available.values.sorted(by: { $0.title < $1.title })
-      where workshop.downloader.download(for: item.id)?.isPending != true {
-        workshop.requestDownload(item: item, rememberSession: remembersSession, bridge: store)
-        try checkDownloadError()
+      for item in workshopUpdatesToRequest.sorted(by: { ($0.title, $0.id) < ($1.title, $1.id) }) {
+        try requestWorkshopUpdate(item)
       }
     }
+  }
+
+  private func requestWorkshopUpdate(_ item: WorkshopItem) throws {
+    if workshop.downloadRequests.contains(where: { $0.id == item.id }) {
+      workshop.resumeDownloadRequest(id: item.id, updatingWith: item, bridge: store)
+    } else if let job = workshop.downloader.download(for: item.id), job.isPaused {
+      workshop.resumeDownload(job, updatingWith: item, bridge: store)
+    } else {
+      let keepSession = remembersSession && (workshop.downloader.rememberSessionWhileRunning ?? true)
+      workshop.requestDownload(item: item, rememberSession: keepSession, bridge: store)
+    }
+    try checkDownloadError()
   }
 
   /// Downloads an installed Workshop wallpaper again, to repair a damaged copy or take the

@@ -297,7 +297,7 @@ struct DownloadsPopoverRequestRow: View {
 
   var body: some View {
     let model = controller.downloads
-    RowFrame(image: request.image, title: request.title, needsAttention: true) {
+    RowFrame(image: request.image, title: request.title, needsAttention: !request.isQueued) {
       Text(verbatim: request.isPaused ? L("Download paused") : request.stage.hint)
         .statusLine(theme.surface.muted.color)
       HStack(spacing: 8) {
@@ -308,7 +308,7 @@ struct DownloadsPopoverRequestRow: View {
             Label("Resume download", systemImage: DownloadRowAction.resume.systemImage)
           }
           .buttonStyle(.panelPrimary(size: .compact))
-        } else {
+        } else if request.stage != .ready {
           Button {
             model.openDialog(for: request.id)
           } label: {

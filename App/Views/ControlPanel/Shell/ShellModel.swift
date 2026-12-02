@@ -14,6 +14,7 @@ enum ShellPopover: Hashable, Sendable {
   case playlist
   /// The downloads button's list.
   case downloads
+  case workshopUpdates
 }
 
 /// How the window adapts to its width. Below `compactWidth` there is not room for a readable grid,
@@ -288,6 +289,7 @@ final class ShellModel {
     guard navigation.wallpaperRevealToken != navigation.handledWallpaperRevealToken else { return nil }
     navigation.handledWallpaperRevealToken = navigation.wallpaperRevealToken
     guard let id = navigation.revealedWallpaperID else { return nil }
+    closePopover()
     if isCompact && isFiltersChoice { isFiltersChoice = false }
     inspectorChoice = true
     return showInstalled(id)

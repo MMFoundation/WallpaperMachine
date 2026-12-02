@@ -274,6 +274,24 @@ extension InstalledBrowserModel {
     }
   }
 
+  @discardableResult
+  func performWorkshopUpdateAction(for row: LibraryRow) -> Task<Void, Never>? {
+    let id = row.id
+    switch controller.workshopUpdateNotice(for: id)?.action {
+    case .update, .resume:
+      return controller.launch(PanelActionCoordinator.key("workshopUpdate", id: id)) { [controller] in
+        try await controller.updateWorkshopItem(id: id)
+      }
+    case .continueSetup:
+      controller.downloads.openDialog(for: id)
+    case .showInDownloads:
+      controller.downloads.showDownloads()
+    case nil:
+      break
+    }
+    return nil
+  }
+
   /// Refresh library: reads everything again and rescans.
   @discardableResult
   func refreshLibrary() -> Task<Void, Never> {

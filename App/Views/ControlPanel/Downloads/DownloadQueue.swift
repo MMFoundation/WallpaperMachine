@@ -10,6 +10,7 @@ import Foundation
 struct DownloadQueue: Equatable {
   /// Retained intents, waiting for a prerequisite or for the user.
   let requests: [DownloadRequestRow]
+  private let queuedRequestCount: Int
   /// Steam's jobs, then pixiv's.
   let downloads: [DownloadRow]
   /// Holding a slot.
@@ -67,9 +68,9 @@ struct DownloadQueue: Equatable {
   /// Everything Resume all would restart: paused requests and paused jobs together.
   var resumableCount: Int { pausedRequestCount + pausedJobCount }
   /// Active and waiting jobs that Pause all would pause.
-  var pausableCount: Int { downloads.filter(\.canPause).count }
+  var pausableCount: Int { queuedRequestCount + downloads.filter(\.canPause).count }
   /// Waiting jobs that Cancel queued would remove without touching active transfers.
-  var queuedCount: Int { queued.count }
+  var queuedCount: Int { queuedRequestCount + queued.count }
   /// Whether the header's batch controls have anything to act on.
   var hasBatchActions: Bool { resumableCount > 0 || pausableCount > 0 || queuedCount > 0 }
 
@@ -128,12 +129,13 @@ struct DownloadQueue: Equatable {
     let remaining = !active.isEmpty && estimates.count == active.count ? estimates.max() : nil
     let count = requests.count + active.count + queued.count
 
+    let queuedRequests = requests.filter(\.isQueued).count
     let summary = Self.summary(
-      requests: requests.count, downloads: downloads.count, active: active, queued: queued.count,
-      percent: progress.map { Int(($0 * 100).rounded()) }, speed: speed, remaining: remaining,
-      locale: locale)
+      requests: requests.count - queuedRequests, downloads: downloads.count, active: active,
+      queued: queued.count + queuedRequests, percent: progress.map { Int(($0 * 100).rounded()) },
+      speed: speed, remaining: remaining, locale: locale)
     return DownloadQueue(
-      requests: requests, downloads: downloads, active: active, queued: queued,
+      requests: requests, queuedRequestCount: queuedRequests, downloads: downloads, active: active, queued: queued,
       attention: attention, progress: progress, bytesPerSecond: speed, secondsRemaining: remaining,
       count: count, summary: summary,
       note: note(steam: steam, pixiv: pixiv, slotLimit: slotLimit))

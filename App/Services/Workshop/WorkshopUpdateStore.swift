@@ -40,6 +40,7 @@ final class WorkshopUpdateStore {
     nonisolated static let tolerance: TimeInterval = 60
     private static let installedKey = "WallpaperMachine.workshopInstalledAt"
     private static let availableKey = "WallpaperMachine.workshopUpdates"
+    private static let remoteUpdatedKey = "WallpaperMachine.workshopUpdatesRemoteUpdatedAt"
     private static let dismissedKey = "WallpaperMachine.workshopUpdatesDismissed"
     private static let lastCheckedKey = "WallpaperMachine.workshopUpdatesCheckedAt"
     private static let detailsKey = "WallpaperMachine.workshopDetails"
@@ -54,7 +55,7 @@ final class WorkshopUpdateStore {
     /// reports a newer `remoteUpdated > dismissedAt[id]`.
     @ObservationIgnored private var dismissedAt: [String: Date]
     /// The effective remote update date (own or preset base) of each currently available update.
-    @ObservationIgnored private var remoteUpdatedAt: [String: Date] = [:]
+    private var remoteUpdatedAt: [String: Date] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var installedIDs: Set<String> = []
     @ObservationIgnored private var itemRevisions: [String: UInt64] = [:]
@@ -84,10 +85,13 @@ final class WorkshopUpdateStore {
         let storedAvailable = (defaults.data(forKey: Self.availableKey))
             .flatMap { try? JSONDecoder().decode([WorkshopItem].self, from: $0) }
             .map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) } ?? [:]
+        let storedDates = (defaults.dictionary(forKey: Self.remoteUpdatedKey) as? [String: Double] ?? [:])
+            .mapValues(Date.init(timeIntervalSince1970:))
         available = storedAvailable.filter { id, item in
-            guard let skipped = dismissedAt[id], let updated = item.timeUpdated else { return true }
+            guard let skipped = dismissedAt[id], let updated = storedDates[id] ?? item.timeUpdated else { return true }
             return updated > skipped
         }
+        remoteUpdatedAt = storedDates.filter { available[$0.key] != nil }
         lastChecked = (defaults.object(forKey: Self.lastCheckedKey) as? Double).map(Date.init(timeIntervalSince1970:))
         details = defaults.data(forKey: Self.detailsKey)
             .flatMap { try? JSONDecoder().decode([String: WorkshopItem].self, from: $0) } ?? available
@@ -358,6 +362,7 @@ final class WorkshopUpdateStore {
     private func persist() {
         defaults.set(installedAt.mapValues(\.timeIntervalSince1970), forKey: Self.installedKey)
         defaults.set(dismissedAt.mapValues(\.timeIntervalSince1970), forKey: Self.dismissedKey)
+        defaults.set(remoteUpdatedAt.mapValues(\.timeIntervalSince1970), forKey: Self.remoteUpdatedKey)
         if let data = try? JSONEncoder().encode(available.values.sorted { $0.id < $1.id }) {
             defaults.set(data, forKey: Self.availableKey)
         }

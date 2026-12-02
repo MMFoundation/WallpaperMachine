@@ -25,6 +25,15 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Workshop updates in the Library toolbar
+
+- Library lists installed Workshop updates regardless of the current search or filters, with per-wallpaper actions, resumed paused requests, deferred-batch cleanup on trash/rate limit and Update All.
+- `python3 scripts/test.py --python-only` passed (888 tests), including panel-source and localization checks. The new strings ship in all six app languages.
+- Focused Workshop/popover suites (`scripts/test.py --only`): 67–114 passed across the follow-up rounds, including offscreen accessibility activation, mixed sign-in batches, trash cancellation and rate-limit deferral.
+- `python3 scripts/test.py` under the shared Xcode gate: 5,796 native tests passed, 0 failed, 70 skipped.
+- `python3 scripts/check_code_health.py`: 0 introduced or degraded findings across all changed files; none below the ratchet.
+- Live Steam, media and reference-asset checks were not enabled. No visible desktop verification, screenshot or Release build.
+
 ## 2026-12-02 — Menu bar wallpaper preview playback
 
 The Now Playing artwork, switcher and Recently used play eligible local previews while visible. They share reads, prioritize hover over keyboard focus, avoid repeated rejected reads and honor Reduce Motion and the Library’s hover-only setting.
@@ -105,9 +114,3 @@ On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and ru
 - Targeted gate: python3 scripts/test.py --only MenuBarEnergyMeterTests --only StatusPanelControllerTests --only WallpaperBackupTests --only SettingsControlsRenderTests --only SettingsSectionsLocalizationTests --only SettingsEditingModelTests -> 114 passed, 0 failed, 0 skipped.
 - Full gate: python3 scripts/test.py -> 37/37 Python suites passed; 5591 passed, 0 failed, 70 skipped (opt-in media/network/hardware suites).
 - Not checked: live desktop visual click-through of removing the menu bar icon and reopening the Control Panel from Applications/Spotlight; Release .app not rebuilt.
-
-## 2026-11-29 — Linked-folder moves, source case aliases and removal confirmations
-
-- The case-only source rename failed before the fix on case-insensitive APFS: an incomplete project was eligible and a readable replacement could not retire its old copy. The panel regression passes with temporary source and library directories.
-- The five focused scanner, planner, coordinator, panel removal and watcher suites passed all 113 tests. Real bookmarks cover moving a parent during enumeration; deleted, replaced and trashed roots stay unavailable.
-- The full macOS gate (`python3 scripts/test.py`) passed all 37 Python modules and 5,572 native tests; 0 failed, 70 skipped, 2 runtime warnings. No live iCloud, physical remount, UI run or Release build.

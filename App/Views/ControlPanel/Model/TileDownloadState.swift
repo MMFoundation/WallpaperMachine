@@ -79,6 +79,11 @@ struct TileDownloadState: Equatable {
     locale: Locale? = nil
   ) -> TileDownloadState? {
     let locale = locale ?? PanelLocale.shared.locale
+    if request?.isQueued ?? (job?.isQueued == true) {
+      return TileDownloadState(
+        kind: .queued, glyph: .download, showsCloseOnHover: true, action: .cancel,
+        label: L("\(title) is waiting to download. Click to remove it from the queue"))
+    }
     if let request {
       return request.isPaused
         ? TileDownloadState(
@@ -89,11 +94,6 @@ struct TileDownloadState: Equatable {
     }
     guard let job else { return nil }
     if job.isPending {
-      if job.isQueued {
-        return TileDownloadState(
-          kind: .queued, glyph: .download, showsCloseOnHover: true, action: .cancel,
-          label: L("\(title) is waiting to download. Click to remove it from the queue"))
-      }
       if job.prompt != nil || job.challenge != nil {
         return TileDownloadState(
           kind: .attention, glyph: .shield, action: .continueSetup,

@@ -188,7 +188,7 @@ private struct UpdateNotice: View {
           Label("Continue setup", systemImage: "checkmark.shield")
         }
         .buttonStyle(.panelPrimary(size: .compact))
-      case .update:
+      case .update, .resume:
         let updateKey = PanelActionCoordinator.key("workshopUpdate", id: item.id)
         let dismissKey = PanelActionCoordinator.key("workshopDismissUpdate", id: item.id)
         TagFlow(spacing: 8) {
@@ -198,7 +198,11 @@ private struct UpdateNotice: View {
               try await controller.updateWorkshopItem(id: id)
             }
           } label: {
-            Label("Update", systemImage: "arrow.down.circle")
+            Label {
+              Text(verbatim: notice.action.title)
+            } icon: {
+              Image(systemName: notice.action == .resume ? DownloadRowAction.resume.systemImage : "arrow.down.circle")
+            }
           }
           .buttonStyle(.panelPrimary(size: .compact))
           .disabled(controller.isBusy(updateKey))
