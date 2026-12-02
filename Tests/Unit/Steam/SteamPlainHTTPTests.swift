@@ -67,6 +67,65 @@ final class SteamPlainHTTPTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 2)
     }
 
+    /// Steam's partner CDNs in mainland China answer a request with a redirect to an edge node
+    /// on another host, so a plain server's redirect is followed wherever it leads.
+    func testAPlainServersRedirectToAnotherServerIsFollowed() async throws {
+        let edge = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nedge") }
+        defer { edge.stop() }
+        let listed = try LoopbackHTTPServer { [there = edge.url("depot/431960/chunk/ab?key=1-0-0-ff")] _ in
+            .answer("HTTP/1.1 302 Found\r\nLocation: \(there.absoluteString)\r\nContent-Length: 0\r\n\r\n")
+        }
+        defer { listed.stop() }
+
+        let data = try await URLSessionSteamContentFetcher().fetch(listed.url("depot/431960/chunk/ab?key=1-0-0-ff"))
+
+        XCTAssertEqual(data, Data("edge".utf8))
+        XCTAssertEqual(listed.requests.count, 1)
+        let head = try XCTUnwrap(edge.requests.first)
+        XCTAssertTrue(head.hasPrefix("GET /depot/431960/chunk/ab?key=1-0-0-ff HTTP/1.1\r\n"), head)
+        XCTAssertTrue(head.contains("\r\nHost: 127.0.0.1:\(edge.port)\r\n"), head)
+    }
+
+    /// The edge node is the one that refuses a request without a CDN token. Its 403 has to come
+    /// out as a 403: that is what makes `SteamContentClient` ask Steam for the listed server's
+    /// token and try again.
+    func testARefusalAfterARedirectIsReportedWithItsStatus() async throws {
+        let edge = try LoopbackHTTPServer { _ in
+            .answer("HTTP/1.1 403 Forbidden\r\nX-block-reason: no-authkey\r\nContent-Length: 0\r\n\r\n")
+        }
+        defer { edge.stop() }
+        let listed = try LoopbackHTTPServer { [there = edge.url("depot/431960/manifest/1/5/0")] _ in
+            .answer("HTTP/1.1 302 Found\r\nLocation: \(there.absoluteString)\r\nContent-Length: 0\r\n\r\n")
+        }
+        defer { listed.stop() }
+        do {
+            _ = try await URLSessionSteamContentFetcher().fetch(listed.url("depot/431960/manifest/1/5/0"))
+            XCTFail("expected the edge node's refusal")
+        } catch SteamContentClient.Failure.http(status: 403, url: _) {
+            XCTAssertEqual(edge.requests.count, 1)
+        }
+    }
+
+    /// A redirect leads to another HTTP or HTTPS address and nowhere else: whoever answers for a
+    /// plain server must not be able to point the app at a file on this Mac.
+    func testARedirectToAnythingButHTTPIsRefused() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "SteamPlainHTTP-\(UUID().uuidString).txt")
+        try Data("on this Mac".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = try LoopbackHTTPServer { [location = file.absoluteString] _ in
+            .answer("HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\n\r\n")
+        }
+        defer { server.stop() }
+        let url = server.url("depot/431960/chunk/ab")
+        do {
+            let data = try await URLSessionSteamContentFetcher().fetch(url)
+            XCTFail("the redirect was followed to \(data.count) bytes")
+        } catch {
+            XCTAssertEqual(error as? SteamContentClient.Failure, .http(status: 302, url: url), "\(error)")
+        }
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
     func testRedirectsThatNeverEndStopAtALimit() async throws {
         let server = try LoopbackHTTPServer { _ in .answer("HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n") }
         defer { server.stop() }
