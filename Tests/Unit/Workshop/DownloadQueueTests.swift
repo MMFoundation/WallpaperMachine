@@ -549,8 +549,8 @@ final class DownloadQueueTests: DownloaderTestCase {
     }
   }
 
-  /// A refused download keeps its slot while its SteamCMD is stopped (up to two seconds); a sibling
-  /// that finishes in that window must not hand its slot to another sign-in.
+  /// A refused download keeps its slot until its SteamCMD is stopped (a grace period, then a kill)
+  /// and its run is settled; a sibling that finishes meanwhile must not hand its slot to another sign-in.
   func testASiblingFinishingBeforeTheRefusedDownloadStopsStartsNoSignIn() async throws {
     let root = try makeRuntime(
       """

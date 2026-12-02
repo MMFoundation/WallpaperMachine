@@ -500,10 +500,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// place. The jobs still waiting are paused, as a relaunch leaves them, instead of each spending
   /// another sign-in; running ones finish on their own and a person resumes the rest.
   private func settleRateLimit(for job: WorkshopDownload) {
-    // A refused download keeps its slot while SteamCMD is stopped, so a sibling can finish first.
-    let limited = job.worker.endedByRateLimit
-      || downloads.contains { $0.occupiesSlot && $0.worker.endedByRateLimit }
-    guard limited, !isShuttingDown else { return }
+    guard job.worker.endedByRateLimit, !isShuttingDown else { return }
     onRateLimit?()
     let waiting = downloads.filter { $0.isQueued && !$0.isPaused }
     guard !waiting.isEmpty else { return }
@@ -544,6 +541,8 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   private func holdBehindRunningJobs(_ job: WorkshopDownload) -> WorkshopDownload.Hold? {
     let running = downloads.filter { $0.occupiesSlot }
     guard !running.isEmpty else { return nil }
+    // A refused download keeps its slot while SteamCMD stops; another sign-in would meet the same limit.
+    if running.contains(where: { $0.worker.endedByRateLimit }) { return .signIn }
     if running.contains(where: { $0.worker.prompt != nil || $0.worker.steamGuardChallenge != nil }) {
       return .signIn
     }
