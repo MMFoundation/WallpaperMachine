@@ -4,7 +4,7 @@ import XCTest
 
 /// What a library wallpaper must have before any display changes to it. A scene's entry is
 /// checked where it lives; the shared resources it also needs are read from wherever this Mac
-/// has them installed.
+/// has them installed, so the scenes that pass here stand them in under a home of their own.
 @MainActor
 final class WallpaperPlaybackPreflightTests: XCTestCase {
     private var library: URL!
@@ -52,6 +52,31 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         await assertFailure(.missingSceneEntry)
     }
 
+    /// The other side of that refusal: a scene that brings its package or its scene file, under the
+    /// name the renderer resolves from its manifest, is never held back for its entry.
+    func testASceneThatBringsItsPackageOrSceneFilePasses() async throws {
+        let resources = try installSharedResources()
+        let scenes: [(manifest: [String: String], file: String)] = [
+            (["type": "scene", "file": "scene.json"], "scene.pkg"),
+            (["type": "scene", "file": "scene.json"], "scene.json"),
+            (["type": "scene"], "scene.pkg"),
+            (["type": "Scene", "file": "main"], "main.json"),
+            (["type": "scene", "file": "custom.json"], "custom.pkg"),
+            (["type": "scene", "file": "scene.v1 final"], "scene.pkg"),
+        ]
+        for scene in scenes {
+            let folder = library.appendingPathComponent("item", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            try write(scene.manifest)
+            try Data("content".utf8).write(to: folder.appendingPathComponent(scene.file))
+            do { try await check() } catch {
+                XCTFail("\(scene.manifest) holding \(scene.file) was refused: \(error)")
+            }
+        }
+        XCTAssertEqual(getenv("WALLPAPER_MACHINE_ASSETS_ROOT").map { String(cString: $0) }, resources.path,
+                       "the renderer is pointed at the resources the scene was checked against")
+    }
+
     func testAVideoFormatNothingPlaysIsARefusalThatNamesIt() async throws {
         try write(["type": "video", "file": "clip.mp4"])
         try Data(repeating: 1, count: 64).write(to: library.appendingPathComponent("item/clip.mp4"))
@@ -80,6 +105,34 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
     }
 
     // MARK: - helpers
+
+    /// Stands in for the shared scene resources under a home and preferences of this test's own,
+    /// and puts the environment back afterwards: a scene that passes exports the folder it was
+    /// checked against to the renderer.
+    private func installSharedResources() throws -> URL {
+        let suite = try TemporaryDefaults.make(for: self).suite
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("playback-preflight-home-\(UUID().uuidString)", isDirectory: true)
+        let saved = ["WALLPAPER_MACHINE_HOME", "WALLPAPER_MACHINE_ASSETS_ROOT", ClientPreferences.suiteEnvironmentKey]
+            .map { name in (name, getenv(name).map { String(cString: $0) }) }
+        addTeardownBlock {
+            for (name, value) in saved {
+                if let value { setenv(name, value, 1) } else { unsetenv(name) }
+            }
+            try? FileManager.default.removeItem(at: home)
+        }
+        setenv("WALLPAPER_MACHINE_HOME", home.path, 1)
+        setenv(ClientPreferences.suiteEnvironmentKey, suite, 1)
+        let resources = ClientPaths.managedAssetsURL
+        for marker in ["shaders/genericimage2.vert", "shaders/genericimage2.frag",
+                       "materials/util/effectpassthrough.json"] {
+            let file = resources.appendingPathComponent(marker)
+            try FileManager.default.createDirectory(
+                at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
+        }
+        return resources
+    }
 
     private func write(_ manifest: [String: String]) throws {
         let folder = library.appendingPathComponent("item", isDirectory: true)

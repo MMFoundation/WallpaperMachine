@@ -957,6 +957,52 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(looseIDs, ["loose-scene"])
     }
 
+    /// A Workshop download of a scene in `staging`, holding `files` beside its manifest.
+    private func downloadedScene(_ id: String, staging: URL, entry: String, files: [String: String]) throws -> URL {
+        let folder = staging.appendingPathComponent("steamapps/workshop/content/431960/\(id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, content) in files { try Data(content.utf8).write(to: folder.appendingPathComponent(name)) }
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": entry])
+            .write(to: folder.appendingPathComponent("project.json"))
+        return folder
+    }
+
+    /// A Workshop download is held to the same rule, so such an item never reaches the library.
+    func testADownloadedSceneWithoutAPackageOrSceneFileIsNeverPublished() async throws {
+        let staging = root.appendingPathComponent("download")
+        let source = try downloadedScene("335", staging: staging, entry: "app_wallpaper.exe",
+                                         files: ["app_wallpaper.exe": "MZ"])
+        await assertDownloadRejected("335", staging: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("335").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("app_wallpaper.exe").path))
+    }
+
+    /// An update that arrives as such an item is refused before the library is touched: the installed
+    /// copy that plays stays as it was, whether or not the download was meant to replace it.
+    func testARefusedSceneDownloadLeavesTheInstalledCopyAsItWas() async throws {
+        let first = root.appendingPathComponent("download-first")
+        _ = try downloadedScene("335", staging: first, entry: "scene.json", files: ["scene.pkg": "PKGV-installed"])
+        try await importer.importDownloadedItem("335", from: first, into: library)
+        let installed = library.appendingPathComponent("335")
+        let manifest = try Data(contentsOf: installed.appendingPathComponent("project.json"))
+
+        let staging = root.appendingPathComponent("download-update")
+        let update = try downloadedScene("335", staging: staging, entry: "app_wallpaper.exe",
+                                         files: ["app_wallpaper.exe": "MZ"])
+        for replacing in [false, true] {
+            do {
+                try await importer.importDownloadedItem("335", from: staging, into: library, replacing: replacing)
+                XCTFail("a scene without a package or scene file was accepted, replacing: \(replacing)")
+            } catch {}
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: installed.path).sorted(),
+                           ["project.json", "scene.pkg"], "replacing: \(replacing)")
+            XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("scene.pkg")),
+                           Data("PKGV-installed".utf8), "replacing: \(replacing)")
+            XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("project.json")), manifest)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: update.appendingPathComponent("app_wallpaper.exe").path))
+        }
+    }
+
     func testProjectFileWithoutSiblingManifestIsStillRefused() async throws {
         let loose = root.appendingPathComponent("loose")
         try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
