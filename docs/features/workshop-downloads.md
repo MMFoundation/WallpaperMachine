@@ -1153,7 +1153,9 @@ its connection when it answers instead of adopting it. The client asks the
 connection manager for the item's details, then the depot key (first, so that an
 account without Wallpaper Engine learns it before anything is fetched) and the
 manifest request code, and fetches the manifest and chunks from Steam's
-[content servers](#content-servers) (`SteamContentClient`). An item must belong to
+[content servers](#content-servers) (`SteamContentClient`). A request code of zero
+is Steam declining the manifest: the job fails there, as for any other refused
+code, before a server is asked. An item must belong to
 Wallpaper Engine (app 431960), since
 a preset's base comes from an author-written file. Before anything is written, the
 manifest's exact size must fit on the library's disk with the same allowance a

@@ -340,6 +340,21 @@ final class SteamContentClientTests: XCTestCase {
         await steam.connection.disconnect()
     }
 
+    /// Steam answers with a zero code for a manifest it does not grant; no server delivers one for it.
+    func testAManifestSteamGrantsNoCodeForIsNotAskedOfAnyServer() async throws {
+        let steam = try await scriptedDownload(manifestCode: 0)
+        defer { steam.cleanUp() }
+        do {
+            _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+            XCTFail("expected the refusal")
+        } catch {
+            guard case .requestFailed? = error as? SteamCMConnection.Failure else { return XCTFail("got \(error)") }
+        }
+        XCTAssertEqual(steam.fetcher.requests, [])
+        XCTAssertEqual(steam.pauses.all, [])
+        await steam.connection.disconnect()
+    }
+
     func testTheCurrentDepotManifestComesFromTheAppsProductInfo() async throws {
         let api = FakeSteamWebAPI()
         api.serve("ISteamDirectory/GetCMListForConnect/v1/",
@@ -413,12 +428,12 @@ final class SteamContentClientTests: XCTestCase {
 
     /// A logged-on client for a scripted Steam that offers one Workshop item (of `itemApp`)
     /// with a three-chunk file and a small one, served by `servers`. Steam issues the CDN
-    /// tokens of `cdnTokens`, or none.
+    /// tokens of `cdnTokens`, or none, and `manifestCode` as the manifest's request code.
     private func scriptedDownload(
         itemApp: UInt32? = nil, freeSpace: Int64? = nil,
         servers: [String] = [#"{"type":"CDN","host":"cdn.test","https_support":"mandatory"}"#, #"{"type":"CS","host":"skip.test"}"#],
         failingHost: String? = nil, parallelChunks: Int = 2, cdnTokens: CDNTokenOffice? = nil,
-        sleep: (@Sendable (Duration) async throws -> Void)? = nil
+        manifestCode: UInt64 = 777, sleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) async throws -> ScriptedDownload {
         let big = Data((0..<3000).map { UInt8($0 % 251) })
         let small = Data("{\"title\":\"Lucy\"}".utf8)
@@ -456,7 +471,7 @@ final class SteamContentClientTests: XCTestCase {
                 details.string(16, "Lucy")
                 body.message(1, details)
             case (_, "ContentServerDirectory.GetManifestRequestCode#1"):
-                body.varint(1, 777)
+                body.varint(1, manifestCode)
             case (_, "ContentServerDirectory.GetCDNAuthToken#1"):
                 if let token = cdnTokens?.issue() {
                     body.string(1, token.text)

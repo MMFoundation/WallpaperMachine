@@ -227,7 +227,8 @@ actor SteamContentClient {
         request.varint(3, manifestID)
         request.string(4, branch)
         let code = try await connection.serviceMethod("ContentServerDirectory.GetManifestRequestCode#1", request.data)
-        guard let requestCode = code.varint(1) else {
+        // Steam answers a manifest it does not grant with a zero code, which no server takes.
+        guard let requestCode = code.varint(1), requestCode != 0 else {
             throw SteamCMConnection.Failure.requestFailed("the manifest request code", eresult: 2)
         }
         return try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)", app: app,
