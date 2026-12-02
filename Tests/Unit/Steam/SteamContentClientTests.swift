@@ -227,6 +227,119 @@ final class SteamContentClientTests: XCTestCase {
         await steam.connection.disconnect()
     }
 
+    func testAServerBeyondTheFirstThreeGetsItsTurnAfterThePause() async throws {
+        let steam = try await scriptedDownload(servers: ["one.test", "two.test", "three.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        for host in ["one.test", "two.test", "three.test"] { steam.fetcher.faults[host] = .fails(times: .max) }
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(Array(steam.fetcher.hosts.prefix(4)), ["one.test", "two.test", "three.test", "cdn.test"])
+        XCTAssertEqual(Set(steam.fetcher.hosts.dropFirst(4)), ["cdn.test"], "a server that failed is not asked first again")
+        XCTAssertEqual(steam.pauses.all, [SteamContentClient.roundPause])
+        await steam.connection.disconnect()
+    }
+
+    func testServersInPassingTroubleAreAskedAgainAfterThePause() async throws {
+        let steam = try await scriptedDownload(servers: ["one.test", "two.test"].map(server))
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["one.test"] = .fails(times: 1)
+        steam.fetcher.faults["two.test"] = .fails(times: 1)
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(Array(steam.fetcher.hosts.prefix(3)), ["one.test", "two.test", "one.test"])
+        XCTAssertEqual(steam.pauses.all, [SteamContentClient.roundPause])
+        await steam.connection.disconnect()
+    }
+
+    func testADownloadFailsOnceEveryRoundOfServersHasFailed() async throws {
+        let hosts = ["one.test", "two.test", "three.test", "four.test"]
+        let steam = try await scriptedDownload(servers: hosts.map(server))
+        defer { steam.cleanUp() }
+        for host in hosts { steam.fetcher.faults[host] = .fails(times: .max) }
+        do {
+            _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+            XCTFail("expected the failure")
+        } catch {
+            guard case .http(let status, let url)? = error as? SteamContentClient.Failure else { return XCTFail("got \(error)") }
+            XCTAssertEqual(status, 503)
+            XCTAssertEqual(url.host(), "two.test", "the last server asked")
+        }
+        XCTAssertEqual(steam.fetcher.hosts, ["one.test", "two.test", "three.test", "four.test", "one.test", "two.test"])
+        XCTAssertEqual(steam.pauses.all, [SteamContentClient.roundPause])
+        await steam.connection.disconnect()
+    }
+
+    /// A network that tampers with plain HTTP, or a server that sends the wrong bytes, costs a
+    /// request, not the download.
+    func testAChunkThatDoesNotCheckOutIsFetchedFromTheNextServer() async throws {
+        let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server), parallelChunks: 1)
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["bad.test"] = .sendsAPage(for: "chunk")
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "materials/project.json")), steam.small)
+        let chunksAskedOfIt = steam.fetcher.urls.filter { $0.host() == "bad.test" && $0.pathComponents.contains("chunk") }
+        XCTAssertEqual(chunksAskedOfIt.count, 1, "the server that sent it gives way for the chunks that follow")
+        XCTAssertEqual(steam.pauses.all, [])
+        await steam.connection.disconnect()
+    }
+
+    func testAManifestThatDoesNotUnpackIsFetchedFromTheNextServer() async throws {
+        let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["bad.test"] = .sendsAPage(for: "manifest")
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(steam.fetcher.hosts.filter { $0 == "bad.test" }.count, 1)
+        await steam.connection.disconnect()
+    }
+
+    func testACancelledRequestAsksNoFurtherServer() async throws {
+        let steam = try await scriptedDownload(servers: ["slow.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["slow.test"] = .stalls
+        let download = Task { [itemID, appID] in
+            try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+        }
+        try await waitUntil { steam.fetcher.hosts == ["slow.test"] }
+
+        download.cancel()
+
+        switch await download.result {
+        case .success: XCTFail("a cancelled download delivers nothing")
+        case .failure(let error): XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(steam.fetcher.hosts, ["slow.test"])
+        await steam.connection.disconnect()
+    }
+
+    func testCancellingEndsTheWaitBetweenRounds() async throws {
+        let sleeper = ManualSleeper()
+        let steam = try await scriptedDownload(failingHost: "cdn.test", sleep: sleeper.closure)
+        defer { steam.cleanUp() }
+        let download = Task { [itemID, appID] in
+            try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+        }
+        try await waitUntil { sleeper.pendingCount == 1 }
+
+        download.cancel()
+
+        switch await download.result {
+        case .success: XCTFail("a cancelled download delivers nothing")
+        case .failure(let error): XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(steam.fetcher.hosts, ["cdn.test"], "the second round never began")
+        await steam.connection.disconnect()
+    }
+
     func testTheCurrentDepotManifestComesFromTheAppsProductInfo() async throws {
         let api = FakeSteamWebAPI()
         api.serve("ISteamDirectory/GetCMListForConnect/v1/",
@@ -270,6 +383,8 @@ final class SteamContentClientTests: XCTestCase {
         let connection: SteamCMConnection
         let socket: ScriptedCMSocket
         let fetcher: FakeSteamContentFetcher
+        /// The waits between rounds of servers, each over at once unless the test brings its own sleep.
+        let pauses: PauseLog
         let folder: URL
         let big: Data
         let small: Data
@@ -283,13 +398,27 @@ final class SteamContentClientTests: XCTestCase {
         }
     }
 
+    /// A content server as Steam's directory lists one.
+    private func server(_ host: String) -> String {
+        #"{"type":"CDN","host":"\#(host)","https_support":"mandatory"}"#
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw CocoaError(.userCancelled) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// A logged-on client for a scripted Steam that offers one Workshop item (of `itemApp`)
     /// with a three-chunk file and a small one, served by `servers`. Steam issues the CDN
     /// tokens of `cdnTokens`, or none.
     private func scriptedDownload(
         itemApp: UInt32? = nil, freeSpace: Int64? = nil,
         servers: [String] = [#"{"type":"CDN","host":"cdn.test","https_support":"mandatory"}"#, #"{"type":"CS","host":"skip.test"}"#],
-        failingHost: String? = nil, parallelChunks: Int = 2, cdnTokens: CDNTokenOffice? = nil
+        failingHost: String? = nil, parallelChunks: Int = 2, cdnTokens: CDNTokenOffice? = nil,
+        sleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) async throws -> ScriptedDownload {
         let big = Data((0..<3000).map { UInt8($0 % 251) })
         let small = Data("{\"title\":\"Lucy\"}".utf8)
@@ -345,13 +474,14 @@ final class SteamContentClientTests: XCTestCase {
         }
         let connection = SteamCMConnection(api: api, opener: steam, timeout: .seconds(5))
         try await connection.logOn(with: token, machineName: "Test Mac")
+        let pauses = PauseLog()
         let client = SteamContentClient(connection: connection, api: api, fetcher: fetcher,
                                         decompressor: PrefixDecompressor(), parallelChunks: parallelChunks,
-                                        freeSpace: { _ in freeSpace ?? .max })
+                                        freeSpace: { _ in freeSpace ?? .max }, sleep: sleep ?? { pauses.add($0) })
         let folder = FileManager.default.temporaryDirectory.appending(path: "SteamContent-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return ScriptedDownload(client: client, connection: connection, socket: steam, fetcher: fetcher, folder: folder,
-                                big: big, small: small)
+        return ScriptedDownload(client: client, connection: connection, socket: steam, fetcher: fetcher, pauses: pauses,
+                                folder: folder, big: big, small: small)
     }
 
     /// A depot manifest in Steam's sectioned format. `chunks[i]` lists each chunk of file `i`
@@ -404,6 +534,15 @@ private final class CDNTokenOffice: @unchecked Sendable {
     func issue() -> (text: String, expires: Date)? {
         lock.withLock { tokens.count > 1 ? tokens.removeFirst() : tokens.first }
     }
+}
+
+private final class PauseLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var durations: [Duration] = []
+
+    func add(_ duration: Duration) { lock.withLock { durations.append(duration) } }
+
+    var all: [Duration] { lock.withLock { durations } }
 }
 
 private final class ProgressLog: @unchecked Sendable {

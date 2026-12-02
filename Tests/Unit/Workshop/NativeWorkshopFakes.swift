@@ -107,7 +107,8 @@ final class FakeSteam: @unchecked Sendable {
             store: store, signIn: SteamQRSignIn(api: api), deviceName: "Test Mac",
             makeConnection: { [self] in SteamCMConnection(api: api, opener: socket(), timeout: timeout) },
             makeClient: { [self] in
-                SteamContentClient(connection: $0, api: api, fetcher: fetcher, decompressor: PrefixDecompressor())
+                SteamContentClient(connection: $0, api: api, fetcher: fetcher, decompressor: PrefixDecompressor(),
+                                   sleep: { _ in })
             })
     }
 

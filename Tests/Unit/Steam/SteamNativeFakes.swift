@@ -148,17 +148,35 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
     enum Fault {
         /// Refuses (403) every request whose query is not the CDN token named for its path.
         case demandsToken(@Sendable (_ path: String) -> String)
+        /// Fails its next `times` requests with `status`, as a server in passing trouble does.
+        case fails(status: Int = 503, times: Int)
+        /// Answers every request for a manifest or for a chunk, whichever is named, with a web
+        /// page in place of the content, as a network that tampers with plain HTTP does.
+        case sendsAPage(for: String)
+        /// Never answers; a request ends when its task is cancelled, as `URLSession` ends one.
+        case stalls
+
+        /// The status the server refuses `url` with, or nil when it answers.
+        func refusal(of url: URL) -> Int? {
+            switch self {
+            case .demandsToken(let token):
+                return url.query(percentEncoded: true) == token(String(url.path.dropFirst())) ? nil : 403
+            case .fails(let status, _):
+                return status
+            case .sendsAPage, .stalls:
+                return nil
+            }
+        }
     }
 
     private let lock = NSLock()
-    private let failingHost: String?
     private var files: [String: Data] = [:]
     private var requested: [URL] = []
-    private var behaviors: [String: Fault] = [:]
+    private var behaviors: [String: Fault]
 
     /// Every request to `failingHost` fails the way an unhealthy content server would.
     init(failingHost: String? = nil) {
-        self.failingHost = failingHost
+        behaviors = failingHost.map { [$0: .fails(times: .max)] } ?? [:]
     }
 
     func serve(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
@@ -177,17 +195,31 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
     var hosts: [String] { urls.map { $0.host() ?? "" } }
 
     func fetch(_ url: URL) async throws -> Data {
-        let path = String(url.path.dropFirst())
-        let host = url.host() ?? ""
-        let (fault, data) = lock.withLock { () -> (Fault?, Data?) in
-            requested.append(url)
-            return (behaviors[host], host == failingHost ? nil : files[path])
+        let (fault, data) = record(url)
+        if case .stalls? = fault {
+            try? await Task.sleep(for: .seconds(3600))
+            throw URLError(.cancelled)
         }
-        if case .demandsToken(let token)? = fault, url.query(percentEncoded: true) != token(path) {
-            throw SteamContentClient.Failure.http(status: 403, url: url)
-        }
-        guard let data else { throw SteamContentClient.Failure.http(status: host == failingHost ? 503 : 404, url: url) }
+        if let status = fault?.refusal(of: url) { throw SteamContentClient.Failure.http(status: status, url: url) }
+        guard let data else { throw SteamContentClient.Failure.http(status: 404, url: url) }
         return data
+    }
+
+    /// Notes the request and returns the fault its host answers with, if any, and the bytes
+    /// the host has for it.
+    private func record(_ url: URL) -> (Fault?, Data?) {
+        lock.withLock {
+            requested.append(url)
+            let host = url.host() ?? ""
+            let fault = behaviors[host]
+            if case .fails(let status, let times)? = fault {
+                behaviors[host] = times > 1 ? .fails(status: status, times: times - 1) : nil
+            }
+            if case .sendsAPage(let kind)? = fault, url.pathComponents.contains(kind) {
+                return (fault, Data("<html>Blocked</html>".utf8))
+            }
+            return (fault, files[String(url.path.dropFirst())])
+        }
     }
 }
 

@@ -1194,8 +1194,8 @@ an installed SteamCMD (`PanelController.steamDownloadsReady`).
 
 The manifest and the chunks come from the servers Steam's directory lists for the
 session's cell (`IContentServerDirectoryService/GetServersForSteamPipe`, those of
-type `CDN` or `SteamCache`), over HTTPS wherever a server offers it. A server that
-answers after another failed is tried first from then on.
+type `CDN` or `SteamCache`), in the directory's order and over HTTPS wherever a
+server offers it.
 
 A server that lists no HTTPS support (`https_support` `unavailable`) is read over
 plain HTTP. Steam's partner CDNs in mainland China list none, and for a mainland
@@ -1233,6 +1233,21 @@ server carry it until it expires; the first refusal after that fetches a new one
 Where Steam issues no token, or the server refuses the token as well, the server
 has failed like any other and the next one is asked. A token is never logged: a
 failure keeps the server's address without its query.
+
+Each manifest and each chunk is asked of one server after another until one
+delivers it: up to three servers from the front of the list and, after a pause of
+two seconds, up to three again (`SteamContentClient.serversPerRound`, `rounds`,
+`roundPause`), so no request is tried more than six times. A server that fails
+goes to the back of the list for every request that follows, of this download and
+of the others that share the connection: a bad server costs one request and not
+one for each chunk, and a list longer than three is worked through in the second
+round instead of ending at its third server. What a server delivers must check out
+before it counts. A chunk has to decrypt, unpack and match its SHA-1 and a manifest
+has to unpack and parse; anything else, such as a web page put in its place on the
+way, is that server's failure like an error status, and the next server is asked.
+A request that both rounds leave without an answer fails the download with the
+last server's failure. A download that is paused or cancelled asks no further
+server and does not wait out the pause.
 
 ## Prompt and retry handling
 

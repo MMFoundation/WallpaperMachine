@@ -102,6 +102,12 @@ actor SteamContentClient {
         let base: URL
     }
 
+    /// A manifest or a chunk is asked of up to `serversPerRound` content servers, `rounds` times
+    /// over with `roundPause` in between, before the download fails.
+    static let serversPerRound = 3
+    static let rounds = 2
+    static let roundPause: Duration = .seconds(2)
+
     /// What Steam answered when asked for the CDN token of a depot on a host.
     private struct CDNToken {
         /// The query a request carries; nil where Steam issues none.
@@ -115,6 +121,7 @@ actor SteamContentClient {
     private let decompressor: any SteamContentDecompressing
     private let parallelChunks: Int
     private let freeSpace: @Sendable (URL) -> Int64?
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var depotKeys: [UInt32: Data] = [:]
     private var servers: [ContentServer] = []
     private var cdnTokens: [String: CDNToken] = [:]
@@ -124,9 +131,11 @@ actor SteamContentClient {
          fetcher: any SteamContentFetching = URLSessionSteamContentFetcher(),
          decompressor: any SteamContentDecompressing = BridgeSteamContentDecompressor(),
          parallelChunks: Int = 6,
-         freeSpace: @escaping @Sendable (URL) -> Int64? = WorkshopDownloader.systemFreeSpace) {
+         freeSpace: @escaping @Sendable (URL) -> Int64? = WorkshopDownloader.systemFreeSpace,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.connection = connection
         self.freeSpace = freeSpace
+        self.sleep = sleep
         self.api = api
         self.fetcher = fetcher
         self.decompressor = decompressor
@@ -221,12 +230,14 @@ actor SteamContentClient {
         guard let requestCode = code.varint(1) else {
             throw SteamCMConnection.Failure.requestFailed("the manifest request code", eresult: 2)
         }
-        let packed = try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)", app: app, depot: depot)
-        var manifest = try SteamDepotManifest(try decompressor.decompress(packed))
-        if manifest.filenamesEncrypted {
-            try manifest.decryptFilenames(key: key)
+        return try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)", app: app,
+                                            depot: depot) { [decompressor] packed in
+            var manifest = try SteamDepotManifest(try decompressor.decompress(packed))
+            if manifest.filenamesEncrypted {
+                try manifest.decryptFilenames(key: key)
+            }
+            return manifest
         }
-        return manifest
     }
 
     /// Writes every file of `manifest` under `directory`, fetching up to `parallelChunks`
@@ -289,11 +300,11 @@ actor SteamContentClient {
         }
     }
 
-    /// Fetches one chunk and returns its verified, unpacked bytes. Nonisolated, so chunks are
-    /// decrypted and unpacked in parallel rather than one at a time on the actor.
+    /// Fetches one chunk and returns its verified, unpacked bytes.
     nonisolated func chunk(_ chunk: SteamDepotManifest.Chunk, app: UInt32, depot: UInt32, key: Data) async throws -> Data {
-        let packed = try await fetchFromAnyServer("depot/\(depot)/chunk/\(chunk.hexID)", app: app, depot: depot)
-        return try Self.unpack(packed, chunk: chunk, key: key, decompressor: decompressor)
+        try await fetchFromAnyServer("depot/\(depot)/chunk/\(chunk.hexID)", app: app, depot: depot) { [decompressor] packed in
+            try Self.unpack(packed, chunk: chunk, key: key, decompressor: decompressor)
+        }
     }
 
     /// Decrypts, unpacks and verifies one chunk.
@@ -330,28 +341,44 @@ actor SteamContentClient {
         return "Steam content server \(url.host() ?? "?") failed to deliver the \(kind) (\(reason))"
     }
 
-    /// Tries each content server in turn (up to three), so one bad server does not fail the download.
-    private func fetchFromAnyServer(_ path: String, app: UInt32, depot: UInt32) async throws -> Data {
-        let servers = try await contentServers()
+    /// Asks one content server after another for `path` until one delivers what `accept` takes:
+    /// up to `serversPerRound` of them, and as many again after a pause, so that neither a bad
+    /// server nor a moment of trouble fails the download. A server that fails, or whose answer
+    /// does not check out, goes to the back of the list for every request that follows.
+    /// Nonisolated, so chunks are decrypted and unpacked in parallel rather than one at a time
+    /// on the actor.
+    private nonisolated func fetchFromAnyServer<Content: Sendable>(
+        _ path: String, app: UInt32, depot: UInt32, accept: @Sendable (Data) throws -> Content
+    ) async throws -> Content {
         var lastError: any Error = Failure.noContentServers
-        for (index, server) in servers.prefix(3).enumerated() {
-            let url = server.base.appending(path: path)
-            do {
-                let data = try await fetch(url, app: app, depot: depot)
-                // A server that answered after others failed goes first for the requests that follow.
-                if index > 0, let current = self.servers.firstIndex(of: server), current > 0 {
-                    self.servers.insert(self.servers.remove(at: current), at: 0)
+        for round in 0..<Self.rounds {
+            if round > 0 { try await sleep(Self.roundPause) }
+            var asked: [ContentServer] = []
+            while asked.count < Self.serversPerRound, let server = try await contentServer(notIn: asked) {
+                asked.append(server)
+                let url = server.base.appending(path: path)
+                do {
+                    return try accept(try await fetch(url, app: app, depot: depot))
+                } catch {
+                    // A paused or cancelled download asks no further server.
+                    if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                    lastError = error
+                    await moveToBack(server)
+                    AppLog.debug(Self.requestFailure(at: url, error: error))
                 }
-                return data
-            } catch {
-                lastError = error
-                if error is CancellationError { throw error }
-                AppLog.debug(Self.requestFailure(at: url, error: error))
             }
         }
-        // Rotate so the next request starts with a different server.
-        if self.servers.count > 1 { self.servers.append(self.servers.removeFirst()) }
         throw lastError
+    }
+
+    /// The first listed server that is not among `asked`.
+    private func contentServer(notIn asked: [ContentServer]) async throws -> ContentServer? {
+        try await contentServers().first { !asked.contains($0) }
+    }
+
+    private func moveToBack(_ server: ContentServer) {
+        guard let index = servers.firstIndex(of: server) else { return }
+        servers.append(servers.remove(at: index))
     }
 
     /// Fetches `url` from its content server, with the CDN token Steam issued for the depot
