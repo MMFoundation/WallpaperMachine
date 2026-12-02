@@ -13,7 +13,10 @@ Apply a scene, video, web or still wallpaper to a display, then enable **Setting
 Animate lock screen**, or the same switch on the welcome guide's Preferences page
 (it applies at once there too; the page's **Skip** turns it back to what it was
 when the guide opened, while the guide's **Skip setup** keeps it as set). A status row next to the Settings switch reports the
-current state, and a **Retry** action appears when activation failed.
+current state, and a **Retry** action appears when activation failed. While the app applies a
+switch, source change or Retry, both modes' controls wait. Background checks leave the
+switches, source pickers and Quick Settings tiles available. If macOS releases the renderer,
+the rows keep their committed status while it reloads and still report a real failure.
 
 The **Lock screen wallpaper** and **Screen saver wallpaper** controls below their
 switches default to **Same as desktop**. Choose an installed wallpaper or a

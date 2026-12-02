@@ -85,20 +85,37 @@ final class PanelNativeWallpaperSourceTests: PanelTestCase {
   func testBothSourceControlsWaitForTheServiceButCanBeChangedWhileTheirSwitchesAreOff() async throws {
     try await withRecordingPanel { panel, _ in
       try await withNativeWallpaperService(panel) { service in
-        for kind in [LockScreenState.Kind.lockScreen, .screenSaver] {
-          XCTAssertTrue(panel.controller.nativeWallpaperSource(kind).isEnabled)
-        }
-        service.refresh()
-        XCTAssertTrue(service.isBusy)
-        for kind in [LockScreenState.Kind.lockScreen, .screenSaver] {
-          XCTAssertFalse(panel.controller.nativeWallpaperSource(kind).isEnabled)
-        }
+        XCTAssertEqual(sourceControlsEnabled(in: panel.controller), [true, true])
+        service.setScreenSaverEnabled(true)
+        XCTAssertTrue(service.isChangingSettings)
+        XCTAssertEqual(sourceControlsEnabled(in: panel.controller), [false, false])
         try await panel.waitUntil { !service.isBusy }
-        for kind in [LockScreenState.Kind.lockScreen, .screenSaver] {
-          XCTAssertTrue(panel.controller.nativeWallpaperSource(kind).isEnabled)
-        }
+        XCTAssertEqual(sourceControlsEnabled(in: panel.controller), [true, true])
       }
     }
+  }
+
+  func testAutomaticRefreshKeepsTheSettingsSwitchesSourcesAndQuickTilesAvailable() async throws {
+    try await withRecordingPanel { panel, _ in
+      try await withNativeWallpaperService(panel) { service in
+        let controller = panel.controller
+        service.setEnabled(true)
+        service.setScreenSaverEnabled(true)
+        try await panel.waitUntil { !service.isBusy }
+        let readings = [controller.lockScreenState.statusText, controller.screenSaverState.statusText]
+
+        service.refresh()
+        let states = [controller.lockScreenState, controller.screenSaverState]
+        XCTAssertEqual(states.map(\.isSwitchEnabled), [true, true])
+        XCTAssertEqual(sourceControlsEnabled(in: controller), [true, true])
+        XCTAssertEqual(states.map(\.statusText), readings)
+        XCTAssertEqual(states.map(\.tileNote), [nil, nil])
+      }
+    }
+  }
+
+  private func sourceControlsEnabled(in controller: PanelController) -> [Bool] {
+    [.lockScreen, .screenSaver].map { controller.nativeWallpaperSource($0).isEnabled }
   }
 
   func testResetClearsBothSourcesOnlyAfterConfirmation() async throws {
