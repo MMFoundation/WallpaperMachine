@@ -1177,7 +1177,7 @@ of a few phrases in the person's language: Steam unreachable (no answer at all),
 sign-ins limited (a logon refused for its rate), sign-in failed (any other logon
 refusal), session ended (Steam logged the session off, as when the account signs in
 elsewhere), item not offered (its details refused), content servers failed (a
-manifest code, the product info or another key refusal, or the servers themselves)
+manifest code, a CDN token, the product info or another key refusal, or the servers themselves)
 and content did not match (`NativeWorkshopDownloader.message(for:)`). When several
 failures share a message, the [diagnostics report](diagnostics.md#diagnostics-report)
 identifies the native job by Workshop ID or scene assets and records its phase.
@@ -1223,6 +1223,16 @@ failed the handshake or refused the request, so plain HTTP is how SteamCMD reads
 them too. A chunk is still accepted only when it decrypts with the depot
 key and matches its SHA-1; a manifest fetched this way is as trustworthy as the
 network path, as it is for SteamCMD on the same servers.
+
+Those CDNs also refuse a request that carries no CDN token: asked without one,
+`xz.pphimalayanrt.com` answered 403 with `X-block-reason: no-authkey`. So the first
+403 a server gives for a depot makes the client ask the connection manager for that
+server's token (`ContentServerDirectory.GetCDNAuthToken`, by app, depot and host)
+and repeat the request once with the token as its query. Later requests to that
+server carry it until it expires; the first refusal after that fetches a new one.
+Where Steam issues no token, or the server refuses the token as well, the server
+has failed like any other and the next one is asked. A token is never logged: a
+failure keeps the server's address without its query.
 
 ## Prompt and retry handling
 

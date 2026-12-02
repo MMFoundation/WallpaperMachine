@@ -102,6 +102,13 @@ actor SteamContentClient {
         let base: URL
     }
 
+    /// What Steam answered when asked for the CDN token of a depot on a host.
+    private struct CDNToken {
+        /// The query a request carries; nil where Steam issues none.
+        let query: String?
+        let expires: Date
+    }
+
     private let connection: SteamCMConnection
     private let api: any SteamWebAPI
     private let fetcher: any SteamContentFetching
@@ -110,6 +117,7 @@ actor SteamContentClient {
     private let freeSpace: @Sendable (URL) -> Int64?
     private var depotKeys: [UInt32: Data] = [:]
     private var servers: [ContentServer] = []
+    private var cdnTokens: [String: CDNToken] = [:]
 
     init(connection: SteamCMConnection,
          api: any SteamWebAPI = URLSessionSteamWebAPI(),
@@ -213,7 +221,7 @@ actor SteamContentClient {
         guard let requestCode = code.varint(1) else {
             throw SteamCMConnection.Failure.requestFailed("the manifest request code", eresult: 2)
         }
-        let packed = try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)")
+        let packed = try await fetchFromAnyServer("depot/\(depot)/manifest/\(manifestID)/5/\(requestCode)", app: app, depot: depot)
         var manifest = try SteamDepotManifest(try decompressor.decompress(packed))
         if manifest.filenamesEncrypted {
             try manifest.decryptFilenames(key: key)
@@ -265,7 +273,7 @@ actor SteamContentClient {
             func addNext() async {
                 guard let piece = next.next() else { return }
                 group.addTask { [self] in
-                    (piece.file, piece.chunk, try await chunk(piece.chunk, depot: depot, key: key))
+                    (piece.file, piece.chunk, try await chunk(piece.chunk, app: app, depot: depot, key: key))
                 }
             }
             for _ in 0..<parallelChunks { await addNext() }
@@ -283,8 +291,8 @@ actor SteamContentClient {
 
     /// Fetches one chunk and returns its verified, unpacked bytes. Nonisolated, so chunks are
     /// decrypted and unpacked in parallel rather than one at a time on the actor.
-    nonisolated func chunk(_ chunk: SteamDepotManifest.Chunk, depot: UInt32, key: Data) async throws -> Data {
-        let packed = try await fetchFromAnyServer("depot/\(depot)/chunk/\(chunk.hexID)")
+    nonisolated func chunk(_ chunk: SteamDepotManifest.Chunk, app: UInt32, depot: UInt32, key: Data) async throws -> Data {
+        let packed = try await fetchFromAnyServer("depot/\(depot)/chunk/\(chunk.hexID)", app: app, depot: depot)
         return try Self.unpack(packed, chunk: chunk, key: key, decompressor: decompressor)
     }
 
@@ -323,13 +331,13 @@ actor SteamContentClient {
     }
 
     /// Tries each content server in turn (up to three), so one bad server does not fail the download.
-    private func fetchFromAnyServer(_ path: String) async throws -> Data {
+    private func fetchFromAnyServer(_ path: String, app: UInt32, depot: UInt32) async throws -> Data {
         let servers = try await contentServers()
         var lastError: any Error = Failure.noContentServers
         for (index, server) in servers.prefix(3).enumerated() {
             let url = server.base.appending(path: path)
             do {
-                let data = try await fetcher.fetch(url)
+                let data = try await fetch(url, app: app, depot: depot)
                 // A server that answered after others failed goes first for the requests that follow.
                 if index > 0, let current = self.servers.firstIndex(of: server), current > 0 {
                     self.servers.insert(self.servers.remove(at: current), at: 0)
@@ -344,6 +352,52 @@ actor SteamContentClient {
         // Rotate so the next request starts with a different server.
         if self.servers.count > 1 { self.servers.append(self.servers.removeFirst()) }
         throw lastError
+    }
+
+    /// Fetches `url` from its content server, with the CDN token Steam issued for the depot
+    /// there. A server that answers 403 to a request without one is asked again with a token:
+    /// Steam's partner CDNs in mainland China refuse requests that carry none.
+    private func fetch(_ url: URL, app: UInt32, depot: UInt32) async throws -> Data {
+        func get(_ token: String?) async throws -> Data {
+            do {
+                return try await fetcher.fetch(Self.address(url, token: token))
+            } catch Failure.http(let status, _) {
+                // Failures are logged and shown, so theirs is the address without its token.
+                throw Failure.http(status: status, url: url)
+            }
+        }
+        let host = url.host() ?? ""
+        let held = cdnTokens["\(depot) \(host)"].flatMap { $0.expires > Date() ? $0 : nil }
+        do {
+            return try await get(held?.query)
+        } catch Failure.http(status: 403, url: _) where held == nil {
+            guard let token = try await cdnToken(app: app, depot: depot, host: host) else {
+                throw Failure.http(status: 403, url: url)
+            }
+            return try await get(token)
+        }
+    }
+
+    /// Asks Steam for the CDN token of a depot on a host and keeps the answer until it expires;
+    /// nil where Steam issues none, which is everywhere but those CDNs.
+    private func cdnToken(app: UInt32, depot: UInt32, host: String) async throws -> String? {
+        var request = SteamProto.Writer()
+        request.varint(1, UInt64(depot))
+        request.string(2, host)
+        request.varint(3, UInt64(app))
+        let response = try await connection.serviceMethod("ContentServerDirectory.GetCDNAuthToken#1", request.data)
+        // Steam's own clients append the token to the address as it is, with or without its "?".
+        let text = response.string(1) ?? ""
+        let query = text.hasPrefix("?") ? String(text.dropFirst()) : text
+        let expires = response.varint(2).flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil }
+        cdnTokens["\(depot) \(host)"] = CDNToken(query: query.isEmpty ? nil : query, expires: expires ?? .distantFuture)
+        return query.isEmpty ? nil : query
+    }
+
+    /// `url` with a CDN token as its query.
+    static func address(_ url: URL, token: String?) -> URL {
+        guard let token, let tokened = URL(string: url.absoluteString + "?" + token) else { return url }
+        return tokened
     }
 
     private func contentServers() async throws -> [ContentServer] {

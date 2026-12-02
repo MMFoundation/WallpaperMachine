@@ -144,10 +144,17 @@ final class ScriptedCMSocket: SteamCMSocket, SteamCMSocketOpening, @unchecked Se
 }
 
 final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
+    /// What a content server does in place of serving what it holds.
+    enum Fault {
+        /// Refuses (403) every request whose query is not the CDN token named for its path.
+        case demandsToken(@Sendable (_ path: String) -> String)
+    }
+
     private let lock = NSLock()
     private let failingHost: String?
     private var files: [String: Data] = [:]
     private var requested: [URL] = []
+    private var behaviors: [String: Fault] = [:]
 
     /// Every request to `failingHost` fails the way an unhealthy content server would.
     init(failingHost: String? = nil) {
@@ -155,6 +162,12 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
     }
 
     func serve(_ path: String, _ data: Data) { lock.withLock { files[path] = data } }
+
+    /// The fault of each host that has one, by host name.
+    var faults: [String: Fault] {
+        get { lock.withLock { behaviors } }
+        set { lock.withLock { behaviors = newValue } }
+    }
 
     /// Every address asked for, in order.
     var urls: [URL] { lock.withLock { requested } }
@@ -166,9 +179,12 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
     func fetch(_ url: URL) async throws -> Data {
         let path = String(url.path.dropFirst())
         let host = url.host() ?? ""
-        let data = lock.withLock { () -> Data? in
+        let (fault, data) = lock.withLock { () -> (Fault?, Data?) in
             requested.append(url)
-            return host == failingHost ? nil : files[path]
+            return (behaviors[host], host == failingHost ? nil : files[path])
+        }
+        if case .demandsToken(let token)? = fault, url.query(percentEncoded: true) != token(path) {
+            throw SteamContentClient.Failure.http(status: 403, url: url)
         }
         guard let data else { throw SteamContentClient.Failure.http(status: host == failingHost ? 503 : 404, url: url) }
         return data

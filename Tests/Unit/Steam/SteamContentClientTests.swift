@@ -154,6 +154,79 @@ final class SteamContentClientTests: XCTestCase {
         await steam.connection.disconnect()
     }
 
+    func testAServerThatDemandsACDNTokenIsAskedAgainWithTheOneSteamIssues() async throws {
+        // Steam's own clients append the token to the address as it is, with or without its "?".
+        for issued in ["auth_key=1796-0-0-9f", "?auth_key=1796-0-0-9f"] {
+            let steam = try await scriptedDownload(
+                servers: [#"{"type":"CDN","host":"auth.test","https_support":"unavailable"}"#],
+                cdnTokens: CDNTokenOffice([(issued, Date(timeIntervalSinceNow: 3600))]))
+            defer { steam.cleanUp() }
+            steam.fetcher.faults["auth.test"] = .demandsToken { _ in "auth_key=1796-0-0-9f" }
+
+            _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+            XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big, issued)
+            let asked = try steam.cdnTokenRequests()
+            XCTAssertEqual(asked.count, 1, "one token serves the manifest and every chunk")
+            XCTAssertEqual(asked.first?.varint(1), UInt64(appID), "the depot")
+            XCTAssertEqual(asked.first?.string(2), "auth.test")
+            XCTAssertEqual(asked.first?.varint(3), UInt64(appID), "the app")
+            XCTAssertEqual(steam.fetcher.urls.filter { $0.query == nil }.count, 1, "only the first request went without it")
+            await steam.connection.disconnect()
+        }
+    }
+
+    func testAServerThatRefusesWhereSteamIssuesNoTokenGivesWayToTheNext() async throws {
+        let steam = try await scriptedDownload(servers: [
+            #"{"type":"CDN","host":"auth.test","https_support":"unavailable"}"#,
+            #"{"type":"CDN","host":"cdn.test","https_support":"mandatory"}"#,
+        ])
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["auth.test"] = .demandsToken { _ in "auth_key=unknown" }
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(try steam.cdnTokenRequests().count, 1)
+        XCTAssertEqual(steam.fetcher.hosts.filter { $0 == "auth.test" }.count, 1, "refused once, then left alone")
+        await steam.connection.disconnect()
+    }
+
+    func testARefusalDespiteTheTokenFailsTheDownloadWithoutCarryingTheToken() async throws {
+        let steam = try await scriptedDownload(
+            servers: [#"{"type":"CDN","host":"auth.test","https_support":"unavailable"}"#],
+            cdnTokens: CDNTokenOffice([("auth_key=stale", Date(timeIntervalSinceNow: 3600))]))
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["auth.test"] = .demandsToken { _ in "auth_key=current" }
+        do {
+            _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+            XCTFail("expected the refusal")
+        } catch {
+            guard case .http(let status, let url)? = error as? SteamContentClient.Failure else { return XCTFail("got \(error)") }
+            XCTAssertEqual(status, 403)
+            XCTAssertEqual(url.host(), "auth.test")
+            XCTAssertNil(url.query)
+            XCTAssertFalse(error.localizedDescription.contains("stale"))
+        }
+        XCTAssertEqual(try steam.cdnTokenRequests().count, 1, "a refused token is not asked for again")
+        await steam.connection.disconnect()
+    }
+
+    func testACDNTokenPastItsExpiryIsReplaced() async throws {
+        let steam = try await scriptedDownload(
+            servers: [#"{"type":"CDN","host":"auth.test","https_support":"unavailable"}"#],
+            parallelChunks: 1,
+            cdnTokens: CDNTokenOffice([("k=first", Date(timeIntervalSinceNow: -60)), ("k=second", Date(timeIntervalSinceNow: 3600))]))
+        defer { steam.cleanUp() }
+        steam.fetcher.faults["auth.test"] = .demandsToken { $0.contains("/manifest/") ? "k=first" : "k=second" }
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(try steam.cdnTokenRequests().count, 2)
+        await steam.connection.disconnect()
+    }
+
     func testTheCurrentDepotManifestComesFromTheAppsProductInfo() async throws {
         let api = FakeSteamWebAPI()
         api.serve("ISteamDirectory/GetCMListForConnect/v1/",
@@ -195,20 +268,28 @@ final class SteamContentClientTests: XCTestCase {
     private struct ScriptedDownload {
         let client: SteamContentClient
         let connection: SteamCMConnection
+        let socket: ScriptedCMSocket
         let fetcher: FakeSteamContentFetcher
         let folder: URL
         let big: Data
         let small: Data
 
         func cleanUp() { try? FileManager.default.removeItem(at: folder) }
+
+        /// The CDN token requests Steam received, in order.
+        func cdnTokenRequests() throws -> [SteamProto.Message] {
+            try socket.sent.filter { $0.header.string(12) == "ContentServerDirectory.GetCDNAuthToken#1" }
+                .map { try SteamProto.Message($0.body) }
+        }
     }
 
     /// A logged-on client for a scripted Steam that offers one Workshop item (of `itemApp`)
-    /// with a three-chunk file and a small one, served by `servers`.
+    /// with a three-chunk file and a small one, served by `servers`. Steam issues the CDN
+    /// tokens of `cdnTokens`, or none.
     private func scriptedDownload(
         itemApp: UInt32? = nil, freeSpace: Int64? = nil,
         servers: [String] = [#"{"type":"CDN","host":"cdn.test","https_support":"mandatory"}"#, #"{"type":"CS","host":"skip.test"}"#],
-        failingHost: String? = nil
+        failingHost: String? = nil, parallelChunks: Int = 2, cdnTokens: CDNTokenOffice? = nil
     ) async throws -> ScriptedDownload {
         let big = Data((0..<3000).map { UInt8($0 % 251) })
         let small = Data("{\"title\":\"Lucy\"}".utf8)
@@ -247,6 +328,11 @@ final class SteamContentClientTests: XCTestCase {
                 body.message(1, details)
             case (_, "ContentServerDirectory.GetManifestRequestCode#1"):
                 body.varint(1, 777)
+            case (_, "ContentServerDirectory.GetCDNAuthToken#1"):
+                if let token = cdnTokens?.issue() {
+                    body.string(1, token.text)
+                    body.varint(2, UInt64(token.expires.timeIntervalSince1970))
+                }
             case (SteamCMConnection.EMsg.clientGetDepotDecryptionKey, _):
                 body.varint(1, 1)
                 body.varint(2, UInt64(appID))
@@ -260,11 +346,12 @@ final class SteamContentClientTests: XCTestCase {
         let connection = SteamCMConnection(api: api, opener: steam, timeout: .seconds(5))
         try await connection.logOn(with: token, machineName: "Test Mac")
         let client = SteamContentClient(connection: connection, api: api, fetcher: fetcher,
-                                        decompressor: PrefixDecompressor(), parallelChunks: 2,
+                                        decompressor: PrefixDecompressor(), parallelChunks: parallelChunks,
                                         freeSpace: { _ in freeSpace ?? .max })
         let folder = FileManager.default.temporaryDirectory.appending(path: "SteamContent-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return ScriptedDownload(client: client, connection: connection, fetcher: fetcher, folder: folder, big: big, small: small)
+        return ScriptedDownload(client: client, connection: connection, socket: steam, fetcher: fetcher, folder: folder,
+                                big: big, small: small)
     }
 
     /// A depot manifest in Steam's sectioned format. `chunks[i]` lists each chunk of file `i`
@@ -302,6 +389,20 @@ final class SteamContentClientTests: XCTestCase {
         }
         withUnsafeBytes(of: SteamDepotManifest.endMagic.littleEndian) { data.append(contentsOf: $0) }
         return data
+    }
+}
+
+/// Steam's side of the CDN tokens: issues them in order, the last one from then on.
+private final class CDNTokenOffice: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [(text: String, expires: Date)]
+
+    init(_ tokens: [(String, Date)]) {
+        self.tokens = tokens.map { (text: $0.0, expires: $0.1) }
+    }
+
+    func issue() -> (text: String, expires: Date)? {
+        lock.withLock { tokens.count > 1 ? tokens.removeFirst() : tokens.first }
     }
 }
 
