@@ -1249,6 +1249,11 @@ round instead of ending at its third server. What a server delivers must check o
 before it counts. A chunk has to decrypt, unpack and match its SHA-1 and a manifest
 has to unpack and parse; anything else, such as a web page put in its place on the
 way, is that server's failure like an error status, and the next server is asked.
+To parse, a manifest also has to add up (`SteamDepotManifest`): the sizes of its
+files must sum without overflowing, and every chunk must end inside its file. A
+download makes room for the sizes the files state and writes each chunk at its
+offset, so without this a manifest could have a single genuine chunk written far
+past everything the free-space check counted.
 A request that both rounds leave without an answer fails the download with the
 last server's failure. A download that is paused or cancelled asks no further
 server and does not wait out the pause.

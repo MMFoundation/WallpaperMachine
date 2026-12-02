@@ -150,11 +150,16 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
         case demandsToken(@Sendable (_ path: String) -> String)
         /// Fails its next `times` requests with `status`, as a server in passing trouble does.
         case fails(status: Int = 503, times: Int)
-        /// Answers every request for a manifest or for a chunk, whichever is named, with a web
-        /// page in place of the content, as a network that tampers with plain HTTP does.
-        case sendsAPage(for: String)
+        /// Answers every request for a manifest or for a chunk, whichever is named, with these
+        /// bytes in place of the content.
+        case sends(Data, inPlaceOf: String)
         /// Never answers; a request ends when its task is cancelled, as `URLSession` ends one.
         case stalls
+
+        /// A web page in place of the content, as a network that tampers with plain HTTP sends.
+        static func sendsAPage(for kind: String) -> Fault {
+            .sends(Data("<html>Blocked</html>".utf8), inPlaceOf: kind)
+        }
 
         /// The status the server refuses `url` with, or nil when it answers.
         func refusal(of url: URL) -> Int? {
@@ -163,7 +168,7 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
                 return url.query(percentEncoded: true) == token(String(url.path.dropFirst())) ? nil : 403
             case .fails(let status, _):
                 return status
-            case .sendsAPage, .stalls:
+            case .sends, .stalls:
                 return nil
             }
         }
@@ -215,8 +220,8 @@ final class FakeSteamContentFetcher: SteamContentFetching, @unchecked Sendable {
             if case .fails(let status, let times)? = fault {
                 behaviors[host] = times > 1 ? .fails(status: status, times: times - 1) : nil
             }
-            if case .sendsAPage(let kind)? = fault, url.pathComponents.contains(kind) {
-                return (fault, Data("<html>Blocked</html>".utf8))
+            if case .sends(let data, let kind)? = fault, url.pathComponents.contains(kind) {
+                return (fault, data)
             }
             return (fault, files[String(url.path.dropFirst())])
         }

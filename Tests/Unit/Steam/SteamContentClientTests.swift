@@ -29,6 +29,30 @@ final class SteamContentClientTests: XCTestCase {
         XCTAssertThrowsError(try SteamDepotManifest(Data([1, 2, 3, 4, 5, 6, 7, 8])))
     }
 
+    /// A manifest read from a plain server is whatever the network path delivered, and a
+    /// download takes its figures for the room it checks and makes: one whose figures do not
+    /// add up must not parse.
+    func testAManifestWhoseFileSizesDoNotFitTogetherDoesNotParse() throws {
+        let half: UInt64 = 1 << 63
+        XCTAssertThrowsError(try SteamDepotManifest(try manifestData(names: ["a", "b"], encrypted: false,
+                                                                     chunks: [[], []], sizes: [half, half])))
+        let largest = try SteamDepotManifest(try manifestData(names: ["a", "b"], encrypted: false,
+                                                              chunks: [[], []], sizes: [half, half - 1]))
+        XCTAssertEqual(largest.totalSize, .max)
+    }
+
+    func testAManifestWithAChunkPastTheEndOfItsFileDoesNotParse() throws {
+        let piece = Data(repeating: 7, count: 10)
+        func manifest(size: UInt64, offset: UInt64) throws -> SteamDepotManifest {
+            try SteamDepotManifest(try manifestData(names: ["a.bin"], encrypted: false,
+                                                    chunks: [[(piece, offset)]], sizes: [size]))
+        }
+        XCTAssertEqual(try manifest(size: 30, offset: 20).files.first?.chunks.count, 1, "a chunk may end where its file ends")
+        XCTAssertThrowsError(try manifest(size: 30, offset: 21), "one byte past the end")
+        XCTAssertThrowsError(try manifest(size: 1, offset: 1 << 40), "far past the end")
+        XCTAssertThrowsError(try manifest(size: .max, offset: .max - 4), "an end that wraps past UInt64.max")
+    }
+
     func testDestinationsStayInsideTheDownloadFolder() throws {
         let root = URL(fileURLWithPath: "/tmp/item")
         XCTAssertEqual(try SteamContentClient.destination(of: "materials/sky.png", in: root).path,
@@ -299,6 +323,22 @@ final class SteamContentClientTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
         XCTAssertEqual(steam.fetcher.hosts.filter { $0 == "bad.test" }.count, 1)
+        await steam.connection.disconnect()
+    }
+
+    /// Replaying one genuine chunk at an offset past its file is all a forged manifest needs to
+    /// write beyond the room the download checked, so such a manifest is its server's failure.
+    func testAManifestThatDoesNotAddUpIsFetchedFromTheNextServer() async throws {
+        let steam = try await scriptedDownload(servers: ["bad.test", "cdn.test"].map(server))
+        defer { steam.cleanUp() }
+        let forged = try manifestData(names: ["scene.pkg"], encrypted: true,
+                                      chunks: [[(Data(steam.big.prefix(1000)), 4096)]], sizes: [1])
+        steam.fetcher.faults["bad.test"] = .sends(PrefixDecompressor.pack(forged), inPlaceOf: "manifest")
+
+        _ = try await steam.client.downloadWorkshopItem(itemID, of: appID, into: steam.folder) { _, _ in }
+
+        XCTAssertEqual(try Data(contentsOf: steam.folder.appending(path: "scene.pkg")), steam.big)
+        XCTAssertEqual(steam.fetcher.hosts.filter { $0 == "bad.test" }.count, 1, "its manifest was refused and nothing more asked of it")
         await steam.connection.disconnect()
     }
 
