@@ -25,6 +25,18 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-03 — Native Workshop downloads: one idle timer for each plain HTTP request (#305)
+
+A finished plain HTTP request kept its whole response in memory until its idle timeout. Local commit `859ee6cea`, on top of `aad4dfcb7`, gives each request one timer that is moved when data arrives and cancelled when the request ends.
+
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5917 tests: 5847 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build warning; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness.", the same two as in the first gate of this series.
+- `python3 scripts/test.py --only SteamPlainHTTPTests` before the fix, with `SteamPlainHTTP.Exchange` made visible to the tests — 14 passed, 1 failed of 15: an answered exchange held weakly was still alive after 10 s of its 60 s idle timeout. After — 15 of 15, the exchange gone within the test's 0.02 s.
+- `testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout` is new as well, because nothing tested that an arrival postpones the timeout. It passes before and after; with the timer never moved it fails as timed out.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue.
+- `python3 scripts/tests/test_doc_links.py` — OK.
+- Measured outside the app with a compiled probe: a cancelled work item queued with `asyncAfter` for 3 s released what it captured after 3.15 s; a cancelled timer source with a deadline 60 s away, moved 1000 times, released its handler's capture after 0.006 s and itself at once.
+- Not run: a real download over plain HTTP, so the memory a download holds was not measured in the app. No Release build.
+
 ## 2026-12-03 — Native Workshop downloads: manifests that add up, a manifest size limit, redirect tests (#305 follow-ups)
 
 Follow-ups to the content server fixes, as local commits `56146b2fc` to `efe6b27fe` on top of them: a manifest that does not add up or unpacks past 32 MiB is refused, and the real fetcher's redirects to other hosts are tested.
@@ -109,12 +121,3 @@ The inspector shows the calendar day from the same measured folder timestamp as 
 - perf_bench.py cost (3784370784, 4 clean pairs): -1,982 mW (-15.7%), CPU -22.6%, peak RAM -257 MB, blits 11->0 (520.5 MB->0), FPS 59.12->60.00.
 - perf_bench.py cost (3808922316, 5 clean pairs): passes 111->107, sat GPU p50 5.57->5.00 ms, render targets -7.08 MB, peak RAM -34 MB.
 - Release app not rebuilt (PR-only); desktop power_ab.py / powermetrics not run.
-
-## 2026-11-30 — Menu bar panel scaling mode and Scale percentage (#280)
-
-The menu bar panel gains a scaling row for a scene or video on the chosen display: a Scaling mode menu (saved at once) and the Scale percentage slider (edited and applied at once, as Settings → Displays does), keeping an open inspector on its own wallpaper.
-
-- `python3 scripts/build.py --renderer-only` — OK; needed because build/ held a renderer older than the 83 commits fast-forwarded from origin/main (undefined owe_* symbols at link). Bindings regenerated with no diff.
-- `python3 scripts/test.py --only StatusPanelControllerTests --only StatusPanelRenderTests --only StatusPanelModelTests --only InspectorInputTests` — 78 passed. A first layout overflowed the 820 pt height budget (en 833, ja/ko/pt-BR 847); the row was compacted to the Volume row's shape.
-- `python3 scripts/test.py` — first run: 5624 passed, 1 failed, 70 skipped; the failure was EnergyUsageMonitorTests/testKernelCountersForThisProcessAdvanceWithGPUWork (1.94 mW < 10 mW), the asynchronous-attribution case coverage.md documents. Isolated case passed; gate rerun: 5625 passed, 0 failed, 70 skipped.
-- Not checked: the real popover on a desktop (menu look, the glyph's hover, VoiceOver on the live status item), and the scaling change on real displays; see the new manual smoke item. The app was not rebuilt.
