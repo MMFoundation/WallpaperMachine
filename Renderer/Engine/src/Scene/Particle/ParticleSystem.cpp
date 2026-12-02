@@ -5,6 +5,8 @@
 #include "Scene/Scene.h"
 #include "Scene/SceneNode.h"
 #include "ParticleModify.h"
+#include "Runtime/DynamicValue.hpp"
+#include "Runtime/ScriptedDynamicValue.hpp"
 #include "Scene/SceneMesh.h"
 #include "Scene/SpecTexs.hpp"
 #include "Utils/Random.hpp"
@@ -58,6 +60,48 @@ std::span<const ParticleTrailHistory> ParticleInstance::Trails() const { return 
 std::vector<ParticleTrailHistory>&    ParticleInstance::TrailsVec() { return m_trails; };
 
 ParticleInstance::BoundedData& ParticleInstance::GetBoundedData() { return m_bounded_data; }
+
+struct ParticleSubSystem::RopeUvBinding {
+    RopeUvInputs inputs;
+    std::array<float, 3> lanes;
+    std::array<std::function<void()>, 3> ends;
+
+    RopeUvBinding(ParticleSubSystem& target, RopeUvInputs values, std::array<float, 3> authored)
+        : inputs(std::move(values)), lanes(authored) {
+        for (std::size_t lane = 0; lane < inputs.size(); ++lane) {
+            if (!inputs[lane]) continue;
+            const auto update = [this, &target, lane](const DynamicValue& now) {
+                lanes[lane] = now.getFloat();
+                target.SetRopeUv(lanes[0], lanes[1] != 0, lanes[2] != 0 && lanes[1] == 0);
+            };
+            update(*inputs[lane]);
+            ends[lane] = inputs[lane]->listen(update);
+        }
+    }
+
+    ~RopeUvBinding() {
+        for (const auto& end : ends) if (end) end();
+    }
+
+    void RetireScripts(std::vector<std::unique_ptr<DynamicValue>>& in_flight) {
+        for (auto& input : inputs) {
+            if (auto* script = dynamic_cast<ScriptedDynamicValue*>(input.get())) {
+                script->Retire();
+                in_flight.push_back(std::move(input));
+            }
+        }
+    }
+};
+
+void ParticleSubSystem::BindRopeUv(RopeUvInputs inputs, std::array<float, 3> authored) {
+    m_rope_uv_binding = std::make_unique<RopeUvBinding>(*this, std::move(inputs), authored);
+}
+
+void ParticleSubSystem::ReleaseRopeUvBindings(std::vector<std::unique_ptr<DynamicValue>>& in_flight) {
+    if (auto binding = std::move(m_rope_uv_binding)) binding->RetireScripts(in_flight);
+    for (const auto& child : m_children) child->ReleaseRopeUvBindings(in_flight);
+    for (const auto& mirror : m_mirrors) mirror->ReleaseRopeUvBindings(in_flight);
+}
 
 ParticleSubSystem::ParticleSubSystem(ParticleSystem& p, std::shared_ptr<SceneMesh> sm,
                                      uint32_t maxcount, double rate, u32 maxcount_instance,
@@ -1116,10 +1160,11 @@ void ParticleSystem::QueueInstanceUpdate(std::string_view key) {
     InvalidateTimeDemand();
 }
 
-void ParticleSystem::RemoveLayer(std::string_view key) {
+void ParticleSystem::RemoveLayer(std::string_view key, std::vector<std::unique_ptr<DynamicValue>>* in_flight) {
     const auto found = m_layers.find(key);
     if (found == m_layers.end()) return;
     auto* system = found->second.system;
+    if (in_flight) system->ReleaseRopeUvBindings(*in_flight);
     std::erase(m_pending_updates, &found->second);
     m_layers.erase(found);
     std::erase_if(subsystems, [system](const auto& value) { return value.get() == system; });

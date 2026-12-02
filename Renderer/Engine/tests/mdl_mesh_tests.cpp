@@ -58,6 +58,58 @@ TEST(MdlMesh, SeveralMeshesAndPartsSectionsParseAheadOfTheSkeleton) {
     EXPECT_EQ(p.mdl.mdla, 0);
 }
 
+TEST(MdlMesh, EachMeshReadsItsSkinMaterialsBeforeItsGeometry) {
+    MeshSpec body;
+    body.material           = "materials/body.json";
+    body.alternateMaterials = { "materials/body_red.json", "materials/body_blue.json" };
+    MeshSpec trim;
+    trim.material           = "materials/trim.json";
+    trim.alternateMaterials = { "materials/trim_red.json", "materials/trim_blue.json" };
+    trim.flag               = kPosition | kUv;
+    const auto p = parse(mdlFile(23, { body, trim }));
+    ASSERT_TRUE(p.ok);
+    ASSERT_EQ(p.mdl.meshes.size(), 2u);
+    EXPECT_EQ(p.mesh(0).mat_json_file, body.material);
+    EXPECT_EQ(p.mesh(1).mat_json_file, trim.material);
+    for (int32_t skin : { 1, 2 }) {
+        SCOPED_TRACE(skin);
+        EXPECT_EQ(p.mesh(0).MaterialForSkin(skin), body.alternateMaterials[skin - 1]);
+        EXPECT_EQ(p.mesh(1).MaterialForSkin(skin), trim.alternateMaterials[skin - 1]);
+    }
+    for (int32_t skin : { -1, 0, 3 }) {
+        SCOPED_TRACE(skin);
+        EXPECT_EQ(p.mesh(0).MaterialForSkin(skin), body.material);
+        EXPECT_EQ(p.mesh(1).MaterialForSkin(skin), trim.material);
+    }
+    EXPECT_EQ(p.mesh(0).indices, (std::vector<std::array<uint32_t, 3>> { { 0, 2, 1 } }));
+    EXPECT_EQ(uvOf(p.mesh(1)), (std::vector<F2> { stdUv(0), stdUv(1), stdUv(2) }));
+}
+
+TEST(MdlMesh, NonPositiveSkinCountsKeepTheSingleMaterialLayout) {
+    for (int32_t count : { 0, -5 }) {
+        SCOPED_TRACE(count);
+        MeshSpec m;
+        auto f = mdlFile(23, { m });
+        f.patchU32(9 + 4, static_cast<uint32_t>(count));
+        const auto p = parse(f);
+        ASSERT_TRUE(p.ok);
+        EXPECT_EQ(p.mesh().mat_json_file, m.material);
+        EXPECT_EQ(p.mesh().positions.size(), 3u);
+    }
+}
+
+TEST(MdlMesh, SkinCountThatCannotFitIsRejected) {
+    auto f = mdlFile(23, { MeshSpec {} });
+    f.patchU32(9 + 4, 0x7FFFFFFFu);
+    EXPECT_FALSE(parse(f).ok);
+}
+
+TEST(MdlMesh, UnterminatedAlternateSkinPathIsRejected) {
+    Bytes f;
+    f.stamp("MDLV", 23).u32(kPosition).u32(2).u32(1).cstr("materials/default.json").fill(80, 'a');
+    EXPECT_FALSE(parse(f).ok);
+}
+
 TEST(MdlMesh, SurfaceAttributesSurviveEveryFileVersion) {
     for (int version : kVersions) {
         SCOPED_TRACE("version " + std::to_string(version));

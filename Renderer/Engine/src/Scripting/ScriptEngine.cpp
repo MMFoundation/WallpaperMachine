@@ -5,6 +5,7 @@
 #include "Scripting/ScriptLibraryPrograms.hpp"
 #include "Scripting/ScriptLibraryScene.hpp"
 #include "Scripting/ScriptModuleSyntax.hpp"
+#include "Scripting/ScriptValueInput.hpp"
 
 #include "Runtime/SceneRuntimeContext.hpp"
 #include "Runtime/ScalarAnimation.hpp"
@@ -1149,18 +1150,7 @@ bool ProjectPropertiesEqual(const ProjectProperties& a, const ProjectProperties&
     if (a.size() != b.size()) return false;
     for (const auto& [name, value] : a) {
         const auto other = b.find(name);
-        if (other == b.end() || other->second.kind != value.kind) return false;
-        switch (value.kind) {
-        case RuntimeScalarValue::Kind::Bool:
-            if (other->second.bool_value != value.bool_value) return false;
-            break;
-        case RuntimeScalarValue::Kind::Float:
-            if (other->second.float_value != value.float_value) return false;
-            break;
-        case RuntimeScalarValue::Kind::String:
-            if (other->second.string_value != value.string_value) return false;
-            break;
-        }
+        if (other == b.end() || !other->second.sameValueAs(value)) return false;
     }
     return true;
 }
@@ -1657,7 +1647,11 @@ JSValue ScriptEngineContext::PropsToJs(const ProjectProperties& props) {
             js = JS_NewFloat64(ctx, static_cast<double>(value.float_value));
             break;
         case RuntimeScalarValue::Kind::String:
-            js = JS_NewStringLen(ctx, value.string_value.data(), value.string_value.size());
+            if (const auto rgb = value.asColor()) {
+                js = NewVector(3, (*rgb)[0], (*rgb)[1], (*rgb)[2], 0);
+            } else {
+                js = JS_NewStringLen(ctx, value.string_value.data(), value.string_value.size());
+            }
             break;
         }
         JS_SetPropertyStr(ctx, object, name.c_str(), js);
@@ -1749,14 +1743,8 @@ DynamicValueUniquePtr ScriptEngineContext::FromJs(JSValueConst value, const Dyna
     if (JS_IsUndefined(value)) return nullptr;
     if (JS_IsBool(value)) return std::make_unique<DynamicValue>(JS_ToBool(ctx, value) > 0);
     if (JS_IsString(value)) {
-        size_t      length = 0;
-        const char* chars  = JS_ToCStringLen(ctx, &length, value);
-        if (chars == nullptr) {
-            if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
-            return nullptr;
-        }
-        std::string text(chars, length);
-        JS_FreeCString(ctx, chars);
+        std::string text;
+        if (!ReadJsText(ctx, value, text)) return nullptr;
         if (! vector_hint) return std::make_unique<DynamicValue>(std::move(text));
         double parts[4] = { 0, 0, 0, 0 };
         int    count    = 0;
@@ -1791,12 +1779,7 @@ DynamicValueUniquePtr ScriptEngineContext::FromJs(JSValueConst value, const Dyna
     }
     // A number, null, or anything else that converts to one.
     double number = 0.0;
-    if (JS_IsNull(value)) {
-        number = 0.0;
-    } else if (JS_ToFloat64(ctx, &number, value) < 0) {
-        if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
-        return nullptr;
-    }
+    if (!JS_IsNull(value) && !ReadJsNumber(ctx, value, number)) return nullptr;
     if (vector_hint) return vector_of(hint_size, number, number, number, number);
     if (std::isfinite(number) && number == std::trunc(number) && std::fabs(number) <= 2147483647.0) {
         if (hint_type == Type::Float) return std::make_unique<DynamicValue>(static_cast<float>(number));
@@ -1865,23 +1848,12 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     SceneRuntimeContext* rt_ = runtime;
     const auto str = [&](int i) -> std::string {
         std::string out;
-        if (i >= argc) return out;
-        size_t      length = 0;
-        const char* chars  = JS_ToCStringLen(ctx, &length, argv[i]);
-        if (chars != nullptr) {
-            out.assign(chars, length);
-            JS_FreeCString(ctx, chars);
-        } else if (JS_HasException(ctx)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-        }
+        if (i < argc) ReadJsText(ctx, argv[i], out);
         return out;
     };
     const auto num = [&](int i) -> double {
         double d = 0.0;
-        if (i < argc && JS_ToFloat64(ctx, &d, argv[i]) < 0) {
-            d = 0.0;
-            if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
-        }
+        if (i < argc) ReadJsNumber(ctx, argv[i], d);
         return d;
     };
     const auto has = [&](int i) { return i < argc && ! JS_IsUndefined(argv[i]); };
@@ -2201,8 +2173,13 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         for (uint32_t i = 0; i < 16; ++i) JS_SetPropertyUint32(ctx, out, i, JS_NewFloat64(ctx, m.data()[i]));
         return out;
     }
-    case kNative_createFromTemplate:
-        return text(rt_ != nullptr ? rt_->CreateLayerFromTemplate(str(0), str(1), str(2)) : std::string());
+    case kNative_createFromTemplate: {
+        const auto optional_vec = [&](int i) -> std::optional<linalg::Vector3f> {
+            return has(i) ? std::optional(vec3(i)) : std::nullopt;
+        };
+        return text(rt_ ? rt_->CreateLayerFromTemplate(str(0), str(1), str(2),
+                    { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }) : std::string());
+    }
     case kNative_createText:
         return text(rt_ != nullptr ? rt_->CreateTextLayer(str(0), str(1)) : std::string());
     case kNative_renameLayer: return boolean(rt_ != nullptr && rt_->RenameLayer(str(0), str(1)));
@@ -2688,14 +2665,6 @@ bool CreateProgram(ProgramCore& core, bool scene, const std::string& source, con
     return true;
 }
 
-ScriptProgramCapabilities CapabilitiesOf(int bits) {
-    ScriptProgramCapabilities caps;
-    caps.update          = (bits & 1) != 0;
-    caps.cursor_handlers = static_cast<uint8_t>((bits >> 1) & 63);
-    caps.animation_event = (bits & 128) != 0;
-    return caps;
-}
-
 void DispatchCursor(ProgramCore& core, const ScriptProgramCapabilities& caps, ScriptCursorEvent event,
                     const ScriptHostContext& host, bool needs_capability) {
     if (! core.Usable() || core.destroyed) return;
@@ -2808,7 +2777,7 @@ PropertyScriptProgram::PropertyScriptProgram(
                         setting_animation_reference)) {
         return;
     }
-    m_capabilities = CapabilitiesOf(capabilities);
+    m_capabilities = ScriptProgramCapabilities::FromMask(capabilities);
     auto&     e      = *m_state->engine;
     CallScope scope(e, runtime, e.limits.call_budget_ms);
     WriteParams(*m_state);
@@ -3002,7 +2971,7 @@ SceneScriptProgram::SceneScriptProgram(SceneRuntimeContext& runtime, std::string
     if (! CreateProgram(*m_state, true, script_source, m_layer_name, host_context, -1, capabilities)) {
         return;
     }
-    m_capabilities = CapabilitiesOf(capabilities);
+    m_capabilities = ScriptProgramCapabilities::FromMask(capabilities);
     // The script's top level has run; now `init`, the notices and the `load` listeners.
     auto&     e = *m_state->engine;
     CallScope scope(e, &runtime, e.limits.creation_budget_ms);
@@ -3104,6 +3073,10 @@ void ScriptEngine::SetLimits(const ScriptLimits& limits) {
 
 ScriptLimits ScriptEngine::Limits() const {
     return m_context != nullptr ? m_context->limits : ScriptLimits {};
+}
+
+bool ScriptEngine::IsCalling(const SceneRuntimeContext& scene) const {
+    return m_context->call_depth != 0 && m_context->runtime == &scene;
 }
 
 void ScriptEngine::ResetStartupMetrics() { g_startup_metrics = ScriptStartupMetrics {}; }
