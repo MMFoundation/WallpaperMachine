@@ -16,7 +16,7 @@ enum WallpaperPlaybackPreflight {
             case .undecodableVideo:
                 return String(localized: "This video cannot be decoded. Import a complete, playable video file before applying it.")
             case .missingSceneEntry:
-                return String(localized: "This wallpaper’s scene entry cannot be read: its scene package and its scene file are both missing or unreadable. The download may be incomplete, or the Workshop item is not a scene wallpaper. If you downloaded it, choose Reinstall from Workshop…. If you imported it, import the original project again.")
+                return String(localized: "This wallpaper’s scene entry cannot be read: its scene package and its scene file are both missing or unreadable. The download may be incomplete, or the Workshop item is not a scene wallpaper. Choose Reinstall from Workshop… if you downloaded it, or import the original project again if you imported it.")
             case .missingSceneAssets:
                 return String(localized: "This wallpaper is downloaded, but Wallpaper Engine’s shared scene resources are not installed. Choose Get shared resources in the wallpaper’s details, or go to Settings → Library & Steam.")
             case .missingWebEntry:
