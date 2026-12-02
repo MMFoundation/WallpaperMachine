@@ -634,7 +634,10 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   wording: a scene folder that has nothing to load and lacks the file its manifest
   names as well is an incomplete copy, and its failure names that file, chosen by
   hand or downloaded, replacing or not, while the failure for a folder that keeps
-  a Windows program there names none. Where a chosen folder is searched (a
+  a Windows program there names none. The project's own manifest is no scene file:
+  an entry called `project.exe` is refused both ways (whole and no scene with the
+  program there, incomplete without it), and imported with `project.pkg` beside it
+  or as `sub/project.exe` beside `sub/project.json`. Where a chosen folder is searched (a
   Steam library, `steamapps`, a Wallpaper Engine install or a copy of it, its
   `projects` folder and either half), a chosen `project.json`, `scene.json` or
   `.pkg` standing for its folder, and links refused in the file, its folder and
@@ -671,15 +674,21 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   the name, a dot in a folder's name and a trailing slash start none. The expected
   names are the ones the scene engine's own resolver gives
   (`Renderer/Engine/src/SceneSourceResolver.cpp`). That resolver is not run
-  here, so a change to its rule is not caught by these tests.
+  here, so a change to its rule is not caught by these tests. In a project's folder
+  the project's own manifest is never the scene file, which the file system decides:
+  an entry called `project` under any extension or with `./` before it has none, the
+  same name in a folder below keeps its own, and another spelling of the name is the
+  manifest exactly where the volume takes it for the same file.
 - `WallpaperPlaybackPreflightTests` — what a library wallpaper must have before
   any display changes to it: a video a readable, nonempty file in a format
   something plays (the refusal names the format), a web page its entry, and other
   kinds nothing. A scene needs the package or the scene file its entry resolves
   to: one that keeps a Windows program there is refused before the shared
-  resources are read, and one that brings either file passes (the usual names,
+  resources are read, as is one whose entry resolves to the project's own manifest,
+  and one that brings either file passes (the usual names,
   another entry name, a type in another case, a manifest without `file`, an entry
-  without an extension, a space after the entry's last dot) once the shared
+  without an extension, a space after the entry's last dot, a package beside an entry
+  called `project`, a `project.json` in a folder below) once the shared
   resources stand in under a temporary home, with the renderer pointed at them. A
   missing, unparsable or oversized manifest fails. Not covered: the engine loading
   what passes.
@@ -767,7 +776,9 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   no read without the shared resources) and records what it found; a scene's entry row read
   from what its entry resolves to (a program the manifest names is no entry and is not handed
   to the renderer, a package named after the entry is left for the renderer to read, an entry
-  without an extension is the scene file of that name). They do not establish
+  without an extension is the scene file of that name; the project's own manifest is no entry
+  for one called `project` and is not handed to the renderer either, while a package beside
+  it and a `project.json` in a folder below are). They do not establish
   complete scene or on-screen compatibility: the probe itself is the renderer's
   (`scene_capability_probe_test`, `tests::scene_capability` in the bridge).
 - `SceneDrawVerdictsTests` — a drawn scene remembered across launches for the same build
@@ -2029,7 +2040,9 @@ holds the setting (off by default, kept). The bridge's own bookkeeping is in the
 `property_preview` tests ([renderer](renderer.md)).
 `WallpaperPreviewRequestTests` — installed-path bounds, symlink escape, stale
 manifests, resource checks, a scene whose entry is a program refused until the
-package that entry resolves to is there, an entry without an extension found as
+package that entry resolves to is there, one whose entry resolves to the project's own
+manifest refused the same way while a `project.json` in a folder below is accepted, an
+entry without an extension found as
 its `.json`, copying unapplied values without changing bridge
 state, asking the bridge for the steps of a drag until it ends, and naming the pictures
 and files a preview holds. `WebWallpaperPreviewSurfaceTests`

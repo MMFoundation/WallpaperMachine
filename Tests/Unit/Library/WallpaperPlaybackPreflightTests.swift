@@ -52,6 +52,14 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         await assertFailure(.missingSceneEntry)
     }
 
+    /// An entry called `project` resolves to `project.json`, and the file of that name in the folder
+    /// is the manifest itself, which holds no scene.
+    func testAScenesOwnManifestIsNotItsSceneFile() async throws {
+        try write(["type": "scene", "file": "project.exe"])
+        try Data("MZ".utf8).write(to: library.appendingPathComponent("item/project.exe"))
+        await assertFailure(.missingSceneEntry)
+    }
+
     /// The other side of that refusal: a scene that brings its package or its scene file, under the
     /// name the renderer resolves from its manifest, is never held back for its entry.
     func testASceneThatBringsItsPackageOrSceneFilePasses() async throws {
@@ -63,12 +71,16 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
             (["type": "Scene", "file": "main"], "main.json"),
             (["type": "scene", "file": "custom.json"], "custom.pkg"),
             (["type": "scene", "file": "scene.v1 final"], "scene.pkg"),
+            (["type": "scene", "file": "project.exe"], "project.pkg"),
+            (["type": "scene", "file": "sub/project.exe"], "sub/project.json"),
         ]
         for scene in scenes {
             let folder = library.appendingPathComponent("item", isDirectory: true)
             try? FileManager.default.removeItem(at: folder)
             try write(scene.manifest)
-            try Data("content".utf8).write(to: folder.appendingPathComponent(scene.file))
+            let file = folder.appendingPathComponent(scene.file)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("content".utf8).write(to: file)
             do { try await check() } catch {
                 XCTFail("\(scene.manifest) holding \(scene.file) was refused: \(error)")
             }

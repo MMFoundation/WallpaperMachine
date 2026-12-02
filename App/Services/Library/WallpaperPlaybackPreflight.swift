@@ -97,9 +97,9 @@ enum WallpaperPlaybackPreflight {
     /// program there, or whose download is incomplete, is refused before any display changes.
     @MainActor
     private static func checkScene(folder: URL, entry: String) throws {
-        let resolved = SceneEntryPaths.resolved(for: entry)
+        let resolved = SceneEntryPaths.resolved(for: entry, in: folder)
         guard readableFile(folder.appendingPathComponent(resolved.package))
-                || readableFile(folder.appendingPathComponent(resolved.description)) else {
+                || resolved.description.map({ readableFile(folder.appendingPathComponent($0)) }) == true else {
             throw Failure.missingSceneEntry
         }
         let assets = ClientPaths.assetsURL

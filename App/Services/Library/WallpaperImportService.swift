@@ -1031,8 +1031,8 @@ actor WallpaperImportService {
             // The renderer resolves a scene's entry with its extension replaced by `.pkg`, and the same
             // name as `.json` beside it, so check exactly those: a Workshop item that ships a Windows
             // program in their place used to import and then fail in the engine when it was applied.
-            let resolved = SceneEntryPaths.resolved(for: entry)
-            let loadable = isRegularContent(resolved.package) || isRegularContent(resolved.description)
+            let resolved = SceneEntryPaths.resolved(for: entry, in: root)
+            let loadable = isRegularContent(resolved.package) || resolved.description.map(isRegularContent) == true
             // Such an item holds the file its manifest names, so copying more would not help. A folder
             // that lacks that file as well is an incomplete copy, and is told what is missing below.
             guard loadable || !present else {

@@ -129,6 +129,28 @@ final class WallpaperPreviewRequestTests: XCTestCase {
         XCTAssertEqual(validated, request)
     }
 
+    /// An entry called `project` resolves to `project.json`, and the file of that name in the folder
+    /// is the manifest itself, which holds no scene.
+    func testASceneIsNotPreviewedFromItsOwnManifest() async throws {
+        try installSharedResources()
+        try writeProject(type: "scene", entry: "project.exe")
+        try Data("MZ".utf8).write(to: project.appendingPathComponent("project.exe"))
+        let request = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "project.exe"))
+        let loader = WallpaperPreviewLoader(libraryURL: library)
+        do { _ = try await loader.validate(request); XCTFail("the manifest was accepted as the scene") } catch {}
+        // A package named after the entry is still its content.
+        try Data("PKGV".utf8).write(to: project.appendingPathComponent("project.pkg"))
+        let packed = try await loader.validate(request)
+        XCTAssertEqual(packed, request)
+        // So is a project.json in a folder below, which is no manifest.
+        try writeProject(type: "scene", entry: "sub/project.exe")
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: project.appendingPathComponent("sub/project.json"))
+        let below = try WallpaperPreviewRequest(descriptor(kind: .projectScene, entry: "sub/project.exe"))
+        let nested = try await loader.validate(below)
+        XCTAssertEqual(nested, below)
+    }
+
     func testASceneEntryWithoutAnExtensionIsNotTakenForAMissingEntry() async throws {
         try installSharedResources()
         try writeProject(type: "scene", entry: "main")

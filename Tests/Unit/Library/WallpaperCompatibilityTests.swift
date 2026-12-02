@@ -227,7 +227,8 @@ final class WallpaperCompatibilityTests: XCTestCase {
 
   /// A scene's entry is what the renderer resolves from its manifest: the package or the scene file
   /// named after the entry, never the file the manifest happens to name. An item that keeps a
-  /// program there has no entry, and the renderer is not asked to read it.
+  /// program there has no entry, and the renderer is not asked to read it. The manifest itself is
+  /// never that scene file, though an entry called `project` resolves to its name.
   func testASceneEntryIsThePackageOrSceneFileTheRendererResolves() async throws {
     let assets = try installSharedScene()
     let reads = ProbeRecorder()
@@ -243,7 +244,9 @@ final class WallpaperCompatibilityTests: XCTestCase {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try JSONSerialization.data(withJSONObject: ["type": "scene", "file": entry])
         .write(to: folder.appendingPathComponent("project.json"))
-      try Data("content".utf8).write(to: folder.appendingPathComponent(file))
+      let held = folder.appendingPathComponent(file)
+      try FileManager.default.createDirectory(at: held.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("content".utf8).write(to: held)
       return status(await service.check(context(kind: .scene)), "entry")
     }
 
@@ -258,6 +261,17 @@ final class WallpaperCompatibilityTests: XCTestCase {
     XCTAssertEqual(loose, .ok, "an entry without an extension is the scene file of that name")
     read = await reads.count
     XCTAssertEqual(read, 2, "both were handed to the renderer")
+
+    let manifest = try await entryStatus(entry: "project.exe", holding: "project.exe")
+    XCTAssertEqual(manifest, .unavailable, "project.json is the manifest, not this entry's scene file")
+    read = await reads.count
+    XCTAssertEqual(read, 2, "so the renderer is not asked to read it either")
+    let packedBesideIt = try await entryStatus(entry: "project.exe", holding: "project.pkg")
+    XCTAssertEqual(packedBesideIt, .unknown, "a package named after the entry still stands for it")
+    let below = try await entryStatus(entry: "sub/project.exe", holding: "sub/project.json")
+    XCTAssertEqual(below, .ok, "a project.json in a folder below is no manifest")
+    read = await reads.count
+    XCTAssertEqual(read, 4, "and both of those were handed to the renderer")
   }
 
   func testWebWallpapersHaveALockScreenRoute() async throws {

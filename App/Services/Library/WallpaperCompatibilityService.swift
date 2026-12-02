@@ -140,9 +140,9 @@ actor WallpaperCompatibilityService {
       append("project", context.supported ? .ok : .unavailable, String(localized: "Installed project"),
              context.supported ? String(localized: "The installed manifest has a declared entry file.")
              : String(localized: "The library reports this project type as unsupported."))
-      let scenePaths = SceneEntryPaths.resolved(for: entry)
+      let scenePaths = SceneEntryPaths.resolved(for: entry, in: root)
       let sceneDescription = context.kind == .scene
-        && Self.readableRegular(root.appendingPathComponent(scenePaths.description))
+        && scenePaths.description.map { Self.readableRegular(root.appendingPathComponent($0)) } == true
       // A scene plays from its resolved content, never from whatever file its manifest names, so a
       // declared program is not a readable entry here even when the file exists.
       let entryReadable = context.kind == .scene ? sceneDescription : Self.readableRegular(file)

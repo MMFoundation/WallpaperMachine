@@ -98,8 +98,8 @@ actor WallpaperPreviewLoader {
     /// A scene keeps its entry inside a package or under the name the renderer resolves, so a
     /// readable declared entry is not the only way its content can be present.
     private static func sceneContentExists(for entry: String, in root: URL) -> Bool {
-        let resolved = SceneEntryPaths.resolved(for: entry)
-        return [resolved.package, resolved.description].contains { path in
+        let resolved = SceneEntryPaths.resolved(for: entry, in: root)
+        return [resolved.package, resolved.description].compactMap { $0 }.contains { path in
             let url = root.appendingPathComponent(path).resolvingSymlinksInPath()
             return contains(url, in: root) && readableFile(url)
         }

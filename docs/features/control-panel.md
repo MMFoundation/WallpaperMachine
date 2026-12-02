@@ -1301,7 +1301,8 @@ same name as `.json` beside it. A Workshop item that ships a Windows program in
 their place is reported and never installed. One already in the library is refused
 when it is applied, before any display changes, and when it is previewed, and its
 [Compatibility check](wallpaper-properties.md#compatibility-check) reads the entry
-as missing.
+as missing. The project's own `project.json` is never that `.json`, because it holds
+no scene: an entry called `project.exe` has to bring `project.pkg`.
 A Workshop preset folder is imported as one self-contained wallpaper
 built on its base, found next to it (a Steam library) or already in the library; see
 [Workshop presets](workshop-downloads.md#workshop-presets). Files and folders dropped on

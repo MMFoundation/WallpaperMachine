@@ -63,4 +63,30 @@ final class SceneEntryPathsTests: XCTestCase {
         XCTAssertEqual(folder.package, "scene.json/.pkg")
         XCTAssertEqual(folder.description, "scene.json/.json")
     }
+
+    /// An entry called `project` resolves to `project.json`, which in the project's own folder is
+    /// the manifest and holds no scene, so it is not offered as the scene file there. The file
+    /// system says which file that is: the same name in a folder below is another file, and another
+    /// spelling is the manifest exactly where the volume takes it for the same file.
+    func testTheProjectsOwnManifestIsNeverItsSceneFile() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("scene-entry-paths-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["project.json", "scene.json", "sub/project.json"] {
+            try Data("{}".utf8).write(to: folder.appendingPathComponent(name))
+        }
+
+        for entry in ["project.exe", "project.json", "project", "./project.exe"] {
+            let resolved = SceneEntryPaths.resolved(for: entry, in: folder)
+            XCTAssertNil(resolved.description, entry)
+            XCTAssertEqual(resolved.package, SceneEntryPaths.resolved(for: entry).package, entry)
+        }
+        XCTAssertEqual(SceneEntryPaths.resolved(for: "sub/project.exe", in: folder).description, "sub/project.json")
+        XCTAssertEqual(SceneEntryPaths.resolved(for: "scene.json", in: folder).description, "scene.json")
+
+        let respelled = SceneEntryPaths.resolved(for: "Project.exe", in: folder).description
+        let sameFile = FileManager.default.fileExists(atPath: folder.appendingPathComponent("Project.json").path)
+        XCTAssertEqual(respelled == nil, sameFile, "another spelling is the manifest where the volume says so")
+    }
 }

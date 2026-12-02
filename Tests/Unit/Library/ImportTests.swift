@@ -961,7 +961,11 @@ final class ImportTests: XCTestCase {
     private func downloadedScene(_ id: String, staging: URL, entry: String, files: [String: String]) throws -> URL {
         let folder = staging.appendingPathComponent("steamapps/workshop/content/431960/\(id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for (name, content) in files { try Data(content.utf8).write(to: folder.appendingPathComponent(name)) }
+        for (name, content) in files {
+            let file = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: file)
+        }
         try JSONSerialization.data(withJSONObject: ["type": "scene", "file": entry])
             .write(to: folder.appendingPathComponent("project.json"))
         return folder
@@ -1028,6 +1032,37 @@ final class ImportTests: XCTestCase {
                 }
             }
             XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent(id).path), entry)
+        }
+    }
+
+    /// An entry called `project` resolves to `project.json`, and the file of that name in the folder
+    /// is the manifest itself, which holds no scene: such an item used to import and then fail in
+    /// the engine. It is refused like any scene with nothing to load, as whole and still no scene
+    /// when the named file is there, and for the file it lacks when it is not. A package named after
+    /// the entry still stands for it, and so does a `project.json` in a folder below, which is no
+    /// manifest.
+    func testAScenesOwnManifestIsNotItsSceneFile() async throws {
+        let refused: [(id: String, files: [String: String], incomplete: Bool)] = [
+            ("338", ["project.exe": "MZ"], false),
+            ("339", [:], true),
+        ]
+        for (id, files, incomplete) in refused {
+            let folder = try downloadedScene(id, staging: root.appendingPathComponent("download-\(id)"),
+                                             entry: "project.exe", files: files)
+            let report = try await importReport(of: folder)
+            XCTAssertEqual(report.importedIDs, [], "holding \(files.keys.sorted())")
+            XCTAssertEqual(report.failures.count, 1, "holding \(files.keys.sorted())")
+            XCTAssertEqual(report.failures.first?.contains("project.exe"), incomplete, "\(report.failures)")
+        }
+        let accepted: [(id: String, entry: String, file: String)] = [
+            ("340", "project.exe", "project.pkg"),
+            ("341", "sub/project.exe", "sub/project.json"),
+        ]
+        for (id, entry, file) in accepted {
+            let folder = try downloadedScene(id, staging: root.appendingPathComponent("download-\(id)"),
+                                             entry: entry, files: [file: "content"])
+            let ids = try await idsImported(from: folder)
+            XCTAssertEqual(ids, [id], "\(entry) beside \(file)")
         }
     }
 
