@@ -67,7 +67,7 @@ extension PanelController {
   /// pointer rests on one, instead of every tile on screen playing. Applies to the grid at once.
   func setLibraryPreviewsOnHover(_ onHover: Bool) async throws {
     try await change {
-      defaults.set(onHover, forKey: PanelPreferences.libraryPreviewsOnHoverKey)
+      PanelPreferences.setLibraryPreviewsOnHover(onHover, in: defaults)
       refreshSystemReadings()
       library.previewModeChanged()
     }

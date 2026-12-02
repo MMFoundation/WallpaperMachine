@@ -143,6 +143,7 @@ enum StatusPanelModel {
         /// The installed wallpapers in library order.
         var library: [Wallpaper]
         var favorites: Set<String> = []
+        var playsPreviewsOnHover = false
         /// What holds wallpapers still besides the user's Pause; nil while nothing does.
         var hold: Hold? = nil
         /// Displays with a wallpaper switch waiting or running.

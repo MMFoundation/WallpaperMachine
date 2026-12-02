@@ -45,7 +45,12 @@ struct WPMdl {
     };
 
     struct Mesh {
-        std::string mat_json_file; // material the mesh is drawn with
+        std::string              mat_json_file; // default material (skin 0)
+        std::vector<std::string> alternate_materials;
+        const std::string& MaterialForSkin(int32_t skin) const {
+            if (skin <= 0 || static_cast<size_t>(skin) > alternate_materials.size()) return mat_json_file;
+            return alternate_materials[static_cast<size_t>(skin) - 1];
+        }
         // Flag words as they are stored in the file.
         uint32_t flag_a { 0 };
         bool     has_flag_a2_one { false };

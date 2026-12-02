@@ -7,7 +7,8 @@ import Observation
 final class LockScreenWallpaperService {
   private(set) var isEnabled = false
   private(set) var isRequested = false
-  private(set) var isBusy = false
+  private(set) var isChangingSettings = false
+  var isBusy: Bool { work != nil }
   private(set) var status = String(localized: "Off")
   private(set) var errorMessage: String?
   private(set) var screenSaverRequested = false
@@ -325,7 +326,6 @@ final class LockScreenWallpaperService {
 
   func setEnabled(_ enabled: Bool) {
     guard !stopping else { return }
-    resetAutomaticRecovery()
     isRequested = enabled
     dropRepairOfferIfNothingIsRequested()
     updateMonitor()
@@ -334,14 +334,12 @@ final class LockScreenWallpaperService {
       lockScreenPreferences.switchOff()
     }
     onAvailabilityChanged?()
-    refresh(retryingLockScreen: true)
+    applySettingsChange(retryingLockScreen: true)
   }
 
   func setScreenSaverEnabled(_ enabled: Bool) {
     guard !stopping else { return }
-    cancelExtensionPreparation()
-    copyRecoveryAttempted = false
-    resetAutomaticRecovery()
+    resetExtensionPreparation()
     screenSaverRequested = enabled
     dropRepairOfferIfNothingIsRequested()
     updateMonitor()
@@ -350,7 +348,7 @@ final class LockScreenWallpaperService {
       screenSaverPreferences.switchOff()
     }
     onAvailabilityChanged?()
-    refresh()
+    applySettingsChange(retryingLockScreen: false)
   }
 
   func setWallpaper(_ id: String?, lockScreen: Bool) {
@@ -410,9 +408,8 @@ final class LockScreenWallpaperService {
       screenSaverPreferences.removeSources()
     }
     guard changed, lockScreen ? isRequested : screenSaverRequested else { return }
-    resetAutomaticRecovery()
     ledger.forceRepublish = true
-    refresh(retryingLockScreen: lockScreen)
+    applySettingsChange(retryingLockScreen: lockScreen)
   }
 
   private func commitSources(_ sources: LockScreenModeSources, lockScreen: Bool) {
@@ -426,9 +423,8 @@ final class LockScreenWallpaperService {
       screenSaverPreferences.store(sources)
     }
     guard lockScreen ? isRequested : screenSaverRequested else { return }
-    resetAutomaticRecovery()
     ledger.forceRepublish = true
-    refresh(retryingLockScreen: lockScreen)
+    applySettingsChange(retryingLockScreen: lockScreen)
   }
 
   /// A click on the Retry button of the lock-screen row (`lockScreen`) or the screen-saver
@@ -436,17 +432,24 @@ final class LockScreenWallpaperService {
   /// click on that button, not for the monitor, a snapshot refresh, a relaunch or a switch.
   func retry(lockScreen: Bool) {
     guard !stopping else { return }
-    resetAutomaticRecovery()
     electionRepairArmed = electionRepairOffered
-    refresh(retryingLockScreen: lockScreen)
+    applySettingsChange(retryingLockScreen: lockScreen)
   }
 
-  /// A switch or a Retry click starts over: no retry back-off, renderer loss count or pending
-  /// renderer failure carries into it.
-  private func resetAutomaticRecovery() {
+  private func applySettingsChange(retryingLockScreen: Bool) {
+    isChangingSettings = true
     transientRetry.reset()
     rendererWatch.forgetExits()
     rendererFailure = nil
+    if retryingLockScreen {
+      resetExtensionPreparation()
+      // The committed display mapping must survive a retry for disable during wake.
+      if lockScreenActivationError != nil { ledger.lastLockScreenRequested = nil }
+      lockScreenActivationError = nil
+      errorMessage = nil
+      transientRetry.runNow()
+    }
+    refresh()
   }
 
   /// The offer belongs to a failure shown in a row; with both modes off no row shows one.
@@ -454,28 +457,22 @@ final class LockScreenWallpaperService {
     if !anyRequested { electionRepairOffered = false }
   }
 
-  func refresh(retryingLockScreen: Bool = false) {
+  func refresh() {
     guard !stopping else { return }
-    if retryingLockScreen || (!isBusy && !canRefreshAutomatically) {
-      cancelExtensionPreparation()
-      copyRecoveryAttempted = false
-    }
-    if retryingLockScreen {
-      // The committed display mapping must survive a retry for disable during wake.
-      if lockScreenActivationError != nil { ledger.lastLockScreenRequested = nil }
-      lockScreenActivationError = nil
-      errorMessage = nil
-      transientRetry.runNow()
-    }
+    if !isBusy && !canRefreshAutomatically { resetExtensionPreparation() }
     generation &+= 1
     let revision = generation
     let previous = work
     previous?.cancel()
-    isBusy = true
     work = Task { [weak self] in
       await previous?.value
       guard let self, !Task.isCancelled, self.generation == revision else { return }
       await self.update(revision: revision)
+      guard self.generation == revision else { return }
+      self.work = nil
+      self.isChangingSettings = false
+      self.electionRepairArmed = false
+      self.updateMonitor()
     }
   }
 
@@ -527,7 +524,10 @@ final class LockScreenWallpaperService {
     cancelExtensionPreparation()
     work?.cancel()
     await work?.value
-    work = nil
+    defer {
+      work = nil
+      isChangingSettings = false
+    }
     do {
       try await restoreNativeSelection()
       ownsDesktopProvider = false
@@ -538,10 +538,8 @@ final class LockScreenWallpaperService {
       // The native journal can restore a poster. Its owner must then
       // restore the user's original after WallpaperAgent has reloaded.
       try await restoringDesktop()
-      isBusy = false
     } catch {
       stopping = false
-      isBusy = false
       errorMessage = error.localizedDescription
       status = String(localized: "Restoration failed — quit cancelled")
       if screenSaverRequested {
@@ -559,15 +557,6 @@ final class LockScreenWallpaperService {
     // update. Capture a disable before this update replaces the manifest, including during that wait.
     var disablingPublishedMode = ledger.disables(lockScreen: isRequested, screenSaver: screenSaverRequested)
     var currentRetryTarget: LockScreenPublishTarget?
-    defer {
-      if generation == revision {
-        isBusy = false
-        // A click's repair is for the update that follows it; an update that never needed the
-        // renderer (nothing applied yet) must not leave it behind for a later refresh.
-        electionRepairArmed = false
-        updateMonitor()
-      }
-    }
     do {
       guard try await beginUpdate() else { return }
       let resolution = try await sceneResolver.resolve {
@@ -621,8 +610,10 @@ final class LockScreenWallpaperService {
     // Use the last committed mapping to relinquish only the disabled mode.
     try await relinquishModes(lockScreen: isRequested, screenSaver: screenSaverRequested)
     guard (isRequested && lockScreenActivationError == nil) || screenSaverRequested else {
-      status = String(localized: "Restoring system wallpapers…")
-      screenSaverStatus = status
+      if isChangingSettings {
+        status = String(localized: "Restoring system wallpapers…")
+        screenSaverStatus = status
+      }
       try await deactivate()
       updateStatuses(LockScreenConfiguration(scenes: []))
       return false
@@ -671,10 +662,10 @@ final class LockScreenWallpaperService {
     for (content, record) in resolution.scenes {
       guard let uuid = displayUUID(record.displayId) else {
         // Keep the last complete mapping while Core Graphics settles during wake.
-        if isRequested, errorMessage == nil {
+        if showsLockScreenProgress, errorMessage == nil {
           status = String(localized: "Waiting for committed wallpapers…")
         }
-        if screenSaverRequested, screenSaverError == nil {
+        if showsScreenSaverProgress, screenSaverError == nil {
           screenSaverStatus = String(localized: "Waiting for committed wallpapers…")
         }
         AppLog.debug("Native wallpaper topology pending: display \(record.displayId) is not online")
@@ -715,11 +706,18 @@ final class LockScreenWallpaperService {
     return true
   }
 
+  private var showsLockScreenProgress: Bool {
+    isRequested && (isChangingSettings || (!isEnabled && errorMessage == nil))
+  }
+  private var showsScreenSaverProgress: Bool {
+    screenSaverRequested && (isChangingSettings || (!screenSaverEnabled && screenSaverError == nil))
+  }
+
   /// Stages `inputs` off the main actor at utility priority; cancelling the update cancels it.
   private func stage(_ inputs: [LockScreenPublishInput]) async throws -> LockScreenAssetPublisher.Prepared {
     try selection.checkCompatibility()
-    if isRequested { status = String(localized: "Preparing committed wallpapers…") }
-    if screenSaverRequested { screenSaverStatus = String(localized: "Preparing committed wallpapers…") }
+    if showsLockScreenProgress { status = String(localized: "Preparing committed wallpapers…") }
+    if showsScreenSaverProgress { screenSaverStatus = String(localized: "Preparing committed wallpapers…") }
     let root = exchange
     let userAssets = UserAssetStorage.managedRootURL
     let sceneStorage = ClientPaths.sceneStorageURL
@@ -738,8 +736,8 @@ final class LockScreenWallpaperService {
   /// when a newer request, or no request at all, owns the update once that is done.
   private func registerExtension(before configuration: LockScreenConfiguration, revision: UInt64) async throws -> Bool {
     guard ledger.activatesMode(configuration) else { return true }
-    if isRequested { status = String(localized: "Checking the system wallpaper renderer…") }
-    if screenSaverRequested { screenSaverStatus = String(localized: "Checking the system wallpaper renderer…") }
+    if showsLockScreenProgress { status = String(localized: "Checking the system wallpaper renderer…") }
+    if showsScreenSaverProgress { screenSaverStatus = String(localized: "Checking the system wallpaper renderer…") }
     // A snapshot refresh cancels its waiter, not the shared registration work.
     // Keep the result until publication so the next waiter cannot restart it.
     if extensionPreparation == nil {
@@ -808,7 +806,7 @@ final class LockScreenWallpaperService {
     // waits for its desktop-backed surfaces to produce real pixels.
     guard configuration.lockScreenEnabled else { return configuration }
     var configuration = configuration
-    status = String(localized: "Waiting for the system wallpaper renderer…")
+    if showsLockScreenProgress { status = String(localized: "Waiting for the system wallpaper renderer…") }
     do {
       try await awaitReadiness(configuration)
     } catch let error as LockScreenReadinessReader.RendererUnavailable
@@ -1021,6 +1019,11 @@ final class LockScreenWallpaperService {
       ownsDesktopProvider = false
       try afterDeactivation?()
     }
+  }
+
+  private func resetExtensionPreparation() {
+    cancelExtensionPreparation()
+    copyRecoveryAttempted = false
   }
 
   private func cancelExtensionPreparation() {

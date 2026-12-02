@@ -18,6 +18,10 @@ enum InspectorWording {
     return parts.joined(separator: " · ")
   }
 
+  static func dateAdded(_ date: Date, locale: Locale? = nil) -> String {
+    date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale ?? PanelLocale.shared.locale))
+  }
+
   /// "3 times · 2 hr 15 min", or "Not used yet" when the wallpaper has no recorded usage.
   static func usageLine(_ stats: WallpaperUsageStats) -> String {
     guard stats.hasUsage else { return L("Not used yet") }

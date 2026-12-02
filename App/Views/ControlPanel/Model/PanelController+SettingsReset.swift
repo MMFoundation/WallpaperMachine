@@ -60,7 +60,7 @@ extension PanelController {
       await attempt { try await store.setLaunchAtLoginAsync(enabled: false) }
     }
     defaults.removeObject(forKey: PanelPreferences.hideAfterActivatingKey)
-    defaults.removeObject(forKey: PanelPreferences.libraryPreviewsOnHoverKey)
+    PanelPreferences.setLibraryPreviewsOnHover(nil, in: defaults)
     MenuBarIconVisibility.save(true, in: defaults)
     StatusItemClick.save(.panel, in: defaults)
     MenuBarEnergyPreference.save(false, in: defaults)

@@ -71,6 +71,8 @@ final class InspectorRenderTests: InspectorTestCase {
     try await prepare(fixture)
     var row = try XCTUnwrap(fixture.controller.libraryRow(id: InspectorRenderFixture.selected))
     row.resolution = "3840 × 2160"
+    let addedAt = Date(timeIntervalSince1970: 1_700_000_000)
+    row.addedAt = addedAt
     row.tags = ["Scene", "3840 x 2160", "Anime", "Nature", "Everyone", "Approved", "Audio responsive", "Customizable", "作者のタグ"]
     for language in AppLanguage.supported.map(\.tag) {
       let languages = AppLanguageStore(defaults: TemporaryDefaults.makeForCurrentTest().defaults, systemLanguages: [language])
@@ -95,6 +97,9 @@ final class InspectorRenderTests: InspectorTestCase {
         for tag in row.tags { XCTAssertTrue(text.contains(tag), "\(language): every original tag must be visible") }
         XCTAssertTrue(text.contains(L("Resolution")))
         XCTAssertTrue(text.contains("3840 × 2160"))
+        XCTAssertTrue(text.contains(L("Date added")))
+        XCTAssertTrue(text.contains(InspectorWording.dateAdded(addedAt, locale: PanelLocale.shared.locale)), language)
+        XCTAssertTrue(elements.contains { $0.identifier == "inspector.added" })
         XCTAssertTrue(text.contains(L("Usage")))
         XCTAssertTrue(text.contains(InspectorWording.usageLine(WallpaperUsageStats(useCount: 12, totalSeconds: 53 * 3_600))))
         XCTAssertLessThanOrEqual(hosting.sizeThatFits(in: size).width, size.width + 1)
@@ -104,6 +109,25 @@ final class InspectorRenderTests: InspectorTestCase {
       }
     }
     await fixture.shutdown()
+  }
+
+  func testTheHeaderOmitsDateAddedWhenOnlyAWorkshopUpdateDateIsKnown() async throws {
+    let fixture = try InspectorRenderFixture()
+    addTeardownBlock { @MainActor in await fixture.shutdown() }
+    let entry = try XCTUnwrap(fixture.store.librarySnapshot.wallpapers.first)
+    let update = WorkshopItem(
+      id: entry.id, title: entry.title, creator: "", summary: "", previewURL: nil,
+      tags: [], size: 0, subscriptions: 0, timeUpdated: Date(timeIntervalSince1970: 1_800_000_000))
+    let row = LibraryRow.make(entry, isActive: false, covers: [:], metrics: nil, update: update, energy: nil)
+    XCTAssertNil(row.addedAt)
+    let (window, view) = fixture.host(size: NSSize(width: 320, height: 800)) {
+      InspectorHeader(row: row, applyIsPrimary: true)
+    }
+    defer { window.contentView = nil }
+    try await settle()
+    let elements = AccessibilityElement.everything(in: view)
+    XCTAssertTrue(elements.contains { $0.text == entry.title })
+    XCTAssertFalse(elements.contains { $0.identifier == "inspector.added" || $0.text == L("Date added") })
   }
 
   func testTheInspectorAcceptsTheWindowItIsGivenInEveryLanguageAndAppearance() async throws {

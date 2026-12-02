@@ -195,8 +195,6 @@ TYPE_ALLOWLIST = {
         "backlog: Shell",
     "App/Views/ControlPanel/Shell/PanelIdentity.swift":
         "backlog: Shell",
-    "App/Views/ControlPanel/Shell/PanelTabs.swift":
-        "backlog: Shell",
     "App/Views/ControlPanel/Shell/RecentlyUsedPopover.swift":
         "backlog: Shell",
     "App/Views/ControlPanel/WallpaperPreviewWindow.swift":

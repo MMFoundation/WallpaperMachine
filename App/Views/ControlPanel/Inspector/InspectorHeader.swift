@@ -37,6 +37,15 @@ struct InspectorHeader: View {
           .font(.panel(.callout))
           .foregroundStyle(theme.surface.muted.color)
         }
+        if let addedAt = row.addedAt {
+          LabeledContent("Date added") {
+            Text(verbatim: InspectorWording.dateAdded(addedAt))
+              .textSelection(.enabled)
+          }
+          .font(.panel(.callout))
+          .foregroundStyle(theme.surface.muted.color)
+          .accessibilityIdentifier("inspector.added")
+        }
         InspectorUsageRow(wallpaperID: row.id)
         if let rating = row.energy {
           VStack(alignment: .leading, spacing: 4) {

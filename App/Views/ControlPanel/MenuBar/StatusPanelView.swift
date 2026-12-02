@@ -12,6 +12,7 @@ struct StatusPanelRoot: View {
     StatusPanelView(maxHeight: maxHeight)
       .environment(controller)
       .environment(\.panelImages, controller.images)
+      .environment(\.panelIsVisible, controller.isStarted)
       .panelTheme(theme: .shared, locale: .shared)
   }
 }
@@ -20,9 +21,8 @@ struct StatusPanelRoot: View {
 /// favorite heart and transport, its own volume, a quick switcher of eight wallpapers, the ones
 /// used there recently, what the app draws now, and the way to the control panel, Settings and Quit.
 ///
-/// It only draws and starts `StatusPanelController`'s typed actions. Covers come from the image
-/// pipeline once their stamps are read, never a full-size preview or a live render, and nothing in
-/// it moves on its own.
+/// Covers start with stamped stills. While the popover is visible, eligible local previews can
+/// play over those stills without running the wallpaper renderer.
 struct StatusPanelView: View {
   static let width: CGFloat = 320
   static let coverPointSize: CGFloat = width - 32
@@ -251,7 +251,10 @@ private struct StatusPanelNowPlaying: View {
     let coverShape = RoundedRectangle(cornerRadius: TileGridLayout.pictureCornerRadius, style: .continuous)
     let cover = NowPlayingCover(
       source: panel.wallpaper.flatMap(controller.cover(for:)), width: width,
-      height: coverHeight, cornerRadius: TileGridLayout.pictureCornerRadius)
+      height: coverHeight, cornerRadius: TileGridLayout.pictureCornerRadius
+    ) {
+      StatusPanelPreview(wallpaper: panel.wallpaper, isHovering: isHoveringCover)
+    }
       // Clipping an aspect-filled image leaves its inner hit area outside the visible cover; keep
       // hit testing off the image itself and confine clicks to the clipped 16:9 frame below.
       .allowsHitTesting(false)
@@ -747,6 +750,7 @@ private struct StatusPanelThumbnail: View {
       ZStack {
         theme.surface.mediaWell.color
         PanelImage(source: controller.cover(for: wallpaper), pointSize: 72, contentMode: .fill)
+        StatusPanelPreview(wallpaper: wallpaper, isHovering: isHovering)
       }
       .aspectRatio(16 / 10, contentMode: .fit)
       .clipShape(shape)
@@ -793,7 +797,9 @@ private struct StatusPanelRecentRow: View {
       controller.launch(key) { try await controller.apply(wallpaper.id) }
     } label: {
       HStack(spacing: 8) {
-        NowPlayingCover(source: controller.cover(for: wallpaper), width: 34, height: 22, cornerRadius: 4)
+        NowPlayingCover(source: controller.cover(for: wallpaper), width: 34, height: 22, cornerRadius: 4) {
+          StatusPanelPreview(wallpaper: wallpaper, isHovering: isHovering)
+        }
         Text(verbatim: wallpaper.title)
           .font(.system(size: 12))
           .foregroundStyle(theme.surface.text.color)

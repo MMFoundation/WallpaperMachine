@@ -89,9 +89,6 @@ struct LibraryRow: Identifiable, Equatable, Sendable {
 }
 
 extension LibraryRow {
-  /// File extensions of previews that may hold an animation.
-  static let animatedPreviewExtensions: Set<String> = ["gif", "webp", "apng"]
-
   /// The row for `entry`, joined with what the background services know of it.
   ///
   /// - Parameters:
@@ -115,8 +112,7 @@ extension LibraryRow {
       : LibrarySearchText.fold(uniqueTags.joined(separator: " ")) + "\n" + (metrics?.searchText ?? "")
     return LibraryRow(
       id: entry.id, title: entry.title, kind: Kind(entry.kind), previewFile: file, cover: cover,
-      canAnimate: file.map { animatedPreviewExtensions.contains($0.pathExtension.lowercased()) }
-        ?? false,
+      canAnimate: file.map(LibraryPreviewFetcher.canAnimate) ?? false,
       isActive: isActive, isSupported: entry.supported, tags: uniqueTags,
       resolution: metrics?.resolution ?? LibraryResolution.tag(in: uniqueTags),
       searchText: searchText(title: entry.title, words: words),

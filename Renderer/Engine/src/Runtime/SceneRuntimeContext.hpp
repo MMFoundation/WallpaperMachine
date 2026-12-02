@@ -357,6 +357,13 @@ public:
     bool ResetPuppetBoneSimulation(std::string_view layer, int32_t bone);
     void          RegisterLayerTemplate(std::string template_path, std::shared_ptr<SceneNode> node,
                                         linalg::Vector2f size);
+    struct LayerPlacement {
+        std::string parent;
+        std::optional<linalg::Vector3f> origin, scale, angles;
+        void Apply(SceneRuntimeContext&, const std::string& key) const;
+    };
+    using LayerAssetFactory = std::function<bool(const std::string&, int32_t, SceneNode&, const LayerPlacement&)>;
+    void          RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory);
     // Called synchronously on a registry miss. The loader registers the requested
     // normalized template without attaching a drawable source to the scene graph.
     void          SetLayerTemplateLoader(std::function<bool(std::string_view)> loader);
@@ -648,6 +655,9 @@ public:
     std::optional<std::string> SoundLayerPlaybackMode(std::string_view name) const;
     bool                       SetSoundLayerPlaybackMode(std::string_view name, std::string mode);
     std::size_t     sceneScriptCount() const;
+    std::size_t     UnwindingScriptInputCount() const {
+        return m_retired_layers.unwinding_inputs.size();
+    }
 
     /// Which of this runtime's facilities advance with time, as
     /// `SceneDemandReason` bits.
@@ -721,7 +731,8 @@ public:
     /// finds that item's assets when the plain path leads nowhere.
     std::string CreateLayerFromTemplate(std::string_view requested_template_path,
                                         std::string_view current_layer_name,
-                                        std::string_view script_workshop_id = {});
+                                        std::string_view script_workshop_id = {},
+                                        const LayerPlacement& placement = {});
     // Removes a layer `CreateLayerFromTemplate` (or `CreateTextLayer`) made: it
     // leaves the scene graph and every registry at once, so whatever a script
     // still holds for it reaches nothing. So does every layer registered below it
@@ -1109,6 +1120,7 @@ private:
     void CommitSceneGeneralChanges();
     void InstallModelDataLayer(std::string_view name, const std::shared_ptr<ModelDataResource>& resource);
     void ForgetModelDataLayer(std::string_view name);
+    void ForgetModelFlags(const std::string& name);
     std::optional<linalg::Vector3f> ModelDataLayerColor(std::string_view name) const;
     bool SetModelDataLayerColor(std::string_view name, const linalg::Vector3f& color);
     std::optional<linalg::Vector2f> ModelDataLayerBoxCentre(std::string_view name) const;
@@ -1136,7 +1148,18 @@ private:
     struct LayerTemplate {
         std::shared_ptr<SceneNode> node;
         linalg::Vector2f           size { linalg::Vector2f::Zero() };
+        LayerAssetFactory          create;
+        bool NeedsReload() const;
     };
+    using LayerTemplates = std::unordered_map<std::string, LayerTemplate>;
+    using TemplateEntry = LayerTemplates::value_type;
+    void StoreLayerTemplate(std::string path, LayerTemplate value);
+    const TemplateEntry* FindLayerTemplate(const std::string& path) const;
+    const TemplateEntry* FindWorkshopSiblingTemplate(const std::string& path, std::string_view caller) const;
+    bool TryLoadLayerTemplate(const std::string& path, std::string_view caller);
+    const TemplateEntry* FindOrLoadLayerTemplate(const std::string& path, std::string_view caller);
+    const TemplateEntry* ResolveLayerTemplate(std::string_view requested, std::string_view caller,
+                                             std::string_view workshop_id);
     /// What the text worker finished for one layer.
     struct FinishedTextLayout {
         std::string     name;
@@ -1457,13 +1480,16 @@ private:
     std::function<void()>                                          m_content_wake_handler;
     /// Names of the layers scripts created and have not destroyed.
     std::unordered_set<std::string>                                m_script_created_layers;
-    /// Destroyed layers no longer in the scene graph, kept alive until
-    /// `ReleaseRetiredLayers` sees the graph rebuilt without them.
-    std::vector<std::shared_ptr<SceneNode>>                        m_retired_layers;
-    /// Textures of text layers that were destroyed, dropped from the scene once
-    /// the graph that drew them is gone, so layers made and destroyed over and
-    /// over do not accumulate rasters.
-    std::vector<std::string>                                       m_retired_text_textures;
+    /// Detached script inputs survive until the next tick, when their calls have returned.
+    /// The nodes and text textures survive until the graph has been rebuilt without them.
+    struct RetiredLayers {
+        std::vector<std::shared_ptr<SceneNode>> nodes;
+        std::vector<std::string> text_textures;
+        std::vector<std::unique_ptr<DynamicValue>> unwinding_inputs;
+        bool pending { false };
+    } m_retired_layers;
+    RetiredLayers& PendingRetirements();
+    void RemoveLayerParticles(std::string_view name);
     /// Bounded: a wallpaper that requests on every cursor event while nothing
     /// drains must not grow this without limit, and the oldest request is the
     /// one a user has already stopped waiting for.
@@ -1524,7 +1550,7 @@ private:
         m_layer_effects;
     std::unordered_map<std::string, std::shared_ptr<ScalarAnimationPlayback>> m_setting_animations;
     uint64_t m_next_object_reference { 1 };
-    std::unordered_map<std::string, LayerTemplate> m_layer_templates;
+    LayerTemplates m_layer_templates;
     /// Layer key -> the template path the layer was made from (or the path a template node
     /// was registered under, which is how a script in a workshop layer finds its siblings).
     std::unordered_map<std::string, std::string> m_node_template_paths;

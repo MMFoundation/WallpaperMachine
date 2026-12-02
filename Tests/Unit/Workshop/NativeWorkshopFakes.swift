@@ -50,7 +50,7 @@ final class FakeSteam: @unchecked Sendable {
     static let app: UInt32 = 431_960
     let key = Data((0..<32).map { UInt8($0) })
     let api = FakeSteamWebAPI()
-    let fetcher = FakeSteamContentFetcher()
+    let fetcher: FakeSteamContentFetcher
     /// Steam's answer to the logon; 5 refuses the token.
     var logOnResult: Int32 = 1
     /// False leaves every logon unanswered, as a Steam that went silent would.
@@ -60,7 +60,8 @@ final class FakeSteam: @unchecked Sendable {
     private let lock = NSLock()
     private var opened = 0
 
-    init(item: UInt64, manifestID: UInt64 = 77, files: [String: Data]) throws {
+    init(item: UInt64, manifestID: UInt64 = 77, files: [String: Data], failingHost: String? = nil) throws {
+        fetcher = FakeSteamContentFetcher(failingHost: failingHost)
         api.serve("ISteamDirectory/GetCMListForConnect/v1/",
                   json: #"{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}"#)
         api.serve("IContentServerDirectoryService/GetServersForSteamPipe/v1/",

@@ -1696,7 +1696,8 @@ never to `.shared`.
   Play's), `InspectorSliderTests` (VoiceOver, keys and the pointer each reach the saved edit; a
   drag previews and the release saves once; colours saved after a quiet period),
   `InspectorRenderTests` (the inspector and the whole panel with it open at 760×560 in every
-  language, and the inspector with edits waiting, footer and Not applied marks included; a switch
+  language; the header's Date added in the panel locale, omitted when only a Workshop update date
+  is known; and the inspector with edits waiting, footer and Not applied marks included; a switch
   kept on its line whichever mark its row shows, Restore default beside it; the footer drawn and said
   aloud only while an edit waits; the Compatibility card's renderer lines, with a problem, wrap in the narrowest column
   in every language; the Presets and Collections cards' buttons (Apply, the Delete confirmation, the
@@ -1856,7 +1857,10 @@ never to `.shared`.
   percentage at the top, two key steps taken at once both sent, the width in every language with
   the longest scaling mode and a height under 820 pt). `InspectorInputTests` covers the slider's
   readout rule (`ScaleSlider.readout`). The pure model
-  is `StatusPanelModelTests` (Automation). Not covered: the real status item and popover (click
+  is `StatusPanelModelTests` (Automation). `StatusPanelPreviewTests` covers the stamped preview
+  file, eligibility under Reduce Motion, hover winning over keyboard focus across placements,
+  sharing between visible copies, keeping a single-frame still without rereading it on scroll,
+  and releasing the players on close. Not covered: the real status item and popover (click
   routing, the closing click, the first click while the app is inactive, Escape and Tab, VoiceOver's
   Show Menu action), actual process termination, `AppDelegate+StatusPanel`'s answers over the live
   stores, and how the panel fits under the menu bar of a real screen; those need a desktop run.

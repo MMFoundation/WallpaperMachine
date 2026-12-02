@@ -138,4 +138,13 @@ void ScriptedDynamicValue::Destroy() {
     if (m_program != nullptr) m_program->Destroy();
 }
 
+void ScriptedDynamicValue::Retire() {
+    DynamicValue::Retire();
+    if (!m_registry.expired()) m_runtime->UnregisterScriptedValue(this);
+    m_registry.reset();
+    for (auto& [name, property] : m_script_properties) {
+        if (property) property->Retire();
+    }
+}
+
 } // namespace wallpaper
