@@ -25,6 +25,18 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-02 — Native Workshop downloads: content servers without HTTPS, CDN tokens, bounded failover (#305)
+
+Issue #305: to a direct mainland China connection Steam's directory lists only three partner CDNs without HTTPS, which the QR sign-in downloader skipped. Five fix commits; the four that change download behavior each failed first in `SteamContentClientTests`. macOS arm64, Debug.
+
+- Failing first, `python3 scripts/test.py --only SteamContentClientTests` before each fix — plain HTTP: 10 passed, 2 failed of 12; CDN token: 12 passed, 4 failed of 16; failover rounds: 16 passed, 7 failed of 23; zero manifest request code: 23 passed, 1 failed of 24
+- After, one targeted run on each of those four commits (`--only SteamContentClientTests --only SteamPlainHTTPTests --only NativeWorkshopDownloadTests --only SteamNativeLiveTests`, from the third on also `--only PanelDownloadActionsTests --only WorkshopUpdatesPopoverTests`) — exit 0 each; 42, 46, 97 and 98 passed, 0 failed, 2 skipped (the opt-in `SteamNativeLiveTests`)
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5907 native tests: 5837 passed, 0 failed, 70 skipped; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness."
+- `python3 scripts/check_code_health.py` — OK, 8 of 8 files reviewed, 0 below the ratchet; `cs delta origin/main` — no new finding
+- Measured with public probes inside mainland China (December 2026): `GetServersForSteamPipe` for cells 47, 0, 202 and none listed only `st.dl.eccdnx.com`, `dl.steam.clngaa.com` and `xz.pphimalayanrt.com`, all `https_support` `unavailable`; without a token they answered plain HTTP with 403 (`X-block-reason: no-authkey` on the last) or a redirect, and HTTPS with a refusal or a failed handshake
+- One-off probes in the test host, not kept as tests: `URLSession` to such an address failed with `appTransportSecurityRequiresSecureConnection`; `SteamPlainHTTP` got the server's 403
+- Not verified: a download through the mainland CDNs with a signed-in session (whether they take the token as sent), the reporter's own network, a SOCKS system proxy. The opt-in live tests were not run; no Release build, the app was not rebuilt
+
 ## 2026-12-02 — Workshop updates in the Library toolbar
 
 - Library lists installed Workshop updates regardless of the current search or filters, with per-wallpaper actions, resumed paused requests, deferred-batch cleanup on trash/rate limit and Update All.
@@ -107,10 +119,3 @@ On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and ru
 - Hosted: the Checks workflow (`python3 scripts/test.py --python-only` on ubuntu-latest, where `cs` is not installed) passed before the review changes. No workflow runs the check itself.
 - Not run: the native phase of `python3 scripts/test.py` (no Swift, Rust or C++ changed), a Release build, any desktop run.
 - Not verified: a signed-out or failing real `cs` (those paths are tested against fakes, and `cs auth` was never run), a CLI version other than 1.0.58, `cs` itself on Linux.
-
-## 2026-11-30 — Menu bar icon visibility setting (#281)
-
-- Added Settings -> General -> Show menu bar icon (WallpaperMachine.showMenuBarIcon, on by default, backed up and reset by Reset all settings) with immediate NSStatusBar add/remove and menu bar energy timer suspension while hidden.
-- Targeted gate: python3 scripts/test.py --only MenuBarEnergyMeterTests --only StatusPanelControllerTests --only WallpaperBackupTests --only SettingsControlsRenderTests --only SettingsSectionsLocalizationTests --only SettingsEditingModelTests -> 114 passed, 0 failed, 0 skipped.
-- Full gate: python3 scripts/test.py -> 37/37 Python suites passed; 5591 passed, 0 failed, 70 skipped (opt-in media/network/hardware suites).
-- Not checked: live desktop visual click-through of removing the menu bar icon and reopening the Control Panel from Applications/Spotlight; Release .app not rebuilt.
