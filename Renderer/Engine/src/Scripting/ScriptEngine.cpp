@@ -2040,7 +2040,10 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         return value.has_value() ? number(static_cast<double>(*value)) : JS_UNDEFINED;
     }
     case kNative_setAlpha:
-        if (rt_ != nullptr) rt_->SetNodeAlpha(str(0), static_cast<float>(num(1)), flag(2));
+        if (rt_ != nullptr) {
+            const float value = static_cast<float>(num(1));
+            if (std::isfinite(value)) rt_->SetNodeAlpha(str(0), value, flag(2));
+        }
         return JS_UNDEFINED;
     case kNative_text: return text(rt_ != nullptr ? rt_->NodeText(str(0)) : std::string());
     case kNative_setText:
@@ -2224,7 +2227,12 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     case kNative_soundVolume:
         return number(rt_ != nullptr ? static_cast<double>(rt_->SoundLayerVolume(str(0))) : 0.0);
     case kNative_soundSetVolume:
-        if (rt_ != nullptr) rt_->SetSoundLayerVolume(str(0), static_cast<float>(num(1)));
+        if (rt_ != nullptr) {
+            const double value = num(1);
+            if (std::isfinite(value)) {
+                rt_->SetSoundLayerVolume(str(0), static_cast<float>(std::clamp(value, 0.0, 1.0)));
+            }
+        }
         return JS_UNDEFINED;
     case kNative_soundMuted: return boolean(rt_ != nullptr && rt_->SoundLayerMuted(str(0)));
     case kNative_soundSetMuted:

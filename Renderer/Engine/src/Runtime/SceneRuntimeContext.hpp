@@ -702,7 +702,8 @@ public:
     bool SetParticleInstanceValue(std::string_view layer_name, std::string_view member,
                                    std::span<const double> values);
 
-    /// Sound layers by name. Each returns false when no such layer exists.
+    /// Sound layers by name. Each returns false when no such layer exists (or when
+    /// SetSoundLayerVolume is given a non-finite volume).
     bool  PlaySoundLayer(std::string_view layer_name);
     bool  PauseSoundLayer(std::string_view layer_name);
     bool  StopSoundLayer(std::string_view layer_name);

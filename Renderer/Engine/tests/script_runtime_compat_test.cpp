@@ -583,6 +583,47 @@ export function update() {
     EXPECT_EQ(runtime->scriptErrorCount(), 0u);
 }
 
+TEST(ScriptRuntimeCompat, LayerAlphaIgnoresNonFiniteAndNonNumericWrites) {
+    auto runtime  = CreateSceneRuntimeContext(SceneRuntimeBootstrap {});
+    auto node     = std::make_shared<SceneNode>();
+    auto group    = std::make_shared<SceneNode>();
+    auto material = std::make_shared<SceneMaterial>();
+    runtime->RegisterNode("icon", node.get());
+    runtime->RegisterNodeAlpha("icon", material, 0.75f);
+    runtime->RegisterNode("group", group.get());
+    runtime->RegisterNodeVisibility("icon", node.get(), ResolveBoolSetting(*runtime, {
+        {"value", true}, {"script", R"JS(
+export function update(value) {
+  var g = thisScene.getLayer('group');
+  g.alpha = 0.6;
+  var bad = [undefined, NaN, Infinity, -Infinity, null, '', '   ', 'nope', {}, [], Symbol('a'), 1e308, -1e308];
+  for (var i = 0; i < bad.length; ++i) {
+    thisLayer.alpha = bad[i];
+    g.alpha = bad[i];
+  }
+  if (thisLayer.alpha !== 0.75) throw new Error('material alpha changed to ' + thisLayer.alpha);
+  if (g.alpha !== 0.6) throw new Error('plain alpha changed to ' + g.alpha);
+  thisLayer.alpha = '0.5';
+  if (thisLayer.alpha !== 0.5) throw new Error('numeric string alpha failed: ' + thisLayer.alpha);
+  thisLayer.alpha = false;
+  if (thisLayer.alpha !== 0) throw new Error('boolean false alpha failed: ' + thisLayer.alpha);
+  thisLayer.alpha = true;
+  if (thisLayer.alpha !== 1) throw new Error('boolean true alpha failed: ' + thisLayer.alpha);
+  thisLayer.alpha = 0.25;
+  thisLayer.alpha = shared.missingAlpha;
+  if (thisLayer.alpha !== 0.25) throw new Error('undefined after valid write changed alpha');
+  return value;
+}
+)JS"}}, "icon"));
+
+    runtime->Tick(0.01);
+    EXPECT_EQ(runtime->scriptErrorCount(), 0u);
+    ASSERT_TRUE(runtime->NodeAlpha("icon").has_value());
+    EXPECT_FLOAT_EQ(*runtime->NodeAlpha("icon"), 0.25f);
+    ASSERT_TRUE(material->customShader.constValues.contains("g_UserAlpha"));
+    EXPECT_FLOAT_EQ(material->customShader.constValues.at("g_UserAlpha")[0], 0.25f);
+}
+
 namespace
 {
 
@@ -6513,6 +6554,79 @@ export function update(value) {
     EXPECT_GT(state.scene_elapsed_seconds, 0.99);
     for (int tick = 0; tick < 70; ++tick) runtime->Tick(1.0 / 60.0);
     EXPECT_FLOAT_EQ(screen->Translate().x(), 1.0f) << "and only once";
+}
+
+TEST(ScriptVideo, VideoRateAndCurrentTimeIgnoreNonFiniteAndNonNumericScriptWrites) {
+    Scene scene;
+    auto  runtime = MakeRuntimeWithScene(scene);
+    auto  screen  = std::make_shared<SceneNode>();
+    runtime->RegisterNode("screen", screen.get());
+    runtime->RegisterNodeVideoTexture("screen", "videos/clip.mp4");
+    runtime->SetVideoTextureDuration("videos/clip.mp4", 4.0);
+    runtime->RegisterNodeVisibility("screen", screen.get(), ResolveBoolSetting(*runtime, {
+        {"value", true}, {"script", R"JS(
+export function init(value) {
+  var video = thisLayer.getVideoTexture();
+  video.pause();
+  video.setCurrentTime(1.5);
+  video.rate = 0.5;
+  var bad = [undefined, NaN, Infinity, -Infinity, null, '', '   ', 'fast', {}, [], Symbol('v')];
+  for (var i = 0; i < bad.length; ++i) {
+    video.rate = bad[i];
+    video.setCurrentTime(bad[i]);
+  }
+  video.rate = 1e308;
+  if (video.rate !== 0.5) throw new Error('video rate changed to ' + video.rate);
+  if (Math.abs(video.getCurrentTime() - 1.5) > 1e-6) throw new Error('video time changed to ' + video.getCurrentTime());
+  video.rate = '1.25';
+  if (video.rate !== 1.25) throw new Error('numeric string video rate failed: ' + video.rate);
+  video.rate = -2;
+  if (video.rate !== 0) throw new Error('negative finite video rate clamp failed: ' + video.rate);
+  video.setCurrentTime(-1);
+  if (video.getCurrentTime() !== 0) throw new Error('negative finite video time clamp failed: ' + video.getCurrentTime());
+  video.rate = 0.75;
+  video.setCurrentTime(2.25);
+  return value;
+}
+)JS"}}, "screen"));
+
+    runtime->Tick(1.0 / 60.0);
+    EXPECT_EQ(runtime->scriptErrorCount(), 0u);
+    EXPECT_FLOAT_EQ(runtime->NodeVideoTextureRate("screen"), 0.75f);
+    EXPECT_DOUBLE_EQ(runtime->NodeVideoTextureCurrentTime("screen"), 2.25);
+}
+
+TEST(ScriptRuntimeCompat, NumericLayerAndSheetSettersIgnoreNullEmptyAndSymbolWrites) {
+    SpriteSheetScene sheet;
+    sheet.Draw(0.0);
+    sheet.Run("anim.rate = 2; anim.setFrame(2);");
+    EXPECT_EQ(sheet.Run(R"JS(
+var bad = [undefined, NaN, Infinity, -Infinity, null, '', '   ', 'nope', {}, [], Symbol('s')];
+for (var i = 0; i < bad.length; ++i) {
+  anim.rate = bad[i];
+  anim.setFrame(bad[i]);
+}
+return anim.rate === 2 && anim.getFrame() === 2 ? 1 : 0;
+)JS"), 1.0f);
+
+    auto runtime = CreateSceneRuntimeContext(SceneRuntimeBootstrap {});
+    auto node    = std::make_shared<SceneNode>();
+    runtime->RegisterNode("clock", node.get());
+    runtime->RegisterNodeSortOrder("clock", 7);
+    runtime->RegisterTextLayer("clock", TextLayerState { .text = "x", .font_key = "Arial", .point_size = 20.0f });
+    runtime->RegisterImageLayerFlags("clock", node.get(), SceneRuntimeContext::ImageLayerFlags { .brightness = 1.5 }, {});
+    const auto run = RunUpdateOn(*runtime, "clock", R"JS(
+export function update(value) {
+  var bad = [undefined, NaN, Infinity, -Infinity, null, '', '   ', 'big', {}, [], Symbol('n')];
+  for (var i = 0; i < bad.length; ++i) {
+    thisLayer.brightness = bad[i];
+    thisLayer.sortorder = bad[i];
+    thisLayer.pointsize = bad[i];
+  }
+  return thisLayer.brightness === 1.5 && thisLayer.sortorder === 7 && thisLayer.pointsize === 20 ? 1 : 0;
+}
+)JS");
+    EXPECT_SCRIPT_PASSES(run);
 }
 
 // ---------------------------------------------------------------------------

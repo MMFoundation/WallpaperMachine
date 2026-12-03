@@ -1505,6 +1505,20 @@ All in `script_runtime_compat_test` and `scene_schema_tests` unless noted.
     script-created one with the same parent and transform. In `scene_schema_part08_test`,
     `CreateLayerFromModel.ARegisteredBinaryModelDrawsItsOwnSubmeshesAndEnablesSceneDepth`
     checks that a model loaded this way gets its materials and depth attachment.
+  - *Non-finite and non-numeric scalar writes.* `ScriptSoundLayers.NonNumericOrNonFiniteVolumeWriteLeavesSoundVolumeUnchanged`
+    and `.SoundMemberNumericSettersIgnoreInvalidValuesAndKeepPlainProperties`
+    (`sound_layer_cursor_behavior_test`), `ScriptSoundLayers.UnassignedSharedVolumeKeepsAuthoredAndBoundVolumePlaying`
+    (`scenescript_behavior_test`), `ScriptRuntimeCompat.LayerAlphaIgnoresNonFiniteAndNonNumericWrites`,
+    `.NumericLayerAndSheetSettersIgnoreNullEmptyAndSymbolWrites`, and
+    `ScriptVideo.VideoRateAndCurrentTimeIgnoreNonFiniteAndNonNumericScriptWrites`
+    (`script_runtime_compat_test`): scalar numeric SceneScript setters (`volume`, `alpha`,
+    sound/image/light/text/particle/sheet/video/scene-general numeric members) ignore
+    `undefined`, `NaN`, infinities, `null`, blank/non-numeric strings, objects, arrays and
+    symbols instead of coercing them to `0` (which muted BGM on the first tick when a script
+    assigned an unassigned `shared.volume`, issue #340), while preserving explicit `0`,
+    numeric strings, booleans, finite clamping (including double-to-float overflow on
+    `volume`) and non-sound plain-property fallbacks. Direct C++ `SetSoundLayerVolume` also
+    rejects non-finite floats instead of letting `ClampVolume` jump to `1.0`.
   - *Text layers.* `.TextLayerStyleIsReadAndWrittenThroughTheLayer`,
     `.TextStyleOnAnotherKindOfLayerStaysAPlainProperty`,
     `.TextStyleRejectsValuesTheLayerCannotUse`, `.TextAlignmentUnknownWordsUseTheRegistryDefaults`,

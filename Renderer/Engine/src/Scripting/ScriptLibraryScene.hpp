@@ -12,6 +12,20 @@ inline constexpr char kScene[] = R"JS(
 
 // ---- small value helpers --------------------------------------------------
 function num(x) { return typeof x === 'number' ? x : 0; }
+// A finite numeric value for scalar native setters: numbers, booleans (0/1),
+// and non-empty numeric strings; undefined, null, NaN, infinities, blank or
+// non-numeric strings, objects, arrays, and symbols yield undefined so the
+// setter leaves the layer's existing value unchanged.
+function finiteNumber(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : undefined;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'string') {
+    if (v.trim() === '') return undefined;
+    var parsed = Number(v);
+    return isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
 function isVecLike(v) { return v instanceof Vec2 || v instanceof Vec3 || v instanceof Vec4; }
 function parseNumbers(text) {
   var parts = text.trim().split(/[\s,]+/);
@@ -209,7 +223,10 @@ class Layer {
   resetBonePhysicsSimulation(bone) { n.bone(this[KEY].key, 'reset', bone); }
   getBlendShapeIndex(name) { return n.bone(this[KEY].key, 'shapeIndex', name); }
   getBlendShapeWeight(shape) { return n.bone(this[KEY].key, 'shapeWeight', shape); }
-  setBlendShapeWeight(shape, weight) { n.bone(this[KEY].key, 'setShapeWeight', shape, [Number(weight)]); }
+  setBlendShapeWeight(shape, weight) {
+    var w = finiteNumber(weight);
+    if (w !== undefined) n.bone(this[KEY].key, 'setShapeWeight', shape, [w]);
+  }
   getTextureAnimation() {
     var st = this[KEY];
     if (st.sheet === null) st.sheet = new Sheet(st.key);
@@ -288,8 +305,8 @@ accessor('alpha',
   },
   function (v) {
     var st = this[KEY];
-    var value = Number(v);
-    if (!isFinite(value)) value = 0;
+    var value = finiteNumber(v);
+    if (value === undefined || !isFinite(Math.fround(value))) return;
     st.alpha = value;
     n.setAlpha(st.key, value, activeProgram && activeProgram.handledButton);
   });
@@ -318,7 +335,12 @@ function layerFlagAccessor(name) {
     },
     function (v) {
       var st = this[KEY];
-      var value = isBool ? (v ? 1 : 0) : (name === 'colorBlendMode' ? Math.trunc(Number(v)) : Number(v));
+      var value;
+      if (isBool) value = v ? 1 : 0;
+      else {
+        var parsed = finiteNumber(v);
+        value = parsed === undefined ? NaN : (name === 'colorBlendMode' ? Math.trunc(parsed) : parsed);
+      }
       if (n.setLayerFlag(st.key, name, value)) return;
       if (name === 'castshadow' && n.setLight(st.key, name, value)) return;
       st.plain[name] = v;
@@ -349,7 +371,12 @@ cursorAccessor('disablepropagation', 2);
 // `sortorder`, an integer of every layer (@292).
 accessor('sortorder',
   function () { var st = this[KEY]; var v = n.sortOrder(st.key); return v === undefined ? st.plain.sortorder : v; },
-  function (v) { var st = this[KEY]; if (!n.setSortOrder(st.key, Number(v))) st.plain.sortorder = v; });
+  function (v) {
+    var st = this[KEY];
+    var parsed = finiteNumber(v);
+    if (parsed === undefined) { if (n.sortOrder(st.key) === undefined) st.plain.sortorder = v; return; }
+    if (!n.setSortOrder(st.key, parsed)) st.plain.sortorder = v;
+  });
 
 // A light layer's members (we_ss_reg_LightLayer 0x14025DA80); `color`, `castshadow` and
 // `visible` are shared with other layers above.
@@ -370,7 +397,7 @@ function lightAccessor(name) {
       if (name === 'light') done = n.setLight(st.key, name, String(value));
       else if (hasOwn.call(LIGHT_VEC3S, name)) { var a = vec3Parts(value); done = n.setLight(st.key, name, a[0], a[1], a[2]); }
       else if (hasOwn.call(LIGHT_BOOLS, name)) done = n.setLight(st.key, name, value ? 1 : 0);
-      else done = n.setLight(st.key, name, Number(value));
+      else { var parsed = finiteNumber(value); done = n.setLight(st.key, name, parsed === undefined ? NaN : parsed); }
       if (!done) st.plain[name] = value;
     });
 }
@@ -392,7 +419,10 @@ var SOUND_BOOLS = { muteineditor: 1, startsilent: 1, spatialization: 1 };
     },
     function (value) {
       var st = this[KEY];
-      var arg = name === 'playbackmode' ? String(value) : (isBool ? (value ? 1 : 0) : Number(value));
+      var arg;
+      if (name === 'playbackmode') arg = String(value);
+      else if (isBool) arg = value ? 1 : 0;
+      else { var parsed = finiteNumber(value); arg = parsed === undefined ? NaN : parsed; }
       if (!n.setSoundMember(st.key, name, arg)) st.plain[name] = value;
     });
 });
@@ -426,8 +456,8 @@ function styleAccessor(name, kind) {
         text = a.join(' ');
       } else if (kind === 'bool') text = value ? '1' : '0';
       else if (kind === 'number' || kind === 'int') {
-        var number = Number(value);
-        if (!isFinite(number) || (name === 'pointsize' && number <= 0)) return;
+        var number = finiteNumber(value);
+        if (number === undefined || (name === 'pointsize' && number <= 0)) return;
         text = String(kind === 'int' ? Math.trunc(number) : number);
       } else text = String(value);
       if (hasOwn.call(STYLE_WORDS, name)) {
@@ -457,8 +487,8 @@ accessor('volume',
   function () { var st = this[KEY]; return n.hasSound(st.key) ? n.soundVolume(st.key) : st.volume; },
   function (v) {
     var st = this[KEY];
-    var value = Number(v);
-    if (!isFinite(value)) value = 0;
+    var value = finiteNumber(v);
+    if (value === undefined) return;
     if (n.hasSound(st.key)) n.soundSetVolume(st.key, value); else st.volume = value;
   });
 accessor('muted',
@@ -833,7 +863,10 @@ class ParticleInstance {
 ['alpha', 'size', 'count', 'speed', 'lifetime', 'rate', 'brightness'].forEach(function (name) {
   Object.defineProperty(ParticleInstance.prototype, name, {
     get: function () { return n.particleInstance(this[KEY].key, name); },
-    set: function (value) { n.setParticleInstance(this[KEY].key, name, Number(value)); },
+    set: function (value) {
+      var parsed = finiteNumber(value);
+      if (parsed !== undefined) n.setParticleInstance(this[KEY].key, name, parsed);
+    },
     enumerable: true
   });
 });
@@ -866,12 +899,12 @@ class Sheet {
   get duration() { return num(this.info(2)); }
   get fps() { return num(this.info(3)); }
   get rate() { return n.sheet(this[KEY].key, 'rate'); }
-  set rate(v) { n.sheet(this[KEY].key, 'setRate', Number(v)); }
+  set rate(v) { var r = finiteNumber(v); if (r !== undefined) n.sheet(this[KEY].key, 'setRate', r); }
   play() { n.sheet(this[KEY].key, 'play'); }
   pause() { n.sheet(this[KEY].key, 'pause'); }
   stop() { n.sheet(this[KEY].key, 'stop'); }
   isPlaying() { return n.sheet(this[KEY].key, 'isPlaying') !== 0; }
-  setFrame(f) { n.sheet(this[KEY].key, 'setFrame', Math.trunc(Number(f))); }
+  setFrame(f) { var frame = finiteNumber(f); if (frame !== undefined) n.sheet(this[KEY].key, 'setFrame', Math.trunc(frame)); }
   join() { n.sheet(this[KEY].key, 'join'); }
   getFrame() { return n.sheet(this[KEY].key, 'frame'); }
 }
@@ -887,10 +920,13 @@ class Video {
   stop() { n.video(this[KEY].key, 'stop'); }
   isPlaying() { return n.video(this[KEY].key, 'isPlaying') !== 0; }
   getCurrentTime() { return n.video(this[KEY].key, 'time'); }
-  setCurrentTime(t) { n.video(this[KEY].key, 'setTime', Number(t)); }
+  setCurrentTime(t) { var v = finiteNumber(t); if (v !== undefined) n.video(this[KEY].key, 'setTime', v); }
   get duration() { return n.video(this[KEY].key, 'duration'); }
   get rate() { return n.video(this[KEY].key, 'rate'); }
-  set rate(v) { n.video(this[KEY].key, 'setRate', Number(v)); }
+  set rate(v) {
+    var r = finiteNumber(v);
+    if (r !== undefined && isFinite(Math.fround(r))) n.video(this[KEY].key, 'setRate', r);
+  }
   // we_ss_reg_VideoTexture 0x140214050: `loop` (pushed to the decoder) and the listeners
   // told when a clip that does not loop reaches its end.
   get loop() { return n.video(this[KEY].key, 'loop') !== 0; }
@@ -930,7 +966,7 @@ var TEXT_KEY_KINDS = {
 };
 var TEXT_CONVERTERS = {
   text: function (v) { return String(v); },
-  number: function (v) { var x = Number(v); return isFinite(x) ? x : undefined; },
+  number: finiteNumber,
   flag: function (v) { return !!v; },
   vec3: function (v) { return vec3Parts(v).join(' '); },
   vec2: function (v) { return vec2Parts(v).join(' '); }
@@ -1106,9 +1142,9 @@ var sceneApi = {
     if (value.eye !== undefined) { mask |= 1; eye = vec3Parts(value.eye); }
     if (value.center !== undefined) { mask |= 2; center = vec3Parts(value.center); }
     if (value.up !== undefined) { mask |= 4; up = vec3Parts(value.up); }
-    if (value.zoom !== undefined) { mask |= 8; zoom = Number(value.zoom); }
+    if (value.zoom !== undefined) { mask |= 8; zoom = finiteNumber(value.zoom); }
     var values = eye.concat(center, up, [zoom]);
-    if (!values.every(function (x) { return isFinite(x); })) return;
+    if (!values.every(function (x) { return typeof x === 'number' && isFinite(x); })) return;
     n.setCameraTransforms(mask, eye[0],eye[1],eye[2],center[0],center[1],center[2],up[0],up[1],up[2],zoom);
   },
   getLayer: getLayer,
@@ -1169,8 +1205,8 @@ function generalAccessor(name, kind) {
         var a = vec3Parts(value);
         if (a.every(isFinite)) n.setSceneGeneral(name,a[0],a[1],a[2]);
       } else {
-        var scalar = kind === 'bool' ? (value ? 1 : 0) : Number(value);
-        if (isFinite(scalar)) n.setSceneGeneral(name,scalar);
+        var scalar = kind === 'bool' ? (value ? 1 : 0) : finiteNumber(value);
+        if (scalar !== undefined) n.setSceneGeneral(name, scalar);
       }
     }
   });

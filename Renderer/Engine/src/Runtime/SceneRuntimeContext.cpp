@@ -3056,7 +3056,7 @@ bool SceneRuntimeContext::SoundLayerPlaying(std::string_view name) const {
 bool SceneRuntimeContext::SetSoundLayerVolume(std::string_view name, float volume) {
     const auto found = m_sound_layers.find(std::string(name));
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
-    if (stream == nullptr) return false;
+    if (stream == nullptr || ! std::isfinite(volume)) return false;
     stream->SetVolume(volume);
     return true;
 }
