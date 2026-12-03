@@ -8,11 +8,20 @@ import SwiftUI
 /// `ControlPanelView` puts there.
 struct PanelRootView: View {
   @Environment(PanelController.self) private var controller
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     PanelWindowContent()
-      .panelTheme(theme: controller.theme, locale: PanelLocale.shared)
+      .panelTheme(
+        theme: controller.theme, locale: PanelLocale.shared,
+        isFullScreen: controller.presentation.isFullScreen)
       .environment(\.panelIsVisible, controller.presentation.isVisible)
+      .onChange(of: controller.presentation.isFullScreen, initial: true) { _, isFullScreen in
+        guard let window = controller.presentation.window else { return }
+        ControlPanelWindow.applyWindowStyle(
+          controller.theme.preferences.windowStyle, to: window,
+          reduceTransparency: reduceTransparency, isFullScreen: isFullScreen)
+      }
   }
 }
 
@@ -46,6 +55,7 @@ private struct PanelWindowContent: View {
       }
       NowPlayingBar()
     }
+    .background { WindowGlassBackdrop().ignoresSafeArea() }
     // Command-F belongs to the page, not to what has the keyboard, so it is bound out here.
     .background { FindShortcut() }
     // The guide covers everything; what is behind it can be neither used nor reached by VoiceOver.

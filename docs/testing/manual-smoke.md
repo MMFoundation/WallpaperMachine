@@ -119,8 +119,12 @@ was run.
       and seasonal looks, and turns opaque automatically when macOS **Reduce Transparency**
       is enabled.
 - [ ] With **Liquid Glass** at 100% and **Reduce Transparency** off, open a menu bar app,
-      then focus another app's window. The visible part of the panel should keep its blur
-      and tint before, during and after each focus change.
+      then focus another app's window. The visible part of the panel (including the Now Playing
+      bar) should keep its blur and tint before, during and after each focus change.
+- [ ] With **Liquid Glass** active, enter native macOS full screen (`⌃⌘F`), switch focus to
+      another app on a second display (or pause more than one second), and switch back. The
+      full-screen window should stay consistently opaque with no flashing, then return to
+      Liquid Glass when exiting full screen.
 
 ## Library and import
 

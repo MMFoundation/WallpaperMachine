@@ -86,14 +86,18 @@ or backdrop of its own.
 
 When **Liquid Glass** is chosen, `ControlPanelWindow.applyWindowStyle` clears window opacity
 (`isOpaque = false`, `backgroundColor = .clear`) and `WindowGlassBackdrop` places a
-behind-window `NSVisualEffectView` (`.hudWindow`, `.behindWindow`) behind the window content,
+behind-window `NSVisualEffectView` (`.hudWindow`, `.behindWindow`) behind the entire panel
+content (`PanelRootView`, covering the page, seasonal horizon and Now Playing bar),
 tinted by the active theme's background colour. The blur stays active when the panel loses
 focus, so opening a menu bar app or switching windows doesn't change its transparency.
 Secondary columns, cards, footers and the Now Playing bar scale their surface opacity in
 `PanelTheme` from the **Window transparency** slider (0%–100%), keeping a contrast floor
 so text and controls stay legible at 100%.
-Dragging the slider previews live and saves on release. Under macOS **Reduce Transparency**,
-both the window and every SwiftUI surface fall back automatically to opaque Solid fills.
+Dragging the slider previews live and saves on release. Under macOS **Reduce Transparency**
+or in native macOS **Full Screen** (where WindowServer disables behind-window blur and
+auto-flattens an idle layer tree after one second), both the window and every SwiftUI surface
+fall back automatically to opaque Solid fills, and Liquid Glass returns automatically on
+exiting full screen.
 
 ## Persistence and reset
 

@@ -5,7 +5,27 @@ import XCTest
 @testable import WallpaperMachine
 
 @MainActor
-final class PanelThemeTests: XCTestCase {
+final class PanelThemeTests: PanelTestCase {
+  /// An offscreen window whose `.fullScreen` style mask can be toggled without entering a Space.
+  private final class FullScreenStyleWindow: NSWindow {
+    var simulatedFullScreen = false
+
+    override var styleMask: NSWindow.StyleMask {
+      get {
+        var mask = super.styleMask
+        if simulatedFullScreen {
+          mask.insert(.fullScreen)
+        } else {
+          mask.remove(.fullScreen)
+        }
+        return mask
+      }
+      set {
+        simulatedFullScreen = newValue.contains(.fullScreen)
+        super.styleMask = newValue.subtracting(.fullScreen)
+      }
+    }
+  }
   /// What a view below the root modifier saw the last time it was drawn.
   private final class Seen {
     var theme: PanelTheme?
@@ -122,6 +142,15 @@ final class PanelThemeTests: XCTestCase {
       XCTAssertEqual(theme.cardSurfaceOpacity(reduceTransparency: true), 1)
       XCTAssertEqual(theme.seasonalGroundOpacity(reduceTransparency: true), 1)
     }
+
+    let fullScreenClear = PanelTheme(preferences: prefs, appearance: .dark, isFullScreen: true)
+    XCTAssertEqual(fullScreenClear.windowStyle, .liquidGlass)
+    XCTAssertTrue(fullScreenClear.isFullScreen)
+    XCTAssertFalse(fullScreenClear.isLiquidGlass)
+    XCTAssertEqual(fullScreenClear.windowBackgroundOpacity(reduceTransparency: false), 1)
+    XCTAssertEqual(fullScreenClear.panelSurfaceOpacity(reduceTransparency: false), 1)
+    XCTAssertEqual(fullScreenClear.cardSurfaceOpacity(reduceTransparency: false), 1)
+    XCTAssertEqual(fullScreenClear.seasonalGroundOpacity(reduceTransparency: false), 1)
   }
 
   func testLiquidGlassBackdropStaysActiveInANonKeyWindow() throws {
@@ -165,6 +194,101 @@ final class PanelThemeTests: XCTestCase {
     ControlPanelWindow.applyWindowStyle(.solid, to: window, reduceTransparency: false)
     XCTAssertTrue(window.isOpaque)
     XCTAssertEqual(window.backgroundColor, .windowBackgroundColor)
+  }
+
+  func testControlPanelWindowStyleTurnsOpaqueInFullScreenAndRestoresLiquidGlassOnExit() {
+    let window = FullScreenStyleWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+
+    ControlPanelWindow.applyWindowStyle(.liquidGlass, to: window, reduceTransparency: false)
+    XCTAssertFalse(window.isOpaque)
+    XCTAssertEqual(window.backgroundColor, .clear)
+
+    window.simulatedFullScreen = true
+    ControlPanelWindow.applyWindowStyle(.liquidGlass, to: window, reduceTransparency: false)
+    XCTAssertTrue(window.isOpaque, "Native full-screen windows must stay opaque to avoid WindowServer auto-flattening")
+    XCTAssertEqual(window.backgroundColor, .windowBackgroundColor)
+
+    window.simulatedFullScreen = false
+    ControlPanelWindow.applyWindowStyle(.liquidGlass, to: window, reduceTransparency: false)
+    XCTAssertFalse(window.isOpaque, "Exiting full screen must restore Liquid Glass translucency")
+    XCTAssertEqual(window.backgroundColor, .clear)
+  }
+
+  func testLiquidGlassBackdropCoversFullPanelAndTurnsOpaqueInFullScreen() async throws {
+    try await withPanel { panel in
+      let controller = panel.controller
+      controller.theme.setWindowStyle(.liquidGlass)
+      try controller.theme.setGlassTransparency(100)
+      PanelLocale.shared.bind(to: controller.appLanguage)
+
+      let hosting = NSHostingController(
+        rootView: AnyView(
+          PanelRootView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(controller)
+            .environment(\.panelImages, controller.images)))
+      hosting.sizingOptions = []
+      let size = NSSize(width: 960, height: 640)
+      let window = FullScreenStyleWindow(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered, defer: true)
+      window.isReleasedWhenClosed = false
+      window.contentViewController = hosting
+      window.setContentSize(size)
+      ControlPanelWindow.applyWindowStyle(.liquidGlass, to: window, reduceTransparency: false)
+      controller.presentation.attach(to: window)
+      defer {
+        controller.presentation.attach(to: nil)
+        ControlPanelWindow.tearDown(window)
+        window.close()
+      }
+
+      func effect(in view: NSView) -> NSVisualEffectView? {
+        view as? NSVisualEffectView ?? view.subviews.lazy.compactMap(effect(in:)).first
+      }
+
+      settle(hosting.view)
+      let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+      if !reduceTransparency {
+        let backdrop = try XCTUnwrap(effect(in: hosting.view))
+        XCTAssertEqual(backdrop.state, .active)
+        XCTAssertEqual(backdrop.blendingMode, .behindWindow)
+        XCTAssertEqual(backdrop.material, .hudWindow)
+        let backdropFrame = backdrop.convert(backdrop.bounds, to: hosting.view)
+        XCTAssertEqual(
+          backdropFrame.height, hosting.view.bounds.height, accuracy: 1,
+          "Liquid Glass backdrop must cover the full panel including NowPlayingBar")
+      }
+
+      window.simulatedFullScreen = true
+      NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+      settle(hosting.view)
+      XCTAssertTrue(window.isOpaque, "Entering full screen must switch the window to opaque")
+      XCTAssertEqual(window.backgroundColor, .windowBackgroundColor)
+      XCTAssertNil(effect(in: hosting.view), "Full-screen panel must not host a behind-window visual effect view")
+
+      NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+      NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+      settle(hosting.view)
+      XCTAssertTrue(window.isOpaque, "Focus changes in full screen must keep the window opaque")
+      XCTAssertNil(effect(in: hosting.view))
+
+      window.simulatedFullScreen = false
+      NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+      settle(hosting.view)
+      if !reduceTransparency {
+        XCTAssertFalse(window.isOpaque, "Exiting full screen must restore Liquid Glass window translucency")
+        XCTAssertEqual(window.backgroundColor, .clear)
+        let restored = try XCTUnwrap(effect(in: hosting.view))
+        XCTAssertEqual(restored.state, .active)
+      }
+    }
   }
 
   func testRootModifierPutsTheSeasonOnAndTakesItOff() throws {

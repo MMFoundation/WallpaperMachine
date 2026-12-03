@@ -23,10 +23,26 @@ final class PanelPresentationTests: XCTestCase {
     var appHidden = false
     var ordered = true
     var minimized = false
+    var fullScreen = false
     var occlusion: NSWindow.OcclusionState = .visible
     override var isVisible: Bool { ordered }
     override var isMiniaturized: Bool { minimized }
     override var occlusionState: NSWindow.OcclusionState { occlusion }
+    override var styleMask: NSWindow.StyleMask {
+      get {
+        var mask = super.styleMask
+        if fullScreen {
+          mask.insert(.fullScreen)
+        } else {
+          mask.remove(.fullScreen)
+        }
+        return mask
+      }
+      set {
+        fullScreen = newValue.contains(.fullScreen)
+        super.styleMask = newValue.subtracting(.fullScreen)
+      }
+    }
   }
 
   func testInjectionDrivesVisibilityAndTheKeyHook() {
@@ -168,5 +184,40 @@ final class PanelPresentationTests: XCTestCase {
     NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
     XCTAssertEqual(keyed, 1)
     presentation.attach(to: nil)
+  }
+
+  func testFullScreenStateFollowsWindowTransitionsAndClearsOnDetach() {
+    let presentation = PanelPresentation()
+    XCTAssertFalse(presentation.isFullScreen)
+    presentation.setFullScreen(true)
+    XCTAssertTrue(presentation.isFullScreen)
+    presentation.setFullScreen(false)
+    XCTAssertFalse(presentation.isFullScreen)
+
+    let window = StagedWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    defer {
+      presentation.attach(to: nil)
+      window.ordered = false
+    }
+
+    presentation.attach(to: window)
+    XCTAssertFalse(presentation.isFullScreen)
+
+    window.fullScreen = true
+    NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+    XCTAssertTrue(presentation.isFullScreen)
+
+    window.fullScreen = false
+    NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+    XCTAssertFalse(presentation.isFullScreen)
+
+    window.fullScreen = true
+    NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+    XCTAssertTrue(presentation.isFullScreen)
+    NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+    XCTAssertFalse(presentation.isFullScreen)
   }
 }

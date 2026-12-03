@@ -27,6 +27,9 @@ final class PanelPresentation {
   private var isShown: Bool
   /// The window is the key window.
   private(set) var isKey: Bool
+  /// The window is in native macOS full screen, where behind-window Liquid Glass falls back to
+  /// opaque surfaces so WindowServer's full-screen layer flattening cannot flash the backdrop.
+  private(set) var isFullScreen: Bool
   /// The window sheets and pickers attach to; nil without one.
   private(set) weak var window: NSWindow?
 
@@ -42,11 +45,12 @@ final class PanelPresentation {
   @ObservationIgnored private let appIsHidden: @MainActor () -> Bool
 
   init(
-    isVisible: Bool = false, isKey: Bool = false,
+    isVisible: Bool = false, isKey: Bool = false, isFullScreen: Bool = false,
     appIsHidden: @escaping @MainActor () -> Bool = { NSApp.isHidden }
   ) {
     self.isVisible = isVisible
     self.isKey = isKey
+    self.isFullScreen = isFullScreen
     self.appIsHidden = appIsHidden
     isShown = isVisible
     shownSince = isVisible ? Date() : nil
@@ -67,6 +71,8 @@ final class PanelPresentation {
 
   func resignKey() { isKey = false }
 
+  func setFullScreen(_ fullScreen: Bool) { isFullScreen = fullScreen }
+
   // MARK: A real window
 
   /// Follows `window`. Attaching nil, or another window, ends the previous one's tracking; losing
@@ -79,6 +85,7 @@ final class PanelPresentation {
     guard let window else {
       setVisible(false, shown: false)
       isKey = false
+      isFullScreen = false
       if hadWindow { onClose?() }
       return
     }
@@ -123,11 +130,13 @@ final class PanelPresentation {
     let shown = window.isVisible && !window.isMiniaturized && !appIsHidden()
     setVisible(shown && window.occlusionState.contains(.visible), shown: shown)
     isKey = window.isKeyWindow
+    isFullScreen = window.styleMask.contains(.fullScreen)
   }
 
   private func windowClosed() {
     setVisible(false, shown: false)
     isKey = false
+    isFullScreen = false
     removeObservers()
     window = nil
     onClose?()

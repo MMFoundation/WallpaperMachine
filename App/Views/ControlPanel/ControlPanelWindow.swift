@@ -36,12 +36,19 @@ enum ControlPanelWindow {
 
     /// Configures window opacity for Solid vs Liquid Glass appearance without touching
     /// `titlebarAppearsTransparent` (which sends narrow scrolling windows into a constraint loop).
+    ///
+    /// Native full-screen windows always take the opaque Solid window style: in a Full-Screen Space
+    /// macOS disables behind-window blur and auto-flattens an idle layer tree after one second,
+    /// which otherwise flashes the window between unblurred see-through and opaque out of sync with
+    /// focus.
     static func applyWindowStyle(
         _ style: AppThemePreferences.WindowStyle,
         to window: NSWindow,
-        reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+        isFullScreen: Bool? = nil
     ) {
-        let translucent = style == .liquidGlass && !reduceTransparency
+        let fullScreen = isFullScreen ?? window.styleMask.contains(.fullScreen)
+        let translucent = style == .liquidGlass && !reduceTransparency && !fullScreen
         let targetOpaque = !translucent
         let targetColor: NSColor = translucent ? .clear : .windowBackgroundColor
         if window.isOpaque != targetOpaque { window.isOpaque = targetOpaque }

@@ -19,12 +19,15 @@ struct PanelTheme: Equatable, Sendable {
   /// The seasonal look the panel wears, nil for the person's own.
   let season: Season?
   let windowStyle: AppThemePreferences.WindowStyle
+  /// Whether the hosting window is in native full screen, where behind-window Liquid Glass falls
+  /// back to opaque Solid surfaces.
+  let isFullScreen: Bool
   /// The Liquid Glass transparency percentage (`0...100`), read when `windowStyle == .liquidGlass`.
   let glassTransparency: Int
   let accent: AccentPalette
   let surface: SurfacePalette
 
-  var isLiquidGlass: Bool { windowStyle == .liquidGlass }
+  var isLiquidGlass: Bool { windowStyle == .liquidGlass && !isFullScreen }
 
   /// How far a control that cannot be used fades: one amount for every button, capsule, link and
   /// row, so a disabled control reads the same wherever it is (`panelDisabledOpacity(_:)`).
@@ -32,12 +35,13 @@ struct PanelTheme: Equatable, Sendable {
 
   init(
     preferences: AppThemePreferences = AppThemePreferences(), season: Season? = nil,
-    appearance: PanelAppearance
+    appearance: PanelAppearance, isFullScreen: Bool = false
   ) {
     tone = preferences.tone
     self.appearance = appearance
     self.season = season
     windowStyle = preferences.windowStyle
+    self.isFullScreen = isFullScreen
     glassTransparency = min(
       AppThemePreferences.glassTransparencyRange.upperBound,
       max(AppThemePreferences.glassTransparencyRange.lowerBound, preferences.glassTransparency))
@@ -113,19 +117,23 @@ extension View {
   /// appearance flips. It does not
   /// choose light or dark: `AppDelegate` applies the mode through `NSApp.appearance`, the
   /// single writer, and this reads the result from the environment.
-  func panelTheme(theme: AppThemeStore, locale: PanelLocale) -> some View {
-    modifier(PanelThemeModifier(theme: theme, locale: locale))
+  func panelTheme(
+    theme: AppThemeStore, locale: PanelLocale, isFullScreen: Bool = false
+  ) -> some View {
+    modifier(PanelThemeModifier(theme: theme, locale: locale, isFullScreen: isFullScreen))
   }
 }
 
 private struct PanelThemeModifier: ViewModifier {
   @ObservedObject var theme: AppThemeStore
   let locale: PanelLocale
+  let isFullScreen: Bool
   @Environment(\.colorScheme) private var colorScheme
 
   func body(content: Content) -> some View {
     let resolved = PanelTheme(
-      preferences: theme.preferences, season: theme.season, appearance: PanelAppearance(colorScheme))
+      preferences: theme.preferences, season: theme.season,
+      appearance: PanelAppearance(colorScheme), isFullScreen: isFullScreen)
     content
       .environment(\.panelTheme, resolved)
       .environment(\.locale, locale.locale)
