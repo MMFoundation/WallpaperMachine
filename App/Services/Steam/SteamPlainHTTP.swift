@@ -23,10 +23,13 @@ struct SteamPlainHTTP: Sendable {
     static let interimLimit = 8
 
     private let idleTimeout: Duration
+    private let watchdog: Watchdog.Start
 
     /// `idleTimeout` is how long the server may stay silent: the minute `URLSession` allows.
-    init(idleTimeout: Duration = .seconds(60)) {
+    /// `watchdog` starts the wait for that long: a dispatch timer, or what a test hands in.
+    init(idleTimeout: Duration = .seconds(60), watchdog: @escaping Watchdog.Start = Watchdog.timer) {
         self.idleTimeout = idleTimeout
+        self.watchdog = watchdog
     }
 
     /// The server's answer to a GET of `url`, whatever its status; redirects are the caller's.
@@ -34,7 +37,7 @@ struct SteamPlainHTTP: Sendable {
         guard let host = url.host(percentEncoded: false), !host.isEmpty,
               let port = NWEndpoint.Port(rawValue: UInt16(clamping: url.port ?? 80)) else { throw URLError(.badURL) }
         let exchange = Exchange(connection: NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp),
-                                request: Self.request(for: url), idleTimeout: idleTimeout)
+                                request: Self.request(for: url), idleTimeout: idleTimeout, watchdog: watchdog)
         // A paused or cancelled download must not wait for the server or for the timeout.
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { exchange.start($0) }
@@ -126,23 +129,53 @@ struct SteamPlainHTTP: Sendable {
         return nil
     }
 
+    /// The wait for a server's next sign of life, as its exchange holds it. Both closures are
+    /// called on the exchange's queue.
+    struct Watchdog {
+        /// Begins the wait over, for the whole timeout.
+        let restart: () -> Void
+        /// Ends the wait: nothing expires after it.
+        let cancel: () -> Void
+
+        /// Starts a watchdog that runs `expired` on `queue` once `timeout` has passed without a
+        /// restart.
+        typealias Start = @Sendable (_ queue: DispatchQueue, _ timeout: Duration, _ expired: @escaping () -> Void) -> Watchdog
+
+        /// One dispatch timer, moved at every restart. A block queued for each arrival could not
+        /// be taken back: it would stay queued until its own deadline and keep what it captured
+        /// until then. Moving the timer also takes back an expiry that came due while the queue
+        /// was busy, so an arrival that is handled just then starts the wait over.
+        static func timer(on queue: DispatchQueue, after timeout: Duration, expired: @escaping () -> Void) -> Watchdog {
+            let (seconds, attoseconds) = timeout.components
+            let interval = DispatchTimeInterval.milliseconds(Int(clamping: seconds * 1000 + attoseconds / 1_000_000_000_000_000))
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler(handler: expired)
+            // Scheduled and activated before it is handed out: releasing an inactive source crashes.
+            timer.schedule(deadline: .now() + interval)
+            timer.activate()
+            return Watchdog(restart: { timer.schedule(deadline: .now() + interval) }, cancel: { timer.cancel() })
+        }
+    }
+
     /// One request and its response on a connection. Every member is used on `queue` only.
     final class Exchange: @unchecked Sendable {
         private let connection: NWConnection
         private let request: Data
-        private let idleTimeout: DispatchTimeInterval
+        private let idleTimeout: Duration
+        private let startWatchdog: Watchdog.Start
         private let queue = DispatchQueue(label: "app.wallpapermachine.steam-plain-http")
         private var continuation: CheckedContinuation<Response, any Error>?
         private var received = Data()
-        private var watchdog: DispatchSourceTimer?
+        private var watchdog: Watchdog?
         private var isConnected = false
         private var isFinished = false
 
-        init(connection: NWConnection, request: Data, idleTimeout: Duration) {
+        init(connection: NWConnection, request: Data, idleTimeout: Duration,
+             watchdog: @escaping Watchdog.Start = Watchdog.timer) {
             self.connection = connection
             self.request = request
-            let (seconds, attoseconds) = idleTimeout.components
-            self.idleTimeout = .milliseconds(Int(clamping: seconds * 1000 + attoseconds / 1_000_000_000_000_000))
+            self.idleTimeout = idleTimeout
+            startWatchdog = watchdog
         }
 
         func start(_ continuation: CheckedContinuation<Response, any Error>) {
@@ -195,18 +228,13 @@ struct SteamPlainHTTP: Sendable {
             }
         }
 
-        /// Starts the wait for the server's next sign of life over. One timer serves the whole
-        /// exchange, is moved at every arrival and cancelled in `finish`, and holds the exchange
-        /// weakly: a block queued for each arrival cannot be taken back, so it would stay queued
-        /// until its own deadline and keep what it captured, the response read so far, until then.
+        /// Starts the wait for the server's next sign of life over. One watchdog serves the whole
+        /// exchange: it is started at the first call, restarted at every arrival and cancelled in
+        /// `finish`, and it holds the exchange weakly, so that nothing keeps the response read so
+        /// far once the request has ended.
         private func restartWatchdog() {
-            let deadline = DispatchTime.now() + idleTimeout
-            if let watchdog { return watchdog.schedule(deadline: deadline) }
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.setEventHandler { [weak self] in self?.finish(.failure(URLError(.timedOut))) }
-            timer.schedule(deadline: deadline)
-            timer.activate()
-            watchdog = timer
+            if let watchdog { return watchdog.restart() }
+            watchdog = startWatchdog(queue, idleTimeout) { [weak self] in self?.finish(.failure(URLError(.timedOut))) }
         }
 
         private func finish(_ result: Result<Response, any Error>) {

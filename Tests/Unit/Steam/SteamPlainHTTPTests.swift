@@ -85,15 +85,25 @@ final class SteamPlainHTTPTests: XCTestCase {
         XCTAssertTrue(head.contains("\r\nHost: 127.0.0.1:\(server.port)\r\n"), head)
     }
 
-    /// An interim response and the answer behind it need not arrive together.
+    /// An interim response and the answer behind it need not arrive together. The server sends
+    /// the answer once the interim response has arrived, which the watchdog restarted shows.
     func testAnAnswerThatFollowsAnInterimResponseIsDelivered() async throws {
-        let pieces = ["HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n",
-                      "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"]
-        let server = try LoopbackHTTPServer { _ in .pieces(pieces, every: 0.3) }
+        let pieces: [String] = ["HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n",
+                                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"]
+        let server = try LoopbackHTTPServer { _ in .pieces(pieces) }
         defer { server.stop() }
+        let watchdog = ManualWatchdog()
+        let fetcher = URLSessionSteamContentFetcher(plain: SteamPlainHTTP(watchdog: watchdog.start))
+        let url: URL = server.url("depot/431960/chunk/ab")
+        let fetch: Task<Data, any Error> = Task { try await fetcher.fetch(url) }
 
-        let data = try await URLSessionSteamContentFetcher().fetch(server.url("depot/431960/chunk/ab"))
+        server.release()
+        guard await waitUntil("the watchdog was not restarted when the interim response arrived", {
+            watchdog.restarts == 1
+        }) else { return }
+        server.release()
 
+        let data: Data = try await fetch.value
         XCTAssertEqual(data, Data("hello".utf8))
     }
 
@@ -250,16 +260,113 @@ final class SteamPlainHTTPTests: XCTestCase {
         }
     }
 
-    /// The idle timeout limits the server's silence, not the time its whole answer takes: every
-    /// arrival starts it over.
-    func testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout() async throws {
-        let pieces = ["HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", "ab", "cd", "ef", "gh"]
-        let server = try LoopbackHTTPServer { _ in .pieces(pieces, every: 0.3) }
+    /// A silent server is given up on when the watchdog expires, and the request stays open for
+    /// its answer until then.
+    func testASilentServerIsWaitedForUntilTheWatchdogExpires() async throws {
+        let server = try LoopbackHTTPServer { _ in .silence }
         defer { server.stop() }
+        let idleTimeout: Duration = .seconds(60)
+        let watchdog = ManualWatchdog()
+        let http = SteamPlainHTTP(idleTimeout: idleTimeout, watchdog: watchdog.start)
+        let url: URL = server.url("depot/431960/chunk/ab")
+        let request: Task<SteamPlainHTTP.Response, any Error> = Task { try await http.get(url) }
 
-        let response = try await SteamPlainHTTP(idleTimeout: .seconds(1)).get(server.url("depot/431960/chunk/ab"))
+        guard await waitUntil("the request did not reach the server with its watchdog started", {
+            server.requests.count == 1 && watchdog.timeouts.count == 1
+        }) else { return }
+        XCTAssertEqual(watchdog.timeouts, [idleTimeout])
+        XCTAssertEqual(watchdog.cancels, 0, "the request ended before its watchdog expired")
+        watchdog.expire()
 
+        switch await request.result {
+        case .success: XCTFail("a silent server has no answer")
+        case .failure(let error): XCTAssertEqual((error as? URLError)?.code, .timedOut, "\(error)")
+        }
+        XCTAssertEqual(watchdog.cancels, 1)
+    }
+
+    /// The idle timeout limits the server's silence, not the time its whole answer takes: every
+    /// arrival starts the one watchdog over.
+    func testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout() async throws {
+        let pieces: [String] = ["HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", "ab", "cd", "ef", "gh"]
+        let server = try LoopbackHTTPServer { _ in .pieces(pieces) }
+        defer { server.stop() }
+        let idleTimeout: Duration = .seconds(60)
+        let watchdog = ManualWatchdog()
+        let http = SteamPlainHTTP(idleTimeout: idleTimeout, watchdog: watchdog.start)
+        let url: URL = server.url("depot/431960/chunk/ab")
+        let request: Task<SteamPlainHTTP.Response, any Error> = Task { try await http.get(url) }
+
+        for arrived in 1..<pieces.count {
+            server.release()
+            guard await waitUntil("the watchdog was not restarted when piece \(arrived) of \(pieces.count) arrived", {
+                watchdog.restarts == arrived
+            }) else { return }
+            XCTAssertEqual(watchdog.cancels, 0, "the request ended with piece \(arrived) of \(pieces.count)")
+        }
+        server.release()
+
+        let response: SteamPlainHTTP.Response = try await request.value
         XCTAssertEqual(response.body, Data("abcdefgh".utf8))
+        XCTAssertEqual(watchdog.timeouts, [idleTimeout], "one watchdog serves the whole request")
+        XCTAssertEqual(watchdog.restarts, pieces.count)
+        XCTAssertEqual(watchdog.cancels, 1, "the watchdog outlived its request")
+    }
+
+    /// The beginning of an answer buys its server no more than the timeout: one that falls
+    /// silent in the middle is given up on when the watchdog its last piece restarted expires.
+    func testAServerThatGoesSilentInTheMiddleOfItsAnswerIsGivenUpOn() async throws {
+        let pieces: [String] = ["HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nab", "cdefgh"]
+        let server = try LoopbackHTTPServer { _ in .pieces(pieces) }
+        defer { server.stop() }
+        let watchdog = ManualWatchdog()
+        let http = SteamPlainHTTP(watchdog: watchdog.start)
+        let url: URL = server.url("depot/431960/chunk/ab")
+        let request: Task<SteamPlainHTTP.Response, any Error> = Task { try await http.get(url) }
+
+        server.release()
+        guard await waitUntil("the watchdog was not restarted when the answer began to arrive", {
+            watchdog.restarts == 1
+        }) else { return }
+        XCTAssertEqual(watchdog.cancels, 0, "the request ended with the beginning of its answer")
+        watchdog.expire()
+
+        switch await request.result {
+        case .success: XCTFail("the beginning of an answer is no answer")
+        case .failure(let error): XCTAssertEqual((error as? URLError)?.code, .timedOut, "\(error)")
+        }
+    }
+
+    /// An arrival may be handled just as the timer comes due: the expiry then waits on the
+    /// exchange's queue behind the arrival, which moves the timer. Moving it has to take that
+    /// expiry back, or a server that has just sent something is given up on.
+    func testATimerMovedAsItComesDueWaitsItsWholeTimeoutAgain() async {
+        let milliseconds: Int = 100
+        let queue = DispatchQueue(label: "SteamPlainHTTPTests.timer")
+        let notes = TimerNotes()
+        let expiry = XCTestExpectation(description: "the timer expires")
+        queue.async { () -> Void in
+            let watchdog = SteamPlainHTTP.Watchdog.timer(on: queue, after: .milliseconds(milliseconds)) { () -> Void in
+                if notes.expired == nil { notes.expired = .now() }
+                expiry.fulfill()
+            }
+            notes.watchdog = watchdog
+            // The queue stays busy until the deadline is well past, so the expiry is waiting
+            // behind this block when the timer is moved.
+            Thread.sleep(forTimeInterval: 3 * Double(milliseconds) / 1000)
+            notes.moved = .now()
+            watchdog.restart()
+        }
+        await fulfillment(of: [expiry], timeout: 10)
+
+        let times: (moved: DispatchTime?, expired: DispatchTime?) = queue.sync { () -> (moved: DispatchTime?, expired: DispatchTime?) in
+            notes.watchdog?.cancel()
+            notes.watchdog = nil
+            return (notes.moved, notes.expired)
+        }
+        guard let moved = times.moved, let expired = times.expired else { return XCTFail("the timer did not expire") }
+        XCTAssertGreaterThanOrEqual(expired.uptimeNanoseconds, moved.uptimeNanoseconds + UInt64(milliseconds) * 1_000_000,
+                                    "the expiry that was due when the timer was moved was not taken back")
     }
 
     /// An exchange holds the whole response it read, so it has to go once its request is
@@ -314,6 +421,69 @@ final class SteamPlainHTTPTests: XCTestCase {
         }
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(20), "the minute's timeout was not waited for")
     }
+
+    /// Waits for what an exchange or the server does on a queue or a thread of its own, where a
+    /// test can only wait for it to have happened. Nothing is measured: what happens decides the
+    /// test, and the limit only ends one in which it never does, which fails with `failure` and
+    /// returns false for the test to stop there.
+    private func waitUntil(_ failure: String, file: StaticString = #filePath, line: UInt = #line,
+                           _ happened: () -> Bool) async -> Bool {
+        let deadline: ContinuousClock.Instant = ContinuousClock.now + .seconds(10)
+        while !happened() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail(failure, file: file, line: line)
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+}
+
+/// A watchdog that expires only when the test says so. It stands in for the dispatch timer an
+/// exchange waits for its server on, and records what the exchange does with it.
+private final class ManualWatchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var startTimeouts: [Duration] = []
+    private var restartCount = 0
+    private var cancelCount = 0
+    private var expiry: (queue: DispatchQueue, expired: () -> Void)?
+
+    /// The timeout of every watchdog that was started, in order.
+    var timeouts: [Duration] { lock.withLock { startTimeouts } }
+    var restarts: Int { lock.withLock { restartCount } }
+    var cancels: Int { lock.withLock { cancelCount } }
+
+    /// What to hand in wherever a watchdog is started.
+    var start: SteamPlainHTTP.Watchdog.Start {
+        { [self] (queue: DispatchQueue, timeout: Duration, expired: @escaping () -> Void) -> SteamPlainHTTP.Watchdog in
+            lock.withLock { () -> Void in
+                startTimeouts.append(timeout)
+                expiry = (queue, expired)
+            }
+            return SteamPlainHTTP.Watchdog(restart: { [self] () -> Void in lock.withLock { restartCount += 1 } },
+                                           cancel: { [self] () -> Void in
+                                               lock.withLock { () -> Void in
+                                                   cancelCount += 1
+                                                   expiry = nil
+                                               }
+                                           })
+        }
+    }
+
+    /// Lets the timeout pass: what the exchange asked for runs on the queue it named. A watchdog
+    /// that was cancelled has nothing left to run, like the timer.
+    func expire() {
+        guard let expiry = lock.withLock({ self.expiry }) else { return }
+        expiry.queue.async { expiry.expired() }
+    }
+}
+
+/// What the test of the timer keeps. Every member is used on the timer's queue only.
+private final class TimerNotes: @unchecked Sendable {
+    var watchdog: SteamPlainHTTP.Watchdog?
+    var moved: DispatchTime?
+    var expired: DispatchTime?
 }
 
 /// A server on this Mac's loopback that reads one request per connection and answers it as
@@ -322,8 +492,8 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     enum Reply {
         /// Sends the bytes and closes the connection.
         case answer(String)
-        /// Sends the pieces one at a time, that many seconds apart, and closes the connection.
-        case pieces([String], every: TimeInterval)
+        /// Holds the pieces and sends one for each `release()`, then closes the connection.
+        case pieces([String])
         /// Says nothing and keeps the connection open until the server stops.
         case silence
     }
@@ -334,6 +504,8 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     private let finished = DispatchSemaphore(value: 0)
     private var heads: [String] = []
     private var silent: [Int32] = []
+    private var held: [(peer: Int32, pieces: [String])] = []
+    private var releases = 0
     private var stopping = false
 
     init(respond: @escaping @Sendable (_ head: String) -> Reply) throws {
@@ -363,7 +535,16 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
 
     func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)/\(path)")! }
 
-    /// Returns once the port is closed.
+    /// Lets the next held piece go: at once, or as soon as the request it answers has arrived.
+    func release() {
+        lock.withLock { () -> Void in
+            releases += 1
+            sendReleased()
+        }
+    }
+
+    /// Returns once the port is closed, and with it every connection still open: the silent
+    /// ones and those with pieces left to send, so nothing waits for a test that has failed.
     func stop() {
         let alreadyStopping = lock.withLock { () -> Bool in
             defer { stopping = true }
@@ -391,23 +572,43 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
             let text = String(decoding: head, as: UTF8.self)
             lock.withLock { heads.append(text) }
             switch respond(text) {
-            case .answer(let answer): deliver([answer], every: 0, to: peer)
-            case .pieces(let pieces, let interval): deliver(pieces, every: interval, to: peer)
+            case .answer(let answer):
+                deliver(answer, to: peer)
+                close(peer)
+            case .pieces(let pieces): hold(pieces, for: peer)
             case .silence: lock.withLock { silent.append(peer) }
             }
         }
-        for peer in lock.withLock({ silent }) { close(peer) }
+        let open: [Int32] = lock.withLock { () -> [Int32] in
+            defer { held = [] }
+            return silent + held.map(\.peer)
+        }
+        for peer in open { close(peer) }
         close(listener)
         finished.signal()
     }
 
-    /// Sends the pieces one at a time, `interval` seconds apart, and closes the connection.
-    private func deliver(_ pieces: [String], every interval: TimeInterval, to peer: Int32) {
-        for (index, piece) in pieces.enumerated() {
-            if index > 0 { Thread.sleep(forTimeInterval: interval) }
-            let data = Array(piece.utf8)
-            _ = send(peer, data, data.count, 0)
+    /// Keeps a reply's pieces for `peer` until the test releases them.
+    private func hold(_ pieces: [String], for peer: Int32) {
+        lock.withLock { () -> Void in
+            held.append((peer: peer, pieces: pieces))
+            sendReleased()
         }
-        close(peer)
+    }
+
+    /// Sends as many held pieces as were released, the oldest reply's first, and closes a
+    /// connection after its last piece. Called with the lock held.
+    private func sendReleased() {
+        while releases > 0, let next = held.first {
+            releases -= 1
+            deliver(next.pieces.first ?? "", to: next.peer)
+            held[0].pieces = Array(next.pieces.dropFirst())
+            if held[0].pieces.isEmpty { close(held.removeFirst().peer) }
+        }
+    }
+
+    private func deliver(_ text: String, to peer: Int32) {
+        let bytes: [UInt8] = Array(text.utf8)
+        _ = send(peer, bytes, bytes.count, 0)
     }
 }

@@ -2075,11 +2075,15 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   reported with its own status, a redirect that changes the path or the query, or
   leads to HTTPS or away from HTTP, refused with its status and without the address
   it names being asked for anything, redirects that never end stopped at the limit,
-  a body cut short, a silent server given up on while an answer that keeps arriving
-  outlasts the idle timeout, a closed port, cancellation, an answered request
-  released at once instead of being held until its idle timeout, and interim
-  responses skipped ahead of the answer, arriving with it or before it, with more
-  of them than the limit refused.
+  a body cut short, a silent server given up on when its idle timeout ends and not
+  before, every arrival of an answer that keeps coming starting that one wait over,
+  a server that falls silent in the middle of its answer given up on all the same
+  (a manual watchdog stands in for the timer and the server sends each piece when
+  the test releases it, so no clock decides these), the timer taking back an expiry
+  that came due while an arrival was being handled, a closed port, cancellation, an
+  answered request released at once instead of being held until its idle timeout,
+  and interim responses skipped ahead of the answer, arriving with it or before it,
+  with more of them than the limit refused.
 
 Not covered: whether Valve's current distribution passes this Mac's policy. The
 opt-in `SteamCMDLiveInstallTests` check that with a temporary native package
