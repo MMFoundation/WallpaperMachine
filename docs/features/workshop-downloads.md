@@ -734,7 +734,8 @@ tried with a real account before the app's daily check brings it to everyone.
 
 The app has no proxy setting of its own: every connection follows the macOS
 system proxy (System Settings → Network → Details → Proxies). Browsing, thumbnails,
-pixiv and updates use `URLSession`/WebKit defaults. SteamCMD reads the same settings
+pixiv and updates use `URLSession`/WebKit defaults, and so do QR sign-in downloads
+(Network framework for a content server without HTTPS). SteamCMD reads the same settings
 itself: Valve's `steamclient.dylib` calls `SCDynamicStoreCopyProxies` and
 `CFNetworkCopyProxiesForURL`, so its HTTP requests and its WebSocket connection
 to Steam's servers both go through a configured HTTP/HTTPS system proxy. It
@@ -781,7 +782,10 @@ before. Elsewhere the config is not touched. The implementation is
 `WorkshopDownloader.run`. Downloads on the [QR sign-in](#signing-in-with-a-qr-code)
 get the same hint without a config: `SteamCMConnection` lists connection servers for
 the mainland cell and puts it in the logon (`cell_id`), and the content servers then
-come from the cell Steam answers with, narrowed or, from abroad, replaced.
+come from the cell Steam answers with, narrowed or, from abroad, replaced. For a
+mainland cell asked from a mainland address those are the same three partner CDNs,
+which the app's client reads over plain HTTP as SteamCMD does
+([Content servers](#content-servers)).
 
 Where a site is reachable only through a proxy, a request that goes direct usually
 fails before the site answers: the network resets or drops the TLS handshake, which
@@ -1149,9 +1153,10 @@ its connection when it answers instead of adopting it. The client asks the
 connection manager for the item's details, then the depot key (first, so that an
 account without Wallpaper Engine learns it before anything is fetched) and the
 manifest request code, and fetches the manifest and chunks from Steam's
-content servers over HTTPS only: a server that lists no HTTPS support is skipped,
-and one that answers after another failed is tried first from then on
-(`SteamContentClient`). An item must belong to Wallpaper Engine (app 431960), since
+[content servers](#content-servers) (`SteamContentClient`). A request code of zero
+is Steam declining the manifest: the job fails there, as for any other refused
+code, before a server is asked. An item must belong to
+Wallpaper Engine (app 431960), since
 a preset's base comes from an author-written file. Before anything is written, the
 manifest's exact size must fit on the library's disk with the same allowance a
 SteamCMD download gets (`WorkshopDownloader.requiredFreeBytes`); otherwise the job
@@ -1174,8 +1179,10 @@ of a few phrases in the person's language: Steam unreachable (no answer at all),
 sign-ins limited (a logon refused for its rate), sign-in failed (any other logon
 refusal), session ended (Steam logged the session off, as when the account signs in
 elsewhere), item not offered (its details refused), content servers failed (a
-manifest code, the product info or another key refusal, or the servers themselves)
-and content did not match (`NativeWorkshopDownloader.message(for:)`). When several
+manifest code, a CDN token, the product info or another key refusal, or the servers themselves)
+and content did not match (`NativeWorkshopDownloader.message(for:)`). The content
+servers phrase ends by asking for a diagnostics report if it keeps failing, as
+SteamCMD's request failure does: the report is what tells its causes apart. When several
 failures share a message, the [diagnostics report](diagnostics.md#diagnostics-report)
 identifies the native job by Workshop ID or scene assets and records its phase.
 A CDN HTTP failure names the last server, HTTP status and whether it was fetching
@@ -1186,6 +1193,127 @@ Steam request records its operation and EResult instead. Native jobs keep no par
 paused or interrupted one fetches the item again when it resumes. **Try again**,
 **Retry failed** and a tile's retry ring count the QR sign-in as ready, as they count
 an installed SteamCMD (`PanelController.steamDownloadsReady`).
+
+### Content servers
+
+The manifest and the chunks come from the servers Steam's directory lists for the
+session's cell (`IContentServerDirectoryService/GetServersForSteamPipe`, those of
+type `CDN` or `SteamCache`), in the directory's order and over HTTPS wherever a
+server offers it.
+
+A server that lists no HTTPS support (`https_support` `unavailable`) is read over
+plain HTTP. Steam's partner CDNs in mainland China list none, and for a mainland
+cell the directory lists a mainland address nothing else: asked from Beijing,
+Shanghai, Nanjing, Wuhan and Chengdu in December 2026 for cell 47, for cell 0 and
+for no cell, and from Chengdu, Shanghai and Guangzhou for cell 202, it answered
+every time with exactly `st.dl.eccdnx.com`, `dl.steam.clngaa.com` and
+`xz.pphimalayanrt.com`, all three without HTTPS. (For Singapore's cell 35 the one
+answer, from Nanjing, listed servers abroad that offer HTTPS.) A client that skips
+servers without HTTPS has none left on a direct mainland connection whose sign-in
+got a mainland cell, and every download there ends with "Steam's download servers
+did not deliver this wallpaper".
+
+App Transport Security keeps `URLSession` from plain HTTP, and the app does not
+relax it (its `Info.plist` exempts web content only). `SteamPlainHTTP` therefore
+makes each such request on a TCP connection of its own through Network framework:
+one GET, the connection closed after the answer, the body read by its stated
+length, in chunks or to the end of the connection (256 MiB at most), and a minute
+of silence allowed before the server is given up on. Interim responses ahead of
+the answer (any 1xx but 101, such as `103 Early Hints`) are skipped, as HTTP
+requires, eight at most (`interimLimit`); none of the three CDNs was seen sending
+one. A web proxy set in System Settings still carries the request: checked with an
+HTTP proxy configured, a connection to port 80 went through the proxy, and direct
+only with `preferNoProxies`, which the app does not set. These servers answer no
+other way: asked over HTTPS they failed the handshake or refused the request.
+
+`URLSessionSteamContentFetcher` follows such a server's redirects, five at most
+(`redirectLimit`), and a redirect may change the host and the port only. Its target
+has to be an `http` address with the path and the query of the request, compared
+in their percent-encoded form (a target without a query matches a request without
+one); a `Location` without a host is resolved against the request's address and
+held to the same rule. Any other target, with another path, with another, an added
+or a dropped query, over `https` or of any other scheme, is not contacted: the
+request fails with the redirect's status, and that server has failed like any
+other.
+
+Staying on the listed host would not do: these CDNs answer with a redirect to an
+edge node instead of the content, on a host under another domain as well. Following
+a redirect wherever it leads would not do either: whoever answers for a plain
+server could then have the app send a GET of their choosing to an address of their
+choosing, `http://127.0.0.1:8080/anything?they=choose` or one inside the person's
+network. The three redirects seen from mainland probes all keep the request and
+change only the host. Asked on 2 December 2026 without a token for
+`/depot/431960/manifest/1/5/0`, `dl.steam.clngaa.com` answered a probe from
+Guangzhou (China Mobile) with `302 Location:
+http://dl1.steam.clngaa.com/depot/431960/manifest/1/5/0`, and `st.dl.eccdnx.com`
+answered one from Shanghai (China Unicom) with `302 Location:
+http://gstore.val.smogfly.com/depot/431960/manifest/1/5/0`, a host under another
+domain. Asked the same day at 17:20 UTC with a query, for
+`/depot/431960/chunk/0123456789abcdef0123456789abcdef01234567?token=abc123&x=1`,
+`dl.steam.clngaa.com` answered a probe from Chengdu (Alibaba's network) with `302
+Location:
+http://yif.gdtstream.com/depot/431960/chunk/0123456789abcdef0123456789abcdef01234567?token=abc123&x=1`:
+the same path and the same query, byte for byte, on a host under another domain.
+No other probe of that request met a redirect: two more of that host (from Beijing
+and Changsha) and three of `st.dl.eccdnx.com` (from Ningbo, Guangzhou and Nanjing)
+answered 403 to the made-up token, and three of `xz.pphimalayanrt.com` answered 403
+with `X-block-reason: no-authkey`.
+
+Plain HTTP leaves this open. Whoever is on the network path of such a server can
+replace the manifest and, with the depot key, which Steam gives every owner of
+Wallpaper Engine, the chunks too, so a wallpaper fetched this way is as untrusted
+as an unknown Workshop item. Through a redirect they can still have the same
+request sent to a host and port of their choosing, one inside the person's network
+included (a GET without the app's Steam sign-in, whose answer is
+discarded unless it checks out), and they can see which depot content is asked for
+and the CDN token in the request. This holds anyway: nothing is written outside
+the download folder, links are not created, a manifest that does not add up or
+unpacks past the size limit is refused (both below), and what a download writes
+into its files is bounded by the sizes the free-space check counted. SteamCMD has no
+other way to read these servers either, since they offer nothing but plain HTTP; its
+traffic was not captured, so what it checks of a manifest is not known.
+
+Those CDNs also refuse a request that carries no CDN token: asked without one,
+`xz.pphimalayanrt.com` answered 403 with `X-block-reason: no-authkey`. So the first
+403 a server gives for a depot makes the client ask the connection manager for that
+server's token (`ContentServerDirectory.GetCDNAuthToken`, by app, depot and host)
+and repeat the request once with the token as its query. The refusal can come from
+the edge node a listed server redirected to: the fetcher reports the status of the
+last answer, so it is the same 403, and it is answered with the token of the
+listed host, which the repeated request goes to again. Later requests to that
+server carry it until it expires; the first refusal after that fetches a new one.
+Where Steam issues no token, or the server refuses the token as well, the server
+has failed like any other and the next one is asked. A token is never logged: a
+failure keeps the server's address without its query.
+
+Each manifest and each chunk is asked of one server after another until one
+delivers it: up to three servers from the front of the list and, after a pause of
+two seconds, up to three again (`SteamContentClient.serversPerRound`, `rounds`,
+`roundPause`), so no request is tried more than six times. A server that fails
+goes to the back of the list for every request that follows, of this download and
+of the others that share the connection: a bad server costs one request and not
+one for each chunk, and a list longer than three is worked through in the second
+round instead of ending at its third server. What a server delivers must check out
+before it counts. A chunk has to decrypt, unpack and match its SHA-1 and a manifest
+has to unpack and parse; anything else, such as a web page put in its place on the
+way, is that server's failure like an error status, and the next server is asked.
+To parse, a manifest also has to add up (`SteamDepotManifest`): the sizes of its
+files must sum without overflowing, and every chunk must end inside its file. A
+download makes room for the sizes the files state and writes each chunk at its
+offset, so without this a manifest could have a single genuine chunk written far
+past everything the free-space check counted. What a manifest unpacks to is bounded
+too, before it is parsed: 8 MiB (`SteamContentClient.manifestLimit`), past which
+it is that server's failure like any manifest that does not parse. A manifest
+spends about 150 bytes on a file and 45 on a chunk, so roughly 50,000 files or
+180 GB of content fit under the limit. It is no higher because parsing takes many
+times a manifest's size in memory: the costliest manifests found, 8 MiB of empty
+entries and 8 MiB of entries with one empty chunk each, measured 673 and 675 MiB,
+and 32 MiB of either four times as much. At 8 MiB a hostile manifest costs the
+order of the decoder's own cap of 512 MiB, which a hostile server can make the
+decoder fill anyway.
+A request that both rounds leave without an answer fails the download with the
+last server's failure. A download that is paused or cancelled asks no further
+server and does not wait out the pause.
 
 ## Prompt and retry handling
 

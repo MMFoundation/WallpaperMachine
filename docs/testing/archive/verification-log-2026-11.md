@@ -9,6 +9,48 @@ level.
 These are historical results about the trees they were taken on. They are not
 evidence about the current tree and must never be cited as such.
 
+## 2026-11-30 — Scene renderer battery and memory optimizations (stacked)
+
+- check_rust.py: passed (core 447, bridge 1004, core-integration 20, shader 1094; 0 failed; opt-in desktop window tests skipped).
+- check_renderer.py: passed (109 binaries, 12/12 pooled-vs-isolated generated pixel comparisons, 8x2 reload cycles; opt-in local clip/corpus tests skipped).
+- test.py: passed (40/40 Python suites including 111 perf/power harness tests; 5617 passed, 0 failed, 70 skipped native tests).
+- perf_bench.py identity --require-comparable (origin/main vs integrated, 3456x2234@2): 18/18 byte-identical across 6 deterministic scenes.
+- perf_bench.py cost --saturated --counters (5-pair ABBA on AC, 3456x2234@2): 3798584436 post-burst -273 mW (-10.1%), CPU -26.3%, peak RAM -113 MB, passes 24->21.
+- perf_bench.py cost (3784370784, 4 clean pairs): -1,982 mW (-15.7%), CPU -22.6%, peak RAM -257 MB, blits 11->0 (520.5 MB->0), FPS 59.12->60.00.
+- perf_bench.py cost (3808922316, 5 clean pairs): passes 111->107, sat GPU p50 5.57->5.00 ms, render targets -7.08 MB, peak RAM -34 MB.
+- Release app not rebuilt (PR-only); desktop power_ab.py / powermetrics not run.
+
+## 2026-11-30 — Menu bar panel scaling mode and Scale percentage (#280)
+
+The menu bar panel gains a scaling row for a scene or video on the chosen display: a Scaling mode menu (saved at once) and the Scale percentage slider (edited and applied at once, as Settings → Displays does), keeping an open inspector on its own wallpaper.
+
+- `python3 scripts/build.py --renderer-only` — OK; needed because build/ held a renderer older than the 83 commits fast-forwarded from origin/main (undefined owe_* symbols at link). Bindings regenerated with no diff.
+- `python3 scripts/test.py --only StatusPanelControllerTests --only StatusPanelRenderTests --only StatusPanelModelTests --only InspectorInputTests` — 78 passed. A first layout overflowed the 820 pt height budget (en 833, ja/ko/pt-BR 847); the row was compacted to the Volume row's shape.
+- `python3 scripts/test.py` — first run: 5624 passed, 1 failed, 70 skipped; the failure was EnergyUsageMonitorTests/testKernelCountersForThisProcessAdvanceWithGPUWork (1.94 mW < 10 mW), the asynchronous-attribution case coverage.md documents. Isolated case passed; gate rerun: 5625 passed, 0 failed, 70 skipped.
+- Not checked: the real popover on a desktop (menu look, the glyph's hover, VoiceOver on the live status item), and the scaling change on real displays; see the new manual smoke item. The app was not rebuilt.
+
+## 2026-11-30 — Code health check (#284)
+
+On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and rule sets, and the `cs` row in `scripts/check_dev_tools.py`. Python and documentation only, checked on an Apple silicon Mac with `cs` 1.0.58.
+
+- `python3 scripts/tests/test_check_code_health.py` and `python3 scripts/tests/test_check_dev_tools.py` — exit 0; 47 and 8 tests passed, and again with `cs` off `PATH`. Five of them run git in a temporary repository and one starts a stand-in `cs` shell script as a real process.
+- `python3 scripts/test.py --python-only` — exit 0; 39 modules OK in 12 seconds.
+- `python3 scripts/check_code_health.py --all --enforce` — exit 0 in 18 seconds: 2269 of 2269 files reviewed, 0 below the ratchet, 0 improved, 239 without a score, so the committed baseline (390 entries) needs no update.
+- The same command with one tracked file deleted and not staged — exit 0: 2268 of 2268 reviewed, and the deleted file reported as a baseline entry that is gone.
+- `python3 scripts/check_code_health.py --enforce` (the files changed since `origin/main`) — exit 0; 5 of 5 reviewed, each at 10.0.
+- `cs delta origin/main` — no new issue; `scripts/check_dev_tools.py` went from 9.53 to 10.0.
+- Rule sets: over the 2,266 first-party files at `f4e14490`, `.codescene/code-health-rules.json` raised 135 scores and lowered none; files below 9.0 went from 447 to 390 and the line-weighted mean from 7.60 to 7.83.
+- Hosted: the Checks workflow (`python3 scripts/test.py --python-only` on ubuntu-latest, where `cs` is not installed) passed before the review changes. No workflow runs the check itself.
+- Not run: the native phase of `python3 scripts/test.py` (no Swift, Rust or C++ changed), a Release build, any desktop run.
+- Not verified: a signed-out or failing real `cs` (those paths are tested against fakes, and `cs auth` was never run), a CLI version other than 1.0.58, `cs` itself on Linux.
+
+## 2026-11-30 — Menu bar icon visibility setting (#281)
+
+- Added Settings -> General -> Show menu bar icon (WallpaperMachine.showMenuBarIcon, on by default, backed up and reset by Reset all settings) with immediate NSStatusBar add/remove and menu bar energy timer suspension while hidden.
+- Targeted gate: python3 scripts/test.py --only MenuBarEnergyMeterTests --only StatusPanelControllerTests --only WallpaperBackupTests --only SettingsControlsRenderTests --only SettingsSectionsLocalizationTests --only SettingsEditingModelTests -> 114 passed, 0 failed, 0 skipped.
+- Full gate: python3 scripts/test.py -> 37/37 Python suites passed; 5591 passed, 0 failed, 70 skipped (opt-in media/network/hardware suites).
+- Not checked: live desktop visual click-through of removing the menu bar icon and reopening the Control Panel from Applications/Spotlight; Release .app not rebuilt.
+
 ## 2026-11-29 — Linked-folder moves, source case aliases and removal confirmations
 
 - The case-only source rename failed before the fix on case-insensitive APFS: an incomplete project was eligible and a readable replacement could not retire its old copy. The panel regression passes with temporary source and library directories.

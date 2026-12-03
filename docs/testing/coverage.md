@@ -2086,10 +2086,66 @@ turned off, are in the [manual smoke](manual-smoke.md) and have not been run.
   unfinished, signing in or not, for an item or the shared assets: the Steam Guard
   method it names, a saved sign-in Steam no longer takes, and the one failure,
   prompt, transfer or step it signals, in the order its phrases are judged.
+- The app's own Steam client, which downloads for a QR sign-in, runs against a
+  scripted Steam (`SteamNativeFakes.swift`): `FakeSteamWebAPI` answers the WebAPI,
+  `ScriptedCMSocket` the connection manager, `FakeSteamContentFetcher` the content
+  servers and `PrefixDecompressor` stands in for the Rust decoder.
+  `SteamQRSignInTests` — a QR session begun for a Steam client token, polled
+  through scan, renewal and approval, a token issued for anything else refused, an
+  expired challenge, and a token's claims and expiry. `SteamCMConnectionTests` —
+  the logon and the session Steam gives, the mainland region hint and none for
+  Steam's own region, a refused logon with Steam's reason and its socket closed,
+  replies found by job inside a compressed Multi, a failed and a silent reply, the
+  next connection server when one cannot be reached, a cancelled request, and
+  requests refused before the logon. `SteamKeyValuesTests` — product info in both
+  manifest shapes, and unbalanced text.
+- `SteamDepotManifestTests` — depot encryption, a manifest's files and decrypted
+  names, and a manifest that does not add up (file sizes that overflow, a chunk
+  past the end of its file) not parsing.
+- `SteamContentClientTests` — destinations kept inside the download folder; a chunk
+  checked against its checksum; an item written from its chunks, one of another app
+  and one that does not fit refused before any chunk; a manifest that does not add
+  up or unpacks past the size limit left for the next server's, and one of exactly
+  the limit taken; HTTPS unless a server offers none, and a directory of servers
+  without it;
+  the CDN token asked for on a 403, replaced past its expiry and never carried in a
+  failure, with the next server where Steam issues none; the rounds of servers (a
+  server that failed going last, one beyond the first three, one in passing
+  trouble, the pause, the failure once every round has failed); a chunk or a
+  manifest that does not check out fetched from the next server; cancellation
+  asking no further server and ending the pause; a manifest Steam grants no request
+  code for; and the current manifest read from the app's product info.
+  `NativeWorkshopDownloadTests` (Workshop folder) covers the same client behind the
+  real queue and import: an item arriving in the library without a prompt, one
+  connection shared by the downloads, a sign-in Steam no longer accepts, a
+  rate-limited or silent logon, what the keychain refuses, an account without
+  Wallpaper Engine, and the plain phrases its failures read as.
+- `SteamPlainHTTPTests` — plain HTTP against a server on the loopback interface: a
+  response read by its stated length, in chunks or to the end of the connection, a
+  refusal with its status and header fields, a redirect followed on the same server
+  and to another one with the request's path and query, a refusal behind a redirect
+  reported with its own status, a redirect that changes the path or the query, or
+  leads to HTTPS or away from HTTP, refused with its status and without the address
+  it names being asked for anything, redirects that never end stopped at the limit,
+  a body cut short, a silent server given up on when its idle timeout ends and not
+  before, every arrival of an answer that keeps coming starting that one wait over,
+  a server that falls silent in the middle of its answer given up on all the same
+  (a manual watchdog stands in for the timer and the server sends each piece when
+  the test releases it, so no clock decides these), the timer taking back an expiry
+  that came due while an arrival was being handled, a closed port, cancellation, an
+  answered request released at once instead of being held until its idle timeout,
+  and interim responses skipped ahead of the answer, arriving with it or before it,
+  with more of them than the limit refused.
 
 Not covered: whether Valve's current distribution passes this Mac's policy. The
 opt-in `SteamCMDLiveInstallTests` check that with a temporary native package
 install and a no-login smoke run (see [README.md](README.md#opt-in-layers)).
+Nor the app's own client against Steam itself: the opt-in `SteamNativeLiveTests`
+start a QR session with `WALLPAPER_MACHINE_NETWORK_TESTS=1` and download an item
+when `WALLPAPER_MACHINE_STEAM_TOKEN_FILE` names a file holding a refresh token.
+No download has been made through a mainland content server: what those answer
+(no HTTPS, a redirect to an edge node, a 403 without a CDN token) is known from
+requests without a sign-in.
 
 ## Support
 

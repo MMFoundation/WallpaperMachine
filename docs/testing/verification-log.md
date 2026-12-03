@@ -25,6 +25,56 @@ and moves whatever falls past ten verbatim into a monthly file under
 [archive/](archive/); promote anything durable before it goes. Editing an
 entry's recorded result is not allowed.
 
+## 2026-12-03 — Native Workshop downloads: host-only redirects, interim responses, an 8 MiB manifest limit (#305 review)
+
+Three changes from the review of pull request #339, as local commits `dac6676a1`, `bc55bead0` and `24435021d` on top of `17aa3cc37`: a plain content server's redirect may change only the host and the port, interim (1xx) responses ahead of an answer are skipped, and a manifest may unpack to 8 MiB instead of 32.
+
+- `python3 scripts/test.py` on `24435021d` — exit 0; 47 Python modules OK; 5920 tests: 5850 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build warning; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness.", the same two as in the earlier gates of this series.
+- Redirects: `python3 scripts/test.py --only SteamPlainHTTPTests` with the new `testARedirectThatChangesMoreThanTheHostIsNotFollowed` before the rule — 15 passed, 1 failed of 16: the redirects to another path and to another, an added and a dropped query were followed, the one to HTTPS was tried until `URLSession` timed out, and the second server had received 5 requests. After — 16 of 16, and that server received none. The older redirect tests now redirect to the request's own path, and the `file:` redirect is asked for at the file's own path, so that only its scheme refuses it.
+- Interim responses: the same class with `testInterimResponsesAheadOfAnAnswerAreSkipped` and `testAnAnswerThatFollowsAnInterimResponseIsDelivered` before the change — 16 passed, 2 failed of 18: a `103` and a `200` in one buffer were no response until the connection ended, and over the loopback the fetch failed with `http(status: 103)`. After — 18 of 18.
+- Manifest limit: no new test. `testAManifestThatUnpacksPastTheLimitIsFetchedFromTheNextServer` and `testAManifestThatUnpacksToTheLimitIsTaken` use the constant and pass unchanged; `--only SteamContentClientTests --only SteamDepotManifestTests --only SteamPlainHTTPTests` — 47 of 47.
+- What parsing a manifest at the limit costs, measured outside the app with a probe compiled from `SteamProto.swift` and `SteamDepotManifest.swift` (`swiftc -O` and `-Onone`, one process for each shape, peak physical footprint above the footprint before parsing), for 14 shapes of 8 MiB: empty entries 673 MiB, entries with one empty chunk each 675 MiB, entries with a size 546 MiB, one file of 4 million empty chunks 446 MiB, top-level fields with a number of their own 209 MiB, the others between 398 and 571 MiB; the two builds within 4 MiB of each other. 32 MiB of the first two: 2690 and 2699 MiB. The 1062 MiB peak once seen for entries with a size was the lifetime peak of a process that had parsed the empty entries first.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue; `python3 scripts/tests/test_doc_links.py` — OK.
+- Not run: a real download over plain HTTP, so the app met no redirect and no interim response of a real CDN; the redirects and refusals the feature doc quotes are the maintainer's probes. No real manifest was measured against the limit: 150 bytes a file and 45 a chunk follow from the format. No Release build.
+
+## 2026-12-03 — Native Workshop downloads: one idle timer for each plain HTTP request (#305)
+
+A finished plain HTTP request kept its whole response in memory until its idle timeout. Local commit `859ee6cea`, on top of `aad4dfcb7`, gives each request one timer that is moved when data arrives and cancelled when the request ends.
+
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5917 tests: 5847 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build warning; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness.", the same two as in the first gate of this series.
+- `python3 scripts/test.py --only SteamPlainHTTPTests` before the fix, with `SteamPlainHTTP.Exchange` made visible to the tests — 14 passed, 1 failed of 15: an answered exchange held weakly was still alive after 10 s of its 60 s idle timeout. After — 15 of 15, the exchange gone within the test's 0.02 s.
+- `testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout` is new as well, because nothing tested that an arrival postpones the timeout. It passes before and after; with the timer never moved it fails as timed out.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue.
+- `python3 scripts/tests/test_doc_links.py` — OK.
+- Measured outside the app with a compiled probe: a cancelled work item queued with `asyncAfter` for 3 s released what it captured after 3.15 s; a cancelled timer source with a deadline 60 s away, moved 1000 times, released its handler's capture after 0.006 s and itself at once.
+- Not run: a real download over plain HTTP, so the memory a download holds was not measured in the app. No Release build.
+
+## 2026-12-03 — Native Workshop downloads: manifests that add up, a manifest size limit, redirect tests (#305 follow-ups)
+
+Follow-ups to the content server fixes, as local commits `56146b2fc` to `efe6b27fe` on top of them: a manifest that does not add up or unpacks past 32 MiB is refused, and the real fetcher's redirects to other hosts are tested.
+
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5915 tests: 5845 passed, 0 failed, 70 skipped (62 in the three video `…MediaTests` classes, the 5 opt-in live tests including both `SteamNativeLiveTests`, 3 others); no build or runtime warning.
+- `python3 scripts/test.py --only SteamContentClientTests` before the manifest check — 24 passed, 3 failed of 27: a forged manifest had 5096 bytes written for a 3000-byte item, and sizes that overflow and a chunk past its file's end both parsed. After — 27 of 27.
+- The same class before the size limit was enforced — 28 passed, 1 failed of 29: the oversized manifest's file was what got installed. After — 29 of 29, with a manifest of exactly the limit taken.
+- `python3 scripts/test.py --only SteamPlainHTTPTests` — 13 of 13 with the three redirect tests, which describe behaviour that existed. With the scheme check removed 1 failed (the `file:` address was read and answered as status 0); with redirects kept to one server 2 failed.
+- After moving the manifest tests to `SteamDepotManifestTests`: the three classes together, 42 of 42.
+- `python3 scripts/check_code_health.py` — OK, 10 of 10 files, 0 below the ratchet; `cs delta origin/main` — no new issue.
+- `python3 scripts/tests/test_doc_links.py` — OK.
+- Measured for the limit: 8 MiB of empty two-byte manifest entries parsed into 4,194,304 files with 673 MiB of memory in 7.4 s (debug build).
+- Not run: a download through a mainland content server, which needs a Steam sign-in there. The two redirects in the feature doc are the maintainer's probes of 2 December 2026; asked from this Mac, those two hosts gave no answer within 12 s. No Release build.
+
+## 2026-12-02 — Native Workshop downloads: content servers without HTTPS, CDN tokens, bounded failover (#305)
+
+Issue #305: to a direct mainland China connection Steam's directory lists only three partner CDNs without HTTPS, which the QR sign-in downloader skipped. Five fix commits; the four that change download behavior each failed first in `SteamContentClientTests`. macOS arm64, Debug.
+
+- Failing first, `python3 scripts/test.py --only SteamContentClientTests` before each fix — plain HTTP: 10 passed, 2 failed of 12; CDN token: 12 passed, 4 failed of 16; failover rounds: 16 passed, 7 failed of 23; zero manifest request code: 23 passed, 1 failed of 24
+- After, one targeted run on each of those four commits (`--only SteamContentClientTests --only SteamPlainHTTPTests --only NativeWorkshopDownloadTests --only SteamNativeLiveTests`, from the third on also `--only PanelDownloadActionsTests --only WorkshopUpdatesPopoverTests`) — exit 0 each; 42, 46, 97 and 98 passed, 0 failed, 2 skipped (the opt-in `SteamNativeLiveTests`)
+- `python3 scripts/test.py` — exit 0; 47 Python modules OK; 5907 native tests: 5837 passed, 0 failed, 70 skipped; 2 runtime warnings, both "This method should not be called on the main thread as it may lead to UI unresponsiveness."
+- `python3 scripts/check_code_health.py` — OK, 8 of 8 files reviewed, 0 below the ratchet; `cs delta origin/main` — no new finding
+- Measured with public probes inside mainland China (December 2026): `GetServersForSteamPipe` for cells 47, 0, 202 and none listed only `st.dl.eccdnx.com`, `dl.steam.clngaa.com` and `xz.pphimalayanrt.com`, all `https_support` `unavailable`; without a token they answered plain HTTP with 403 (`X-block-reason: no-authkey` on the last) or a redirect, and HTTPS with a refusal or a failed handshake
+- One-off probes in the test host, not kept as tests: `URLSession` to such an address failed with `appTransportSecurityRequiresSecureConnection`; `SteamPlainHTTP` got the server's 403
+- Not verified: a download through the mainland CDNs with a signed-in session (whether they take the token as sent), the reporter's own network, a SOCKS system proxy. The opt-in live tests were not run; no Release build, the app was not rebuilt
+
 ## 2026-12-02 — Workshop updates in the Library toolbar
 
 - Library lists installed Workshop updates regardless of the current search or filters, with per-wallpaper actions, resumed paused requests, deferred-batch cleanup on trash/rate limit and Update All.
@@ -72,45 +122,3 @@ The inspector shows the calendar day from the same measured folder timestamp as 
 - The five focused controller, render, playlist and scheduler suites passed all 151 tests, including saved list, smart query and Day and night plans on a second display.
 - Offscreen SwiftUI renders inspected in light and dark. Default text contrast measured 4.63:1 while running, 13.16:1 paused in light and 8.14:1 paused in dark. The render suite also checks custom accents, tones and seasons.
 - python3 scripts/test.py passed the Python gate and 5,721 native tests. 70 cases skipped, including private media, live Steam and opt-in render checks. Xcode reported two main-thread runtime warnings. Live desktop interaction was not exercised.
-
-## 2026-11-30 — Scene renderer battery and memory optimizations (stacked)
-
-- check_rust.py: passed (core 447, bridge 1004, core-integration 20, shader 1094; 0 failed; opt-in desktop window tests skipped).
-- check_renderer.py: passed (109 binaries, 12/12 pooled-vs-isolated generated pixel comparisons, 8x2 reload cycles; opt-in local clip/corpus tests skipped).
-- test.py: passed (40/40 Python suites including 111 perf/power harness tests; 5617 passed, 0 failed, 70 skipped native tests).
-- perf_bench.py identity --require-comparable (origin/main vs integrated, 3456x2234@2): 18/18 byte-identical across 6 deterministic scenes.
-- perf_bench.py cost --saturated --counters (5-pair ABBA on AC, 3456x2234@2): 3798584436 post-burst -273 mW (-10.1%), CPU -26.3%, peak RAM -113 MB, passes 24->21.
-- perf_bench.py cost (3784370784, 4 clean pairs): -1,982 mW (-15.7%), CPU -22.6%, peak RAM -257 MB, blits 11->0 (520.5 MB->0), FPS 59.12->60.00.
-- perf_bench.py cost (3808922316, 5 clean pairs): passes 111->107, sat GPU p50 5.57->5.00 ms, render targets -7.08 MB, peak RAM -34 MB.
-- Release app not rebuilt (PR-only); desktop power_ab.py / powermetrics not run.
-
-## 2026-11-30 — Menu bar panel scaling mode and Scale percentage (#280)
-
-The menu bar panel gains a scaling row for a scene or video on the chosen display: a Scaling mode menu (saved at once) and the Scale percentage slider (edited and applied at once, as Settings → Displays does), keeping an open inspector on its own wallpaper.
-
-- `python3 scripts/build.py --renderer-only` — OK; needed because build/ held a renderer older than the 83 commits fast-forwarded from origin/main (undefined owe_* symbols at link). Bindings regenerated with no diff.
-- `python3 scripts/test.py --only StatusPanelControllerTests --only StatusPanelRenderTests --only StatusPanelModelTests --only InspectorInputTests` — 78 passed. A first layout overflowed the 820 pt height budget (en 833, ja/ko/pt-BR 847); the row was compacted to the Volume row's shape.
-- `python3 scripts/test.py` — first run: 5624 passed, 1 failed, 70 skipped; the failure was EnergyUsageMonitorTests/testKernelCountersForThisProcessAdvanceWithGPUWork (1.94 mW < 10 mW), the asynchronous-attribution case coverage.md documents. Isolated case passed; gate rerun: 5625 passed, 0 failed, 70 skipped.
-- Not checked: the real popover on a desktop (menu look, the glyph's hover, VoiceOver on the live status item), and the scaling change on real displays; see the new manual smoke item. The app was not rebuilt.
-
-## 2026-11-30 — Code health check (#284)
-
-On-demand CodeScene ratchet: `scripts/check_code_health.py`, its baseline and rule sets, and the `cs` row in `scripts/check_dev_tools.py`. Python and documentation only, checked on an Apple silicon Mac with `cs` 1.0.58.
-
-- `python3 scripts/tests/test_check_code_health.py` and `python3 scripts/tests/test_check_dev_tools.py` — exit 0; 47 and 8 tests passed, and again with `cs` off `PATH`. Five of them run git in a temporary repository and one starts a stand-in `cs` shell script as a real process.
-- `python3 scripts/test.py --python-only` — exit 0; 39 modules OK in 12 seconds.
-- `python3 scripts/check_code_health.py --all --enforce` — exit 0 in 18 seconds: 2269 of 2269 files reviewed, 0 below the ratchet, 0 improved, 239 without a score, so the committed baseline (390 entries) needs no update.
-- The same command with one tracked file deleted and not staged — exit 0: 2268 of 2268 reviewed, and the deleted file reported as a baseline entry that is gone.
-- `python3 scripts/check_code_health.py --enforce` (the files changed since `origin/main`) — exit 0; 5 of 5 reviewed, each at 10.0.
-- `cs delta origin/main` — no new issue; `scripts/check_dev_tools.py` went from 9.53 to 10.0.
-- Rule sets: over the 2,266 first-party files at `f4e14490`, `.codescene/code-health-rules.json` raised 135 scores and lowered none; files below 9.0 went from 447 to 390 and the line-weighted mean from 7.60 to 7.83.
-- Hosted: the Checks workflow (`python3 scripts/test.py --python-only` on ubuntu-latest, where `cs` is not installed) passed before the review changes. No workflow runs the check itself.
-- Not run: the native phase of `python3 scripts/test.py` (no Swift, Rust or C++ changed), a Release build, any desktop run.
-- Not verified: a signed-out or failing real `cs` (those paths are tested against fakes, and `cs auth` was never run), a CLI version other than 1.0.58, `cs` itself on Linux.
-
-## 2026-11-30 — Menu bar icon visibility setting (#281)
-
-- Added Settings -> General -> Show menu bar icon (WallpaperMachine.showMenuBarIcon, on by default, backed up and reset by Reset all settings) with immediate NSStatusBar add/remove and menu bar energy timer suspension while hidden.
-- Targeted gate: python3 scripts/test.py --only MenuBarEnergyMeterTests --only StatusPanelControllerTests --only WallpaperBackupTests --only SettingsControlsRenderTests --only SettingsSectionsLocalizationTests --only SettingsEditingModelTests -> 114 passed, 0 failed, 0 skipped.
-- Full gate: python3 scripts/test.py -> 37/37 Python suites passed; 5591 passed, 0 failed, 70 skipped (opt-in media/network/hardware suites).
-- Not checked: live desktop visual click-through of removing the menu bar icon and reopening the Control Panel from Applications/Spotlight; Release .app not rebuilt.
