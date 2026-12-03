@@ -387,6 +387,29 @@ final class FixtureNetworkMonitor: ProcessNetworkMonitoring {
   }
 }
 
+/// Holds a download in its clean-up: the first `stop()` waits until the test calls `release()`,
+/// so the job is still stopping, its slot taken, for as long as the test needs.
+@MainActor
+final class DownloadCleanupGate: ProcessNetworkMonitoring {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var released = false
+  private(set) var waiting = false
+  func start(processID: Int32) {}
+  func rate(at time: TimeInterval) -> Double? { nil }
+  func bytesReceived() -> Int64? { nil }
+  func stop() async {
+    guard !released else { return }
+    waiting = true
+    await withCheckedContinuation { continuation = $0 }
+    waiting = false
+  }
+  func release() {
+    released = true
+    continuation?.resume()
+    continuation = nil
+  }
+}
+
 /// A disk whose free space the test decides, and which remembers what it was asked about.
 final class FreeSpaceProbe: @unchecked Sendable {
   private let lock = NSLock()

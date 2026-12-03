@@ -10,7 +10,8 @@ final class WorkshopDownload: Identifiable {
     /// Every download slot is taken.
     case slot
     /// A running job is still signing in; its outcome decides whether the saved sign-in works,
-    /// and prompts must not pile up.
+    /// and prompts must not pile up. A running job that Steam refused for its sign-in limit
+    /// also holds the queue until it has stopped: another sign-in would meet the same limit.
     case signIn
     /// Sessions cannot share a sign-in (**Keep me signed in** is off, or Steam allows this
     /// account one session), so jobs run one after another.
@@ -532,7 +533,8 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     }
   }
 
-  /// Nothing holds a job while no slot is taken. Otherwise the running jobs decide: a prompt on
+  /// Nothing holds a job while no slot is taken. Otherwise the running jobs decide: one that
+  /// Steam refused for its sign-in limit holds every job until it has stopped, a prompt on
   /// screen must be answered first (prompts never pile up), sessions that cannot share a sign-in
   /// go one by one, and with a saved sign-in for the account on disk a job starts right away —
   /// it restores that sign-in itself and does not wait for the first job to get through Steam's
@@ -541,6 +543,8 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   private func holdBehindRunningJobs(_ job: WorkshopDownload) -> WorkshopDownload.Hold? {
     let running = downloads.filter { $0.occupiesSlot }
     guard !running.isEmpty else { return nil }
+    // A refused download keeps its slot while SteamCMD stops; another sign-in would meet the same limit.
+    if running.contains(where: { $0.worker.endedByRateLimit }) { return .signIn }
     if running.contains(where: { $0.worker.prompt != nil || $0.worker.steamGuardChallenge != nil }) {
       return .signIn
     }

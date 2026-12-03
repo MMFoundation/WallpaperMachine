@@ -549,6 +549,64 @@ final class DownloadQueueTests: DownloaderTestCase {
     }
   }
 
+  /// A refused download keeps its slot until its SteamCMD is stopped (a grace period, then a kill)
+  /// and its run is settled; a sibling that finishes meanwhile must not hand its slot to another
+  /// sign-in. The gate holds the refused download in that stop until the sibling has finished, so
+  /// the order of the two endings does not depend on how long the stop takes.
+  func testASiblingFinishingBeforeTheRefusedDownloadStopsStartsNoSignIn() async throws {
+    let root = try makeParallelRuntime(
+      conflict: """
+        if [ "$item" = 2 ]; then
+            printf 'Logging in user to Steam Public...ERROR (Rate Limit Exceeded)\\n'
+            while :; do sleep 0.02; done
+        fi
+        """)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stopping = DownloadCleanupGate()
+    var monitorCount = 0
+    let manager = WorkshopDownloadManager(
+      sessionDirectory: root.appendingPathComponent("SteamSession"),
+      runtimeProvider: ShellRuntimeProvider(), maximumConcurrentDownloads: 2,
+      networkMonitorFactory: {
+        monitorCount += 1
+        if monitorCount == 2 { return stopping }
+        return FixtureNetworkMonitor()
+      }, downloadRegion: { .steamsChoice })
+    var imported = Set<String>()
+    let jobs = try ["1", "2", "3"].map { id in
+      manager.start(
+        item: WorkshopItem(
+          id: id, title: id, creator: "Test", summary: "", previewURL: nil, tags: ["Video"], size: 0,
+          subscriptions: 0),
+        username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+        library: root.appendingPathComponent("Library")
+      ) { imported.insert(id) }
+      return try XCTUnwrap(manager.download(for: id))
+    }
+    do {
+      try await authenticate(jobs[0].worker, guardCode: false)
+      try await waitUntil { stopping.waiting }
+      XCTAssertTrue(jobs[1].worker.endedByRateLimit)
+      try Data().write(to: root.appendingPathComponent("release-1"))
+      try await waitUntil { !jobs[0].isPending }
+      XCTAssertEqual(imported, ["1"])
+      XCTAssertTrue(jobs[1].isPending, "the refused download still holds its slot")
+      XCTAssertTrue(jobs[2].isQueued, "no sign-in while the refused download still holds its slot")
+      XCTAssertEqual(jobs[2].hold, .signIn)
+      stopping.release()
+      try await waitUntil { !manager.isRunning }
+      XCTAssertEqual(jobs[1].errorMessage, SteamCMDReportedFailure.rateLimited.message)
+      XCTAssertTrue(jobs[2].isPaused)
+      XCTAssertFalse(
+        FileManager.default.fileExists(atPath: root.appendingPathComponent("running-3").path))
+      try assertNoStaging(in: root)
+    } catch {
+      stopping.release()
+      await manager.shutdown()
+      throw error
+    }
+  }
+
   func testPendingDownloadsPreventSessionPreferenceChanges() async throws {
     let root = try makeSessionRuntime()
     defer { try? FileManager.default.removeItem(at: root) }
