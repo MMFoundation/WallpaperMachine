@@ -483,6 +483,25 @@ they do not establish.
    calls `AccessibilityClient.connect()` in its own `setUp`. Behaviour of an unshown window that only macOS 27 shows
    (toolbar overflow, sidebar arrow keys) skips earlier with
    `PanelTestSupport.skipBeforeMacOS27`, which leaves it unverified there.
+   Two native tests fail on that runner and pass on macOS 27 because of what the
+   system itself returns there:
+   `DesktopWidgetTests/testADateCanBeWrittenInAnotherCalendarInThatCalendarsOwnWords`,
+   where the widget's date formatter writes the Chinese calendar's day as `30` rather
+   than `三十`; and `WebWallpaperErrorStackTests/testStacksReadAsV8WritesThem`, where the
+   stack of a wrapped `TypeError` keeps the shim's own `construct` and `Wrapped` frames
+   and the stack of a class extending `Error` lacks that class's frame (the shim leaves
+   dropping its frames to WebKit's `Error.captureStackTrace`,
+   `Shared/WebWallpaperErrorStacks.swift`). Both are what macOS 26 users get, so they
+   are open defects there, not runner noise.
+   Tests that decode the VP9 fixture (`WebMPlayerTests`, `WebMVideoWallpaperWindowTests`,
+   `WebMFilteredVideoSinkTests`, `WebMOpeningTests`, `LockScreenWebMPlayerTests`) also fail
+   there in some runs and pass in others, as decode failures ("the system could not
+   decode the video"): of three full runs on 2 December 2026, whose code differed in
+   nothing the player uses, one had fifteen such failures, one had one and one had
+   none, and all 43 tests of those classes passed both times they ran alone. Whether
+   that is the runner's decoder or the load of a full run is not known; run the
+   workflow again, or those classes alone through its `only` input, before taking such
+   a failure for the change's.
    `gh workflow run test.yml --ref <branch>` runs the gate on that runner
    ([release.md](../release.md#test-testyml)).
 6. **Record the result** when the change calls for a log entry (a feature or

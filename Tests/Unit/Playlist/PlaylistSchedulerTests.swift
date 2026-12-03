@@ -1937,7 +1937,9 @@ final class PlaylistSchedulerTests: XCTestCase {
         defer { scheduler.stop() }
 
         XCTAssertTrue(scheduler.skip("primary"))
-        await settle()
+        // The scheduler reads the manifests off the main actor before it picks, so the test waits
+        // for the change itself: no number of turns on the main actor covers a slow read.
+        try await waitUntil { applied == ["scene-ok"] }
         XCTAssertEqual(applied, ["scene-ok"],
                        "evaluates project.json tags + customTags + energy + type + excludeMature without panel open")
     }
