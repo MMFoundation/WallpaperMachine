@@ -185,8 +185,11 @@ from the store's snapshots and `NSScreen`. Behavior: [desktop picture](../featur
 
 `WallpaperActivationRecoveryTests` use a fake renderer bridge: they cover
 application preflight and recovery, not decoded frames or desktop playback.
-Missing, empty and non-file video entries are rejected before any change; an
-original synthetic H.264 Matroska clip applies through Apply and Apply changes
+Missing, empty and non-file video entries are rejected before any change, and so
+is an installed scene that keeps a Windows program where its package or scene
+file should be, through Apply and Apply changes, with nothing handed to the
+bridge; an original synthetic H.264 Matroska clip applies through Apply and
+Apply changes
 (the playable-format refusal applies to every video now: an AVI is refused with its format named); decoder failures keep the error and leave the
 library usable for retry; history changes only after a successful activation;
 playback-environment changes (suspend/resume, unload/reload, audio, reduced quality) and library
@@ -621,7 +624,20 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   bad sibling not blocking a good one; downloaded projects move whole, an update
   replaces the installed tree, and Workshop presets are assembled on a base that
   was downloaded with them, is installed, or sits beside them in a Steam library,
-  and are rejected without a usable base. Where a chosen folder is searched (a
+  and are rejected without a usable base. A scene has to bring what its entry
+  resolves to: one whose entry is a Windows program, or whose only package goes
+  by another name, is refused, while a package named after the entry and an entry
+  without an extension beside its `.json` are imported; a download of such an
+  item is never published, and one that arrives as an update is refused before the
+  library is touched, replacing or not, with the installed copy's files as they
+  were. The two refusals are told apart by the file they name, not by their
+  wording: a scene folder that has nothing to load and lacks the file its manifest
+  names as well is an incomplete copy, and its failure names that file, chosen by
+  hand or downloaded, replacing or not, while the failure for a folder that keeps
+  a Windows program there names none. The project's own manifest is no scene file:
+  an entry called `project.exe` is refused both ways (whole and no scene with the
+  program there, incomplete without it), and imported with `project.pkg` beside it
+  or as `sub/project.exe` beside `sub/project.json`. Where a chosen folder is searched (a
   Steam library, `steamapps`, a Wallpaper Engine install or a copy of it, its
   `projects` folder and either half), a chosen `project.json`, `scene.json` or
   `.pkg` standing for its folder, and links refused in the file, its folder and
@@ -649,6 +665,33 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   resuming from the kept preset, and a base Steam lists as too large for the free space
   stopping before SteamCMD is asked for it while one that fits is fetched (an injected
   listing, not Steam).
+- `SceneEntryPathsTests` — the package and the scene file a scene's entry resolves
+  to, which import, the check before a display changes, live preview and the
+  compatibility check all ask for: the usual `scene.json`, another name, an entry
+  without an extension, a manifest that names none and an entry inside a folder;
+  whatever follows the last dot of the file name is the extension (a space, a
+  trailing dot or a text-direction mark after it included), while a dot that begins
+  the name, a dot in a folder's name and a trailing slash start none. The expected
+  names are the ones the scene engine's own resolver gives
+  (`Renderer/Engine/src/SceneSourceResolver.cpp`). That resolver is not run
+  here, so a change to its rule is not caught by these tests. In a project's folder
+  the project's own manifest is never the scene file, which the file system decides:
+  an entry called `project` under any extension or with `./` before it has none, the
+  same name in a folder below keeps its own, and another spelling of the name is the
+  manifest exactly where the volume takes it for the same file.
+- `WallpaperPlaybackPreflightTests` — what a library wallpaper must have before
+  any display changes to it: a video a readable, nonempty file in a format
+  something plays (the refusal names the format), a web page its entry, and other
+  kinds nothing. A scene needs the package or the scene file its entry resolves
+  to: one that keeps a Windows program there is refused before the shared
+  resources are read, as is one whose entry resolves to the project's own manifest,
+  and one that brings either file passes (the usual names,
+  another entry name, a type in another case, a manifest without `file`, an entry
+  without an extension, a space after the entry's last dot, a package beside an entry
+  called `project`, a `project.json` in a folder below) once the shared
+  resources stand in under a temporary home, with the renderer pointed at them. A
+  missing, unparsable or oversized manifest fails. Not covered: the engine loading
+  what passes.
 - `ImageImportTests` import real ImageIO pictures as the still `web` project with
   the original's bytes kept and the file name kept out of the page, the fit
   chosen from the picture's shape, a JPEG display copy for a TIFF, an undecodable
@@ -730,7 +773,12 @@ pre-Sparkle installation with the DMG require the [manual smoke test](manual-smo
   and truthful unknown states; the scene row from a remembered verdict and read again
   each check, a check that reads the scene through an injected renderer probe (a refusal
   with its reason, the files its layers lack with their layer, a scene that cannot be read,
-  no read without the shared resources) and records what it found. They do not establish
+  no read without the shared resources) and records what it found; a scene's entry row read
+  from what its entry resolves to (a program the manifest names is no entry and is not handed
+  to the renderer, a package named after the entry is left for the renderer to read, an entry
+  without an extension is the scene file of that name; the project's own manifest is no entry
+  for one called `project` and is not handed to the renderer either, while a package beside
+  it and a `project.json` in a folder below are). They do not establish
   complete scene or on-screen compatibility: the probe itself is the renderer's
   (`scene_capability_probe_test`, `tests::scene_capability` in the bridge).
 - `SceneDrawVerdictsTests` — a drawn scene remembered across launches for the same build
@@ -1991,7 +2039,11 @@ steps: newest per property, one wallpaper's, never a draft, ended by a discard.
 holds the setting (off by default, kept). The bridge's own bookkeeping is in the Rust
 `property_preview` tests ([renderer](renderer.md)).
 `WallpaperPreviewRequestTests` — installed-path bounds, symlink escape, stale
-manifests, resource checks, copying unapplied values without changing bridge
+manifests, resource checks, a scene whose entry is a program refused until the
+package that entry resolves to is there, one whose entry resolves to the project's own
+manifest refused the same way while a `project.json` in a folder below is accepted, an
+entry without an extension found as
+its `.json`, copying unapplied values without changing bridge
 state, asking the bridge for the steps of a drag until it ends, and naming the pictures
 and files a preview holds. `WebWallpaperPreviewSurfaceTests`
 use real offscreen WebKit for typed properties, a second delivery changing only the
@@ -2378,7 +2430,8 @@ offered when the base its manifest names changed after it was installed;
 updated, and a reinstall needs an installed wallpaper and the user's yes before
 Steam is asked; `ImportTests` covers the swap that replaces an installed tree,
 including a copy missing its entry file or with a manifest that does not parse,
-and a folder whose `project.json` is a link left alone;
+a folder whose `project.json` is a link left alone, and an update that brings no
+scene package or scene file leaving the installed copy as it was;
 `InspectorPolicyTests` and `InspectorWordingTests` cover where the inspector and the
 Compatibility check offer Reinstall from Workshop. Not covered: the reload of a wallpaper on screen
 after its update or reinstall (needs a renderer), and a real reinstall (needs a

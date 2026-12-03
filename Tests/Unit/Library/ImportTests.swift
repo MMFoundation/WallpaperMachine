@@ -920,6 +920,152 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(report.failures, [])
     }
 
+    func testASceneNeedsAPackageOrSceneFileForItsEntry() async throws {
+        // Some Workshop items ship a Windows program as the scene's entry and no package at all. They
+        // used to import and only fail in the engine when applied.
+        let program = root.appendingPathComponent("sources/program-scene")
+        try FileManager.default.createDirectory(at: program, withIntermediateDirectories: true)
+        try Data("MZ".utf8).write(to: program.appendingPathComponent("app_wallpaper.exe"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "app_wallpaper.exe"])
+            .write(to: program.appendingPathComponent("project.json"))
+        try await assertRefused(program)
+
+        // The package is the entry with its extension replaced by .pkg.
+        let packed = root.appendingPathComponent("sources/packed-scene")
+        try FileManager.default.createDirectory(at: packed, withIntermediateDirectories: true)
+        try Data("PKGV".utf8).write(to: packed.appendingPathComponent("custom.pkg"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "custom.json"])
+            .write(to: packed.appendingPathComponent("project.json"))
+        let packedIDs = try await idsImported(from: packed)
+        XCTAssertEqual(packedIDs, ["packed-scene"])
+
+        // A package under another name is not this entry's package, so the engine could not load it.
+        let misnamed = root.appendingPathComponent("sources/misnamed-scene")
+        try FileManager.default.createDirectory(at: misnamed, withIntermediateDirectories: true)
+        try Data("PKGV".utf8).write(to: misnamed.appendingPathComponent("scene.pkg"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "custom.json"])
+            .write(to: misnamed.appendingPathComponent("project.json"))
+        try await assertRefused(misnamed)
+
+        // An entry without an extension resolves to the .json beside it.
+        let loose = root.appendingPathComponent("sources/loose-scene")
+        try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: loose.appendingPathComponent("main.json"))
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": "main"])
+            .write(to: loose.appendingPathComponent("project.json"))
+        let looseIDs = try await idsImported(from: loose)
+        XCTAssertEqual(looseIDs, ["loose-scene"])
+    }
+
+    /// A Workshop download of a scene in `staging`, holding `files` beside its manifest.
+    private func downloadedScene(_ id: String, staging: URL, entry: String, files: [String: String]) throws -> URL {
+        let folder = staging.appendingPathComponent("steamapps/workshop/content/431960/\(id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, content) in files {
+            let file = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: file)
+        }
+        try JSONSerialization.data(withJSONObject: ["type": "scene", "file": entry])
+            .write(to: folder.appendingPathComponent("project.json"))
+        return folder
+    }
+
+    /// A Workshop download is held to the same rule, so such an item never reaches the library.
+    func testADownloadedSceneWithoutAPackageOrSceneFileIsNeverPublished() async throws {
+        let staging = root.appendingPathComponent("download")
+        let source = try downloadedScene("335", staging: staging, entry: "app_wallpaper.exe",
+                                         files: ["app_wallpaper.exe": "MZ"])
+        await assertDownloadRejected("335", staging: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("335").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.appendingPathComponent("app_wallpaper.exe").path))
+    }
+
+    /// An update that arrives as such an item is refused before the library is touched: the installed
+    /// copy that plays stays as it was, whether or not the download was meant to replace it.
+    func testARefusedSceneDownloadLeavesTheInstalledCopyAsItWas() async throws {
+        let first = root.appendingPathComponent("download-first")
+        _ = try downloadedScene("335", staging: first, entry: "scene.json", files: ["scene.pkg": "PKGV-installed"])
+        try await importer.importDownloadedItem("335", from: first, into: library)
+        let installed = library.appendingPathComponent("335")
+        let manifest = try Data(contentsOf: installed.appendingPathComponent("project.json"))
+
+        let staging = root.appendingPathComponent("download-update")
+        let update = try downloadedScene("335", staging: staging, entry: "app_wallpaper.exe",
+                                         files: ["app_wallpaper.exe": "MZ"])
+        for replacing in [false, true] {
+            do {
+                try await importer.importDownloadedItem("335", from: staging, into: library, replacing: replacing)
+                XCTFail("a scene without a package or scene file was accepted, replacing: \(replacing)")
+            } catch {}
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: installed.path).sorted(),
+                           ["project.json", "scene.pkg"], "replacing: \(replacing)")
+            XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("scene.pkg")),
+                           Data("PKGV-installed".utf8), "replacing: \(replacing)")
+            XCTAssertEqual(try Data(contentsOf: installed.appendingPathComponent("project.json")), manifest)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: update.appendingPathComponent("app_wallpaper.exe").path))
+        }
+    }
+
+    /// The two refusals are told apart by the file they name, which no translation changes. A scene
+    /// folder that has nothing to load and lacks the file its manifest names as well is an incomplete
+    /// copy, refused for that file, chosen by hand or downloaded. One that holds the named file and
+    /// still nothing to load is whole: nothing is reported missing from it.
+    func testAnIncompleteSceneCopyIsRefusedForTheFileItLacks() async throws {
+        let cases: [(id: String, entry: String, files: [String: String], incomplete: Bool)] = [
+            ("336", "scene.json", [:], true),
+            ("337", "app_wallpaper.exe", ["app_wallpaper.exe": "MZ"], false),
+        ]
+        for (id, entry, files, incomplete) in cases {
+            let staging = root.appendingPathComponent("download-\(id)")
+            let folder = try downloadedScene(id, staging: staging, entry: entry, files: files)
+            let report = try await importReport(of: folder)
+            XCTAssertEqual(report.failures.count, 1, entry)
+            XCTAssertEqual(report.failures.first?.contains(entry), incomplete, "chosen by hand: \(report.failures)")
+            for replacing in [false, true] {
+                do {
+                    try await importer.importDownloadedItem(id, from: staging, into: library, replacing: replacing)
+                    XCTFail("a scene with nothing to load was published: \(entry), replacing: \(replacing)")
+                } catch {
+                    XCTAssertEqual(error.localizedDescription.contains(entry), incomplete,
+                                   "downloaded, replacing: \(replacing): \(error.localizedDescription)")
+                }
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent(id).path), entry)
+        }
+    }
+
+    /// An entry called `project` resolves to `project.json`, and the file of that name in the folder
+    /// is the manifest itself, which holds no scene: such an item used to import and then fail in
+    /// the engine. It is refused like any scene with nothing to load, as whole and still no scene
+    /// when the named file is there, and for the file it lacks when it is not. A package named after
+    /// the entry still stands for it, and so does a `project.json` in a folder below, which is no
+    /// manifest.
+    func testAScenesOwnManifestIsNotItsSceneFile() async throws {
+        let refused: [(id: String, files: [String: String], incomplete: Bool)] = [
+            ("338", ["project.exe": "MZ"], false),
+            ("339", [:], true),
+        ]
+        for (id, files, incomplete) in refused {
+            let folder = try downloadedScene(id, staging: root.appendingPathComponent("download-\(id)"),
+                                             entry: "project.exe", files: files)
+            let report = try await importReport(of: folder)
+            XCTAssertEqual(report.importedIDs, [], "holding \(files.keys.sorted())")
+            XCTAssertEqual(report.failures.count, 1, "holding \(files.keys.sorted())")
+            XCTAssertEqual(report.failures.first?.contains("project.exe"), incomplete, "\(report.failures)")
+        }
+        let accepted: [(id: String, entry: String, file: String)] = [
+            ("340", "project.exe", "project.pkg"),
+            ("341", "sub/project.exe", "sub/project.json"),
+        ]
+        for (id, entry, file) in accepted {
+            let folder = try downloadedScene(id, staging: root.appendingPathComponent("download-\(id)"),
+                                             entry: entry, files: [file: "content"])
+            let ids = try await idsImported(from: folder)
+            XCTAssertEqual(ids, [id], "\(entry) beside \(file)")
+        }
+    }
+
     func testProjectFileWithoutSiblingManifestIsStillRefused() async throws {
         let loose = root.appendingPathComponent("loose")
         try FileManager.default.createDirectory(at: loose, withIntermediateDirectories: true)
