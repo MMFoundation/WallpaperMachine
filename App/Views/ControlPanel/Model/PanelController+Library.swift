@@ -162,7 +162,8 @@ extension PanelController {
       let verdict = await verdicts.verdict(for: id), verdict.outcome == .notDrawn
     else { return true }
     var refusal = verdict.reason
-    if let read = try? await store.bridge.sceneCapability(wallpaperId: id), read.readError == nil {
+    if let read = try? await store.bridge.sceneCapability(wallpaperId: store.canonicalWallpaperID(id)),
+       read.readError == nil {
       await verdicts.record(
         id, outcome: read.failureStage == nil ? .passedCheck : .notDrawn, stage: read.failureStage,
         reason: read.failureReason)

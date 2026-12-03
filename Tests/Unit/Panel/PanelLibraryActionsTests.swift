@@ -977,6 +977,30 @@ final class PanelLibraryActionsTests: PanelTestCase {
     XCTAssertTrue(InspectorPolicy.offersApplyToDisplay(video, displayCount: 2))
     XCTAssertFalse(InspectorPolicy.offersApplyToDisplay(app, displayCount: 2))
   }
+
+  func testInstalledWallpaperIDResolvesExactBridgeUTF8ForCanonicallyEquivalentNFCAndNFD() async throws {
+    let nfd = "image-va\u{0309}y \u{0111}uo\u{0302}i.gif"
+    let nfc = "image-v\u{1EA3}y \u{0111}u\u{00F4}i.gif"
+    let wrongCase = "image-V\u{1EA3}y \u{0111}u\u{00F4}i.gif"
+
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+
+    for (stored, caller) in [(nfd, nfc), (nfc, nfd)] {
+      panel.store.librarySnapshot.wallpapers = [
+        BridgeWallpaperEntry(
+          id: stored, title: "va\u{0309}y \u{0111}uo\u{0302}i", kind: .webpage, supported: true,
+          active: false, selected: false, previewPath: nil)
+      ]
+      let single = try controller.installedWallpaperID(caller)
+      XCTAssertEqual(Array(single.utf8), Array(stored.utf8))
+      let batch = try controller.installedWallpaperIDs([caller, stored])
+      XCTAssertEqual(batch.count, 1)
+      XCTAssertEqual(Array(batch[0].utf8), Array(stored.utf8))
+      XCTAssertThrowsError(try controller.installedWallpaperID(wrongCase))
+    }
+  }
 }
 
 /// A bridge that answers play and pause with the app snapshot's playback state flipped.

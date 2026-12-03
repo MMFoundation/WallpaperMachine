@@ -281,7 +281,7 @@ actor WallpaperImportService {
                 if identical {
                     report.identical.append(name)
                     if let authorized, LinkedFolderDestinationIdentity.read(destination) == authorized {
-                        report.linkedDestinations[id] = authorized
+                        report.linkedDestinations[Self.installedDirectoryName(at: destination)] = authorized
                     }
                 }
                 return
@@ -345,6 +345,9 @@ actor WallpaperImportService {
             }
             let code = Self.exchange(built, with: destination)
             guard code == 0 else { throw Self.replaceFailure(id, String(cString: strerror(code)) + ".") }
+            // `exchange` preserves the existing directory's exact APFS name (NFC or NFD); read it
+            // back via `.nameKey` so replacedIDs/importedIDs match Rust's `read_dir` bytes.
+            id = Self.installedDirectoryName(at: destination)
             report.replacedIDs.append(id)
             AppLog.info("import: replaced \(id) with the imported copy")
         } else if linked != nil {
@@ -355,11 +358,19 @@ actor WallpaperImportService {
                 }
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
+            id = Self.installedDirectoryName(at: destination)
         } else {
             try fm.moveItem(at: built, to: destination)
+            id = Self.installedDirectoryName(at: destination)
         }
         report.linkedDestinations[id] = publishedIdentity
         report.importedIDs.append(id)
+    }
+
+    /// Reads the exact on-disk directory entry name (preserving NFC or NFD bytes on APFS) so
+    /// import reports match what Rust's `std::fs::read_dir` emits.
+    private static func installedDirectoryName(at url: URL) -> String {
+        (try? url.resourceValues(forKeys: [.nameKey]).name) ?? url.lastPathComponent
     }
 
     /// Writes the library's still of the video `file` in `folder` as its preview. A clip the

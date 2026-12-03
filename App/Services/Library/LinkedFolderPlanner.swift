@@ -291,7 +291,8 @@ enum LinkedFolderPlanner {
         if report.changedSources.contains(item.path) { return .notReached }
         if report.failedSources.contains(item.path) { return .failed }
         let id = report.recognizedWorkshopIDs[item.path] ?? item.libraryID
-        if report.importedIDs.contains(id) || report.skipped.contains(item.path) { return .imported(id) }
+        if let imported = report.importedIDs.first(where: { $0 == id }) { return .imported(imported) }
+        if report.skipped.contains(item.path) { return .imported(id) }
         return report.cancelled ? .notReached : .failed
     }
 

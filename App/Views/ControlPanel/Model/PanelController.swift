@@ -375,7 +375,7 @@ final class PanelController {
           verdicts: store.sceneDrawVerdicts,
           sceneProbe: { @MainActor [weak store] id in
             guard let store else { throw CancellationError() }
-            return try await store.bridge.sceneCapability(wallpaperId: id)
+            return try await store.bridge.sceneCapability(wallpaperId: store.canonicalWallpaperID(id))
           }))
     self.letterbox = letterbox ?? Self.letterboxStore(for: store)
     self.videoTrim = videoTrim ?? (defaults === ClientPreferences.defaults ? .shared : VideoTrimStore(defaults: defaults))

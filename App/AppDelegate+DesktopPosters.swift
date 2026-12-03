@@ -229,11 +229,12 @@ extension AppDelegate {
     /// the first-frame wait yields to manual choices, desktop switches and memory-pressure cleanup.
     func preloadDesktopWallpaper(display: UInt32, wallpaper: String) async throws {
         guard let store else { throw CancellationError() }
+        let wallpaper = store.canonicalWallpaperID(wallpaper)
         do {
             try await prepareDesktopWallpaper(display: display, wallpaper: wallpaper, store: store)
-            try await store.bridge.completeDesktopPreload(displayId: display, wallpaperId: wallpaper, succeeded: true)
+            try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, succeeded: true)
         } catch {
-            do { try await store.bridge.completeDesktopPreload(displayId: display, wallpaperId: wallpaper, succeeded: false) }
+            do { try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, succeeded: false) }
             catch { AppLog.warn("space preload: could not close the load journal entry: \(error.localizedDescription)") }
             throw error
         }
