@@ -12,6 +12,86 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.18.1](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.0...v1.18.1) (2026-12-03)
+
+### English
+
+This update helps Workshop downloads reach Steam from mainland China and fixes problems with external displays, quitting, full screen and scene wallpapers
+
+#### Improvements
+
+- Workshop downloads after QR sign-in try more Steam content servers and retry after a short pause before giving up (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- Downloads from Steam servers without HTTPS now reject altered file lists and unexpected redirects instead of risking a crash or heavy memory use (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- When a Workshop download keeps failing, the message now suggests exporting a diagnostics report from Settings (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- The Now Playing bar now sits on the same frosted Liquid Glass backdrop as the rest of the windowed Control Panel (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- Buttons throughout Settings now share one compact size and style, with destructive actions clearly marked (closes [#346](https://github.com/MMFoundation/WallpaperMachine/issues/346)) ([46e3220](https://github.com/MMFoundation/WallpaperMachine/commit/46e3220e0c780f0709509de3ef62749c4c7ed8dc))
+
+#### Bug Fixes
+
+- Workshop downloads after QR sign-in can now reach Steam's content servers on direct connections in mainland China, where every download used to fail (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- Quitting WallpaperMachine with the experimental animated lock screen turned on no longer fails after closing the MacBook lid (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- Closing the MacBook lid while an external display mirrors it no longer blocks mirroring or changing other displays with an unknown mirror target error (closes [#344](https://github.com/MMFoundation/WallpaperMachine/issues/344)) ([ec18337](https://github.com/MMFoundation/WallpaperMachine/commit/ec183378faceec3d73fba626c53e09b293f20a62))
+- Wallpapers whose file names contain accents or combining marks, such as Vietnamese ones, no longer fail to reload, delete or finish loading on the desktop (closes [#341](https://github.com/MMFoundation/WallpaperMachine/issues/341), closes [#342](https://github.com/MMFoundation/WallpaperMachine/issues/342)) ([807bfdf](https://github.com/MMFoundation/WallpaperMachine/commit/807bfdf5268ff3ce7b981378207eb8eb376d6526))
+- Scene wallpapers whose scripts set a sound volume to an empty or invalid value no longer mute their background music as soon as they start (closes [#340](https://github.com/MMFoundation/WallpaperMachine/issues/340)) ([2fa87cc](https://github.com/MMFoundation/WallpaperMachine/commit/2fa87cc215b9fd8316f7b11251e0926adb0b57f1))
+- With Liquid Glass, the Control Panel no longer flickers between opaque and transparent in full screen and uses a solid look until you leave full screen (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- Cancelling a quit while the Control Panel is in full screen no longer leaves the window impossible to reopen (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- Scene items with nothing to play are now refused at import with a message explaining what is missing, instead of importing and then failing when applied ([410bb81](https://github.com/MMFoundation/WallpaperMachine/commit/410bb812b9dc1b522e6eb9b5eb9705d2b115e719))
+- Queued Workshop downloads now wait while a download refused for Steam's sign-in limit is stopping, instead of using up another sign-in ([6467f27](https://github.com/MMFoundation/WallpaperMachine/commit/6467f27df5fbcfb1c96524156c3c62460d8973f1))
+
+Thanks to [@Rayhanson-Git](https://github.com/Rayhanson-Git) and [@bloudhood](https://github.com/bloudhood) for contributing to this release.
+
+### 简体中文
+
+本次更新让创意工坊下载在中国大陆也能连接 Steam，并修复了外接显示器、退出、全屏和场景壁纸的若干问题
+
+#### 改进
+
+- 二维码登录后的创意工坊下载会尝试更多 Steam 内容服务器，并在短暂等待后重试，之后才判定失败 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 从不支持 HTTPS 的 Steam 服务器下载时，会拒绝被篡改的文件清单和异常重定向，避免崩溃或占用大量内存 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 创意工坊下载反复失败时，提示信息现在会建议从设置中导出诊断报告 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 窗口模式下，“正在播放”栏现在与控制面板其他部分共用同一磨砂 Liquid Glass 背景 (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- 设置中的按钮现在统一为紧凑的尺寸和样式，具有破坏性的操作会醒目标示 (closes [#346](https://github.com/MMFoundation/WallpaperMachine/issues/346)) ([46e3220](https://github.com/MMFoundation/WallpaperMachine/commit/46e3220e0c780f0709509de3ef62749c4c7ed8dc))
+
+#### 问题修复
+
+- 二维码登录后，在中国大陆直连网络下的创意工坊下载现在可以连接 Steam 内容服务器，不再每次都下载失败 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 开启实验性锁定屏幕动画时，合上 MacBook 后退出 WallpaperMachine 不再失败 (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- 外接显示器设为镜像主显示器时合上 MacBook，不再因“未知镜像目标”错误而无法设置镜像或更改其他显示器 (closes [#344](https://github.com/MMFoundation/WallpaperMachine/issues/344)) ([ec18337](https://github.com/MMFoundation/WallpaperMachine/commit/ec183378faceec3d73fba626c53e09b293f20a62))
+- 文件名含有重音符号等组合字符（如越南语）的壁纸，重新加载、删除或在桌面上加载时不再失败 (closes [#341](https://github.com/MMFoundation/WallpaperMachine/issues/341), closes [#342](https://github.com/MMFoundation/WallpaperMachine/issues/342)) ([807bfdf](https://github.com/MMFoundation/WallpaperMachine/commit/807bfdf5268ff3ce7b981378207eb8eb376d6526))
+- 场景壁纸的脚本将音量设为空值或无效值时，背景音乐不再在开始播放时就被静音 (closes [#340](https://github.com/MMFoundation/WallpaperMachine/issues/340)) ([2fa87cc](https://github.com/MMFoundation/WallpaperMachine/commit/2fa87cc215b9fd8316f7b11251e0926adb0b57f1))
+- 启用 Liquid Glass 时，全屏下的控制面板不再在不透明和透明之间来回闪烁，退出全屏前会改用纯色外观 (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- 控制面板处于全屏时取消退出，窗口不会再无法重新打开 (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- 无内容可播放的场景项目现在会在导入时被拒绝并说明缺少什么，而不是导入后在应用时才失败 ([410bb81](https://github.com/MMFoundation/WallpaperMachine/commit/410bb812b9dc1b522e6eb9b5eb9705d2b115e719))
+- 某个下载因 Steam 登录次数限制被拒绝并正在停止时，排队中的创意工坊下载会等待，不再额外消耗一次登录 ([6467f27](https://github.com/MMFoundation/WallpaperMachine/commit/6467f27df5fbcfb1c96524156c3c62460d8973f1))
+
+感谢 [@Rayhanson-Git](https://github.com/Rayhanson-Git) 和 [@bloudhood](https://github.com/bloudhood) 为本版本做出的贡献。
+
+### 한국어
+
+이번 업데이트로 중국 본토에서도 창작마당 다운로드가 Steam에 연결되며, 외부 디스플레이, 종료, 전체 화면, 장면 배경화면 관련 문제가 해결되었습니다
+
+#### 개선 사항
+
+- QR 로그인 후 창작마당 다운로드는 실패로 처리하기 전에 더 많은 Steam 콘텐츠 서버를 시도하고 잠시 후 다시 시도합니다 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- HTTPS를 지원하지 않는 Steam 서버에서 다운로드할 때 변조된 파일 목록과 예상치 못한 리디렉션을 거부해 충돌이나 과도한 메모리 사용을 막습니다 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 창작마당 다운로드가 계속 실패하면 이제 설정에서 진단 보고서를 내보내도록 안내합니다 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 창 모드에서 지금 재생 중 막대가 이제 제어판의 나머지 부분과 같은 반투명 Liquid Glass 배경 위에 표시됩니다 (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- 설정 전체의 버튼이 이제 같은 크기와 스타일로 통일되며, 되돌릴 수 없는 작업은 눈에 띄게 표시됩니다 (closes [#346](https://github.com/MMFoundation/WallpaperMachine/issues/346)) ([46e3220](https://github.com/MMFoundation/WallpaperMachine/commit/46e3220e0c780f0709509de3ef62749c4c7ed8dc))
+
+#### 버그 수정
+
+- QR 코드로 로그인한 뒤 중국 본토 직접 연결에서도 창작마당 다운로드가 Steam 콘텐츠 서버에 연결되어 더 이상 매번 실패하지 않습니다 (closes [#305](https://github.com/MMFoundation/WallpaperMachine/issues/305)) ([e147ad9](https://github.com/MMFoundation/WallpaperMachine/commit/e147ad9a4c31cc4f6dfcf4cd223756f304dfffa6))
+- 실험적 잠금 화면 애니메이션을 켠 상태에서 MacBook 덮개를 닫은 뒤에도 WallpaperMachine이 정상적으로 종료됩니다 (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- 외부 디스플레이가 주 디스플레이를 미러링하도록 설정된 상태에서 MacBook 덮개를 닫아도 알 수 없는 미러링 대상 오류로 미러링이나 다른 디스플레이 변경이 막히지 않습니다 (closes [#344](https://github.com/MMFoundation/WallpaperMachine/issues/344)) ([ec18337](https://github.com/MMFoundation/WallpaperMachine/commit/ec183378faceec3d73fba626c53e09b293f20a62))
+- 베트남어처럼 악센트 등 결합 문자가 들어간 파일 이름의 배경화면도 다시 불러오기, 삭제, 바탕화면 불러오기에 더 이상 실패하지 않습니다 (closes [#341](https://github.com/MMFoundation/WallpaperMachine/issues/341), closes [#342](https://github.com/MMFoundation/WallpaperMachine/issues/342)) ([807bfdf](https://github.com/MMFoundation/WallpaperMachine/commit/807bfdf5268ff3ce7b981378207eb8eb376d6526))
+- 스크립트가 음량을 비어 있거나 잘못된 값으로 설정하는 장면 배경화면도 시작하자마자 배경 음악이 음소거되지 않습니다 (closes [#340](https://github.com/MMFoundation/WallpaperMachine/issues/340)) ([2fa87cc](https://github.com/MMFoundation/WallpaperMachine/commit/2fa87cc215b9fd8316f7b11251e0926adb0b57f1))
+- Liquid Glass 사용 시 전체 화면의 제어판이 더 이상 불투명과 투명 사이를 오가지 않으며, 전체 화면을 끝낼 때까지 단색 모양을 사용합니다 (closes [#345](https://github.com/MMFoundation/WallpaperMachine/issues/345)) ([ad6b3f9](https://github.com/MMFoundation/WallpaperMachine/commit/ad6b3f9e7726b12875914d07deca243a103785d1))
+- 제어판이 전체 화면일 때 종료를 취소해도 이제 창을 다시 열 수 있습니다 (closes [#343](https://github.com/MMFoundation/WallpaperMachine/issues/343)) ([9a657ea](https://github.com/MMFoundation/WallpaperMachine/commit/9a657ea982212df7a2bf6c080c5caecf2effe31f))
+- 재생할 내용이 없는 장면 항목은 가져온 뒤 적용할 때 실패하지 않고, 이제 가져오기 단계에서 무엇이 빠졌는지 알려 주며 거부됩니다 ([410bb81](https://github.com/MMFoundation/WallpaperMachine/commit/410bb812b9dc1b522e6eb9b5eb9705d2b115e719))
+- Steam 로그인 횟수 제한으로 거부된 다운로드가 멈추는 동안 대기 중인 창작마당 다운로드는 기다리며 로그인을 추가로 소모하지 않습니다 ([6467f27](https://github.com/MMFoundation/WallpaperMachine/commit/6467f27df5fbcfb1c96524156c3c62460d8973f1))
+
+이번 릴리스에 기여해 주신 [@Rayhanson-Git](https://github.com/Rayhanson-Git), [@bloudhood](https://github.com/bloudhood) 님께 감사드립니다.
+
 ## [1.18.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.17.0...v1.18.0) (2026-12-02)
 
 ### English
