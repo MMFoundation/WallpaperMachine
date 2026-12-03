@@ -99,7 +99,7 @@ final class SteamPlainHTTPTests: XCTestCase {
 
         server.release()
         guard await waitUntil("the watchdog was not restarted when the interim response arrived", {
-            watchdog.restarts == 1
+            watchdog.restarts >= 1
         }) else { return }
         server.release()
 
@@ -286,7 +286,8 @@ final class SteamPlainHTTPTests: XCTestCase {
     }
 
     /// The idle timeout limits the server's silence, not the time its whole answer takes: every
-    /// arrival starts the one watchdog over.
+    /// arrival starts the one watchdog over. A piece may reach the exchange in more than one read,
+    /// so each is only seen to restart it at least once.
     func testAnAnswerThatKeepsArrivingOutlastsTheIdleTimeout() async throws {
         let pieces: [String] = ["HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n", "ab", "cd", "ef", "gh"]
         let server = try LoopbackHTTPServer { _ in .pieces(pieces) }
@@ -298,9 +299,10 @@ final class SteamPlainHTTPTests: XCTestCase {
         let request: Task<SteamPlainHTTP.Response, any Error> = Task { try await http.get(url) }
 
         for arrived in 1..<pieces.count {
+            let restarted: Int = watchdog.restarts
             server.release()
             guard await waitUntil("the watchdog was not restarted when piece \(arrived) of \(pieces.count) arrived", {
-                watchdog.restarts == arrived
+                watchdog.restarts > restarted
             }) else { return }
             XCTAssertEqual(watchdog.cancels, 0, "the request ended with piece \(arrived) of \(pieces.count)")
         }
@@ -309,7 +311,7 @@ final class SteamPlainHTTPTests: XCTestCase {
         let response: SteamPlainHTTP.Response = try await request.value
         XCTAssertEqual(response.body, Data("abcdefgh".utf8))
         XCTAssertEqual(watchdog.timeouts, [idleTimeout], "one watchdog serves the whole request")
-        XCTAssertEqual(watchdog.restarts, pieces.count)
+        XCTAssertGreaterThanOrEqual(watchdog.restarts, pieces.count, "a piece arrived without restarting the watchdog")
         XCTAssertEqual(watchdog.cancels, 1, "the watchdog outlived its request")
     }
 
@@ -326,7 +328,7 @@ final class SteamPlainHTTPTests: XCTestCase {
 
         server.release()
         guard await waitUntil("the watchdog was not restarted when the answer began to arrive", {
-            watchdog.restarts == 1
+            watchdog.restarts >= 1
         }) else { return }
         XCTAssertEqual(watchdog.cancels, 0, "the request ended with the beginning of its answer")
         watchdog.expire()
