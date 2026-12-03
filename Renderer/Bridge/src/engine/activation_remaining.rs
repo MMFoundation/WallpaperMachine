@@ -71,6 +71,12 @@ pub(super) fn visit_selected<'a>(
         if !monitor.enabled || !monitor.is_mirror() {
             continue;
         }
+        if inputs
+            .app_config
+            .selector_shadowed_by_live_primary(&monitor.selector, inputs.displays)
+        {
+            continue;
+        }
         let Some(display) = monitor
             .selector
             .to_selector()
@@ -1803,5 +1809,59 @@ mod tests {
             inputs.target_frame_rates(),
             BTreeMap::from([(311, 120), (312, 48)])
         );
+    }
+
+    #[test]
+    fn ar24_saved_mirror_matching_live_primary_is_shadowed_by_independent_primary_role() {
+        for target_is_secondary in [false, true] {
+            let mut data = Data::new(vec![
+                display(311, 60, "ext-a"),
+                display(312, 120, "ext-b"),
+            ]);
+            let ext_a_selector = identity(&uuid("ext-a"));
+            let ext_b_selector = identity(&uuid("ext-b"));
+            data.config.monitors = vec![
+                MonitorCfg {
+                    selector: SerializedSelector::Primary,
+                    enabled: true,
+                    mode: "independent".into(),
+                    wallpaper: None,
+                    mirror_target: None,
+                },
+                mirror(
+                    ext_a_selector,
+                    if target_is_secondary {
+                        ext_b_selector.clone()
+                    } else {
+                        SerializedSelector::Primary
+                    },
+                ),
+            ];
+            data.add(ext_b_selector, "owner");
+
+            let (direct, mirrors) = decisions(&data.inputs());
+            assert_eq!(direct.len(), 1);
+            assert_eq!(direct[0].2.desc.display_id, 312);
+            assert!(
+                mirrors.is_empty(),
+                "saved mirror on live primary must be shadowed by independent primary role (target_is_secondary={target_is_secondary})"
+            );
+            assert_eq!(
+                data.inputs()
+                    .build()
+                    .unwrap()
+                    .iter()
+                    .map(|scene| scene.display.display_id)
+                    .collect::<Vec<_>>(),
+                [312]
+            );
+            assert_eq!(
+                data.inputs().target_frame_rates(),
+                BTreeMap::from([(312, 60)])
+            );
+            assert!(data.inputs().build_web().unwrap().is_empty());
+            assert!(data.inputs().build_native_video().unwrap().is_empty());
+            assert!(data.inputs().render_backends().videos.is_empty());
+        }
     }
 }

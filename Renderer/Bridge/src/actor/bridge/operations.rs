@@ -1153,7 +1153,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         }
     }
 
-    fn operation_selector_matches_live_primary(
+    pub(super) fn operation_selector_matches_live_primary(
         &self,
         selector: &SerializedSelector,
         displays: &[DisplaySnapshotEntry],
@@ -1181,10 +1181,16 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         &self,
         candidate: &AppConfig,
         displays: &[DisplaySnapshotEntry],
+        edited: Option<&SerializedSelector>,
     ) -> Result<(), BridgeError> {
         let valid = self.operation_valid_display_ids(displays);
         for block in &candidate.monitors {
             if block.mode != "mirror" {
+                continue;
+            }
+            if edited != Some(&block.selector)
+                && candidate.selector_shadowed_by_live_primary(&block.selector, displays)
+            {
                 continue;
             }
             let Ok(source_id) = self.operation_source_id(&block.selector, displays) else {
@@ -1313,7 +1319,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             }
         }
         let rows = self.operation_candidate_rows(&candidate, &displays);
-        self.validate_operation_mirrors(&candidate, &displays)?;
+        self.validate_operation_mirrors(&candidate, &displays, None)?;
         Ok((candidate, rows))
     }
 
@@ -1351,7 +1357,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             }
         }
         let rows = self.operation_candidate_rows(&candidate, &displays);
-        self.validate_operation_mirrors(&candidate, &displays)?;
+        self.validate_operation_mirrors(&candidate, &displays, None)?;
         Ok((candidate, rows))
     }
 
@@ -1370,12 +1376,12 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         let target = self.resolve_operation_selector(target, &displays)?;
         let mut candidate = self.operation_app().normalized(&displays);
         candidate.validate_mirror_change(&selector, &target)?;
-        let block = candidate.ensure_monitor(selector);
+        let block = candidate.ensure_monitor(selector.clone());
         block.enabled = true;
         block.mode = "mirror".to_owned();
         block.mirror_target = Some(target);
         let rows = self.operation_candidate_rows(&candidate, &displays);
-        self.validate_operation_mirrors(&candidate, &displays)?;
+        self.validate_operation_mirrors(&candidate, &displays, Some(&selector))?;
         Ok((candidate, rows))
     }
 

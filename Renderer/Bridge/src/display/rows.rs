@@ -98,6 +98,30 @@ impl AppConfig {
             .find(|monitor| monitor.selector == SerializedSelector::Primary)
             .and_then(|monitor| monitor.wallpaper.as_deref())
     }
+
+    /// Whether the `primary` role block owns the live main display as an
+    /// independent display, shadowing any saved per-display block for that
+    /// physical display.
+    pub(crate) fn primary_role_is_independent(&self) -> bool {
+        self.monitors
+            .iter()
+            .find(|monitor| monitor.selector == SerializedSelector::Primary)
+            .is_some_and(|monitor| monitor.enabled && !monitor.is_mirror())
+    }
+
+    /// Whether a non-`primary` selector is currently shadowed by an independent
+    /// `primary` role block because it matches the live main display.
+    pub(crate) fn selector_shadowed_by_live_primary(
+        &self,
+        selector: &SerializedSelector,
+        displays: &[DisplaySnapshotEntry],
+    ) -> bool {
+        *selector != SerializedSelector::Primary
+            && self.primary_role_is_independent()
+            && displays
+                .first()
+                .is_some_and(|primary| selector.to_selector().matches_primary(primary, displays))
+    }
 }
 
 /// Renames the entry at `keep` to `current` and drops every other entry whose

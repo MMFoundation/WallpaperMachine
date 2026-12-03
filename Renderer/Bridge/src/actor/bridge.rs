@@ -649,10 +649,14 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         for monitor in self.state.app_config.monitors.iter().filter(|monitor| {
             monitor.enabled
                 && (if monitor.is_mirror() {
-                    include_mirrors && monitor
-                            .mirror_target
-                            .as_ref()
-                            .is_some_and(|target| self.target_has_wallpaper(target, wallpaper_id))
+                    include_mirrors
+                        && !self
+                            .state
+                            .app_config
+                            .selector_shadowed_by_live_primary(&monitor.selector, &displays)
+                        && monitor.mirror_target.as_ref().is_some_and(|target| {
+                            self.target_has_wallpaper(target, &displays, wallpaper_id)
+                        })
                 } else {
                     monitor.wallpaper.as_deref() == Some(wallpaper_id)
                 })
@@ -706,12 +710,26 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .collect()
     }
 
-    fn target_has_wallpaper(&self, selector: &SerializedSelector, wallpaper_id: &str) -> bool {
+    fn target_has_wallpaper(
+        &self,
+        selector: &SerializedSelector,
+        displays: &[DisplaySnapshotEntry],
+        wallpaper_id: &str,
+    ) -> bool {
+        let effective_selector = if self
+            .state
+            .app_config
+            .selector_shadowed_by_live_primary(selector, displays)
+        {
+            &SerializedSelector::Primary
+        } else {
+            selector
+        };
         self.state.app_config.monitors.iter().any(|monitor| {
             monitor.enabled
                 && !monitor.is_mirror()
                 && monitor.wallpaper.as_deref() == Some(wallpaper_id)
-                && monitor.selector == *selector
+                && monitor.selector == *effective_selector
         })
     }
 
@@ -1020,6 +1038,9 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         selector: &SerializedSelector,
         displays: &[DisplaySnapshotEntry],
     ) -> Option<SceneHandle> {
+        if self.operation_selector_matches_live_primary(selector, displays) {
+            return None;
+        }
         let monitor = self.state.app_config.monitors.iter().find(|monitor| {
             monitor.enabled && monitor.is_mirror() && monitor.selector == *selector
         })?;
