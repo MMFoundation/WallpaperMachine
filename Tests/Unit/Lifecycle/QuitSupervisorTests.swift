@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import WallpaperMachine
@@ -563,5 +564,127 @@ private final class FuseThreadFlag: @unchecked Sendable {
         lock.lock()
         value = true
         lock.unlock()
+    }
+}
+
+/// Covers #343 Part B: a control panel in macOS full screen must close rather than order out when
+/// a quit begins, and any window left off-screen with `.fullScreen` set must be discarded and
+/// rebuilt without dropping the app back to `.accessory` mid-presentation.
+@MainActor
+final class QuitControlPanelLifecycleTests: XCTestCase {
+    private final class TrackingPanelWindow: NSWindow {
+        var simulatedVisible: Bool
+        var simulatedMiniaturized: Bool
+        private(set) var actions: [String] = []
+
+        init(
+            visible: Bool,
+            miniaturized: Bool = false,
+            styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        ) {
+            self.simulatedVisible = visible
+            self.simulatedMiniaturized = miniaturized
+            super.init(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                styleMask: styleMask,
+                backing: .buffered,
+                defer: true)
+            isReleasedWhenClosed = false
+        }
+
+        override var isVisible: Bool { simulatedVisible }
+        override var isMiniaturized: Bool { simulatedMiniaturized }
+
+        override func orderOut(_ sender: Any?) {
+            actions.append("orderOut")
+            simulatedVisible = false
+        }
+
+        override func close() {
+            actions.append("close")
+            simulatedVisible = false
+            delegate?.windowWillClose?(Notification(name: NSWindow.willCloseNotification, object: self))
+        }
+    }
+
+    private final class CloseSpyDelegate: NSObject, NSWindowDelegate {
+        var willCloseCount = 0
+        func windowWillClose(_ notification: Notification) { willCloseCount += 1 }
+    }
+
+    func testHideForQuitClosesFullScreenAndTransitioningWindowsAndOrdersOutNormalWindows() {
+        let fullScreen = TrackingPanelWindow(
+            visible: true,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullScreen])
+        let fullScreenDelegate = CloseSpyDelegate()
+        fullScreen.delegate = fullScreenDelegate
+
+        let closedFullScreen = AppDelegate.ControlPanelQuitLifecycle.hideForQuit(fullScreen)
+        XCTAssertTrue(closedFullScreen)
+        XCTAssertEqual(fullScreen.actions, ["close"])
+        XCTAssertEqual(fullScreenDelegate.willCloseCount, 1)
+
+        let transitioning = TrackingPanelWindow(visible: true)
+        let closedTransitioning = AppDelegate.ControlPanelQuitLifecycle.hideForQuit(
+            transitioning, inFullScreenTransition: true)
+        XCTAssertTrue(closedTransitioning)
+        XCTAssertEqual(transitioning.actions, ["close"])
+
+        let windowed = TrackingPanelWindow(visible: true)
+        let windowedDelegate = CloseSpyDelegate()
+        windowed.delegate = windowedDelegate
+        let closedWindowed = AppDelegate.ControlPanelQuitLifecycle.hideForQuit(windowed)
+        XCTAssertFalse(closedWindowed)
+        XCTAssertEqual(windowed.actions, ["orderOut"])
+        XCTAssertEqual(windowedDelegate.willCloseCount, 0)
+
+        let minimized = TrackingPanelWindow(visible: false, miniaturized: true)
+        XCTAssertFalse(AppDelegate.ControlPanelQuitLifecycle.hideForQuit(minimized))
+        XCTAssertEqual(minimized.actions, ["orderOut"])
+    }
+
+    func testNeedsRecreationToShowFlagsOnlyOffScreenFullScreenWindows() {
+        let orphanedFullScreen = TrackingPanelWindow(
+            visible: false,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullScreen])
+        XCTAssertTrue(
+            AppDelegate.ControlPanelQuitLifecycle.needsRecreationToShow(orphanedFullScreen, appIsHidden: false))
+        XCTAssertFalse(
+            AppDelegate.ControlPanelQuitLifecycle.needsRecreationToShow(orphanedFullScreen, appIsHidden: true),
+            "A window hidden only because NSApp is hidden unhides when the app activates")
+
+        let visibleFullScreen = TrackingPanelWindow(
+            visible: true,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullScreen])
+        XCTAssertFalse(
+            AppDelegate.ControlPanelQuitLifecycle.needsRecreationToShow(visibleFullScreen, appIsHidden: false))
+
+        let hiddenWindowed = TrackingPanelWindow(visible: false)
+        XCTAssertFalse(
+            AppDelegate.ControlPanelQuitLifecycle.needsRecreationToShow(hiddenWindowed, appIsHidden: false))
+
+        let minimized = TrackingPanelWindow(visible: false, miniaturized: true)
+        XCTAssertFalse(
+            AppDelegate.ControlPanelQuitLifecycle.needsRecreationToShow(minimized, appIsHidden: false))
+    }
+
+    func testDiscardForRecreationDetachesDelegateTearsDownAndClosesWithoutTriggeringWillClose() {
+        let orphaned = TrackingPanelWindow(
+            visible: false,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullScreen])
+        let delegate = CloseSpyDelegate()
+        orphaned.delegate = delegate
+        orphaned.toolbar = NSToolbar(identifier: "test-toolbar")
+        orphaned.contentViewController = NSViewController()
+
+        AppDelegate.ControlPanelQuitLifecycle.discardForRecreation(orphaned)
+
+        XCTAssertNil(orphaned.delegate)
+        XCTAssertNil(orphaned.toolbar)
+        XCTAssertNil(orphaned.contentViewController)
+        XCTAssertEqual(orphaned.actions, ["close"])
+        XCTAssertEqual(
+            delegate.willCloseCount, 0,
+            "Discarding an unshowable window during reopen must not invoke windowWillClose and drop back to .accessory")
     }
 }

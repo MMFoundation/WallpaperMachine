@@ -788,7 +788,9 @@ final class LockScreenWallpaperService {
     ledger.unconfirmed = configuration.lockScreenEnabled ? (configuration.revision, nil) : nil
     extensionPreparation = nil
     revisions.collectGarbage()
-    try await applySelection(configuration, inputs: target.inputs)
+    try await applySelection(
+      configuration, inputs: target.inputs,
+      recovering: !configuration.lockScreenEnabled && ownsDesktopProvider)
     if !configuration.lockScreenEnabled, ownsDesktopProvider {
       ownsDesktopProvider = false
       try afterDeactivation?()
@@ -819,7 +821,7 @@ final class LockScreenWallpaperService {
       configuration.lockScreenEnabled = false
       configuration.removeDisabledSources()
       try publish(configuration)
-      try await applySelection(configuration, inputs: inputs)
+      try await applySelection(configuration, inputs: inputs, recovering: true)
       ownsDesktopProvider = false
       rendererWatch.cancel()
       try afterDeactivation?()
@@ -917,7 +919,8 @@ final class LockScreenWallpaperService {
   }
 
   private func applySelection(
-    _ configuration: LockScreenConfiguration, inputs: [LockScreenPublishInput]
+    _ configuration: LockScreenConfiguration, inputs: [LockScreenPublishInput],
+    recovering: Bool = false
   ) async throws {
     ledger.publishedInputs = inputs
     let desktopIDs = Set(configuration.scenes(for: .lockScreen).map(\.displayID))
@@ -926,7 +929,8 @@ final class LockScreenWallpaperService {
     try await selection.synchronize(
       desktopDisplays: Set(inputs.lazy.filter { desktopIDs.contains($0.displayID) }.map(\.displayUUID)),
       screenSaverDisplays: saverDisplays,
-      revision: configuration.revision)
+      revision: configuration.revision,
+      recovering: recovering)
     if screenSaverRequested && !saverDisplays.isEmpty {
       screenSaverPreferences.keepOn()
     }
@@ -947,7 +951,9 @@ final class LockScreenWallpaperService {
     } else if let pending = ledger.unconfirmed {
       ledger.unconfirmed = (committed.revision, pending.deadline)
     }
-    try await applySelection(committed, inputs: publishedInputs)
+    try await applySelection(
+      committed, inputs: publishedInputs,
+      recovering: !committed.lockScreenEnabled || !committed.screenSaverEnabled)
     if !committed.lockScreenEnabled {
       rendererWatch.cancel()
       if ownsDesktopProvider {
@@ -1112,7 +1118,15 @@ final class LockScreenWallpaperService {
     do { try clearManifest() } catch { manifestError = error }
     // A full disk or inaccessible exchange directory must never prevent restoring the
     // user's native selections. Preserve both errors when recovery also fails.
-    do { try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: []) } catch {
+    do {
+      if !recovered {
+        try await selection.recover()
+        recovered = true
+      } else {
+        try await selection.synchronize(
+          desktopDisplays: [], screenSaverDisplays: [], recovering: true)
+      }
+    } catch {
       if let manifestError {
         throw LockScreenWallpaperFailure(
           message:

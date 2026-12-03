@@ -807,14 +807,15 @@ feature turns off, was never journaled; turning off still restores its Default a
 journaled displays' nodes the same way, and keeps the journal for a retry if nothing
 native is left to restore them to.
 
-Older app versions can leave a revisioned `current:<revision>` selection behind
-without any recoverable original. Startup repairs those app-written fields only:
-it uses surviving system selections or archived originals first, then macOS's
-default desktop image if neither survives. That image is a fallback, not a
-reconstruction of the lost wallpaper. The resolved image must exist, and its
-selection is journaled before any store write so a failed reload can be retried.
-Unrelated fields, foreign providers and manually selected plain `current` choices
-are preserved. This orphan scan runs during recovery, not on steady monitor ticks.
+Older app versions — or a transient display that vanishes during a display reconfiguration — can
+leave a revisioned `current:<revision>` selection behind without a live journal entry. Recovery
+repairs those app-written fields only: it uses surviving system selections or archived originals
+first, then macOS's default desktop image if neither survives. That image is a fallback, not a
+reconstruction of the lost wallpaper. The resolved image must exist, and its selection is journaled
+before any store write so a failed reload can be retried. Unrelated fields, foreign providers and
+manually selected plain `current` choices are preserved. This orphan scan runs at startup recovery,
+on full native restoration (quit and deactivation) and when relinquishing a native mode back to
+desktop posters, not on steady monitor ticks.
 
 ## Storage
 

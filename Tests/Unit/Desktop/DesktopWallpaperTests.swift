@@ -3378,4 +3378,16 @@ final class DesktopWallpaperTests: XCTestCase {
             XCTAssertThrowsError(try DesktopPosterEncoder.jpeg(pixels: Data(count: bytes), width: width, height: height, bgra: false))
         }
     }
+
+    func testNativeProviderPendingUsesDistinctErrorDescriptionFromRestorationFailures() throws {
+        let nativePending = try XCTUnwrap(DesktopWallpaperLedger.Failure.nativeProviderPending.errorDescription)
+        let restorationPending = try XCTUnwrap(DesktopWallpaperLedger.Failure.restorationPending.errorDescription)
+        let restorationUnconfirmed = try XCTUnwrap(DesktopWallpaperLedger.Failure.restorationUnconfirmed.errorDescription)
+        let originalUnavailable = try XCTUnwrap(DesktopWallpaperLedger.Failure.originalUnavailable.errorDescription)
+
+        XCTAssertFalse(nativePending.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertNotEqual(nativePending, restorationPending)
+        XCTAssertNotEqual(nativePending, restorationUnconfirmed)
+        XCTAssertNotEqual(nativePending, originalUnavailable)
+    }
 }

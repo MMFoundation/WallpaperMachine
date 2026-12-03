@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The menu bar's Wallpaper menu, filled from `StatusMenuModel` each time it opens.
     var wallpaperMenu: NSMenu?
     private(set) var controlPanelWindow: NSWindow?
+    private var controlPanelInFullScreenTransition = false
     private let activationGate = RegularActivationGate()
     private var previewWindow: WallpaperPreviewWindowController?
     /// The window that introduces a feature once after an update (`FeatureIntroductionStore`).
@@ -1440,9 +1441,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         presentUpdateReminderIfNeeded()
         guard !shutdownInProgress, !shutdownComplete, !updates.isPresentingUpdate,
               let window = controlPanelWindow, !window.isVisible || window.isMiniaturized else { return }
+        if ControlPanelQuitLifecycle.needsRecreationToShow(window) {
+            showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
+            return
+        }
         activationGate.presentWhenRegular { [weak self] in
             guard let self, !self.shutdownInProgress, !self.shutdownComplete, !self.updates.isPresentingUpdate,
                   let window = self.controlPanelWindow, !window.isVisible || window.isMiniaturized else { return }
+            if ControlPanelQuitLifecycle.needsRecreationToShow(window) {
+                self.showControlPanel(selection: self.controlPanelNavigation.selection ?? .wallpaper)
+                return
+            }
             ControlPanelWindow.bringForward(window)
         }
     }
@@ -1530,8 +1539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         desktopWallpaperSync?.suspendForNativeProvider()
         // Keep this restorer through native-provider callbacks and reloads.
         let wallpaperRestorer = desktopWallpaperSync
-        controlPanelWindow?.orderOut(nil)
         activationGate.cancelPending()
+        hideControlPanelForQuit()
         leaveDockUnlessAWindowIsOpen()
 
         Task {
@@ -1955,9 +1964,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = notification.object as? NSWindow, window === controlPanelWindow else { return }
 
         controlPanelWindow = nil
+        controlPanelInFullScreenTransition = false
         ControlPanelWindow.tearDown(window)
         leaveDockUnlessAWindowIsOpen()
         rebuildMenu()
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === controlPanelWindow {
+            controlPanelInFullScreenTransition = true
+        }
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === controlPanelWindow {
+            controlPanelInFullScreenTransition = false
+        }
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        if window === controlPanelWindow {
+            controlPanelInFullScreenTransition = false
+        }
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === controlPanelWindow {
+            controlPanelInFullScreenTransition = true
+        }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === controlPanelWindow {
+            controlPanelInFullScreenTransition = false
+        }
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        if window === controlPanelWindow {
+            controlPanelInFullScreenTransition = false
+        }
+    }
+
+    private func hideControlPanelForQuit() {
+        guard let window = controlPanelWindow else { return }
+        if ControlPanelQuitLifecycle.hideForQuit(
+            window, inFullScreenTransition: controlPanelInFullScreenTransition)
+        {
+            controlPanelInFullScreenTransition = false
+            if controlPanelWindow === window {
+                controlPanelWindow = nil
+                ControlPanelWindow.tearDown(window)
+            }
+        }
     }
 
     /// Drops to `.accessory` once none of the app's ordinary windows is open
@@ -2138,15 +2197,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Handles hiding the control panel when a quit starts and replacing a panel left off-screen
+    /// with `.fullScreen` in its style mask.
+    ///
+    /// Ordering a macOS full-screen `NSWindow` out with `orderOut(nil)` tears down its full-screen
+    /// Space while leaving `.fullScreen` in `styleMask`; later `makeKeyAndOrderFront` /
+    /// `orderFrontRegardless` calls leave that window wedged off-screen. Closing a full-screen
+    /// window (or one mid-transition into/out of full screen) dismantles its Space cleanly so a
+    /// cancelled quit creates a fresh window around the preserved `ControlPanelNavigation` state.
+    @MainActor
+    enum ControlPanelQuitLifecycle {
+        /// Hides `window` when a quit begins. Returns `true` when the window was closed instead
+        /// of ordered out.
+        @discardableResult
+        static func hideForQuit(_ window: NSWindow, inFullScreenTransition: Bool = false) -> Bool {
+            if inFullScreenTransition || window.styleMask.contains(.fullScreen) {
+                window.close()
+                return true
+            }
+            window.orderOut(nil)
+            return false
+        }
+
+        /// Whether `window` is stuck off-screen with `.fullScreen` set and must be replaced rather
+        /// than ordered front. A visible full-screen window still owns its Space and is fronted
+        /// normally; a window hidden only because the app is hidden unhides with it.
+        static func needsRecreationToShow(_ window: NSWindow, appIsHidden: Bool = NSApp.isHidden) -> Bool {
+            !appIsHidden && !window.isVisible && !window.isMiniaturized && window.styleMask.contains(.fullScreen)
+        }
+
+        /// Tears down and closes an unshowable panel window before creating its replacement.
+        ///
+        /// Detaching the delegate first keeps `windowWillClose` from calling
+        /// `leaveDockUnlessAWindowIsOpen()` and dropping `NSApp` back to `.accessory` right before
+        /// the replacement window is ordered front.
+        static func discardForRecreation(_ window: NSWindow) {
+            window.delegate = nil
+            ControlPanelWindow.tearDown(window)
+            window.close()
+        }
+    }
+
     func showControlPanel(selection: SidebarSelection) {
         controlPanelNavigation.selection = selection
         activationGate.presentWhenRegular { [weak self] in
             guard let self, !self.shutdownInProgress, !self.shutdownComplete else { return }
             if let window = self.controlPanelWindow {
-                ControlPanelWindow.constrainToScreen(window)
-                ControlPanelWindow.bringForward(window)
-                NSApp.activate(ignoringOtherApps: true)
-                return
+                if ControlPanelQuitLifecycle.needsRecreationToShow(window) {
+                    self.controlPanelWindow = nil
+                    self.controlPanelInFullScreenTransition = false
+                    ControlPanelQuitLifecycle.discardForRecreation(window)
+                } else {
+                    ControlPanelWindow.constrainToScreen(window)
+                    ControlPanelWindow.bringForward(window)
+                    NSApp.activate(ignoringOtherApps: true)
+                    return
+                }
             }
 
             let hosting = NSHostingController(rootView: self.controlPanelRoot())

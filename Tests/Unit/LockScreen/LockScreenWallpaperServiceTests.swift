@@ -3904,4 +3904,188 @@ final class LockScreenWallpaperServiceTests: XCTestCase {
     XCTAssertNil(videoScene.language)
     try await service.shutdown()
   }
+
+  /// Reproduces #343 Part A: a transient placeholder display that vanished can leave revisioned
+  /// extension entries across multiple Spaces in `Index.plist` with no entry in the live journal.
+  /// Shutdown must recover those orphans so desktop poster restoration succeeds instead of failing
+  /// with `.nativeProviderPending`.
+  @MainActor
+  func testShutdownRecoversOrphanedVanishedDisplaySpaceEntriesBeforeDesktopRestoration() async throws {
+    let posters = root.appendingPathComponent("Posters", isDirectory: true)
+    let originalPicture = root.appendingPathComponent("user-wallpaper.png")
+    try Data("original".utf8).write(to: originalPicture)
+
+    var record = scene()
+    record.displayId = 1
+    let service = LockScreenWallpaperService(
+      prepareExtension: {}, notifyConfigurationChanged: {}, scenes: { [record] },
+      selection: LockScreenWallpaperSelection(storeURL: store, journalURL: journal, reload: {}),
+      exchange: exchange, defaults: defaults, scheduleMonitor: scheduleMonitor,
+      displayUUID: { _ in "one" })
+    let responder = readinessResponder()
+    defer { responder.cancel() }
+
+    try await service.start()
+
+    // Install a desktop poster before lock-screen activation, matching a real session.
+    let target = DesktopPictureTarget(display: "1", space: "space-a")
+    let workspace = StoreBackedDesktopWorkspace(
+      storeURL: store,
+      pictures: [target: DesktopPicture(url: originalPicture, scaling: 0, allowClipping: false, fill: [0, 0, 0, 1])])
+    let ledger = try DesktopWallpaperLedger(folder: posters, workspace: workspace)
+    try await ledger.apply(image: Data("poster-frame".utf8), target: target)
+    let sync = try DesktopWallpaperSync(
+      folder: posters, workspace: workspace, surfaces: { [] }, frameCenter: NotificationCenter(),
+      settleDelays: [])
+    XCTAssertTrue(DesktopWallpaperLedger.needsRecovery(in: posters))
+
+    service.setEnabled(true)
+    await waitFor("lock screen active on external display") { service.isEnabled && !service.isBusy }
+
+    // Inject orphaned revisioned Desktop entries for a vanished placeholder display across 8 Spaces
+    // that is absent from both the live journal and archive.
+    var mutated = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: Data(contentsOf: store), format: nil) as? [String: Any])
+    var spaces = try XCTUnwrap(mutated["Spaces"] as? [String: Any])
+    let orphan: [String: Any] = [
+      "Content": [
+        "Choices": [[
+          "Provider": LockScreenConfiguration.extensionIdentifier,
+          "Configuration": Data("current:vanished-placeholder-rev".utf8),
+          "Files": [String](),
+        ]],
+        "Shuffle": "$null",
+      ],
+      "LastSet": Date(timeIntervalSince1970: 2),
+    ]
+    for index in 1...8 {
+      let spaceID = "space-\(index)"
+      var space = (spaces[spaceID] as? [String: Any]) ?? [
+        "Default": node("aerial-\(index)"),
+        "Displays": [String: Any](),
+      ]
+      var spaceDisplays = (space["Displays"] as? [String: Any]) ?? [:]
+      spaceDisplays["vanished-placeholder-4"] = [
+        "Type": "individual",
+        "Desktop": orphan,
+        "Idle": choice("aerial-idle-\(index)"),
+      ]
+      space["Displays"] = spaceDisplays
+      spaces[spaceID] = space
+    }
+    mutated["Spaces"] = spaces
+    try write(mutated)
+
+    // Quit must clean up the vanished display's orphaned entries so desktop restoration succeeds.
+    try await service.shutdown {
+      try await sync.restoreForTermination(wait: {})
+    }
+
+    let restoredBytes = try Data(contentsOf: store)
+    XCTAssertFalse(try DesktopWallpaperStoreRestoration.containsNativeDesktop(in: restoredBytes))
+    let restoredRoot = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: restoredBytes, format: nil) as? [String: Any])
+    let restoredSpaces = try XCTUnwrap(restoredRoot["Spaces"] as? [String: [String: Any]])
+    for index in 1...8 {
+      let displays = try XCTUnwrap(restoredSpaces["space-\(index)"]?["Displays"] as? [String: [String: Any]])
+      let vanished = try XCTUnwrap(displays["vanished-placeholder-4"])
+      let desktopChoices = ((vanished["Desktop"] as? [String: Any])?["Content"] as? [String: Any])?["Choices"]
+        as? [[String: Any]]
+      XCTAssertEqual(desktopChoices?.first?["Provider"] as? String, "aerial-\(index)-desktop")
+    }
+    XCTAssertEqual(workspace.pictures[target]?.url, originalPicture)
+    XCTAssertFalse(DesktopWallpaperLedger.needsRecovery(in: posters))
+  }
+
+  /// Disabling Animate lock screen while keeping the screen saver on hands the desktop back to
+  /// poster sync; any orphaned revisioned Desktop selections from a vanished display must be
+  /// recovered so poster sync does not keep failing with `.nativeProviderPending`.
+  @MainActor
+  func testDisablingLockScreenWhileScreenSaverStaysOnRecoversOrphanedDesktopEntries() async throws {
+    var record = scene()
+    record.displayId = 1
+    let service = LockScreenWallpaperService(
+      prepareExtension: {}, notifyConfigurationChanged: {}, scenes: { [record] },
+      selection: LockScreenWallpaperSelection(storeURL: store, journalURL: journal, reload: {}),
+      exchange: exchange, defaults: defaults, scheduleMonitor: scheduleMonitor,
+      displayUUID: { _ in "one" })
+    let responder = readinessResponder()
+    defer { responder.cancel() }
+
+    try await service.start()
+    service.setEnabled(true)
+    service.setScreenSaverEnabled(true)
+    await waitFor("both native modes active") { service.isEnabled && service.screenSaverEnabled && !service.isBusy }
+
+    var mutated = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: Data(contentsOf: store), format: nil) as? [String: Any])
+    var spaces = try XCTUnwrap(mutated["Spaces"] as? [String: Any])
+    let orphan: [String: Any] = [
+      "Content": [
+        "Choices": [[
+          "Provider": LockScreenConfiguration.extensionIdentifier,
+          "Configuration": Data("current:vanished-placeholder-rev".utf8),
+          "Files": [String](),
+        ]],
+        "Shuffle": "$null",
+      ],
+      "LastSet": Date(timeIntervalSince1970: 2),
+    ]
+    var space = try XCTUnwrap(spaces["space-a"] as? [String: Any])
+    var spaceDisplays = try XCTUnwrap(space["Displays"] as? [String: Any])
+    spaceDisplays["vanished-placeholder-4"] = [
+      "Type": "individual",
+      "Desktop": orphan,
+      "Idle": choice("vanished-idle"),
+    ]
+    space["Displays"] = spaceDisplays
+    spaces["space-a"] = space
+    mutated["Spaces"] = spaces
+    try write(mutated)
+
+    service.setEnabled(false)
+    await waitFor("lock screen disabled with screen saver retained") { !service.isBusy && !service.isEnabled }
+
+    XCTAssertTrue(service.screenSaverEnabled)
+    XCTAssertEqual(try selectedProvider("Idle"), LockScreenConfiguration.extensionIdentifier)
+    XCTAssertEqual(try selectedProvider("Desktop"), "display-one-desktop")
+    XCTAssertFalse(
+      try DesktopWallpaperStoreRestoration.containsNativeDesktop(in: Data(contentsOf: store)),
+      "Handing the desktop back must leave no orphaned revisioned Desktop entry behind")
+    try await service.shutdown()
+  }
+}
+
+@MainActor
+private final class StoreBackedDesktopWorkspace: DesktopPictureWorkspace {
+  let storeURL: URL
+  var pictures: [DesktopPictureTarget: DesktopPicture]
+
+  init(storeURL: URL, pictures: [DesktopPictureTarget: DesktopPicture]) {
+    self.storeURL = storeURL
+    self.pictures = pictures
+  }
+
+  func targets() -> [DesktopPictureTarget] {
+    pictures.keys.sorted { ($0.display + ($0.space ?? "")) < ($1.display + ($1.space ?? "")) }
+  }
+
+  func currentPicture(target: DesktopPictureTarget) -> DesktopPicture? { pictures[target] }
+
+  func setPicture(_ picture: DesktopPicture, target: DesktopPictureTarget) async throws {
+    pictures[target] = picture
+  }
+
+  func referencedPictureURLs(targets: [DesktopPictureTarget]) -> Set<URL> {
+    Set(pictures.values.map(\.url))
+  }
+
+  func storeContents() throws -> Data? {
+    guard FileManager.default.fileExists(atPath: storeURL.path) else { return nil }
+    return try Data(contentsOf: storeURL)
+  }
+
+  func replaceStore(_ data: Data, expected: Data) throws {
+    try data.write(to: storeURL, options: .atomic)
+  }
 }

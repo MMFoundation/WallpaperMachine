@@ -2749,4 +2749,127 @@ final class LockScreenWallpaperTests: XCTestCase {
       legacy.sharesRenderer(with: scaled),
       "renderScale and language update live on the running surface without replacing the renderer")
   }
+
+  @MainActor
+  func testRecoveringSynchronizeCleansOrphanedSpaceEntriesWhileKeepingManualSelections() async throws {
+    var original = fixture()
+    original["Displays"] = [
+      "one": node("display-one"),
+      "manual": [
+        "Type": "individual",
+        "Desktop": choice(LockScreenConfiguration.extensionIdentifier),
+        "Idle": choice("manual-idle"),
+      ],
+    ]
+    try write(original)
+    var reloads = 0
+    let selection = LockScreenWallpaperSelection(storeURL: store, journalURL: journal, reload: { reloads += 1 })
+    try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: [], revision: "live-rev")
+    XCTAssertEqual(reloads, 1)
+
+    // Simulate a vanished transient display leaving orphaned revisioned entries in multiple Spaces.
+    var mutated = try readStore()
+    var spaces = try XCTUnwrap(mutated["Spaces"] as? [String: Any])
+    let orphan: [String: Any] = [
+      "Content": [
+        "Choices": [[
+          "Provider": LockScreenConfiguration.extensionIdentifier,
+          "Configuration": Data("current:transient-rev".utf8),
+          "Files": [String](),
+        ]],
+        "Shuffle": "$null",
+      ],
+      "LastSet": Date(timeIntervalSince1970: 2),
+    ]
+    for spaceID in ["space-a", "space-b"] {
+      var space = (spaces[spaceID] as? [String: Any]) ?? [
+        "Default": node("default-\(spaceID)"),
+        "Displays": [String: Any](),
+      ]
+      var spaceDisplays = (space["Displays"] as? [String: Any]) ?? [:]
+      spaceDisplays["vanished"] = [
+        "Type": "individual",
+        "Desktop": orphan,
+        "Idle": choice("vanished-idle"),
+      ]
+      space["Displays"] = spaceDisplays
+      spaces[spaceID] = space
+    }
+    mutated["Spaces"] = spaces
+    try write(mutated)
+
+    // Non-recovering synchronize restores journaled display "one" only, leaving vanished orphans behind;
+    // recovering synchronize must clean up both journaled entries and revisioned orphans in one pass.
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [], recovering: true)
+    XCTAssertEqual(reloads, 2)
+
+    let restored = try readStore()
+    let restoredDisplays = try XCTUnwrap(restored["Displays"] as? [String: [String: Any]])
+    XCTAssertEqual(provider(try XCTUnwrap(restoredDisplays["one"]), key: "Desktop"), "display-one-desktop")
+    XCTAssertEqual(
+      provider(try XCTUnwrap(restoredDisplays["manual"]), key: "Desktop"),
+      LockScreenConfiguration.extensionIdentifier,
+      "A manual plain-current selection must not be overwritten by orphan recovery")
+    let restoredSpaces = try XCTUnwrap(restored["Spaces"] as? [String: [String: Any]])
+    let spaceAVanished = try XCTUnwrap(
+      (restoredSpaces["space-a"]?["Displays"] as? [String: [String: Any]])?["vanished"])
+    XCTAssertEqual(provider(spaceAVanished, key: "Desktop"), "default-a-desktop")
+    XCTAssertEqual(provider(spaceAVanished, key: "Idle"), "vanished-idle")
+    let spaceBVanished = try XCTUnwrap(
+      (restoredSpaces["space-b"]?["Displays"] as? [String: [String: Any]])?["vanished"])
+    XCTAssertEqual(provider(spaceBVanished, key: "Desktop"), "default-space-b-desktop")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+
+    // A second recovering synchronize on the clean store is a no-op with no reload.
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [], recovering: true)
+    XCTAssertEqual(reloads, 2)
+  }
+
+  @MainActor
+  func testRecoveringSynchronizeScansEmptyJournalAfterNonRecoveringSyncAndHandlesMissingStore() async throws {
+    let missing = root.appendingPathComponent("absent/Index.plist")
+    let missingSelection = LockScreenWallpaperSelection(
+      storeURL: missing, journalURL: journal, reload: { XCTFail("Missing store must not reload") })
+    try await missingSelection.synchronize(desktopDisplays: [], screenSaverDisplays: [], recovering: true)
+
+    var original = fixture()
+    let orphan: [String: Any] = [
+      "Content": [
+        "Choices": [[
+          "Provider": LockScreenConfiguration.extensionIdentifier,
+          "Configuration": Data("current:leftover-rev".utf8),
+          "Files": [String](),
+        ]],
+        "Shuffle": "$null",
+      ],
+      "LastSet": Date(timeIntervalSince1970: 2),
+    ]
+    var spaces = try XCTUnwrap(original["Spaces"] as? [String: Any])
+    var spaceA = try XCTUnwrap(spaces["space-a"] as? [String: Any])
+    var spaceDisplays = try XCTUnwrap(spaceA["Displays"] as? [String: Any])
+    spaceDisplays["vanished"] = [
+      "Type": "individual",
+      "Desktop": orphan,
+      "Idle": choice("vanished-idle"),
+    ]
+    spaceA["Displays"] = spaceDisplays
+    spaces["space-a"] = spaceA
+    original["Spaces"] = spaces
+    try write(original)
+
+    var reloads = 0
+    let selection = LockScreenWallpaperSelection(storeURL: store, journalURL: journal, reload: { reloads += 1 })
+    // A non-recovering empty synchronize does not scan orphans; a recovering one on the exact same
+    // store version must still scan and clean up the orphan.
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+    XCTAssertEqual(reloads, 0)
+
+    try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [], recovering: true)
+    XCTAssertEqual(reloads, 1)
+    let restored = try readStore()
+    let restoredSpaces = try XCTUnwrap(restored["Spaces"] as? [String: [String: Any]])
+    let vanished = try XCTUnwrap(
+      (restoredSpaces["space-a"]?["Displays"] as? [String: [String: Any]])?["vanished"])
+    XCTAssertEqual(provider(vanished, key: "Desktop"), "default-a-desktop")
+  }
 }

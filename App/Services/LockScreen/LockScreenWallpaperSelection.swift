@@ -42,6 +42,7 @@ final class LockScreenWallpaperSelection {
     var screenSaverDisplays: Set<String>
     var revision: String?
     var store: [Int]
+    var recovered: Bool
   }
 
   private static let globalPath = ["AllSpacesAndDisplays"]
@@ -196,16 +197,19 @@ final class LockScreenWallpaperSelection {
   }
 
   func synchronize(
-    desktopDisplays: Set<String>, screenSaverDisplays: Set<String>, revision: String? = nil
+    desktopDisplays: Set<String>, screenSaverDisplays: Set<String>, revision: String? = nil,
+    recovering: Bool = false
   ) async throws {
     if let coordinator {
       try await coordinator.transaction {
         try await self.synchronizeSelection(
-          desktopDisplays: desktopDisplays, screenSaverDisplays: screenSaverDisplays, revision: revision)
+          desktopDisplays: desktopDisplays, screenSaverDisplays: screenSaverDisplays,
+          revision: revision, recovering: recovering)
       }
     } else {
       try await synchronizeSelection(
-        desktopDisplays: desktopDisplays, screenSaverDisplays: screenSaverDisplays, revision: revision)
+        desktopDisplays: desktopDisplays, screenSaverDisplays: screenSaverDisplays,
+        revision: revision, recovering: recovering)
     }
   }
 
@@ -237,16 +241,24 @@ final class LockScreenWallpaperSelection {
   ) async throws {
     try Task.checkCancellation()
     let displays = desktopDisplays.union(screenSaverDisplays)
-    if displays.isEmpty && entries.isEmpty && !restartPending && !recovering { return }
+    if displays.isEmpty && entries.isEmpty && !restartPending {
+      guard recovering, FileManager.default.fileExists(atPath: storeURL.path) else { return }
+    }
     // With the same request and journal, only the store can change the outcome, and
     // everything that matters rewrites it: a new Space, a choice made in System
     // Settings, a WallpaperAgent reload. Until then a settled check would repeat itself.
     let request = Self.storeVersion(storeURL).map {
       Settled(
         desktopDisplays: desktopDisplays, screenSaverDisplays: screenSaverDisplays,
-        revision: revision, store: $0)
+        revision: revision, store: $0, recovered: recovering)
     }
-    if !restartPending, let request, request == settled { return }
+    if !restartPending, let request, let settled,
+      request.desktopDisplays == settled.desktopDisplays,
+      request.screenSaverDisplays == settled.screenSaverDisplays,
+      request.revision == settled.revision,
+      request.store == settled.store,
+      !recovering || settled.recovered
+    { return }
     settled = nil
     let priorEntries = entries
     let bytes = try Data(contentsOf: storeURL)
@@ -269,8 +281,10 @@ final class LockScreenWallpaperSelection {
     let archived = readArchivedEntries().filter {
       $0.path == Self.globalPath || livePaths.contains($0.path) || Self.node(root, path: $0.path) != nil
     }
-    entries = try readoptedEntries(root, archived: archived)
-    if recovering { entries = try recoveringOrphanedEntries(root, archived: archived) }
+    let readopted = try readoptedEntries(root, archived: archived)
+    entries = recovering
+      ? try recoveringOrphanedEntries(root, entries: readopted, archived: archived)
+      : readopted
     if entries != priorEntries { readoptionNeedsPersistence = true }
     let owned = try ownedEntries(root)
     let entryPaths = Set(owned.map(\.path))
@@ -790,12 +804,14 @@ final class LockScreenWallpaperSelection {
 
   /// Only app-written, revisioned choices can be orphaned. A manual `current`
   /// selection and every foreign provider remain the user's choices.
-  private func recoveringOrphanedEntries(_ root: [String: Any], archived: [Entry]) throws -> [Entry] {
-    var recovered = entries
-    var indices = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.element.path, $0.offset) })
+  private func recoveringOrphanedEntries(
+    _ root: [String: Any], entries baseEntries: [Entry], archived: [Entry]
+  ) throws -> [Entry] {
+    var recovered = baseEntries
+    var indices = Dictionary(uniqueKeysWithValues: baseEntries.enumerated().map { ($0.element.path, $0.offset) })
     var originals: [[String]: [String: Any]] = [:]
     let archivedByPath = Dictionary(uniqueKeysWithValues: archived.map { ($0.path, $0.original) })
-    for entry in entries {
+    for entry in baseEntries {
       originals[entry.path] = try Self.decodeBaseline(entry.original)
     }
     let displays = root["Displays"] as? [String: Any] ?? [:]

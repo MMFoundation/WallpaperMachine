@@ -499,11 +499,15 @@ and says so:
 
 - poster synchronization restarts unless the native lock-screen provider has the desktop
   or the switch is off;
-- the control panel comes back if it was open, on the section it was on;
-- an alert gives the reason: the restoration error's own text (macOS is still restoring the
-  desktop wallpaper, or the original could not be recovered and the user should select
-  their wallpaper again in System Settings), or that restoring took too long, and that
-  quitting again retries;
+- the control panel comes back if it was open, on the section it was on. A panel that was in
+  macOS full screen (or mid-transition) when the quit began is closed rather than ordered out, so
+  macOS tears down its full-screen Space cleanly and reopening builds a fresh window instead of
+  stranding the old `.fullScreen` window off-screen; if a hidden panel still carries `.fullScreen`,
+  reopening discards and rebuilds it too;
+- an alert gives the reason: the restoration error's own text (WallpaperMachine's lock-screen
+  wallpaper extension is still selected in macOS, macOS is still restoring the desktop wallpaper,
+  or the original could not be recovered and the user should select their wallpaper again in System
+  Settings), or that restoring took too long, and that quitting again retries;
 - an update installer that was waiting for the app to quit is called off, so it cannot
   replace the app at some later quit; the update stays downloaded and About offers it again.
   The helper can take two seconds to answer, so this is done after the system has been told
