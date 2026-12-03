@@ -37,6 +37,7 @@ struct DisplaysPlaylistDisclosure: View {
               try await controller.resumePlaylist(display: display.id)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(off)
         }
       }
@@ -281,6 +282,7 @@ private struct DisplaysRotateRows: View {
           try await controller.skipPlaylist(display: display.id)
         }
       }
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(off)
     }
   }
@@ -389,6 +391,7 @@ private struct DisplaysSkippedDisclosure: View {
             try await controller.clearPlaylistFailures(display: display.id)
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(off)
         Spacer(minLength: 0)
       }
@@ -597,6 +600,7 @@ private struct DisplaysPlanRow: View {
           .accessibilityLabel(Text(verbatim: L("Saved playlist for \(display.title)")))
           Spacer(minLength: 0)
           Button("Save as…") { model.beginSavingPlan(of: display.id) }
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(off || state.playlist.mode == .off)
         }
       }

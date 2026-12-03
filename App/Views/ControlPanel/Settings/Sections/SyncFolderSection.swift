@@ -56,14 +56,14 @@ struct SyncFolderSection: View {
           Button("Choose folder…") {
             chooseFolder()
           }
-          .buttonStyle(.panelSecondary)
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(busy)
 
           if hasFolder {
             Button("Clear") {
               clearFolder()
             }
-            .buttonStyle(.panelSecondary)
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(busy)
           }
         }
@@ -78,7 +78,7 @@ struct SyncFolderSection: View {
           Button("Push now") {
             pushNow()
           }
-          .buttonStyle(.panelSecondary)
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(busy || !hasFolder)
 
           Button("Pull & Review…") {

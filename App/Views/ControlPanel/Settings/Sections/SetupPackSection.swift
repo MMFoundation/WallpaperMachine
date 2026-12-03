@@ -39,7 +39,7 @@ struct SetupPackSection: View {
         Button("Export…") {
           showingExportSheet = true
         }
-        .buttonStyle(.panelSecondary)
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(busy)
       }
 
@@ -47,7 +47,7 @@ struct SetupPackSection: View {
         Button("Import…") {
           openImportPreview()
         }
-        .buttonStyle(.panelSecondary)
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(busy)
       }
 
@@ -246,7 +246,7 @@ private struct SetupPackExportSheet: View {
         }
         Spacer(minLength: 0)
         Button("Cancel", role: .cancel, action: onCancel)
-          .buttonStyle(.panelSecondary)
+          .buttonStyle(.panelSecondary(size: .small))
           .keyboardShortcut(.cancelAction)
           .disabled(isExporting)
         Button("Export…") {

@@ -45,8 +45,7 @@ struct SettingsActionButton: View {
 
   var body: some View {
     Button(title, action: action)
-      .buttonStyle(.bordered)
-      .controlSize(.small)
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(isDisabled)
   }
 }

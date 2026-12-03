@@ -258,6 +258,7 @@ struct DisplaysNameFormRow: View {
         .onExitCommand(perform: cancel)
         .accessibilityLabel(Text(verbatim: label))
       Button("Cancel", action: cancel)
+        .buttonStyle(.panelSecondary(size: .small))
       Button("Save", action: submit)
         .buttonStyle(.panelPrimary(size: .small))
         .disabled(!canSubmit)

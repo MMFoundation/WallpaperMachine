@@ -26,7 +26,7 @@ final class SettingsControlsRenderTests: PanelTestCase {
   /// `page` in an unordered window, its accessibility tree once it has settled, then the window is
   /// closed again.
   private func withPage(
-    _ page: some View, _ controller: PanelController,
+    _ page: some View, _ controller: PanelController, height: CGFloat = 1_000,
     _ body: (NSHostingController<AnyView>, AccessibilityElement) async throws -> Void
   ) async throws {
     let hosting = NSHostingController(
@@ -39,7 +39,7 @@ final class SettingsControlsRenderTests: PanelTestCase {
       window.contentViewController = nil
       window.close()
     }
-    window.setContentSize(NSSize(width: 700, height: 1_000))
+    window.setContentSize(NSSize(width: 700, height: height))
     hosting.view.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(250))
     hosting.view.layoutSubtreeIfNeeded()
@@ -289,6 +289,103 @@ final class SettingsControlsRenderTests: PanelTestCase {
         slider.endPointer()
         try await panel.waitUntil { bridge.frameRateCapCalls.count == 2 }
         XCTAssertEqual(bridge.frameRateCapCalls, [46, 30], "The drag is sent where it stopped")
+      }
+    }
+  }
+
+  // MARK: Button sizes
+
+  /// Every row action button in Settings › Storage (primary and secondary alike, including Setup
+  /// Pack, Sync Folder and Backup) shares the small panel button height (20 pt) and never falls
+  /// back to an unstyled system push button.
+  func testStorageSettingsRowButtonsShareSmallPanelHeightWithoutSystemPushButtons() async throws {
+    try pinPanelLanguageToEnglish()
+    try await withRecordingPanel { panel, _ in
+      prepare(panel)
+      let expectedHeight = PrimaryButtonStyle.Size.small.height
+      try await withPage(StorageSettingsSection(), panel.controller, height: 1_800) { hosting, tree in
+        func pushButtons(in view: NSView) -> [NSButton] {
+          let own = (view as? NSButton).flatMap { $0 is NSPopUpButton ? nil : [$0] } ?? []
+          return own + view.subviews.flatMap(pushButtons(in:))
+        }
+        XCTAssertTrue(
+          pushButtons(in: hosting.view).isEmpty,
+          "Storage row buttons must use panel styles rather than unstyled system NSButtons")
+
+        let buttons = tree.all().filter { $0.role == "AXButton" }
+        let requiredTitles = [
+          "Show in Finder", "Move…", "Clear…", "Clear history",
+          "Scan library…", "Export…", "Import…", "Choose folder…",
+          "Push now", "Pull & Review…", "Choose backup…", "What is sent",
+        ]
+        for title in requiredTitles {
+          let matches = buttons.filter { $0.text == title }
+          XCTAssertFalse(matches.isEmpty, "Missing Storage button '\(title)'")
+          for button in matches {
+            XCTAssertEqual(
+              button.frame.height, expectedHeight, accuracy: 1.0,
+              "Storage button '\(title)' must be \(expectedHeight) pt tall, got \(button.frame.height)")
+          }
+        }
+      }
+    }
+  }
+
+  /// Wallpaper chooser triggers and Storage sheet footer buttons share the small panel button
+  /// height (20 pt) so Cancel matches its neighbouring primary button and row triggers match
+  /// surrounding Settings controls.
+  func testSettingsChooserTriggersAndStorageSheetsUseSmallPanelButtons() async throws {
+    try pinPanelLanguageToEnglish()
+    try await withRecordingPanel { panel, _ in
+      prepare(panel)
+      let controller = panel.controller
+      let expectedHeight = PrimaryButtonStyle.Size.small.height
+      let triggerSize = NSHostingController(
+        rootView: WallpaperChooserTrigger(
+          title: "Ocean", popoverTitle: "Choose", wallpapers: [], selected: nil, onSelect: { _ in }
+        )
+        .environment(controller)
+        .panelTheme(theme: controller.theme, locale: PanelLocale.shared)
+      ).sizeThatFits(in: NSSize(width: 400, height: 200))
+      XCTAssertEqual(
+        triggerSize.height, expectedHeight, accuracy: 1.0,
+        "WallpaperChooserTrigger should match small Settings row button height")
+
+      let nativeSize = NSHostingController(
+        rootView: NativeWallpaperSourceControl(kind: .lockScreen)
+          .environment(controller)
+          .panelTheme(theme: controller.theme, locale: PanelLocale.shared)
+      ).sizeThatFits(in: NSSize(width: 400, height: 200))
+      XCTAssertEqual(
+        nativeSize.height, expectedHeight, accuracy: 1.0,
+        "NativeWallpaperSourceControl should match small Settings row button height")
+
+      let packPreview = SetupPackPreview(
+        fileName: "setup.wmpack", document: SetupPackDocument(), byteCount: 128, digest: "abc",
+        installedWorkshopItems: [], missingWorkshopItems: [], sourceDisplays: [],
+        suggestedDisplayMapping: [:], notes: [])
+      try await withPage(
+        SetupPackImportSheet(preview: packPreview, onApplied: { _ in }, onCancel: {}), controller
+      ) { _, tree in
+        let buttons = tree.all().filter { $0.role == "AXButton" }
+        let cancel = try XCTUnwrap(buttons.first { $0.text == "Cancel" })
+        let apply = try XCTUnwrap(buttons.first { $0.text == "Apply Setup Pack" })
+        XCTAssertEqual(cancel.frame.height, expectedHeight, accuracy: 1.0)
+        XCTAssertEqual(apply.frame.height, expectedHeight, accuracy: 1.0)
+      }
+
+      let syncPreview = SyncFolderPullPreview(
+        folderURL: FileManager.default.temporaryDirectory, snapshot: SyncFolderSnapshot(),
+        byteCount: 256, digest: "def", categoryDiffs: [], installedWorkshopItems: [],
+        missingWorkshopItems: [], sourceDisplays: [], suggestedDisplayMapping: [:], notes: [])
+      try await withPage(
+        SyncFolderPullSheet(preview: syncPreview, onApplied: { _ in }, onCancel: {}), controller
+      ) { _, tree in
+        let buttons = tree.all().filter { $0.role == "AXButton" }
+        let cancel = try XCTUnwrap(buttons.first { $0.text == "Cancel" })
+        let apply = try XCTUnwrap(buttons.first { $0.text == "Apply Sync" })
+        XCTAssertEqual(cancel.frame.height, expectedHeight, accuracy: 1.0)
+        XCTAssertEqual(apply.frame.height, expectedHeight, accuracy: 1.0)
       }
     }
   }

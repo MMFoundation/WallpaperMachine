@@ -501,8 +501,7 @@ struct WidgetCenterButtons: View {
             Image(systemName: horizontally ? "align.horizontal.center" : "align.vertical.center")
           }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(model.isCentered(shown, on: screen, horizontally: horizontally))
         .help(horizontally ? L("Center from left to right") : L("Center from top to bottom"))
         .accessibilityIdentifier("widgets.center.\(horizontally ? "horizontal" : "vertical")")
@@ -1219,8 +1218,7 @@ struct WidgetLayerRow: View {
     let key = PanelActionCoordinator.key("removeDesktopWidget", id: widget.id)
     return HStack(spacing: 6) {
       Button("Cancel") { confirmsRemoval = false }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.panelSecondary(size: .small))
         .accessibilityIdentifier("widgets.list.\(widget.id).remove-cancel")
       Button(role: .destructive) {
         let id = widget.id
@@ -1228,8 +1226,7 @@ struct WidgetLayerRow: View {
       } label: {
         Text("Remove")
       }
-      .buttonStyle(.bordered)
-      .controlSize(.small)
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(controller.isBusy(key))
       .accessibilityLabel(Text(verbatim: L("Remove \(title)")))
       .accessibilityIdentifier("widgets.list.\(widget.id).remove-confirm")

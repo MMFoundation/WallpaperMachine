@@ -76,7 +76,7 @@ struct SetupPackImportSheet: View {
           .foregroundStyle(theme.surface.muted.color)
         Spacer(minLength: 8)
         Button("Cancel", role: .cancel, action: onCancel)
-          .buttonStyle(.panelSecondary)
+          .buttonStyle(.panelSecondary(size: .small))
           .keyboardShortcut(.cancelAction)
           .disabled(isApplying)
         Button("Apply Setup Pack") {

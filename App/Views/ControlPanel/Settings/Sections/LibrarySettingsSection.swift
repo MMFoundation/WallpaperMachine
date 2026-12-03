@@ -131,10 +131,12 @@ private struct LibraryFolderRow: View {
             try await controller.openSettings(.storage)
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .accessibilityIdentifier("library.folder.openStorage")
         Button("Show in Finder") {
           controller.launch(PanelActionCoordinator.key("showLibrary")) { try await controller.showLibrary() }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(controller.isStoreBusy)
       }
     }
@@ -157,6 +159,7 @@ private struct LibraryLinkedFolderRows: View {
       Button("Link Folder…") {
         controller.launch(linkKey) { try await controller.linkFolder() }
       }
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(controller.isBusy(linkKey))
       .accessibilityIdentifier("library.linkedFolders.link")
     }
@@ -191,6 +194,7 @@ private struct LinkedFolderRowView: View {
             try await controller.unlinkFolder(row.id)
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
       }
     }
     if row.heldCount > 0 {
@@ -205,11 +209,13 @@ private struct LinkedFolderRowView: View {
               try await controller.removeHeldLinkedFolderWallpapers(row.id)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           Button("Keep") {
             controller.launch(PanelActionCoordinator.key("linkedFolderKeepHeld", id: id)) {
               try await controller.keepHeldLinkedFolderWallpapers(row.id)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
         }
       }
     }
@@ -271,13 +277,14 @@ private struct LibrarySteamCMDRows: View {
               try await controller.revealSteamCMDCandidate()
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(presentation.revealIsDisabled)
-          Button("Discard…") {
+          Button("Discard…", role: .destructive) {
             controller.launch(PanelActionCoordinator.key("setupDiscardCandidate")) {
               try await controller.discardSteamCMDCandidate()
             }
           }
-          .foregroundStyle(theme.surface.danger.color)
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(presentation.discardIsDisabled)
         }
       }
@@ -298,6 +305,7 @@ private struct LibrarySteamCMDRows: View {
             try await controller.cancelSteamCMDSetup()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(presentation.cancelIsDisabled)
       }
       if let primary = presentation.primary {
@@ -314,6 +322,7 @@ private struct LibrarySteamCMDRows: View {
             try await controller.locateSteamCMD()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(presentation.locateIsDisabled)
       }
       if presentation.showsApprove {
@@ -322,6 +331,7 @@ private struct LibrarySteamCMDRows: View {
             try await controller.approveSteamCMD()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(presentation.approveIsDisabled)
       }
       Spacer(minLength: 0)
@@ -345,7 +355,7 @@ private struct LibrarySteamCMDRows: View {
     if prominent {
       Button(title, action: action).buttonStyle(.panelPrimary(size: .small))
     } else {
-      Button(title, action: action)
+      Button(title, action: action).buttonStyle(.panelSecondary(size: .small))
     }
   }
 }
@@ -394,9 +404,10 @@ private struct LibrarySceneRows: View {
           if prominent {
             Button(title(of: action)) { run(action) }.buttonStyle(.panelPrimary(size: .small))
           } else if action == .removeRequest {
-            Button(title(of: action)) { run(action) }.foregroundStyle(theme.surface.danger.color)
+            Button(title(of: action), role: .destructive) { run(action) }
+              .buttonStyle(.panelSecondary(size: .small))
           } else {
-            Button(title(of: action)) { run(action) }
+            Button(title(of: action)) { run(action) }.buttonStyle(.panelSecondary(size: .small))
           }
         }
         .disabled(action == .locate ? presentation.locateIsDisabled : busy)
@@ -477,6 +488,7 @@ private struct LibraryUpdatesRows: View {
           try await controller.checkWorkshopUpdates()
         }
       }
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(busy || updates.isChecking)
     }
     .announcesChanges(of: updates.errorMessage)
@@ -556,10 +568,13 @@ private struct LibraryWorkshopAccountRow: View {
     ) {
       if session != nil {
         Button("Sign out of Steam") { controller.workshopBrowser.signOutOfSteam() }
+          .buttonStyle(.panelSecondary(size: .small))
       } else if controller.workshop.isSigningInToSteamWeb {
         Button("Show sign-in window") { controller.workshopBrowser.signInToSteam() }
+          .buttonStyle(.panelSecondary(size: .small))
       } else {
         Button("Sign in to Steam…") { controller.workshopBrowser.signInToSteam() }
+          .buttonStyle(.panelSecondary(size: .small))
       }
     }
     .task(id: session?.steamID) {
@@ -584,12 +599,12 @@ private struct LibraryAccountRow: View {
       note: LibraryAccountNote.text(account: account, hasPendingDownload: hasDownload), labelsControl: false
     ) {
       if account != nil {
-        Button("Log out…") {
+        Button("Log out…", role: .destructive) {
           controller.launch(PanelActionCoordinator.key("logOutSteam")) {
             try await controller.logOutSteam()
           }
         }
-        .foregroundStyle(theme.surface.danger.color)
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(hasDownload || controller.isStoreBusy)
       } else if let qr = controller.steamQRSession {
         Button("Sign in with a QR code…") {
@@ -598,6 +613,7 @@ private struct LibraryAccountRow: View {
             controller.launch(PanelActionCoordinator.key("startSteamQRSignIn")) { try await controller.startSteamQRSignIn() }
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(hasDownload)
         .popover(isPresented: $showsQRSignIn) {
           SteamQRSignInSection(session: qr) { showsQRSignIn = false }
@@ -650,7 +666,7 @@ private struct LibraryContextContent: View {
       }
       .font(.system(size: 12))
     }
-    .buttonStyle(.link)
+    .buttonStyle(.panelLink)
   }
 
   private func paragraphs(path: String) -> some View {

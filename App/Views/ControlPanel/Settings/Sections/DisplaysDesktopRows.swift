@@ -49,6 +49,7 @@ struct DisplaysDesktopRows: View {
                 try await controller.refreshSpaces()
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
           }
@@ -101,6 +102,7 @@ struct DisplaysDesktopRows: View {
           try await controller.displaysSettings.forgetDesktop(missing.id, display: display.id)
         }
       }
+      .buttonStyle(.panelSecondary(size: .small))
       .focused($focus, equals: .forget(display: display.id, desktop: missing.id))
       .disabled(locked)
     }

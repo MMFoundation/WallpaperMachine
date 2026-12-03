@@ -178,7 +178,6 @@ struct WallpaperChooserTrigger: View {
       HStack(spacing: 6) {
         previewBadge
         Text(verbatim: title)
-          .font(.panel(.body))
           .lineLimit(1)
           .truncationMode(.tail)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -188,7 +187,7 @@ struct WallpaperChooserTrigger: View {
           .accessibilityHidden(true)
       }
     }
-    .buttonStyle(.panelSecondary)
+    .buttonStyle(.panelSecondary(size: .small))
     .frame(minWidth: min(120, width), idealWidth: width, maxWidth: width, alignment: alignment)
     .accessibilityValue(Text(verbatim: title))
     .help(title)

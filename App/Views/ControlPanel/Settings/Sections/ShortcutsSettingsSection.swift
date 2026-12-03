@@ -171,6 +171,7 @@ private struct ShortcutsRow: View {
             .foregroundStyle(theme.accent.accent.color)
             .frame(minWidth: Self.keysWidth, alignment: .trailing)
           Button { recorder.cancel() } label: { slotTitle("Cancel") }
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: row.action)
           clearSlot
         } else {
@@ -178,6 +179,7 @@ private struct ShortcutsRow: View {
           Button { recorder.begin(row.action) } label: {
             slotTitle(row.shortcut == nil ? "Record…" : "Change…")
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .focused(focus, equals: row.action)
           .disabled(controller.isBusy(PanelActionCoordinator.key("hotkeySet", id: row.action.rawValue)))
           if row.shortcut != nil {
@@ -188,6 +190,7 @@ private struct ShortcutsRow: View {
             } label: {
               slotTitle("Clear")
             }
+            .buttonStyle(.panelSecondary(size: .small))
           } else {
             clearSlot
           }
@@ -207,6 +210,7 @@ private struct ShortcutsRow: View {
   /// column. Not drawn and not read out.
   private var clearSlot: some View {
     Button {} label: { slotTitle("Clear") }
+      .buttonStyle(.panelSecondary(size: .small))
       .hidden()
       .accessibilityHidden(true)
   }
@@ -258,6 +262,7 @@ private struct ShortcutsLayoutRow: View {
             .foregroundStyle(theme.accent.accent.color)
             .frame(minWidth: Self.keysWidth, alignment: .trailing)
           Button { recorder.cancel() } label: { slotTitle("Cancel") }
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: row.layoutID)
           clearSlot
         } else {
@@ -265,6 +270,7 @@ private struct ShortcutsLayoutRow: View {
           Button { recorder.beginLayout(row.layoutID) } label: {
             slotTitle(row.shortcut == nil ? "Record…" : "Change…")
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .focused(focus, equals: row.layoutID)
           .disabled(controller.isBusy(PanelActionCoordinator.key("layoutHotkeySet", id: row.layoutID)))
           if row.shortcut != nil {
@@ -275,6 +281,7 @@ private struct ShortcutsLayoutRow: View {
             } label: {
               slotTitle("Clear")
             }
+            .buttonStyle(.panelSecondary(size: .small))
           } else {
             clearSlot
           }
@@ -291,6 +298,7 @@ private struct ShortcutsLayoutRow: View {
 
   private var clearSlot: some View {
     Button {} label: { slotTitle("Clear") }
+      .buttonStyle(.panelSecondary(size: .small))
       .hidden()
       .accessibilityHidden(true)
   }

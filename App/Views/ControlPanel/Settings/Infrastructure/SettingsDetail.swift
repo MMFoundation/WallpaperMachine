@@ -139,9 +139,9 @@ private struct SettingsSearchScopeBar: View {
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         HStack(spacing: 8) {
           Button("All results") { settings.clearSearchScope() }
-            .buttonStyle(.panelSecondary)
+            .buttonStyle(.panelSecondary(size: .small))
           Button("Clear search") { settings.exitSearch(to: section) }
-            .buttonStyle(.panelSecondary)
+            .buttonStyle(.panelSecondary(size: .small))
         }
       }
       .padding(.horizontal, 12)
@@ -187,7 +187,7 @@ private struct SettingsMatchingWidgetsCard: View {
                 controller.widgetsSettings.select(widget.id)
                 settings.select(.widgets)
               }
-              .buttonStyle(.panelSecondary)
+              .buttonStyle(.panelSecondary(size: .small))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

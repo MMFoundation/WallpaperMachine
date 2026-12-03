@@ -28,6 +28,18 @@ final class PanelButtonStyleTests: XCTestCase {
     }
   }
 
+  /// `SettingsActionButton` draws in the small panel secondary style so Settings row actions match
+  /// `.panelPrimary(size: .small)` in height and type instead of falling back to system `.bordered`.
+  func testSettingsActionButtonMatchesSmallPanelPrimarySize() {
+    for words in ["Show again", "Reset…", "Choose…", "Retry"] {
+      let primary = fitting(Button(LocalizedStringKey(words)) {}.buttonStyle(.panelPrimary(size: .small)))
+      let action = fitting(SettingsActionButton(LocalizedStringKey(words)) {})
+      XCTAssertEqual(action.width, primary.width, accuracy: 0.5, words)
+      XCTAssertEqual(action.height, primary.height, accuracy: 0.5, words)
+      XCTAssertEqual(action.height, PrimaryButtonStyle.Size.small.height, accuracy: 0.5, words)
+    }
+  }
+
   /// Apply wallpaper gives the accent to Apply changes while edits wait; it changes its look, not
   /// its size, so nothing beside or under it moves.
   func testTheInspectorsApplyKeepsItsSizeWhenItGivesUpTheAccent() {

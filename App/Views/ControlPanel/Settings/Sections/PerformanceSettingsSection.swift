@@ -216,7 +216,7 @@ struct PerformanceSettingsSection: View {
                 Button(SettingsSection.playback.openTitle) {
                   controller.settings.select(.playback)
                 }
-                .controlSize(.small)
+                .buttonStyle(.panelSecondary(size: .small))
               }
             }
           }

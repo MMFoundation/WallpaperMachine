@@ -25,10 +25,12 @@ struct NativeWallpaperSourceControl: View {
           .lineLimit(1)
           .truncationMode(.middle)
         Image(systemName: "chevron.up.chevron.down")
+          .font(.panel(.caption))
+          .foregroundStyle(theme.surface.muted.color)
+          .accessibilityHidden(true)
       }
-      .font(.panel(.body))
     }
-    .buttonStyle(.panelSecondary)
+    .buttonStyle(.panelSecondary(size: .small))
     .frame(maxWidth: 220, alignment: .trailing)
     .accessibilityValue(Text(verbatim: source.title))
     .help(source.title)

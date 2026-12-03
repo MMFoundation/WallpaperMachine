@@ -137,6 +137,7 @@ struct DisplaysBasicRows: View {
               try await controller.chooseDisplayWallpaper(on: display.id)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(off)
           Button("Eject") {
             guard let wallpaper = display.wallpaperID else { return }
@@ -144,6 +145,7 @@ struct DisplaysBasicRows: View {
               try await controller.eject(wallpaper, from: display.id)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(off || display.wallpaperID == nil)
         }
       }
@@ -257,6 +259,7 @@ struct DisplaysPlaybackDisclosure: View {
               try await controller.openSettings(limit.section)
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -335,6 +338,7 @@ struct DisplaysTransferDisclosure: View {
                 await model.copyWallpaper(from: display.id, to: peer.id)
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .accessibilityLabel(
               Text(verbatim: L("Copy wallpaper from \(display.title) to \(peer?.title ?? "")"))
             )
@@ -345,6 +349,7 @@ struct DisplaysTransferDisclosure: View {
                 await model.swapWallpapers(display.id, peer.id)
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .accessibilityLabel(
               Text(
                 verbatim: L("Swap wallpapers on \(display.title) and \(peer?.title ?? "")"))

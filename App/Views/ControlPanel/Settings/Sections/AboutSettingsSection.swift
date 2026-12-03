@@ -178,6 +178,7 @@ private struct AboutUpdatesRows: View {
       Button(presentation.actionLabel) {
         controller.launch(key) { try await controller.checkForUpdates() }
       }
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(!updater.canCheck || controller.isBusy(key))
     }
   }
@@ -201,11 +202,13 @@ private struct AboutShareRow: View {
         ) {
           Text("Share WallpaperMachine…")
         }
+        .buttonStyle(.panelSecondary(size: .small))
         Button("Star on GitHub") {
           controller.launch(PanelActionCoordinator.key("starRepository")) {
             try await controller.starRepository()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         Spacer(minLength: 0)
       }
       .padding(.horizontal, 12)
@@ -245,6 +248,7 @@ private struct AboutOhMyShotRow: View {
         }
         Spacer(minLength: 8)
         Button("Get OhMyShot") { ExternalLink.open(website) }
+          .buttonStyle(.panelSecondary(size: .small))
           .help(website.absoluteString)
       }
       .padding(.horizontal, 12)
@@ -271,10 +275,12 @@ private struct AboutCreditsRow: View {
         }
         HStack(spacing: 8) {
           Button("GNU General Public License v3") { ExternalLink.open(ExternalLink.gnuGPL3) }
+            .buttonStyle(.panelSecondary(size: .small))
           // MMFoundation makes the app; its website is where its other projects and its sponsors are.
           Button { ExternalLink.open(ExternalLink.mmfoundation) } label: {
             Text(verbatim: "MMFoundation")
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .help(ExternalLink.mmfoundation.absoluteString)
           // Its Discord server, which also answers the one-time Discord invitation.
           Button("Join Discord") {
@@ -282,6 +288,7 @@ private struct AboutCreditsRow: View {
               try await controller.joinDiscord()
             }
           }
+          .buttonStyle(.panelSecondary(size: .small))
           .help(ExternalLink.discord.absoluteString)
         }
       }

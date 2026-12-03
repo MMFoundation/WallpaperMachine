@@ -228,7 +228,7 @@ struct DisplaysSmartPlaylistRows: View {
           .onSubmit(submit)
           .accessibilityLabel(Text(verbatim: placeholder))
         Button("Add", action: submit)
-          .buttonStyle(.panelSecondary(size: .compact))
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(off || trimmed.isEmpty)
       }
     }

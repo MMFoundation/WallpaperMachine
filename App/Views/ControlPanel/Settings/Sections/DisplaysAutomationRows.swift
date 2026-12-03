@@ -301,6 +301,7 @@ private struct DisplaysScheduleRows: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
           Button("Add time rule") { model.beginRule(display: display.id) }
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: .addRule(display: display.id))
             .disabled(locked || state.rules.count >= Self.ruleLimit || editing != nil)
           Spacer(minLength: 0)
@@ -385,13 +386,14 @@ private struct DisplaysScheduleRuleRow: View {
           Text("Remove this rule?")
             .font(.system(size: 12))
           Button("Cancel") { removalArmed = nil }
-          Button("Remove") {
+            .buttonStyle(.panelSecondary(size: .small))
+          Button("Remove", role: .destructive) {
             removalArmed = nil
             controller.launch(
               PanelActionCoordinator.key("automationRuleRemove", id: display.id, detail: rule.id)
             ) { try await model.removeRule(rule.id, display: display.id) }
           }
-          .foregroundStyle(theme.surface.danger.color)
+          .buttonStyle(.panelSecondary(size: .small))
           .disabled(locked)
         } else {
           if count > 1 {
@@ -405,9 +407,11 @@ private struct DisplaysScheduleRuleRow: View {
             ) { move(1) }
           }
           Button("Edit…") { model.beginRule(display: display.id, editing: rule) }
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: .editRule(display: display.id, id: rule.id))
             .disabled(locked)
           Button("Remove") { removalArmed = rule.id }
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(locked)
         }
       }
@@ -603,8 +607,11 @@ private struct DisplaysRuleEditor: View {
           }
           TagFlow(spacing: 6) {
             Button("Weekdays") { draft.wrappedValue.choose(AutomationRuleEdit.weekdaysOnly) }
+              .buttonStyle(.panelSecondary(size: .small))
             Button("Weekends") { draft.wrappedValue.choose(AutomationRuleEdit.weekends) }
+              .buttonStyle(.panelSecondary(size: .small))
             Button("Every day") { draft.wrappedValue.choose(AutomationRuleEdit.everyDay) }
+              .buttonStyle(.panelSecondary(size: .small))
           }
           if value.showsDaysError {
             Text("Choose at least one weekday.")
@@ -623,6 +630,7 @@ private struct DisplaysRuleEditor: View {
       HStack(spacing: 8) {
         Spacer(minLength: 0)
         Button("Cancel") { model.cancelRule() }
+          .buttonStyle(.panelSecondary(size: .small))
         Button("Save rule") {
           controller.launch(PanelActionCoordinator.key("automationRuleSave", id: display.id)) {
             try await model.saveRule()
@@ -696,6 +704,7 @@ private struct DisplaysAutomationFooter: View {
             try await controller.retryAutomation(display: display.id)
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         .disabled(locked)
         Spacer(minLength: 0)
       }
@@ -710,11 +719,13 @@ private struct DisplaysAutomationFooter: View {
             try await controller.refreshSpaces()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         Button("Open Focus Settings…") {
           controller.launch(PanelActionCoordinator.key("openFocusSettings")) {
             try await controller.openFocusSettings()
           }
         }
+        .buttonStyle(.panelSecondary(size: .small))
         Spacer(minLength: 0)
       }
       .disabled(locked)

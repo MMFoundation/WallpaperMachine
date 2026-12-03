@@ -124,6 +124,7 @@ struct DisplaysLayoutsGroup: View {
     } else {
       HStack(spacing: 8) {
         Button("Save current layout…") { model.beginNewLayout() }
+          .buttonStyle(.panelSecondary(size: .small))
           .focused($focus, equals: .new)
           .disabled(locked || !state.canSave || state.isFull)
         Spacer(minLength: 0)
@@ -170,12 +171,13 @@ private struct DisplaysLayoutRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
           HStack(spacing: 8) {
             Button("Cancel") { model.cancelDelete() }
-            Button("Delete") {
+              .buttonStyle(.panelSecondary(size: .small))
+            Button("Delete", role: .destructive) {
               controller.launch(PanelActionCoordinator.key("displayLayoutDelete", id: layout.id)) {
                 await model.deleteLayout(layout.id)
               }
             }
-            .foregroundStyle(theme.surface.danger.color)
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: .confirmDelete(layout.id))
             .disabled(locked)
           }
@@ -228,14 +230,17 @@ private struct DisplaysLayoutRow: View {
                   await model.applyLayout(layout.id)
                 }
               }
+              .buttonStyle(.panelSecondary(size: .small))
               .accessibilityLabel(Text(verbatim: L("Apply layout “\(layout.name)”")))
               .focused(focus, equals: .apply(layout.id))
               .disabled(locked || layout.unavailableReason != nil)
               Button("Rename…") { model.beginRenaming(layout) }
+                .buttonStyle(.panelSecondary(size: .small))
                 .accessibilityLabel(Text(verbatim: L("Rename layout “\(layout.name)”")))
                 .focused(focus, equals: .rename(layout.id))
                 .disabled(locked)
               Button("Delete…") { model.askToDelete(layout.id) }
+                .buttonStyle(.panelSecondary(size: .small))
                 .accessibilityLabel(Text(verbatim: L("Delete layout “\(layout.name)”")))
                 .focused(focus, equals: .delete(layout.id))
                 .disabled(locked)
@@ -338,12 +343,13 @@ private struct DisplaysPlanRowView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           HStack(spacing: 8) {
             Button("Cancel") { model.cancelPlanDelete() }
-            Button("Delete") {
+              .buttonStyle(.panelSecondary(size: .small))
+            Button("Delete", role: .destructive) {
               controller.launch(PanelActionCoordinator.key("playlistPlanDelete", id: plan.id)) {
                 try await model.deletePlan(plan.id)
               }
             }
-            .foregroundStyle(theme.surface.danger.color)
+            .buttonStyle(.panelSecondary(size: .small))
             .focused(focus, equals: .confirmDelete(plan.id))
             .disabled(locked)
           }
@@ -365,9 +371,11 @@ private struct DisplaysPlanRowView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           HStack(spacing: 8) {
             Button("Rename…") { model.beginRenaming(plan) }
+              .buttonStyle(.panelSecondary(size: .small))
               .focused(focus, equals: .rename(plan.id))
               .disabled(locked)
             Button("Delete…") { model.askToDeletePlan(plan.id) }
+              .buttonStyle(.panelSecondary(size: .small))
               .focused(focus, equals: .delete(plan.id))
               .disabled(locked)
           }
@@ -456,6 +464,7 @@ struct DisplaysSolarGroup: View {
                 try await model.clearLocation()
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(busy)
           }
           Button("Save location") { save() }
@@ -497,6 +506,7 @@ struct DisplaysSolarGroup: View {
                 try await controller.showSolarLocationSettings()
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(busy)
           } else {
             Button("Use current location") {
@@ -504,6 +514,7 @@ struct DisplaysSolarGroup: View {
                 try await model.startAutomaticLocation()
               }
             }
+            .buttonStyle(.panelSecondary(size: .small))
             .disabled(busy)
           }
         }
