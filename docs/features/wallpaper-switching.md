@@ -266,4 +266,4 @@ replaces; whether `isReadyForDisplay` alone is late enough that the veil does no
 frame early on a real clip; how much of a typical web project's picture its first committed
 frame already shows; how long the system picture shows between a web window closing and the
 next one opening, and between a scene and the page that replaces it; the fade, Reduce Motion,
-multi-display and mirror behavior on a real desktop. The checklist is in [manual smoke](../testing/manual-smoke.md#wallpaper-switching).
+multi-display and mirror behavior on a real desktop. The checklist is in manual smoke.

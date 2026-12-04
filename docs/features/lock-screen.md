@@ -4,7 +4,7 @@ The app can animate the macOS lock screen and use a library wallpaper as the
 screen saver. Each can follow the desktop or use its own saved library choice.
 Both switches are off by default and require macOS 26 or later. The
 file exchange between the app and the sandboxed extension is specified in
-[architecture](../architecture.md#lock-screen-extension); this document describes
+[architecture](../architecture.md); this document describes
 what the user gets and the rules that keep the two native modes consistent.
 
 ## Enabling it
@@ -298,7 +298,7 @@ the original deadline (35 seconds), and only a confirmed activation saves the se
 for the next launch. The extension answers macOS only once that frame exists, and
 WallpaperAgent abandons an extension that has not answered after about 31 seconds
 (observed on macOS 27.2), so a scene must reach its first frame well inside that; see
-[startup costs](../testing/runtime-regressions.md#startup).
+startup costs.
 
 ## Use wallpaper as screen saver
 
@@ -837,7 +837,7 @@ links or special files; this does not broaden the extension's read grant.
 The offscreen suites (service, selection journal, extension registration, frame
 backing, presentation authority, the protocol comparison, `LockScreenLiveFeedTests`, and
 the screen saver's native-context/WebKit surface) are inventoried under *Lock screen* in
-[coverage](../testing/coverage.md). They never mutate LaunchServices or PlugInKit and
+coverage. They never mutate LaunchServices or PlugInKit and
 select no real wallpaper. Real idle transitions, password UI, multi-monitor compositor
 delivery, live Now Playing and CoreAudio spectrum delivery across lock/unlock/sleep,
 sleep/wake visuals, live registration repair, ending a genuinely stale

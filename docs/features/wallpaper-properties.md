@@ -108,7 +108,7 @@ once, shows no step before it is saved. The colour well opens the system colour 
 whose dragging the inspector cannot see: each colour it reports is a step, its first one
 waiting a turn, and the colour is saved once it has stayed the same for 350 ms or the
 panel closes. How smoothly the desktop follows is checked on a desktop
-([manual smoke](../testing/manual-smoke.md)).
+(manual smoke).
 
 A scene takes the whole property state through the renderer's
 [live property edits](scene-rendering.md#live-property-edits), a Web page through

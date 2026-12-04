@@ -31,7 +31,7 @@ and cost less to run. Over 12 of those scenes at 3840×2160 and 60 FPS it took a
 21% less process CPU time and 14% less GPU time in its own command buffers (one per
 frame instead of three), about 3% less memory footprint, and held 60 FPS where
 Compatibility dropped frames; the commands are in the
-[verification log](../testing/verification-log.md).
+verification log.
 
 No GPU backend is created until the scene has been parsed, so the row reports one of
 three states per scene: **preparing** (no renderer yet), Native Metal drawing it, or
@@ -443,7 +443,7 @@ and keeps the layer's alpha; in a scene that renders HDR the layer's brightness
 multiplies the timeline's colour as it does the authored or bound one. Not followed: the `mirror` play mode (it plays as
 `single`), a timeline on `alpha` being on its parent's clock (it keeps a
 clock of its own), and the colour timeline of a text layer or a light
-([known limitations](../testing/renderer.md#known-limitations)).
+(known limitations).
 
 A scene with no player hears no media event, as in Wallpaper Engine: its scripts keep
 the state their `init` left them in until a player reports
@@ -498,7 +498,7 @@ alpha already; on a compose layer, whose own pass reads no colour, that passthro
 carries them. A puppet with bones under effects is drawn over its texture sheet by the
 layer's own pass and again by the skinned pass its chain ends in, and both carry the
 layer's colour and alpha, as an authored alpha always did and a script's write now
-does ([known limitations](../testing/renderer.md#known-limitations)).
+does (known limitations).
 
 A directly drawn image puppet samples the picture, not the unused space around it
 in a padded texture. The renderer maps each mesh's primary texture coordinates
@@ -608,7 +608,7 @@ compares with `0.0`, and a `%` on it is a float remainder. The circle and centre
 shapes of the workshop Simple Audio Bars effect (without anti-aliasing) need this;
 without it the effect failed to compile and its layers lost the bars whatever
 played. A number as an operand of `!`, `&&` or `||` is not converted, whether a mask
-or not ([Known limitations](../testing/renderer.md#known-limitations)).
+or not (Known limitations).
 
 Scene lighting works as in Wallpaper Engine, on both renderers. A lit shader
 (`genericimage4`, `generic4`, the particle, rope, foliage and fluid shaders) asks for
@@ -738,7 +738,7 @@ clear also clears that depth when the last occluder is hidden, and cached reader
 the depth writers' visibility and inputs. Scenes with no depth writers use one far-depth
 texel. **Quality in force** reports the selected level only while a volume is active.
 Shadow edge filtering is not a pixel-identical match to the reference probes
-([known limitations](../testing/renderer.md#known-limitations)).
+(known limitations).
 Both renderers apply a material's depth state and cull mode the same way: a
 pass into a depth-attached target (a model, a skybox, a scene with a perspective
 camera) takes its material's depth test and depth write, and every other pass draws
@@ -770,7 +770,7 @@ afterwards, and the editor's depth-testing solid and compose layers, image layer
 test their effects' result against the scene. Text in a perspective scene is depth-tested unless it says `depthtest`
 `disabled`, using the depth font material and a depth-tested closing effect pass.
 Text in an ortho scene is not depth-tested
-([known limitations](../testing/renderer.md#known-limitations)). A target the frame
+(known limitations). A target the frame
 reads before it writes it keeps its own image from one frame to the next on both
 renderers, so the reader sees exactly the previous frame, and transparent black on
 the first frame unless the effect supplies a clear colour; a scene with such a loop
@@ -912,7 +912,7 @@ the native alternating first-sweep solution at zero blend; zero blend does not d
 that high-bit rule. The ordinary zero-weight and bit-off pictures remain unchanged.
 These bounded controls do not establish general skeletal frame parity; broader
 pose/placement differences remain in the
-[known limitations](../testing/renderer.md#known-limitations).
+known limitations.
 
 Image-rope links consume the scene's `gravitydirection`, `gravitystrength`,
 `windenabled`, `winddirection` and `windstrength`, including property bindings and
@@ -960,7 +960,7 @@ new scene loads, so replacing a model at the same path cannot reuse stale deltas
 updates fixed-size uniform storage; it neither rewrites vertices on the CPU nor uploads
 the delta texture every frame. Puppets without shapes keep no morph instance storage.
 The remaining scope and reference-frame gaps are listed under
-[known limitations](../testing/renderer.md#known-limitations).
+known limitations.
 
 A model's vertices are read with Wallpaper Engine's 26-bit vertex table, every stored
 stream (second and further texture-coordinate sets, colour, the four-wide morph position, the
@@ -1332,7 +1332,7 @@ counted in whole frames as Wallpaper Engine counts it: at 15 frames a second a
 0.25 s period records every fourth frame. The oldest point stays where it was
 recorded, and a prewarm records nothing: afterwards each trail starts from where
 its particle is. The other known differences are
-listed under [Known limitations](../testing/renderer.md#known-limitations).
+listed under Known limitations.
 
 Text is set the way Wallpaper Engine 2.8.42 sets it. `pointsize` is a size in
 points at 300 dpi, 4.17 pixels to the point, clamped to 1 through 256 and handed to
@@ -1488,7 +1488,7 @@ has all switched off, and that nothing else makes a composite, draws its glyphs 
 the scene by their alpha, through its own camera, additively for mode 31: the chain is
 skipped, as Wallpaper Engine draws a layer with no effect pass. Whether a chain of other
 effects stands at the same cube is open for some of them; see
-[renderer verification](../testing/renderer.md#known-limitations).
+renderer verification.
 
 `maxwidth` is the width a row may fill, as authored: padding is never
 taken from it, so a padded card can be wider than `maxwidth`. A row wraps before a
@@ -1758,7 +1758,7 @@ the app at another path — an installed copy beside a development build, say �
 compiles each wallpaper's shaders again the first time that copy loads it, once.
 Compiled pipelines are shared between copies. The native backend's binary archive
 stores pipelines, so it covers the smaller part. Method and what recompiles:
-[renderer testing](../testing/renderer.md#metal-compile-across-processes).
+renderer testing.
 
 ### 10-bit and HDR video textures
 
@@ -1792,7 +1792,7 @@ A stream that declares PQ or HLG without naming primaries or a matrix is taken t
 BT.2020. The peak comes from the decoded frame's own attachments; the content light level
 and mastering display boxes of an MP4 are not forwarded to the decoder, so a stream that
 carries them only there is tone mapped from 1000 nits
-([container readers](../container-readers.md)).
+(container readers).
 
 A 10-bit frame has no direct-plane path: its planes are 16-bit and belong to the
 conversion, so a material that could sample 8-bit planes reads the converted image
@@ -1900,7 +1900,7 @@ instead of casting it into an unscaled layout. An app that predates the mode rea
 
 Cost, measured headlessly on an M3 Max (macOS 27.2) with
 `UnchangedPresent.LocalProjectEnergyIsMeasuredHeadlessly` and `WE_TEST_ENERGY_SCALING`
-([renderer testing](../testing/renderer.md)), three or four alternating 15-second rounds
+(renderer testing), three or four alternating 15-second rounds
 per case at 60 FPS, while another copy of the app was drawing the desktop and other apps
 used the GPU (medians of the GPU time of the process's own command buffers per 60 Hz
 tick, Fit against this mode):
@@ -2312,7 +2312,7 @@ to 578 MB), 28 MB more on 3226487183 (396 to 424 MB), 2.7 to 4.3 MB more on 3662
 3610485014 and 3784370784 and the same elsewhere, never more than the targets take
 without sharing (`WALLPAPER_MACHINE_METAL_TARGET_SHARING=0`).
 `WALLPAPER_MACHINE_SCENE_PASS_MERGE=0` restores the order and the attachments as they were
-([A/B switches](../testing/power-benchmark.md#ab-comparison-entry-points)).
+(A/B switches).
 
 A draw that samples its own output normally needs a snapshot. On Apple GPUs, Native
 Metal can read the destination through a fragment `[[color(0)]]` input when the
@@ -2724,7 +2724,7 @@ blit and reads back the bytes written. Sampling an illustrated 4068x1979 layer a
 quarters of its size took 0.042 instead of 0.125 ms of GPU time on an M5 Pro, a picture of
 random noise, which does not compress, the same either way; a scene loading 65 pictures
 costs 65 such blits once, and nothing per frame. `WALLPAPER_MACHINE_OPTIMIZE_IMAGES=0`
-leaves pictures as written, for an A/B ([power benchmarking](../testing/power-benchmark.md#ab-comparison-entry-points));
+leaves pictures as written, for an A/B (power benchmarking);
 `MetalImageLevels.ANewUploadIsOptimizedForSamplingOnceAndStillComparesEqual`,
 `.OnlyAPlainPictureUploadedWithAQueueAndTheSwitchOnIsOptimized` and
 `SharedPictures.AnOptimizedPictureDrawsTheSameBytesAsOneLeftAsWritten` cover it.
@@ -2780,8 +2780,8 @@ configuring render targets, without additional steady-state frame work. The HDR 
 sampling and weights are Wallpaper Engine's: level targets use integer division
 with a two-pixel minimum, while sample offsets use the full-raster reciprocal times
 the level's power of two, before allocation rounding or clamping. Ordinary effect
-buffers retain their nearest-integer allocation and four-pixel minimum ([scene
-regressions](../testing/scene-regressions.md)).
+buffers retain their nearest-integer allocation and four-pixel minimum (scene
+regressions).
 
 On both backends, a layer hidden by its authored visibility or by one of the
 wallpaper's own properties, itself or through a parent, is left out of the render
@@ -2893,7 +2893,7 @@ render scale, animation speed or audio-response subscription:
   is to transparent black, so the picture is the same byte for byte. Depth and
   multisampled colour attachments are no longer stored after the last render pass of
   the frame that uses them (each frame's first one clears them). The switches are in
-  [power benchmarking](../testing/power-benchmark.md#ab-comparison-entry-points).
+  power benchmarking.
 - On Native Metal, a copy whose source is afterwards only read until it is drawn
   afresh is no longer made: the two images trade names once the source's last reader
   is encoded. That is a motion blur's copy of its accumulation into its history every
@@ -2926,11 +2926,11 @@ render scale, animation speed or audio-response subscription:
   alone, and a sorted scene keeps them. An image a left-out clear left as it was is given that clear's colour
   before another plan or graph takes it over, so the frame a layer is shown again, and
   the first frame of a new graph, are the same byte for byte. Both switches are in
-  [power benchmarking](../testing/power-benchmark.md#ab-comparison-entry-points).
+  power benchmarking.
 
 The contracts and tests behind each item are in
-[renderer verification](../testing/runtime-regressions.md#continuous-playback-work-contracts).
+renderer verification.
 Fewer allocations, queue moves or conversions are workload evidence, not a
 measurement of watts. Draw-call CPU timing excludes simulation and is not displayed
 FPS; a power claim still requires the matched conditions in
-[power benchmarking](../testing/power-benchmark.md).
+power benchmarking.

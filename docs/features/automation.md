@@ -307,7 +307,7 @@ editor (`PanelAutomationActionsTests`, `DisplaysSettingsModelTests`,
 (`PanelHotKeyActionsTests`, `ShortcutsRecorderModelTests`), event-driven status JSON writes (`AutomationStatusWriterTests`), Presentation Mode save/restore and opt-in Finder icon guardrails (`PresentationModeControllerTests`), and
 rule merging and rollback in backups (`WallpaperBackupTests`) each have their own suite;
 the Space tests are listed in [Spaces verification](spaces.md#storage-and-verification).
-The domain inventory is in [coverage](../testing/coverage.md).
+The domain inventory is in coverage.
 
 These tests do not verify how the menu draws with two or more real displays, a real press
 of a registered shortcut, the Shortcuts app, a link opened from a browser, actual Focus transitions, system appearance notifications,

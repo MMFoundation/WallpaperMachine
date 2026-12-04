@@ -301,7 +301,7 @@ desktops get their picture right after launch. A later report of the old wallpap
 after the swipe, and of the new one jumping from fit to fill, was traced with probe windows on one
 desktop (no Space switch): an unflushed hide followed by a move showed the window opaque on arrival,
 and a flushed one did not; the jump was the first frame drawn before the scaling arrived (see
-`first_frame_scaling` in [renderer testing](../testing/renderer.md)). Neither fix was watched on a
+`first_frame_scaling` in renderer testing). Neither fix was watched on a
 real swipe, since every desktop was covered by windows. A build signed differently from the installed app asks
 again for System Audio Recording, and an audio-responsive scene waits for that answer before its first
 frame; that is a property of test builds, not of the mode. Multi-display separate Spaces, web and video

@@ -172,6 +172,6 @@ python3 scripts/brand.py --website <site-checkout> # plus logo, favicons and man
 Appearance preferences, invalid-change rejection, reset isolation, the Settings
 controls' saved format and the palettes derived from the preferences and the resolved
 appearance are inventoried under *Appearance* and *Panel* in
-[coverage](../testing/coverage.md). The materials, the rendering of the icon variants in
+coverage. The materials, the rendering of the icon variants in
 Finder and the Dock, and Reduce Transparency need a manual look
-([manual smoke](../testing/manual-smoke.md#appearance)).
+(manual smoke).

@@ -200,7 +200,7 @@ whichever provider is actually answering. Each hop of a press is logged.
 
 To render a media wallpaper without a system media source or Automation permission,
 feed the offscreen probe synthetic events; the variables (`WE_TEST_MEDIA_EVENTS`,
-`WE_TEST_MEDIA_ARTWORK`) are in [renderer testing](../testing/renderer.md#probes).
+`WE_TEST_MEDIA_ARTWORK`) are in renderer testing.
 
 ## Web wallpapers
 
@@ -233,7 +233,7 @@ delete the exchange media files.
 ## Verification
 
 The provider, fallback, artwork and sink tests run against fake streams and injected
-script results (see *SystemMedia* in [coverage](../testing/coverage.md)); Rust bridge
+script results (see *SystemMedia* in coverage); Rust bridge
 tests cover consent, disabling and clearing, invalid states, nonfinite times and
 artwork bounds, and `tests::media_integration_default` the default (a new
 configuration, an older file without the field, saved choices kept, web pages, a

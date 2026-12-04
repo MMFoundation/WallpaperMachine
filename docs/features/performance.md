@@ -53,7 +53,7 @@ kernel's resource-coalition accounting (`CoalitionEnergySource`,
 - **What is not.** WindowServer compositing the wallpaper, the hardware video
   decoder, DRAM and the display panel: macOS charges none of them to any app.
   WindowServer's share follows the wallpaper's present rate; see
-  [power benchmarking](../testing/power-benchmark.md#windowservers-share).
+  power benchmarking.
 - **Plain video.** A plain video is decoded by the media engine and drawn by WindowServer,
   so almost none of its cost reaches the app. While the engine's **In use now** report lists a
   video, readings carry `nativeVideo`, the row reads **Video not counted** with a
@@ -62,7 +62,7 @@ kernel's resource-coalition accounting (`CoalitionEnergySource`,
   saving. A window that held a video sample stays flagged until it has aged out.
 - **Loading.** The row's note says that right after a wallpaper is applied the
   figures include loading it (shader compilation can dominate for a few seconds;
-  see [Metal compile across processes](../testing/renderer.md#metal-compile-across-processes)),
+  see Metal compile across processes),
   so for a moment the figures and grade describe the load, not the wallpaper. The
   readout does not detect switches: it samples only while Settings is open, so a
   switch made from another page has already started when it begins.
@@ -119,7 +119,7 @@ kernel's resource-coalition accounting (`CoalitionEnergySource`,
 
 How the accounting was validated against `powermetrics` and IOReport, and what it
 cannot see, is in
-[power benchmarking](../testing/power-benchmark.md#per-app-energy-without-root),
+power benchmarking,
 which also remains the way to compare builds; this readout is for users.
 
 ## Per-wallpaper energy rating
@@ -361,7 +361,7 @@ setting is saved as `scene_resolution` under `[quality]` in `config.toml`.
 
 **Cost** (headless, the production `SceneWallpaper` at 60 fps for 20 seconds on a
 3456×2234 surface backed at 2×, 1920×1080 canvases, alternating Canvas, Display,
-Display, Canvas; [`LocalProjectEnergyIsMeasuredHeadlessly`](../testing/renderer.md#probe-environment-variables)):
+Display, Canvas; `LocalProjectEnergyIsMeasuredHeadlessly`):
 
 | Scene | Renderer | GPU time per frame | Render targets | Process footprint (peak) |
 | --- | --- | --- | --- | --- |
@@ -486,7 +486,7 @@ A display with no saved rate runs at its refresh rate up to 60 fps
 (`DEFAULT_FRAME_RATE_CEILING` in the bridge's `config` module): 60 on a ProMotion
 MacBook Pro, a MacBook Air or a 60 Hz external display, 48 on a 48 Hz one. A
 scene's cost follows its frame rate, and so does WindowServer's compositing share
-([power benchmarking](../testing/power-benchmark.md#windowservers-share)). A higher
+(power benchmarking). A higher
 rate is one choice away: the per-display slider still goes up to the display's
 refresh. Web wallpapers draw near 60 fps below that refresh and at the full
 refresh once the rate reaches it ([frame rate](web-wallpapers.md#runtime-shape)).
@@ -738,7 +738,7 @@ apps**. A paused wallpaper draws nothing, so for the time another app is in fron
 saves the wallpaper's whole cost: headless, at 60 fps on the 3456x2234@2 built-in panel of an M5
 Pro, two ordinary scenes (3802900973 and 3413921910) drew 1.6 and 2.3 W of GPU power
 (`perf_bench.py cost`), to which WindowServer adds its share for presenting them
-([power benchmarking](../testing/power-benchmark.md#windowservers-share)). How much battery
+(power benchmarking). How much battery
 that keeps depends on the wallpaper and on how much of the time other apps are in front.
 
 **Stop** on display sleep frees renderer memory. The wallpaper is reloaded when the
@@ -954,10 +954,10 @@ conditions are observed as above).
   built-in panel of an M5 Pro): the GPU power of 3802900973 fell from 1.60 to 0.41 W and
   that of 3413921910 from 2.27 to 0.56 W, about three quarters, and the app's CPU power
   about halved. It is a quality tier, not an equal-quality saving
-  ([comparison rules](../testing/power-benchmark.md#comparison-rules)). WindowServer's
+  (comparison rules). WindowServer's
   share, which follows the
   present rate, and the desktop as a whole need an authorized desktop session
-  ([condition matrix](../testing/power-benchmark.md#condition-matrix)).
+  (condition matrix).
   Whether a change made while the Mac is locked behaves as intended has not been
   exercised on a Mac.
 
@@ -1183,7 +1183,7 @@ made and whether it is a clone or a full copy.
 **WebM and Matroska.** AVFoundation does not open them, so the desktop plays them with
 `WebMPlayer` (`Shared/WebMPlayer.swift`) in a window of its own (`WebMVideoWallpaperWindow`,
 `MWEWebMVideoDesktopWindow`). The project's own Matroska reader (see
-[container readers](../container-readers.md)) hands compressed samples to an
+container readers) hands compressed samples to an
 `AVSampleBufferDisplayLayer`, and the system decodes and shows them (VP9 through
 VideoToolbox's supplemental decoder), so the process does no per-frame work beyond feeding
 the next sample when the renderer asks for it. The picture and the sound run on one
@@ -1251,7 +1251,7 @@ position the app publishes ([lock screen](lock-screen.md#plain-video-wallpapers)
 A mirror is centred. One known difference:
 the players apply a clip's pixel aspect ratio to the picture's size (the scene
 engine ignored it), so an anamorphic clip is laid out by its displayed size. Layer placement is in `NativeVideoLayout`; its expected rectangles come from
-the renderer's own layout code (see [coverage](../testing/coverage.md#nativevideo)).
+the renderer's own layout code (see coverage).
 How a very large factor affects composition cost on a real display has not been
 measured.
 
@@ -1502,7 +1502,7 @@ frame. A screen-space effect that reaches across the edge of the screen (bloom, 
 now stops at that edge, as in Wallpaper Engine; near the edges the picture comes about
 0.4% closer to Wallpaper Engine's own frame. No power measurement has been taken.
 `WALLPAPER_MACHINE_SDR_FRAMING=1` or `=0` overrides the setting either way for a
-comparison in one build ([power benchmark](../testing/power-benchmark.md#ab-comparison-entry-points)).
+comparison in one build (power benchmark).
 
 ## Background work only while it has a consumer
 
@@ -1522,7 +1522,7 @@ nothing could see or hear.
   restarts the output without reopening the clip. A WebM clip that opens silent may decode
   its first audio buffers before the host's mute reaches it. No power measurement has been
   taken; `WALLPAPER_MACHINE_MUTED_VIDEO_AUDIO=1` restores the old behaviour for a comparison
-  ([power benchmark](../testing/power-benchmark.md#ab-comparison-entry-points)).
+  (power benchmark).
 - **System audio capture.** Runs only for a presenting wallpaper that actually reads
   the sound; see [audio response](audio-response.md). A wallpaper that reads audio
   still runs the tap, and no drop in coreaudiod cost is claimed for it.
@@ -1586,12 +1586,12 @@ nothing could see or hear.
   begins, including the one read a sleep, wake, session or unlock notice arms
   ([Playback](#playback)). No power saving is claimed.
 - **Renderer counters.** They count only inside a bounded window: a
-  [diagnostic window](../testing/power-benchmark.md#runtime-counters) asked for
+  diagnostic window asked for
   through the environment, or, when **Send performance data** is on, one 60 s
   [frame window](telemetry.md#frame-windows) every four hours. Outside one, each
   counted event costs one relaxed atomic load.
 
 The regression coverage for these is in
-[renderer verification](../testing/renderer.md#regression-areas-that-must-stay-covered).
+renderer verification.
 Those tests prove the work stopped; they are not power measurements, which still
-need the matched conditions in [power benchmarking](../testing/power-benchmark.md).
+need the matched conditions in power benchmarking.

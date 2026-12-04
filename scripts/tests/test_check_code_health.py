@@ -19,6 +19,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location("check_code_health", SCRIPTS / "check_code_health.py")
 check_code_health = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = check_code_health
 SPEC.loader.exec_module(check_code_health)
 
 MARK = check_code_health.MARK

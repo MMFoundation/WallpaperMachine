@@ -241,7 +241,7 @@ noise-floor gating and exponential smoothing reset on silence; `SpectrumExport12
 including full 224-band export/inject round-trips, sub-`1e-4` smoothed tail and
 coarse-resolution staleness clearing across 250 ms expiry and resume, and
 `owe_audio_set_response_tuning` C ABI clamping/propagation, see
-[renderer testing](../testing/renderer.md)),
+renderer testing),
 audio-driven shader color and SceneScript scale. Device-free controller, watcher
 and bridge tests cover per-app bundle ID and `<target>.helper*` filtering, prefix
 collision and shared WebKit exclusion, self-exclusion, 3200-frame mono silence

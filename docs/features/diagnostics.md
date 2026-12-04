@@ -2,7 +2,7 @@
 
 How the app records what happened, and how a user hands that record to us with a
 bug report. The runtime diagnostics counters used for power claims are separate;
-see [power-benchmark.md](../testing/power-benchmark.md#runtime-counters).
+see power-benchmark.md.
 
 ## The application log
 
@@ -223,7 +223,7 @@ quit: finished after 1310 ms: restore 840 ms, services 3 ms, imports 2 ms, steam
 monitors and hosts the app runs, `bridge` is the renderer's shutdown; the others are the
 import, SteamCMD, Workshop and pixiv work. The total runs from the start of the quit, so it
 also counts the work between stages. The synchronous teardown in `applicationWillTerminate`
-is not timed. Every stage has a deadline (`QuitSupervisor`, [budgets](../architecture.md#appkit-shell)),
+is not timed. Every stage has a deadline (`QuitSupervisor`, [budgets](../architecture.md)),
 and the lines say what happened when one is missed:
 
 | Log | Meaning |

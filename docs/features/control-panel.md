@@ -5,7 +5,7 @@ The app window is a native SwiftUI interface in
 Menus, the status item, file pickers, confirmation sheets and the sign-in and preview
 windows are AppKit; Sparkle manages software update windows. Renderer content is never drawn into the panel. How it
 runs (controller, typed actions, observation, window hosting) is in
-[architecture](../architecture.md#control-panel-swiftui).
+[architecture](../architecture.md).
 
 Documented separately: the [first-run guide and support prompt](first-run.md),
 [live preview, properties, presets, image placement, the compatibility check and

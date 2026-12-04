@@ -60,7 +60,7 @@ Nix store does not start an updater. Update Nix-managed copies through Nix.
 For Macs still running the old updater, each new release also ships the original DMG,
 checksum and `WallpaperMachine-update.json`. Those copies can install the first Sparkle
 release by the path they already know. New copies never fall back to that unsigned manifest.
-See the [publication contract](../release.md#what-the-in-app-updater-expects).
+See the [publication contract](../release.md).
 
 ## The update window
 

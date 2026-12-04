@@ -268,7 +268,7 @@ moves to a display with another scale relays the running page out without a relo
 raises a `resize` event for it. The preview lays its page out the same way for its own window,
 and the lock-screen and screen-saver surface zooms its page out by the scale it draws at, so
 the wallpaper keeps its layout when the Mac locks. Compared with Wallpaper Engine's frames of
-the local Workshop pages in a VM ([reference frames](../testing/wallpaper-engine-reference.md)),
+the local Workshop pages in a VM (reference frames),
 a fixed-size game board and a visualiser's circle that were twice Wallpaper Engine's size now
 match it.
 
@@ -770,13 +770,13 @@ document, subframes get it, an https document does not, and every surface's user
 `Renderer/Bridge/src/tests/` (`apply_options.rs`,
 `quality_settings.rs`, `web_audio_media.rs`); file and directory properties are
 covered under [user files](user-files.md#verification), and the domain inventory is in
-[coverage](../testing/coverage.md). The held picture over a replacement page is covered
+coverage. The held picture over a replacement page is covered
 there with a fake window, and the wait for its first committed frame in
 `WebWallpaperFrameConfirmationTests`; how much of a real project's picture that frame shows,
 and how long the system picture shows while a page's window is replaced, need
-an authorized desktop run, listed in [manual smoke](../testing/manual-smoke.md#wallpaper-switching).
+an authorized desktop run, listed in manual smoke.
 Stage Manager's desktop/panel click transitions need the visible-frame check in
-[manual smoke](../testing/manual-smoke.md#native-desktop-posters-and-mission-control):
+manual smoke:
 the page can continue receiving animation callbacks while its visible picture is
 frozen. Callback timing alone is not evidence of smooth presentation.
 `WebWallpaperWindowCompositionTests` reads the policy accepted by WindowServer
@@ -796,7 +796,7 @@ frame count at 30 fps, the real CPU and GPU change of a Low-preset web wallpaper
 near 60 on a ProMotion display (measured for pointer moves and a page's own loop when
 full-refresh pages were added, not for the pacer on a limit set on such a page), as
 does a pass over real Workshop pages from the
-[local corpus](../testing/wallpaper-corpus.md) for any that assumed a full property
+local corpus for any that assumed a full property
 object on every edit. How soft a page looks at 75% and 50%, the real GPU and
 WebContent savings on WebGL, Spine and three.js pages (an A/B with
 `scripts/power_benchmark.py`), pages that read `devicePixelRatio` once, and pages

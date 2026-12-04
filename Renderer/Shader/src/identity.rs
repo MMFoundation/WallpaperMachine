@@ -110,4 +110,24 @@ mod tests {
             .expect("the manifest has a package version");
         assert_eq!(version, NAGA_VERSION, "update NAGA_VERSION and bump PIPELINE_REVISION together");
     }
+
+    #[test]
+    fn dialect_builtin_vocabulary_matches_pipeline_revision() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dialect/builtins.rs");
+        let text = std::fs::read_to_string(&path).expect("builtins.rs is in the crate");
+        let production = text.split("#[cfg(test)]").next().unwrap_or(&text);
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for line in production.lines() {
+            let code = line.split("//").next().unwrap_or(line);
+            for b in code.bytes().filter(|b| !b.is_ascii_whitespace()) {
+                hash ^= u64::from(b);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        assert_eq!(
+            (PIPELINE_REVISION, hash),
+            (14, 0x062c_bf1d_8e69_e42a),
+            "dialect built-in vocabulary changed: bump PIPELINE_REVISION in identity.rs, append to the golden tables in cache_key.rs and pipeline/tests/golden.rs, and update this pinned pair (current hash: 0x{hash:016x})"
+        );
+    }
 }

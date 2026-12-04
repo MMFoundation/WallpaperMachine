@@ -163,7 +163,7 @@ main-display handover is covered device-free in the Rust crates: the bridge's
 `display::main_display_handover_tests` for the configuration, and the core's
 `display::state::main_display_tests` and `engine::actor::main_display_tests` for the
 records and for a reconciled scene that keeps its handle with no load or close. The
-[hot-plug and mirroring rows](../testing/manual-smoke.md#hot-plugs-mirroring-and-the-lid)
+hot-plug and mirroring rows
 of the manual smoke checklist are how it gets checked.
 
 ## Spaces boundary

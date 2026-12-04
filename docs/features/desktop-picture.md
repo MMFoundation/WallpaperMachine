@@ -263,7 +263,7 @@ Each poster is a second decode of a few frames and is counted as
   first), forgets a wallpaper that leaves the library, and is emptied when the app
   starts, since files or settings may have changed while it was not running.
   `WALLPAPER_MACHINE_DESKTOP_POSTER_REUSE=0` turns it off for an A/B comparison
-  ([power benchmark](../testing/power-benchmark.md#ab-comparison-entry-points)).
+  (power benchmark).
 - **Periodically**, every `periodicRefreshInterval` (300 s), while the setting is on.
   Turning it off also cancels a timer whose wait ended but whose capture has not run
   yet. Replacing a settle sequence similarly prevents its cancelled timers from
@@ -525,7 +525,7 @@ refused on time, but that step may finish later.
 While a quit is running the menu shows a disabled **Quitting…** in place of **Exit**, and a
 second request to quit from the user is refused. The stages after restoration (services,
 imports, SteamCMD, Workshop, pixiv, the renderer) share 10 seconds. See
-[architecture](../architecture.md#appkit-shell) for the budgets and the exit fuse and
+[architecture](../architecture.md) for the budgets and the exit fuse and
 [diagnostics](diagnostics.md#why-the-app-quit) for the log lines.
 
 A `kill` takes this path too. SIGTERM and SIGHUP are relayed to the same quit with the same
@@ -622,7 +622,7 @@ the animated lock screen in
 switch's restore with synthetic pixels and an in-memory workspace that never touches
 the user's wallpaper, and `DesktopSettledPosterStoreTests` the settled posters kept for
 a wallpaper's return and the look that decides whether one is given back;
-the inventory is under [Posters](../testing/coverage.md#posters-mission-control). What
+the inventory is under Posters. What
 Mission Control actually shows, its refresh latency, and macOS accepting and restoring
 the native selections are not covered and need an authorized desktop run
-([manual smoke](../testing/manual-smoke.md#native-desktop-posters-and-mission-control)).
+(manual smoke).
