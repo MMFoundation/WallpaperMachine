@@ -514,6 +514,11 @@ control for that part.
 A display can resume as soon as AppKit reports its wallpaper visible during a
 Mission Control transition, including before the incoming desktop becomes the
 active Space. A full-screen window still pauses the wallpaper while it covers it.
+During a Spaces swipe, macOS can show the [desktop picture](desktop-picture.md#what-the-user-sees)
+instead of the live wallpaper window. Keeping the wallpaper playing does not animate
+that picture. If the animated lock screen is on, its [native provider](lock-screen.md#how-the-surface-behaves)
+holds a still frame after settling. When reporting a freeze, say whether it lasts
+after the swipe finishes on an uncovered desktop.
 
 Each display follows its own visibility even when both use the same wallpaper.
 Waking or unlocking re-evaluates every display in the same pass: one that is visible
