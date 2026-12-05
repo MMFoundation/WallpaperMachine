@@ -119,8 +119,10 @@ last. Composition children keep their private order. An object's effect passes,
 snapshots and final draw move together; changing depth or camera direction reorders
 prepared passes without rebuilding the graph or allocating GPU resources. Target
 loads, mip generation and snapshot lifetimes are replanned only when order changes.
-A layer-composite reader before its source uses the previous frame; one after the
-source uses the current picture. This also applies to authored order with sorting
+Both image and model layers keep the hidden image dependencies their materials sample:
+the source draws into its composite without appearing on screen. A layer-composite
+reader before its source uses the previous frame; one after the source uses the
+current picture. This also applies to authored order with sorting
 disabled. Self-links retain a separate snapshot. A one-shot change propagates through
 its delayed readers and then returns to idle; real feedback cycles continue updating.
 Shared effect targets that span multiple sorted objects keep bounded storage for
