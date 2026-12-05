@@ -916,7 +916,12 @@ entry available without following you across panel pages.
 
 The 16:9 artwork, quick switcher and **Recently used** show the Installed cover first. If the
 wallpaper has a budget-fitting GIF, WebP or APNG preview, it plays over the still while that
-cover is in view. **Play Library previews only on hover** plays one cover after a short dwell:
+cover is in view. The menu bar player schedules both its frame deadline and delivery of the
+next decoded frame in the main run loop's common modes: a nested tracking loop need not drain
+the main queue. Dragging a slider, holding a button or opening the scaling menu therefore does
+not pause a playing cover. Library and Discover grid timers stay in the default mode to yield
+during tracking.
+**Play Library previews only on hover** plays one cover after a short dwell:
 the one under the pointer, or the one with keyboard focus when the pointer leaves. Reduce Motion
 always keeps the still. Copies of the same preview share one load. Scrolling back to a
 single-frame or over-budget file can reuse its rejection until the file changes or the popover

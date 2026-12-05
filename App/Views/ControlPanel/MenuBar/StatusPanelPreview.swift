@@ -24,7 +24,7 @@ struct StatusPanelPreview: View {
     Color.clear
       .overlay {
         if let source, source == attached, let data = controller.previews[source] {
-          AnimatedPreview(data: data, isPlaying: true)
+          AnimatedPreview(data: data, isPlaying: true, playsDuringTracking: true)
         }
       }
       .allowsHitTesting(false)

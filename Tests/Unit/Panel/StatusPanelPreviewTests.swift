@@ -169,8 +169,8 @@ final class StatusPanelPreviewTests: PanelTestCase {
     controller.start()
     await controller.settled()
     let host = NSHostingView(rootView: StatusPanelRoot(controller: controller).environment(\.displayScale, 1))
-    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 320, height: 1000), styleMask: [.borderless],
-                          backing: .buffered, defer: true)
+    let window = PreviewTrackingFixture.Window(
+      contentRect: .init(x: 0, y: 0, width: 320, height: 1000), styleMask: [.borderless], backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     window.contentView = host
     defer { window.close() }
@@ -187,6 +187,8 @@ final class StatusPanelPreviewTests: PanelTestCase {
         && controller.images.cachedImage(for: still, maxPixelSize: 72) != nil
     }
     let active = players(in: host)
+    let advances = PreviewTrackingFixture.frameChanges(in: active) { $0.allSatisfy { $0 >= 2 } }
+    XCTAssertTrue(advances.allSatisfy { $0 >= 2 }, "artwork, switcher and history all keep playing during control tracking")
     controller.stop()
     try await waitUntil {
       host.layoutSubtreeIfNeeded()
