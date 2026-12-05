@@ -579,6 +579,12 @@ two scalars multiply. Fog effects can use a four-component sampled colour with t
 luminance weights without falling back to the error shader. These conversions happen
 during shader translation and add no rendering passes.
 
+A fragment shader can declare a wider vector than its vertex shader sends when it
+only uses the components that were sent. For example, multiplying a `vec4` UV by a
+`vec2` scale uses only the UV's `xy`, even without an explicit swizzle. The compiler
+checks those reads after converting the arithmetic; a fragment that needs `z` still
+cannot link to a vertex shader that sends only `xy`.
+
 A sampler annotation's `combo` is undefined in the shader when the material has
 not supplied that texture. Both `#ifndef` and `#if` can therefore select the
 untextured path. An explicit material combo, including zero, stays defined.
