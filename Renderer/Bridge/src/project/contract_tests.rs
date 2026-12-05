@@ -262,6 +262,39 @@ fn numeric_metadata_and_integer_only_fields() {
 }
 
 #[test]
+fn slider_fraction_supplies_only_missing_step_and_precision() {
+    let model = parse_properties(
+        r#"{
+            "index":{"type":"slider","fraction":false,"value":3,"min":1,"max":7},
+            "implicit":{"type":"slider","value":3,"min":1,"max":7},
+            "fractional":{"type":"slider","fraction":true},
+            "notBoolean":{"type":"slider","fraction":"false"},
+            "invalid":{"type":"slider","fraction":false,"step":null,"precision":-1},
+            "stepOnly":{"type":"slider","fraction":false,"step":0.25},
+            "precisionOnly":{"type":"slider","fraction":false,"precision":3},
+            "authored":{"type":"slider","fraction":false,"step":0,"precision":4}
+        }"#,
+    );
+    for (id, expected_step, expected_precision) in [
+        ("index", 1.0, 0),
+        ("implicit", 0.01, 2),
+        ("fractional", 0.01, 2),
+        ("notBoolean", 0.01, 2),
+        ("invalid", 1.0, 0),
+        ("stepOnly", 0.25, 0),
+        ("precisionOnly", 1.0, 3),
+        ("authored", 0.0, 4),
+    ] {
+        let PropertyMetadata::Slider { step, precision, .. } = property(&model, id).metadata else {
+            panic!("expected slider metadata for {id}");
+        };
+        assert_eq!((step, precision), (expected_step, expected_precision), "{id}");
+    }
+    let saved = model.override_values(&json_map(&[("index", json!(1.66))]));
+    assert_eq!(property(&model, "index").effective_value(&saved), PropertyValue::Number(1.66));
+}
+
+#[test]
 fn combo_option_payload_order_and_collisions() {
     let model = parse_properties(
         r#"{"c":{"type":"combo","value":"unlisted","text":"<b>raw</b>","options":[false,{"label":"<i>boolean</i>","value":true},{"value":"true"},{"label":3,"value":7},{},{"value":null},{"value":[2,false]},{"value":{"z":1,"a":2}}]}}"#,

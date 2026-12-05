@@ -280,23 +280,7 @@ fn parse_property(id: &str, entry: &Map<String, Value>) -> ProjectProperty {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let (kind, metadata) = match raw_type.to_ascii_lowercase().as_str() {
-        "slider" => (
-            PropertyKind::Slider,
-            PropertyMetadata::Slider {
-                min: number(entry, "min", 0.0),
-                max: number(entry, "max", 1.0),
-                step: number(entry, "step", 0.01),
-                precision: entry
-                    .get("precision")
-                    .and_then(Value::as_u64)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .unwrap_or(2),
-                fraction: entry
-                    .get("fraction")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            },
-        ),
+        "slider" => (PropertyKind::Slider, slider_metadata(entry)),
         "combo" => {
             let options = entry
                 .get("options")
@@ -446,6 +430,26 @@ fn parse_property(id: &str, entry: &Map<String, Value>) -> ProjectProperty {
 
 fn number(entry: &Map<String, Value>, key: &str, fallback: f64) -> f64 {
     entry.get(key).and_then(Value::as_f64).unwrap_or(fallback)
+}
+
+fn slider_metadata(entry: &Map<String, Value>) -> PropertyMetadata {
+    let fraction = entry.get("fraction").and_then(Value::as_bool);
+    let (default_step, default_precision) = if fraction == Some(false) {
+        (1.0, 0)
+    } else {
+        (0.01, 2)
+    };
+    PropertyMetadata::Slider {
+        min: number(entry, "min", 0.0),
+        max: number(entry, "max", 1.0),
+        step: number(entry, "step", default_step),
+        precision: entry
+            .get("precision")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .unwrap_or(default_precision),
+        fraction: fraction.unwrap_or(false),
+    }
 }
 
 fn file_filter(entry: &Map<String, Value>) -> FileFilter {

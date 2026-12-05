@@ -182,6 +182,13 @@ Property rows place the label on the left and the checkbox, slider/value, combo
 menu or color swatch on the right; text and file editors use the full width below
 the label. A reset icon appears on hover, keyboard focus, or a modified row and
 restores that property's default. Checkboxes use the author's name directly.
+
+A slider with `"fraction": false` in `project.json` defaults to steps of 1 and
+zero decimal places, so a slider used as an image index advances by whole numbers.
+When `fraction` is omitted or `true`, the defaults remain 0.01 and two decimal
+places. An authored `step` or `precision` overrides its own default. A previously
+saved value stays as it was until the slider is edited or reset.
+
 Recognized Wallpaper Engine label tokens (brightness, position, default, and
 similar built-in vocabulary) are localized rather than displayed as `ui_editor_…`
 identifiers. A built-in token without such a phrase is shown as sentence-cased
