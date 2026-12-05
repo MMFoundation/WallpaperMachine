@@ -1274,6 +1274,9 @@ its own prewarm, and keeps emitting at its own rate: the death that made it does
 stop it, and it is used again only once its emitters have finished and its particles
 are gone. An `eventfollow` child whose bound
 particle ends stops emitting but keeps the particles it already emitted until they die.
+A static child of an event system runs once per parent instance, not once at the
+layer origin. Its local offset follows that instance, so separate moving copies
+each keep their attached details.
 A file with the `worldspace` flag leaves its live particles where they are in the scene
 when the layer moves, and when it turns or is rescaled. A file that lists several `renderer` entries draws the same
 particles through a mesh and material for each entry (each entry has its own copy of

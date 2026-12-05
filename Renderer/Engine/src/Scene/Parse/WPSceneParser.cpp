@@ -6532,7 +6532,8 @@ std::unique_ptr<ParticleSubSystem> CommitParticleSystem(
     auto&       scene   = *context.scene;
     const auto& file    = *build.file;
     const bool  perspective = file.flags[wpscene::Particle::FlagEnum::perspective];
-    const uint32_t entry_instances = build.entry != nullptr ? static_cast<uint32_t>(std::max(1, build.entry->maxcount)) : 1u;
+    const uint32_t entry_instances = type == ParticleSubSystem::SpawnType::PARENT_INSTANCE ? parent_sub->MaxInstanceCount()
+        : build.entry != nullptr ? static_cast<uint32_t>(std::max(1, build.entry->maxcount)) : 1u;
     const double probability = build.entry != nullptr ? std::clamp<double>(build.entry->probability, 0.0, 1.0) : 1.0;
 
     std::shared_ptr<SceneMesh> first_mesh = build.renderers.empty() ? nullptr : build.renderers.front().mesh;
@@ -6713,8 +6714,10 @@ std::unique_ptr<ParticleSubSystem> CommitParticleSystem(
         const auto  child_type = entry.type == "eventfollow" ? ParticleSubSystem::SpawnType::EVENT_FOLLOW
                                  : entry.type == "eventspawn" ? ParticleSubSystem::SpawnType::EVENT_SPAWN
                                  : entry.type == "eventdeath" ? ParticleSubSystem::SpawnType::EVENT_DEATH
-                                                              : ParticleSubSystem::SpawnType::STATIC;
-        const bool is_static = child_type == ParticleSubSystem::SpawnType::STATIC;
+                                 : type == ParticleSubSystem::SpawnType::STATIC ? ParticleSubSystem::SpawnType::STATIC
+                                                                               : ParticleSubSystem::SpawnType::PARENT_INSTANCE;
+        const bool is_static = child_type == ParticleSubSystem::SpawnType::STATIC ||
+                               child_type == ParticleSubSystem::SpawnType::PARENT_INSTANCE;
         const bool own_world = child.file->flags[wpscene::Particle::FlagEnum::wordspace];
         const bool child_world = own_world;
         const bool keeps_units = is_static && (world_space || own_world);
@@ -6742,7 +6745,7 @@ std::unique_ptr<ParticleSubSystem> CommitParticleSystem(
             });
         }
         auto child_sub = CommitParticleSystem(commit, child, child_node, child_world, child_type, statics, sub.get(), point_history);
-        if (is_static) statics.push_back(child_sub.get());
+        if (child_type == ParticleSubSystem::SpawnType::STATIC) statics.push_back(child_sub.get());
         sub->AddChild(std::move(child_sub));
     }
     return sub;

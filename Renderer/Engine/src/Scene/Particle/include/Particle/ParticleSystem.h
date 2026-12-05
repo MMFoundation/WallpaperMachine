@@ -118,6 +118,7 @@ public:
     enum class SpawnType
     {
         STATIC,
+        PARENT_INSTANCE,
         EVENT_FOLLOW,
         EVENT_SPAWN,
         EVENT_DEATH,
