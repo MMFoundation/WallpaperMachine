@@ -6,6 +6,19 @@ struct WallpaperSurfaceVisibility: Equatable, Sendable {
     let isVisible: Bool
 }
 
+/// The AppKit window attributes used to decide wallpaper visibility.
+@MainActor
+protocol WallpaperPresentationWindow {
+    var wallpaperDisplayID: UInt32? { get }
+    var occlusionState: NSWindow.OcclusionState { get }
+    var isVisible: Bool { get }
+    var isOnActiveSpace: Bool { get }
+}
+
+extension NSWindow: WallpaperPresentationWindow {
+    var wallpaperDisplayID: UInt32? { screen.flatMap(SystemDisplays.id(of:)) }
+}
+
 /// Strongest global presentation wins: `.unloaded` > `.suspended` > `.running`.
 enum GlobalPresentation: Comparable, Sendable {
     case running
@@ -89,7 +102,7 @@ final class WallpaperPresentationPolicy {
     private let inactiveDisplays: @MainActor (Set<UInt32>) -> Set<UInt32>
     private let screenLayout: @MainActor () -> [NSRect]
     private let requestedQualityReductions: @MainActor () -> Set<QualityReduction>
-    /// Owned only when neither surfaces nor coverage were injected.
+    /// Owned only when using the system inputs.
     private let probes: WallpaperCoverageProbes?
     private let occlusionSettleDelay: Duration
     private let counters: RuntimeCounters
@@ -117,6 +130,7 @@ final class WallpaperPresentationPolicy {
     /// The screens and working areas the last screen change found.
     private var evaluatedScreenLayout: [NSRect]?
     private var settle: Task<Void, Never>?
+    private var spaceRecheck: Task<Void, Never>?
     private var appliedGlobal: GlobalPresentation? = .running
     private var appliedAudio: Bool? = false
     /// The gain the bridge was last told; it starts at each wallpaper's own volume. Nil after a
@@ -210,6 +224,9 @@ final class WallpaperPresentationPolicy {
         lockCenter: NotificationCenter = DistributedNotificationCenter.default(),
         windowCenter: NotificationCenter = .default,
         surfaces: (@MainActor () -> [WallpaperSurfaceVisibility])? = nil,
+        windows: (@MainActor () -> [any WallpaperPresentationWindow])? = nil,
+        probeOcclusion: (@MainActor (UInt32) -> NSWindow.OcclusionState?)? = nil,
+        spaceTopology: WallpaperSpaceMonitor.Provider? = nil,
         sessionState: (@MainActor () -> WallpaperPresentationAuthority.SessionState)? = nil,
         displaySleepAction: (@MainActor () -> DisplaySleepAction)? = nil,
         appRuleActions: (@MainActor () -> Set<AppRuleAction>)? = nil,
@@ -235,7 +252,6 @@ final class WallpaperPresentationPolicy {
         self.workspaceCenter = workspaceCenter
         self.lockCenter = lockCenter
         self.windowCenter = windowCenter
-        self.surfaces = surfaces ?? { Self.systemSurfaces() }
         self.sessionState = sessionState ?? { .current() }
         self.displaySleepAction = displaySleepAction ?? { .pause }
         self.appRuleActions = appRuleActions ?? { [] }
@@ -245,16 +261,22 @@ final class WallpaperPresentationPolicy {
         self.userMuted = userMuted ?? { false }
         self.desktopCoveredAction = desktopCoveredAction ?? { .keepRunning }
         self.keepsCoverageProbes = keepsCoverageProbes ?? { false }
-        if let coveredDisplays {
-            self.coveredDisplays = coveredDisplays
-            probes = nil
-        } else if surfaces == nil {
-            let probes = WallpaperCoverageProbes()
-            self.coveredDisplays = { probes.coveredDisplayIDs() }
-            self.probes = probes
+        let probes = surfaces == nil && windows == nil && coveredDisplays == nil && probeOcclusion == nil
+            ? WallpaperCoverageProbes() : nil
+        self.probes = probes
+        self.coveredDisplays = coveredDisplays ?? { probes?.coveredDisplayIDs() ?? [] }
+        if let surfaces {
+            self.surfaces = surfaces
         } else {
-            self.coveredDisplays = { [] }
-            probes = nil
+            let probeOcclusion = probeOcclusion ?? { probes?.occlusionState(on: $0) }
+            let spaceTopology = spaceTopology ?? { WallpaperSpaceMonitor.shared.displays }
+            self.surfaces = {
+                if let windows {
+                    return Self.windowSurfaces(windows(), probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+                }
+                let systemWindows = Self.wallpaperWindows().lazy.map { $0 as any WallpaperPresentationWindow }
+                return Self.windowSurfaces(systemWindows, probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+            }
         }
         self.nonDesktopDisplays = nonDesktopDisplays ?? { [] }
         self.inactiveDisplays = inactiveDisplays ?? { _ in [] }
@@ -319,7 +341,7 @@ final class WallpaperPresentationPolicy {
         observers.append((windowCenter, windowCenter.addObserver(
             forName: WallpaperSpaceMonitor.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.evaluate() }
+            MainActor.assumeIsolated { self?.spaceChanged() }
         }))
         // A resolution change or the Dock appearing moves the working area the
         // coverage probes measure.
@@ -330,6 +352,34 @@ final class WallpaperPresentationPolicy {
         }))
         evaluatedScreenLayout = screenLayout()
         evaluate()
+    }
+
+    private func spaceChanged() {
+        spaceRecheck?.cancel()
+        spaceRecheck = nil
+        evaluate()
+        // The topology can arrive before AppKit updates isOnActiveSpace. Neither the wallpaper
+        // nor a probe is guaranteed to emit an occlusion event when that bit catches up.
+        // A window may temporarily have no screen, even though its renderer remains suspended.
+        let waiting = suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil })
+            .union(failedDisplays).subtracting(nonDesktopDisplays())
+        guard isRunning, !waiting.isEmpty else { return }
+        spaceRecheck = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.spaceRecheck = nil } }
+            for delay: Duration in [.milliseconds(100), .milliseconds(300)] {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                let stillWaiting = waiting.filter {
+                    self.suspendedDisplayIDs.contains($0) || self.appliedDisplays[$0] == true
+                        || self.failedDisplays.contains($0)
+                }
+                guard !stillWaiting.isEmpty else { return }
+                // Leave the ordinary suspension settle alone unless a display can resume.
+                if self.currentSurfaces().contains(where: { $0.isVisible && stillWaiting.contains($0.displayID) }) {
+                    self.evaluate()
+                }
+            }
+        }
     }
 
     /// An XDR display posts a screen change for every frame of an EDR headroom ramp.
@@ -347,6 +397,8 @@ final class WallpaperPresentationPolicy {
     }
 
     func stop() {
+        spaceRecheck?.cancel()
+        spaceRecheck = nil
         settle?.cancel()
         settle = nil
         for (center, token) in observers { center.removeObserver(token) }
@@ -401,12 +453,22 @@ final class WallpaperPresentationPolicy {
     /// Wallpaper visibility grouped by display. A display counts as visible
     /// when any of its wallpaper windows is visible, so a second window that
     /// AppKit reports as occluded cannot hide a live one.
-    static func systemSurfaces() -> [WallpaperSurfaceVisibility] {
+    private static func windowSurfaces(
+        _ windows: some Sequence<any WallpaperPresentationWindow>,
+        probeOcclusion: (UInt32) -> NSWindow.OcclusionState?,
+        spaceTopology: WallpaperSpaceMonitor.Provider
+    ) -> [WallpaperSurfaceVisibility] {
         var visibility: [UInt32: Bool] = [:]
-        for window in wallpaperWindows() {
-            guard let displayID = window.screen.flatMap(SystemDisplays.id(of:)) else { continue }
-            let visible = window.occlusionState.contains(.visible)
-            visibility[displayID] = (visibility[displayID] ?? false) || visible
+        for window in windows {
+            guard let displayID = window.wallpaperDisplayID,
+                  visibility[displayID] != true else { continue }
+            // AppKit's positive signal also permits an early resume during a preview. For a
+            // negative signal, require an exposed probe and an ordered window on the active
+            // desktop. Space membership alone cannot tell whether other windows hide it.
+            visibility[displayID] = window.occlusionState.contains(.visible)
+                || (probeOcclusion(displayID)?.contains(.visible) == true
+                    && spaceTopology()?[String(displayID)]?.current != nil
+                    && window.isVisible && window.isOnActiveSpace)
         }
         return visibility
             .map { WallpaperSurfaceVisibility(displayID: $0.key, isVisible: $0.value) }

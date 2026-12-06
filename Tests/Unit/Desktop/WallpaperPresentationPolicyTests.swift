@@ -2,6 +2,13 @@ import AppKit
 import XCTest
 @testable import WallpaperMachine
 
+private struct PolicyWindow: WallpaperPresentationWindow {
+    let wallpaperDisplayID: UInt32?
+    var occlusionState: NSWindow.OcclusionState = []
+    var isVisible = true
+    var isOnActiveSpace = false
+}
+
 @MainActor
 private final class PolicyProbe {
     /// Global decisions delivered to the bridge.
@@ -11,6 +18,9 @@ private final class PolicyProbe {
     var surfaces: [WallpaperSurfaceVisibility] = [
         WallpaperSurfaceVisibility(displayID: 1, isVisible: true)
     ]
+    var windows: [PolicyWindow] = []
+    var windowReads = 0
+    var probeOcclusion: [UInt32: NSWindow.OcclusionState] = [:]
     var sessionLocked = false
     /// False while fast user switching has another session on the screens.
     var onConsole = true
@@ -80,6 +90,34 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
                 completion(.success(()))
             }
         )
+    }
+
+    private func makeWindowPolicy(_ probe: PolicyProbe, spaces: WallpaperSpaceMonitor) -> WallpaperPresentationPolicy {
+        WallpaperPresentationPolicy(
+            workspaceCenter: workspaceCenter,
+            lockCenter: lockCenter,
+            windows: {
+                probe.windowReads += 1
+                return probe.windows
+            },
+            probeOcclusion: { probe.probeOcclusion[$0] },
+            spaceTopology: { spaces.displays },
+            sessionState: { .init(locked: false, onConsole: true) },
+            desktopCoveredAction: { probe.coveredAction },
+            coveredDisplays: { probe.covered },
+            nonDesktopDisplays: { spaces.nonDesktopDisplayIDs },
+            screenLayout: { [] },
+            occlusionSettleDelay: .zero,
+            applyGlobal: { _, completion in completion(.success(())) },
+            applyDisplay: { display, suspended, completion in
+                probe.appliedDisplays.append((display, suspended))
+                completion(.success(()))
+            }
+        )
+    }
+
+    private func desktop(_ id: String, active: Bool = true) -> WallpaperDisplaySpaces {
+        .init(displayUUID: id, spaces: [.init(id: id, number: 1)], current: active ? id : nil)
     }
 
     func testDisplaySleepSuspendsGloballyAndWakeResumes() {
@@ -403,6 +441,144 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         XCTAssertTrue(probe.appliedDisplays.isEmpty, "Mission Control passes must never reach the engine")
         XCTAssertFalse(policy.isSuspended)
         XCTAssertTrue(policy.suspendedDisplayIDs.isEmpty)
+    }
+
+    func testSpaceArrivalRechecksWhenTheActiveSpaceBitLagsOcclusion() async {
+        var topology = ["1": desktop("a", active: false), "2": desktop("b")]
+        let spaces = WallpaperSpaceMonitor(provider: { topology }, workspaceCenter: workspaceCenter,
+            displayConfiguration: { .init(displays: []) })
+        spaces.start()
+        defer { spaces.stop() }
+        let probe = PolicyProbe()
+        probe.coveredAction = .reduceVolume
+        probe.windows = [.init(wallpaperDisplayID: 1), .init(wallpaperDisplayID: 2, occlusionState: .visible)]
+        probe.probeOcclusion = [1: .visible]
+        let policy = makeWindowPolicy(probe, spaces: spaces)
+        let resumed = expectation(description: "The bounded Space recheck resumes the exposed display")
+        policy.onResumed = { resumed.fulfill() }
+        policy.start()
+        defer { policy.stop() }
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        // The topology arrives first. Both occlusion bits stay as they were, and the active
+        // Space bit changes silently, so the Space notification is the only event.
+        topology["1"] = desktop("a")
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+        probe.windows[0].isOnActiveSpace = true
+        await fulfillment(of: [resumed], timeout: 2)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
+        XCTAssertEqual(probe.displayDecisions(for: 2), [])
+
+        probe.probeOcclusion[1] = []
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false, true])
+    }
+
+    func testSpaceRechecksResumeAWindowThatTemporarilyHasNoScreen() async throws {
+        var topology = ["1": desktop("a", active: false)]
+        let spaces = WallpaperSpaceMonitor(provider: { topology }, workspaceCenter: workspaceCenter,
+            displayConfiguration: { .init(displays: []) })
+        spaces.start()
+        defer { spaces.stop() }
+        let probe = PolicyProbe()
+        probe.windows = [.init(wallpaperDisplayID: 1)]
+        let policy = makeWindowPolicy(probe, spaces: spaces)
+        policy.start()
+        defer { policy.stop() }
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        probe.windows = [.init(wallpaperDisplayID: nil)]
+        topology["1"] = desktop("a")
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(200))
+        probe.windows = [.init(wallpaperDisplayID: 1, occlusionState: .visible)]
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
+    }
+
+    func testSpaceRechecksKeepCoveredAndUnorderedWindowsSuspended() async throws {
+        var topology = ["1": desktop("a", active: false), "2": desktop("b", active: false)]
+        let spaces = WallpaperSpaceMonitor(provider: { topology }, workspaceCenter: workspaceCenter,
+            displayConfiguration: { .init(displays: []) })
+        spaces.start()
+        defer { spaces.stop() }
+        let probe = PolicyProbe()
+        probe.coveredAction = .reduceVolume
+        probe.windows = [
+            .init(wallpaperDisplayID: 1, isOnActiveSpace: true),
+            .init(wallpaperDisplayID: 2, isVisible: false, isOnActiveSpace: true),
+        ]
+        probe.probeOcclusion = [1: [], 2: .visible]
+        let policy = makeWindowPolicy(probe, spaces: spaces)
+        policy.start()
+        defer { policy.stop() }
+
+        topology = ["1": desktop("a"), "2": desktop("b")]
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        let readsAfterArrival = probe.windowReads
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.windowReads - readsAfterArrival, 2)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+        XCTAssertEqual(probe.displayDecisions(for: 2), [true])
+    }
+
+    func testSpaceRechecksWithoutProbesRequirePositiveWallpaperOcclusion() async throws {
+        var topology = ["1": desktop("a", active: false), "2": desktop("b", active: false)]
+        let spaces = WallpaperSpaceMonitor(provider: { topology }, workspaceCenter: workspaceCenter,
+            displayConfiguration: { .init(displays: []) })
+        spaces.start()
+        defer { spaces.stop() }
+        let probe = PolicyProbe()
+        probe.coveredAction = .keepRunning
+        probe.windows = [
+            .init(wallpaperDisplayID: 1, isOnActiveSpace: true),
+            .init(wallpaperDisplayID: 2),
+        ]
+        let policy = makeWindowPolicy(probe, spaces: spaces)
+        let resumed = expectation(description: "The recheck notices positive wallpaper occlusion without a probe")
+        policy.onResumed = { resumed.fulfill() }
+        policy.start()
+        defer { policy.stop() }
+
+        topology = ["1": desktop("a"), "2": desktop("b")]
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+        XCTAssertEqual(probe.displayDecisions(for: 2), [true])
+        // A positive occlusion bit suffices even if isOnActiveSpace is still false.
+        probe.windows[1].occlusionState = .visible
+        await fulfillment(of: [resumed], timeout: 2)
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+        XCTAssertEqual(probe.displayDecisions(for: 2), [true, false])
+    }
+
+    func testSpaceRechecksAreCancelledByNewSpaceOrStop() async throws {
+        var topology = ["1": desktop("a", active: false)]
+        let spaces = WallpaperSpaceMonitor(provider: { topology }, workspaceCenter: workspaceCenter,
+            displayConfiguration: { .init(displays: []) })
+        spaces.start()
+        defer { spaces.stop() }
+        let probe = PolicyProbe()
+        probe.windows = [.init(wallpaperDisplayID: 1)]
+        let policy = makeWindowPolicy(probe, spaces: spaces)
+        policy.start()
+        defer { policy.stop() }
+
+        topology["1"] = desktop("a")
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        topology["1"] = desktop("a", active: false)
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        let readsAfterReplacement = probe.windowReads
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(probe.windowReads, readsAfterReplacement)
+
+        topology["1"] = desktop("a")
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        policy.stop()
+        policy.start()
+        let readsAfterRestart = probe.windowReads
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(probe.windowReads, readsAfterRestart)
     }
 
     // MARK: - Full-screen Spaces
