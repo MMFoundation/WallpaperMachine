@@ -412,12 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             store.didSettleWallpaperSwitch = { [weak self] displays in self?.switchHold?.engineSettled(displays: displays) }
             store.didAbandonWallpaperSwitch = { [weak self] displays in self?.switchHold?.cancel(displays: displays) }
             // The panel's pictures of the desktop: the wallpaper's own frame once it has settled.
-            let frames = DesktopWallpaperFrames(
-                surface: { [weak self] in self?.previewSurface(on: $0) },
-                awaitsFrame: { [weak self] layer in self?.desktopWallpaperSync?.awaitsFrame(from: layer) ?? false },
-                settledPoster: { [weak self] display in self?.desktopWallpaperSync?.settledPoster(display: String(display)) })
-            store.wallpaperFrame = { display, maxPixelSize in await frames.frame(display: display, maxPixelSize: maxPixelSize) }
-            store.wallpaperSettleChange = { [weak self] display in await self?.wallpaperSettling.nextChange(of: display) }
+            wireDesktopWallpaperFrames(for: store)
 
             let mediaScheduler = FoundationMediaTimerScheduler()
             let mediaSession = DesktopMediaSession(
@@ -1029,6 +1024,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         bootstrapStore()
+    }
+
+    private func wireDesktopWallpaperFrames(for store: BridgeStore) {
+        let settledPoster: @MainActor (UInt32) -> Data? = { [weak self] display in
+            self?.desktopWallpaperSync?.settledPoster(display: String(display))
+        }
+        store.settledDesktopPoster = settledPoster
+        let frames = DesktopWallpaperFrames(
+            surface: { [weak self] in self?.previewSurface(on: $0) },
+            awaitsFrame: { [weak self] layer in self?.desktopWallpaperSync?.awaitsFrame(from: layer) ?? false },
+            settledPoster: settledPoster)
+        store.wallpaperFrame = { display, maxPixelSize in await frames.frame(display: display, maxPixelSize: maxPixelSize) }
+        store.wallpaperSettleChange = { [weak self] display in await self?.wallpaperSettling.nextChange(of: display) }
     }
 
     private func finishLaunching(launchEvent: NSAppleEventDescriptor?) {

@@ -93,11 +93,15 @@ focus, so opening a menu bar app or switching windows doesn't change its transpa
 Secondary columns, cards, footers and the Now Playing bar scale their surface opacity in
 `PanelTheme` from the **Window transparency** slider (0%–100%), keeping a contrast floor
 so text and controls stay legible at 100%.
-Dragging the slider previews live and saves on release. Under macOS **Reduce Transparency**
-or in native macOS **Full Screen** (where WindowServer disables behind-window blur and
-auto-flattens an idle layer tree after one second), both the window and every SwiftUI surface
-fall back automatically to opaque Solid fills, and Liquid Glass returns automatically on
-exiting full screen.
+Dragging the slider previews live and saves on release. macOS **Reduce Transparency** uses
+opaque fills throughout the panel. In native macOS **Full Screen**, the window stays opaque to
+prevent WindowServer flicker as it gains focus, loses focus or sits idle. Liquid Glass draws a
+tinted, heavily downsampled still inside the window. It uses the hosting display's settled
+WallpaperMachine poster or a built-in picture on the sealed macOS system volume. A soft
+theme-coloured gradient covers other desktop pictures and displays without a still. The tint
+accounts for the still's colours so secondary text stays readable as the slider changes the tint
+and panel surfaces. The still loads when full-screen glass appears or the window changes
+displays. System blur returns on exit.
 
 ## Persistence and reset
 
