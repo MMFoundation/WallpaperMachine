@@ -27,8 +27,8 @@ final class PanelPresentation {
   private var isShown: Bool
   /// The window is the key window.
   private(set) var isKey: Bool
-  /// The window is in native macOS full screen, where behind-window Liquid Glass falls back to
-  /// opaque surfaces so WindowServer's full-screen layer flattening cannot flash the backdrop.
+  /// The window is in native macOS full screen, where Liquid Glass draws inside the opaque window
+  /// so WindowServer's layer flattening cannot flash the backdrop.
   private(set) var isFullScreen: Bool
   /// The window sheets and pickers attach to; nil without one.
   private(set) weak var window: NSWindow?

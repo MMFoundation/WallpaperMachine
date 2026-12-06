@@ -55,7 +55,11 @@ private struct PanelWindowContent: View {
       }
       NowPlayingBar()
     }
-    .background { WindowGlassBackdrop().ignoresSafeArea() }
+    .background {
+      WindowGlassBackdrop(
+        presentation: controller.presentation, settledPoster: controller.store.settledDesktopPoster
+      ).ignoresSafeArea()
+    }
     // Command-F belongs to the page, not to what has the keyboard, so it is bound out here.
     .background { FindShortcut() }
     // The guide covers everything; what is behind it can be neither used nor reached by VoiceOver.

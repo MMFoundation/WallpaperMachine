@@ -184,6 +184,8 @@ final class BridgeStore {
     /// Unset, as in tests, nothing is asked of the desktop.
     @ObservationIgnored var wallpaperFrame:
         (@MainActor (_ displayID: UInt32, _ maxPixelSize: Int) async -> DesktopWallpaperFrames.Answer)?
+    /// The display's already settled JPEG, where available, for the full-screen backdrop.
+    @ObservationIgnored var settledDesktopPoster: (@MainActor (UInt32) -> Data?)?
     /// Returns when the wallpaper on a display settles, starts or stops playing where it can be
     /// seen, or is replaced ([WallpaperSettleClock]), or at once when the task is cancelled: when
     /// asking `wallpaperFrame` again can give a settled frame. Unset, as in tests, nothing waits.
