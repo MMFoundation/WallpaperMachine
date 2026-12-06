@@ -802,7 +802,14 @@ and each Space's `Default`), and a Space created while the feature is on, a new
 desktop or a full-screen app's, starts from those copies, so the live store has no
 native choice left to restore it to. Such a Space is taken over like any other, with
 originals taken from the journaled originals of those fallbacks, and restored to them
-when the feature turns off. A Space created after the last check, just before the
+when the feature turns off. Taking it over writes nothing while it already shows the
+published revision, because every store write restarts WallpaperAgent, which reloads
+the wallpaper and the menu bar's tint on every display: a node macOS copied with the
+published configuration is journaled as it is, and a display node the Space lacks (new
+Spaces have been seen with a node only for the display they were created on) is not added while both its
+display's own node and the Space's `Default` show the published revision in each mode
+that is on and neither has the extension in a mode that is off. The next store write,
+such as a new revision, adds those nodes like any other. A Space created after the last check, just before the
 feature turns off, was never journaled; turning off still restores its Default and the
 journaled displays' nodes the same way, and keeps the journal for a retry if nothing
 native is left to restore them to.

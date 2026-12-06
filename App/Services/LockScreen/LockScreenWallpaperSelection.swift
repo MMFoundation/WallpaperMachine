@@ -348,6 +348,16 @@ final class LockScreenWallpaperSelection {
       let previous = prior?.ownedFields ?? []
       let existing = Self.node(root, path: path)
       if existing == nil && desired.isEmpty { return }
+      // Every store write restarts WallpaperAgent, which reloads the wallpaper, and with it
+      // the menu bar's tint, on every display. A Space macOS just created (a full-screen
+      // app's) has been seen with a node only for the display it was created on; a node it
+      // falls back to for another display would show exactly what it shows already, so it
+      // waits for a write that is needed anyway.
+      if prior == nil, existing == nil, !observeOnly,
+        Self.fallsBackToSelection(root, path: path, fields: desired, selection: selection)
+      {
+        return
+      }
       if existing == nil, !observeOnly, !previous.intersection(desired).isEmpty {
         throw LockScreenWallpaperFailure(
           message:
@@ -410,17 +420,13 @@ final class LockScreenWallpaperSelection {
       if prior == nil && typeOwned { original["Type"] = existing?["Type"] }
       if !observeOnly {
         for key in desired.sorted() {
-          let current = node[key] as? [String: Any]
-          let content = current?["Content"] as? [String: Any]
-          let choices = content?["Choices"] as? [[String: Any]]
-          let expected = (selection["Content"] as? [String: Any])?["Choices"] as? [[String: Any]]
-          if added.contains(key)
-            || (revision != nil
-              && choices?.first?["Configuration"] as? Data
-                != expected?.first?["Configuration"] as? Data)
-          {
-            node[key] = selection
-          }
+          // A choice macOS copied from this extension's already shows this revision; taking
+          // it over as it is avoids a store write that would change only its dates.
+          let replaces =
+            added.contains(key)
+            ? !Self.shows(node[key], selection)
+            : revision != nil && Self.configuration(of: node[key]) != Self.configuration(of: selection)
+          if replaces { node[key] = selection }
         }
         // Linked choices already have a separate Desktop/Idle shape above.
         if prior == nil && typeOwned { node["Type"] = "individual" }
@@ -1005,6 +1011,36 @@ final class LockScreenWallpaperSelection {
       let configuration = String(data: data, encoding: .utf8)
     else { return false }
     return configuration.hasPrefix("current:") && configuration.count > "current:".count
+  }
+
+  /// The configuration of a choice's first item; a revisioned selection names its revision there.
+  private static func configuration(of value: Any?) -> Data? {
+    let content = (value as? [String: Any])?["Content"] as? [String: Any]
+    return (content?["Choices"] as? [[String: Any]])?.first?["Configuration"] as? Data
+  }
+
+  /// Whether `value` is this extension's choice with the configuration of `selection`.
+  private static func shows(_ value: Any?, _ selection: [String: Any]) -> Bool {
+    owns(value) && configuration(of: value) == configuration(of: selection)
+  }
+
+  /// Whether a missing Space display node at `path` would show what writing it shows: both
+  /// nodes it can fall back to, its display's own and the Space's Default, show `selection` in
+  /// `fields` and neither has this extension in the other field, and no global choice is left
+  /// in `fields` to take precedence over them.
+  private static func fallsBackToSelection(
+    _ root: [String: Any], path: [String], fields: Set<String>, selection: [String: Any]
+  ) -> Bool {
+    guard path.count == 4, path[0] == "Spaces", path[2] == "Displays", !fields.isEmpty else { return false }
+    let global = node(root, path: globalPath).map(separatedLinked)
+    let fallbacks = [["Displays", path[3]], ["Spaces", path[1], "Default"]].map {
+      node(root, path: $0).map(separatedLinked)
+    }
+    return ["Desktop", "Idle"].allSatisfy { key in
+      guard fields.contains(key) else { return fallbacks.allSatisfy { !owns($0?[key]) } }
+      return (global?[key] == nil || shows(global?[key], selection))
+        && fallbacks.allSatisfy { shows($0?[key], selection) }
+    }
   }
 
   /// Swift dictionaries iterate in a per-instance order, so equal values can encode to

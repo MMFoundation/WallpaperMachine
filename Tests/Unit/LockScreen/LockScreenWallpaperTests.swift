@@ -1064,6 +1064,131 @@ final class LockScreenWallpaperTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
   }
 
+  /// A full-screen app's Space on one display starts from macOS's copies of the extension's
+  /// selection: its Default and the node of its own display, not the other displays'. It
+  /// already shows the published revision everywhere, so taking it over must not write the
+  /// store: every write restarts WallpaperAgent, which reloads the wallpaper and the menu
+  /// bar's tint on every display. Turning off still restores it, and the next revision takes
+  /// over the displays it skipped.
+  @MainActor
+  func testNewSpaceAlreadyShowingThePublishedRevisionIsTakenOverWithoutReloading() async throws {
+    for copiesOwnDisplay in [true, false] {
+      for saver in [true, false] {
+        let label = "copiesOwnDisplay=\(copiesOwnDisplay) saver=\(saver)"
+        try? FileManager.default.removeItem(at: journal)
+        try write(fixture())
+        var reloads = 0
+        let selection = LockScreenWallpaperSelection(
+          storeURL: store, journalURL: journal, reload: { reloads += 1 })
+        let displays: Set<String> = ["one", "two"]
+        let saverDisplays: Set<String> = saver ? displays : []
+        try await selection.synchronize(desktopDisplays: displays, screenSaverDisplays: saverDisplays, revision: "first")
+        XCTAssertEqual(reloads, 1, label)
+
+        let copied = try createFullScreenSpace(copyingOwnDisplay: copiesOwnDisplay, saver: saver)
+        for _ in 0..<2 {
+          try await selection.synchronize(desktopDisplays: displays, screenSaverDisplays: saverDisplays, revision: "first")
+          XCTAssertEqual(reloads, 1, "A Space that already shows the published revision must not reload WallpaperAgent, \(label)")
+          XCTAssertEqual(try readStore() as NSDictionary, copied as NSDictionary, label)
+        }
+
+        // A new revision is written to the Space's displays along with every other node.
+        try await selection.synchronize(desktopDisplays: displays, screenSaverDisplays: saverDisplays, revision: "second")
+        XCTAssertEqual(reloads, 2, label)
+        let full = try XCTUnwrap((try readStore()["Spaces"] as? [String: [String: Any]])?["space-full"])
+        let fullDisplays = try XCTUnwrap(full["Displays"] as? [String: [String: Any]])
+        for display in displays.sorted() {
+          let value = try XCTUnwrap(fullDisplays[display]?["Desktop"] as? [String: Any])
+          let choices = try XCTUnwrap((value["Content"] as? [String: Any])?["Choices"] as? [[String: Any]])
+          XCTAssertEqual(choices.first?["Configuration"] as? Data, Data("current:second".utf8), "\(display) \(label)")
+        }
+
+        try await selection.synchronize(desktopDisplays: [], screenSaverDisplays: [])
+        try assertFullScreenSpaceRestored(copiedOwnDisplay: copiesOwnDisplay, saver: saver, label: label)
+      }
+    }
+  }
+
+  /// Writes the store as macOS leaves it after a full-screen app opens on display one while the
+  /// app owns both displays: the fallbacks it reloads and the new Space hold copies of display
+  /// one's choice in the modes that are on. Returns that store.
+  private func createFullScreenSpace(copyingOwnDisplay: Bool, saver: Bool) throws -> [String: Any] {
+    var copied = try readStore()
+    let owned = try XCTUnwrap((copied["Displays"] as? [String: [String: Any]])?["one"])
+    var system = try XCTUnwrap(copied["SystemDefault"] as? [String: Any])
+    var inherited = node("full-screen")
+    for key in saver ? ["Desktop", "Idle"] : ["Desktop"] {
+      system[key] = owned[key]
+      inherited[key] = owned[key]
+    }
+    copied["SystemDefault"] = system
+    let ownDisplay: [String: Any] = copyingOwnDisplay ? ["one": inherited] : [:]
+    var spaces = try XCTUnwrap(copied["Spaces"] as? [String: [String: Any]])
+    spaces["space-full"] = ["Default": inherited, "Displays": ownDisplay]
+    copied["Spaces"] = spaces
+    try write(copied)
+    return copied
+  }
+
+  /// The store after turning off: the fixture as it was, and the Space from
+  /// `createFullScreenSpace` back on the native choices its fallbacks had, without the nodes
+  /// only the app created.
+  private func assertFullScreenSpaceRestored(copiedOwnDisplay: Bool, saver: Bool, label: String) throws {
+    let original = fixture()
+    let restored = try readStore()
+    XCTAssertEqual(restored["SystemDefault"] as? NSDictionary, original["SystemDefault"] as? NSDictionary, label)
+    XCTAssertEqual(restored["Displays"] as? NSDictionary, original["Displays"] as? NSDictionary, label)
+    let restoredSpaces = try XCTUnwrap(restored["Spaces"] as? [String: [String: Any]])
+    let originalSpaces = try XCTUnwrap(original["Spaces"] as? [String: [String: Any]])
+    XCTAssertEqual(restoredSpaces["space-a"] as NSDictionary?, originalSpaces["space-a"] as NSDictionary?, label)
+    let newSpace = try XCTUnwrap(restoredSpaces["space-full"])
+    let newDefault = try XCTUnwrap(newSpace["Default"] as? [String: Any])
+    XCTAssertEqual(provider(newDefault, key: "Desktop"), "system-desktop", label)
+    XCTAssertEqual(provider(newDefault, key: "Idle"), saver ? "system-idle" : "full-screen-idle", label)
+    let newDisplays = newSpace["Displays"] as? [String: [String: Any]] ?? [:]
+    if copiedOwnDisplay {
+      let own = try XCTUnwrap(newDisplays["one"])
+      XCTAssertEqual(provider(own, key: "Desktop"), "display-one-desktop", label)
+      XCTAssertEqual(provider(own, key: "Idle"), saver ? "display-one-idle" : "full-screen-idle", label)
+      XCTAssertEqual(own["Unrelated"] as? String, "full-screen", "fields macOS set are kept, \(label)")
+    } else {
+      XCTAssertNil(newDisplays["one"], "a node only the app created is removed, \(label)")
+    }
+    XCTAssertNil(newDisplays["two"], "a node only the app created is removed, \(label)")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path), label)
+  }
+
+  /// A node the app would write for a mode that is on also holds the native choice of the mode
+  /// that is off. When a Space's fallback has the extension in that other mode, leaving the node
+  /// out would show the extension there, so the Space is still written.
+  @MainActor
+  func testNewSpaceFallingBackToTheExtensionInAModeThatIsOffIsStillWritten() async throws {
+    try write(fixture())
+    var reloads = 0
+    let selection = LockScreenWallpaperSelection(
+      storeURL: store, journalURL: journal, reload: { reloads += 1 })
+    try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: [], revision: "first")
+    XCTAssertEqual(reloads, 1)
+
+    var copied = try readStore()
+    let owned = try XCTUnwrap((copied["Displays"] as? [String: [String: Any]])?["one"])
+    var inherited = node("full-screen")
+    inherited["Desktop"] = owned["Desktop"]
+    inherited["Idle"] = owned["Desktop"]
+    var spaces = try XCTUnwrap(copied["Spaces"] as? [String: [String: Any]])
+    spaces["space-full"] = ["Default": inherited, "Displays": [String: Any]()]
+    copied["Spaces"] = spaces
+    try write(copied)
+
+    try await selection.synchronize(desktopDisplays: ["one"], screenSaverDisplays: [], revision: "first")
+    XCTAssertEqual(reloads, 2)
+    let written = try readStore()
+    let full = try XCTUnwrap((written["Spaces"] as? [String: [String: Any]])?["space-full"])
+    let display = try XCTUnwrap((full["Displays"] as? [String: [String: Any]])?["one"])
+    XCTAssertEqual(provider(display, key: "Desktop"), LockScreenConfiguration.extensionIdentifier)
+    XCTAssertEqual(provider(display, key: "Idle"), "display-one-idle")
+  }
+
   /// A Space created after the last check while the feature was on was never
   /// journaled. Turning the feature off must still give it back its native
   /// choices rather than leave it pointing at the extension.
