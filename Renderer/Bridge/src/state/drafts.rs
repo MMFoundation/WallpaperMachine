@@ -167,7 +167,7 @@ impl WallpaperOptionsDraft {
             || pending.r#type != saved.r#type
             || pending.media_integration_enabled != saved.media_integration_enabled
             || pending.property_overrides != saved.property_overrides
-            || pending.engine_options != saved.engine_options
+            || !pending.engine_options_match(saved)
             || pending.render_scale.map(f32::to_bits) != saved.render_scale.map(f32::to_bits)
             || pending.scene_quality != saved.scene_quality
             || !PartialEq::eq(&saved.audio, &saved.audio)
@@ -569,28 +569,38 @@ impl WallpaperOptionsDraft {
 
     /// Stages one of Wallpaper Engine's per-wallpaper options, like a property
     /// edit: Apply keeps it and Revert undoes it.
-    pub fn edit_engine_option(&mut self, option: EngineOptionId, value: &PropertyValue) {
-        self.pending_config.engine_options.set(option, value);
+    pub fn edit_engine_option(
+        &mut self,
+        option: EngineOptionId,
+        value: &PropertyValue,
+        authored: Option<&EngineOptionsCfg>,
+    ) {
+        self.pending_config.set_engine_option_override(option, value, authored);
     }
 
     pub fn restore_engine_option_default(&mut self, option: EngineOptionId) {
-        self.pending_config.engine_options.restore(option);
+        self.pending_config.clear_engine_option_override(option);
     }
 
     /// Stages the default of every per-wallpaper option. The authored
     /// properties, display settings and audio are left alone.
     pub fn restore_all_engine_option_defaults(&mut self) {
         self.pending_config.engine_options = EngineOptionsCfg::default();
+        self.pending_config.neutral_engine_option_overrides.clear();
     }
 
     /// This draft with `edits` made to its per-wallpaper options one after
     /// another, and this draft left as it is: a slider still being dragged
     /// reaches a preview this way without becoming an edit.
     #[must_use]
-    pub fn with_engine_edits(&self, edits: &[(EngineOptionId, PropertyValue)]) -> Self {
+    pub fn with_engine_edits(
+        &self,
+        edits: &[(EngineOptionId, PropertyValue)],
+        authored: Option<&EngineOptionsCfg>,
+    ) -> Self {
         let mut edited = self.clone();
         for (option, value) in edits {
-            edited.pending_config.engine_options.set(*option, value);
+            edited.edit_engine_option(*option, value, authored);
         }
         edited
     }

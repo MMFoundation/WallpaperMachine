@@ -375,12 +375,28 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         self.operation_owner().repair_active.is_some()
     }
 
+    // A presentation can reopen without an inspector or library refresh. Recheck the
+    // shared files only when an assigned preset refers to a filter.
+    fn refresh_assigned_image_filters(&mut self, candidate: Option<&AppConfig>) {
+        let app = candidate.unwrap_or_else(|| self.operation_app());
+        let uses_filter = app.monitors.iter()
+            .filter_map(|monitor| monitor.wallpaper.as_ref())
+            .filter_map(|id| self.state.project_models.get(id))
+            .any(Self::model_uses_authored_filter);
+        if uses_filter {
+            self.refresh_lut_catalog();
+        }
+    }
+
     fn capture_reconcile_work(
-        &self,
+        &mut self,
         app: AppConfig,
         wallpapers: BTreeMap<String, WallpaperConfig>,
         force_shader_refresh: bool,
     ) -> ReconcileWork<E> {
+        if !self.operation_unloaded() {
+            self.refresh_assigned_image_filters(Some(&app));
+        }
         let models = self.operation_values().configured_project_models(&app);
         ReconcileWork {
             engine: self.operation_engine().clone(),
@@ -439,6 +455,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             self.refresh_mouse_polling_policy();
             return Ok(());
         }
+        self.refresh_assigned_image_filters(None);
         if let Some(scenes) = self.unchanged_configured_scenes(&displays)? {
             self.publish_operation_scenes(&scenes).await?;
             // Nothing was rebuilt, but a scene's pause may still be one the

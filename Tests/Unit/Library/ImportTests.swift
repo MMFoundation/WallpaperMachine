@@ -581,13 +581,16 @@ final class ImportTests: XCTestCase {
     }
 
     /// A Workshop preset of item 100: no type, its own preview and a picture its values point at.
-    private func preset(at url: URL, dependency: Any = "100") throws {
+    private func preset(
+        at url: URL, dependency: Any = "100",
+        values: [String: Any] = ["speed": 7, "backgroundimage": "files/bg.png", "group": NSNull(), "undeclared": 3]
+    ) throws {
         try FileManager.default.createDirectory(at: url.appendingPathComponent("files"), withIntermediateDirectories: true)
         try Data("preset-preview".utf8).write(to: url.appendingPathComponent("preview.gif"))
         try Data("picture".utf8).write(to: url.appendingPathComponent("files/bg.png"))
         let manifest: [String: Any] = [
             "title": "Purple Ink", "dependency": dependency, "preview": "preview.gif", "workshopid": "200",
-            "preset": ["speed": 7, "backgroundimage": "files/bg.png", "group": NSNull(), "undeclared": 3],
+            "preset": values,
         ]
         try JSONSerialization.data(withJSONObject: manifest).write(to: url.appendingPathComponent("project.json"))
     }
@@ -627,6 +630,28 @@ final class ImportTests: XCTestCase {
         try await importer.importDownloadedItem("200", from: staging, into: library)
         try assertAssembledPreset("200")
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("100").path))
+    }
+
+    func testDownloadedPresetPreservesBuiltInColorOptionsWithoutDeclaredProperties() async throws {
+        let staging = root.appendingPathComponent("download-color-preset")
+        _ = try downloadedProject("100", staging: staging)
+        let colorOptions: [String: Any] = [
+            "wec_e": false, "wec_brs": 15.5, "wec_con": 80, "wec_sa": 60, "wec_hue": 96,
+            "wcc_v": "example", "wcc_amt": 27,
+        ]
+        var values = colorOptions
+        values["undeclared"] = 3
+        values["group"] = NSNull()
+        try preset(at: content(staging, "200"), values: values)
+
+        try await importer.importDownloadedItem("200", from: staging, into: library)
+
+        let data = try Data(contentsOf: library.appendingPathComponent("200/project.json"))
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(manifest["general"])
+        let installedOptions = try XCTUnwrap(manifest["preset"] as? [String: Any])
+        XCTAssertEqual(try JSONSerialization.data(withJSONObject: installedOptions, options: .sortedKeys),
+                       try JSONSerialization.data(withJSONObject: colorOptions, options: .sortedKeys))
     }
 
     func testLinkedPresetWaitsForItsSiblingBaseAndUpdatesWhenOnlyTheBaseChanges() async throws {

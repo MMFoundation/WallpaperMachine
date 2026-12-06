@@ -2,6 +2,7 @@
 //! reconciliation, plus the web-wallpaper descriptors the host renders itself.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
@@ -16,7 +17,7 @@ use wallpaper_core::{
 use super::LiveOverlay;
 use crate::{
     api::{BridgeError, BridgeErrorKind, BridgeWallpaperEntry},
-    config::{AppConfig, MonitorCfg, MonitorSettingsCfg, WallpaperConfig},
+    config::{AppConfig, EngineOptionsCfg, MonitorCfg, MonitorSettingsCfg, WallpaperConfig},
     display::DisplayDescExt,
     paths::BridgePaths,
     project::{ProjectModel, PropertyKind, PropertyValue},
@@ -641,7 +642,7 @@ impl ActivationInputs<'_> {
                     .map(crate::config::wallpaper::MonitorRender::parse_scaling_mode)
                     .unwrap_or_default(),
                 scaling_factor: render.map_or(1.0, |render| render.scaling_factor),
-                engine_options: slot.wallpaper.engine_options.clone(),
+                engine_options: self.engine_options_for(slot.wallpaper_id, slot.wallpaper).into_owned(),
                 border_color: self.scheme_color(slot.wallpaper_id, slot.wallpaper),
                 display: slot.display,
             });
@@ -694,6 +695,16 @@ impl ActivationInputs<'_> {
             PropertyValue::ColorRgb(red, green, blue) => Some([red, green, blue]),
             _ => None,
         }
+    }
+
+    pub(crate) fn engine_options_for<'a>(
+        &self,
+        wallpaper_id: &str,
+        wallpaper: &'a WallpaperConfig,
+    ) -> Cow<'a, EngineOptionsCfg> {
+        let authored = self.project_models.get(wallpaper_id)
+            .and_then(|model| model.engine_option_defaults.as_deref());
+        wallpaper.effective_engine_options(authored)
     }
 
     fn web_model(&self, wallpaper_id: &str) -> Option<&ProjectModel> {

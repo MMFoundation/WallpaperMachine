@@ -243,11 +243,9 @@ impl BridgeActorState {
             },
         );
         snapshot.engine_options = super::engine_options::project(
-            entry.kind,
-            &config.engine_options,
-            &draft.committed().engine_options,
-            self.scene_traits.get(&wallpaper_id),
-            self.image_filters(),
+            entry.kind, config, draft.committed(),
+            model.and_then(|model| model.engine_option_defaults.as_deref()),
+            self.scene_traits.get(&wallpaper_id), self.image_filters(),
         );
         Ok(snapshot)
     }

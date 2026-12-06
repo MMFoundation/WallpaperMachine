@@ -84,6 +84,7 @@ use crate::{
     display::{DisplaySelectorExt, DisplaySnapshotExt},
     engine::{
         ActivationInputs, AudioCaptureDemand, AudioGain, EngineFacade, LiveOverlay, LoadJournal,
+        lut_catalog::LutCatalog,
     },
     library::scan,
     login::LaunchAtLoginController,
@@ -92,7 +93,7 @@ use crate::{
         DirectoryMode, FileMedia, ProjectModel, ProjectProperty, PropertyKind, PropertyMetadata,
         PropertyValue,
     },
-    state::drafts::{moved_framing, saved_framing},
+    state::drafts::{WallpaperOptionsDraft, moved_framing, saved_framing},
 };
 
 #[derive(kameo::Actor)]
@@ -617,6 +618,37 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         Ok(())
     }
 
+    fn model_uses_authored_filter(model: &ProjectModel) -> bool {
+        !model.unresolved_image_filter.is_empty()
+            || model.engine_option_defaults.as_ref().is_some_and(|opts| !opts.image_filter.is_empty())
+    }
+
+    fn refresh_lut_catalog(&mut self) -> &LutCatalog {
+        let catalog = LutCatalog::refreshed(self.state.lut_catalog.as_ref(), &self.paths.assets_root());
+        if self.state.image_filters() != catalog.names() {
+            for model in self.state.project_models.values_mut() {
+                model.resolve_authored_image_filter(&catalog);
+            }
+        }
+        self.state.lut_catalog.insert(catalog)
+    }
+
+    fn refresh_image_filter_for(&mut self, wallpaper_id: &str) {
+        if self.state.project_models.get(wallpaper_id).is_some_and(Self::model_uses_authored_filter) {
+            self.refresh_lut_catalog();
+        }
+    }
+
+    fn refresh_committed_image_filters(&mut self) {
+        let uses_filter = self.state.app_config.monitors.iter()
+            .filter_map(|monitor| monitor.wallpaper.as_ref())
+            .filter_map(|id| self.state.project_models.get(id))
+            .any(Self::model_uses_authored_filter);
+        if uses_filter {
+            self.refresh_lut_catalog();
+        }
+    }
+
     /// Reads again what the per-wallpaper options of `wallpaper_id` depend on
     /// outside its configuration: the image filters of the shared assets and,
     /// for a scene, whether its file offers the mouse-parallax switch. Each is
@@ -628,10 +660,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         if !matches!(kind, BridgeWallpaperKind::ProjectScene | BridgeWallpaperKind::Video) {
             return;
         }
-        self.state.lut_catalog = Some(crate::engine::lut_catalog::LutCatalog::refreshed(
-            self.state.lut_catalog.as_ref(),
-            &self.paths.assets_root(),
-        ));
+        self.refresh_lut_catalog();
         if kind == BridgeWallpaperKind::ProjectScene {
             let project = self.paths.project_json(wallpaper_id);
             let engine = &self.engine;
@@ -1074,13 +1103,17 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
     fn refresh_library(&mut self) -> Result<(), BridgeError> {
         let workshop_root = self.paths.steam_workshop_root();
         let entries = scan(&workshop_root)?;
+        let catalog = self.refresh_lut_catalog();
         let project_models = entries
             .iter()
             .filter_map(|entry| {
                 let project_json = workshop_root.join(&entry.workshop_id).join("project.json");
                 ProjectModel::load(&entry.workshop_id, project_json)
                     .ok()
-                    .map(|model| (entry.workshop_id.clone(), model))
+                    .map(|mut model| {
+                        model.resolve_authored_image_filter(catalog);
+                        (entry.workshop_id.clone(), model)
+                    })
             })
             .inspect(|(id, model)| {
                 let unreadable = model.unreadable_condition_count();
@@ -1359,6 +1392,22 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .collect()
     }
 
+    fn preview_draft(&self, wallpaper_id: &str) -> Result<WallpaperOptionsDraft, BridgeError> {
+        if self.state.wallpaper_drafts.contains_key(wallpaper_id)
+            || self.state.wallpaper_configs.contains_key(wallpaper_id)
+        {
+            return self.state.wallpaper_draft(wallpaper_id);
+        }
+        let saved = self.config_store.as_ref()
+            .map(|store| store.read_wallpaper(wallpaper_id))
+            .transpose()?
+            .flatten();
+        match saved {
+            Some(config) => Ok(WallpaperOptionsDraft::from_committed(config)),
+            None => self.state.wallpaper_draft(wallpaper_id),
+        }
+    }
+
     fn wallpaper_preview(
         &self, wallpaper_id: &str, display_id: &str, pending: Vec<BridgePropertyEdit>,
         pending_engine_options: Vec<BridgeEngineOptionEdit>,
@@ -1376,12 +1425,12 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         }
         let edits = model.checked_edits(pending)?;
         let engine_edits = self.state.checked_engine_edits(wallpaper_id, pending_engine_options)?;
-        let draft = self
-            .state
-            .wallpaper_draft(wallpaper_id)?
+        let authored = model.engine_option_defaults.as_deref();
+        let draft = self.preview_draft(wallpaper_id)?
             .with_edits(model, &edits)
-            .with_engine_edits(&engine_edits);
+            .with_engine_edits(&engine_edits, authored);
         let config = draft.current();
+        let engine_options = config.effective_engine_options(authored);
         let render = config.monitors.iter().find(|render| render.selector.id() == display_id);
         let overrides = model.override_values(&config.property_overrides);
         let properties = model.properties.iter()
@@ -1412,8 +1461,8 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             scaling_factor: render.map_or(1.0, |render| render.scaling_factor),
             volume: config.audio.volume,
             engine_options: (entry.kind != BridgeWallpaperKind::Webpage)
-                .then(|| (&config.engine_options).into()),
-            lut_path: crate::engine::lut_catalog::lut_file(&self.paths.assets_root(), &config.engine_options.image_filter)
+                .then(|| engine_options.as_ref().into()),
+            lut_path: crate::engine::lut_catalog::lut_file(&self.paths.assets_root(), &engine_options.image_filter)
                 .filter(|file| file.is_file())
                 .map(path)
                 .transpose()?,
@@ -1578,7 +1627,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                     engine_options: inputs
                         .wallpapers
                         .get(&wallpaper_id)
-                        .map(|config| (&config.engine_options).into()),
+                        .map(|config| inputs.engine_options_for(&wallpaper_id, config).as_ref().into()),
                     scene_quality: (!is_video).then(|| scene.quality.into()),
                     border_color: is_video
                         .then(|| {
@@ -1977,6 +2026,7 @@ impl<E: EngineFacade + Clone> Message<GetLockScreenScenes> for BridgeActor<E> {
         _msg: GetLockScreenScenes,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        self.refresh_committed_image_filters();
         self.lock_screen_scenes()
     }
 }
@@ -1989,6 +2039,7 @@ impl<E: EngineFacade + Clone> Message<GetNativeWallpaperScenes> for BridgeActor<
         msg: GetNativeWallpaperScenes,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        self.refresh_image_filter_for(&msg.wallpaper_id);
         self.native_wallpaper_scenes(&msg.wallpaper_id)
     }
 }
@@ -3936,6 +3987,8 @@ impl<E: EngineFacade + Clone> Message<SetDisplayConfigEnabled> for BridgeActor<E
         let displays = self.engine.display_snapshot();
         let selector = self.resolve_operation_selector(&msg.display_id, &displays)?;
         // Read before the edit: the draft seeds its assignment from what is saved.
+        self.state.ensure_wallpaper_exists(&msg.wallpaper_id)?;
+        self.ensure_wallpaper_config_loaded(&msg.wallpaper_id)?;
         let enabled_displays = self.state.enabled_selectors(&msg.wallpaper_id);
         // The same display can be saved under several selectors, so the switch
         // has to reach every one a later primary change or reconnect may use.
@@ -4265,9 +4318,12 @@ impl<E: EngineFacade + Clone> Message<EditEngineOption> for BridgeActor<E> {
             &msg.wallpaper_id,
             vec![BridgeEngineOptionEdit { option: msg.option, value: msg.value }],
         )?;
+        self.ensure_wallpaper_config_loaded(&msg.wallpaper_id)?;
+        let authored = self.state.project_models.get(&msg.wallpaper_id)
+            .and_then(|model| model.engine_option_defaults.clone());
         let draft = self.state.wallpaper_draft_mut(&msg.wallpaper_id)?;
         for (option, value) in &edits {
-            draft.edit_engine_option(*option, value);
+            draft.edit_engine_option(*option, value, authored.as_deref());
         }
         self.invalidate_operations();
         self.wallpaper_bundle(msg.wallpaper_id)
@@ -4293,6 +4349,7 @@ impl<E: EngineFacade + Clone> Message<RestoreEngineOptionDefault> for BridgeActo
                 msg.option
             )));
         }
+        self.ensure_wallpaper_config_loaded(&msg.wallpaper_id)?;
         self.state
             .wallpaper_draft_mut(&msg.wallpaper_id)?
             .restore_engine_option_default(option);
@@ -4315,6 +4372,7 @@ impl<E: EngineFacade + Clone> Message<RestoreAllEngineOptionDefaults> for Bridge
                 "only scene and video wallpapers have Wallpaper Engine options",
             ));
         }
+        self.ensure_wallpaper_config_loaded(&msg.wallpaper_id)?;
         self.state
             .wallpaper_draft_mut(&msg.wallpaper_id)?
             .restore_all_engine_option_defaults();
