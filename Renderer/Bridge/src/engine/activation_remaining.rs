@@ -183,8 +183,7 @@ pub(super) fn build_configured_scene(
             .to_string_lossy()
             .into_owned(),
     )
-    // Wallpaper Engine's per-wallpaper options, as saved for this wallpaper.
-    .user_options(wallpaper.engine_options.to_scene());
+    .user_options(inputs.engine_options_for(wallpaper_id, wallpaper).to_scene());
     if let Some(properties) = properties {
         builder = builder.property_override_json(properties);
     }

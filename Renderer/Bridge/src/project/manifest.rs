@@ -2,7 +2,7 @@ use super::{
     ComboOption, Condition, DirectoryMode, FileFilter, FileMedia, ProjectLocalization,
     PropertyKind, PropertyMetadata, PropertyValue,
 };
-use crate::{BridgeError, BridgeErrorKind};
+use crate::{BridgeError, BridgeErrorKind, config::EngineOptionsCfg, engine::lut_catalog::LutCatalog};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -21,6 +21,9 @@ pub struct ProjectModel {
     pub entry_file: Option<String>,
     pub properties: Vec<ProjectProperty>,
     pub localization: Arc<ProjectLocalization>,
+    pub(crate) engine_option_defaults: Option<Arc<EngineOptionsCfg>>,
+    /// The parsed filter name while it is absent from the resolved defaults.
+    pub(crate) unresolved_image_filter: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +115,8 @@ impl ProjectModel {
                 .total_cmp(&right.order)
                 .then_with(|| left.index.cmp(&right.index))
         });
+        let (engine_option_defaults, unresolved_image_filter) =
+            Self::parse_preset_options(project_type, root);
         Ok(Self {
             workshop_id: workshop_id.to_owned(),
             title: root
@@ -135,12 +140,47 @@ impl ProjectModel {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             properties,
+            engine_option_defaults,
+            unresolved_image_filter,
             localization: Arc::new(
                 general
                     .map(ProjectLocalization::from_general)
                     .unwrap_or_default(),
             ),
         })
+    }
+
+    fn parse_preset_options(
+        project_type: WallpaperProjectType,
+        root: &Map<String, Value>,
+    ) -> (Option<Arc<EngineOptionsCfg>>, String) {
+        let supports_color_options = matches!(
+            project_type,
+            WallpaperProjectType::Scene | WallpaperProjectType::Video
+        );
+        let mut defaults = supports_color_options
+            .then(|| root.get("preset").and_then(EngineOptionsCfg::from_preset))
+            .flatten();
+        let unresolved_image_filter = defaults
+            .as_mut()
+            .map(|options| std::mem::take(&mut options.image_filter))
+            .unwrap_or_default();
+        (defaults.map(Arc::new), unresolved_image_filter)
+    }
+
+    /// Keeps an unavailable authored filter out of the resolved defaults so
+    /// the renderer can still apply the other color options. Retain its name
+    /// in case shared assets arrive after the manifest was read.
+    pub(crate) fn resolve_authored_image_filter(&mut self, catalog: &LutCatalog) {
+        let Some(options) = self.engine_option_defaults.as_mut() else { return };
+        let needs_update = if options.image_filter.is_empty() {
+            !self.unresolved_image_filter.is_empty() && catalog.contains(&self.unresolved_image_filter)
+        } else {
+            !catalog.contains(&options.image_filter)
+        };
+        if needs_update {
+            std::mem::swap(&mut Arc::make_mut(options).image_filter, &mut self.unresolved_image_filter);
+        }
     }
 
     pub fn load<P: AsRef<Path>>(workshop_id: &str, project_json: P) -> Result<Self, BridgeError> {

@@ -1479,9 +1479,16 @@ self-contained wallpaper under the preset's id: the base's content (moved from
 staging, or cloned from the library, which stays unchanged), the preset's files
 over it, and the base's manifest with the preset's title, description, tags,
 rating, preview and Workshop id, `dependency` recorded, and each preset value
-written into the base property of the same name (`null` headings and undeclared
-names are ignored). A value for a `file` or `directory` property is written too but
-never used: such a property starts empty and only the user's own pick fills it
+written into the base property of the same name when declared (`null` headings
+are skipped). Wallpaper Engine's built-in color adjustment and image filter values
+(`wec_e`, `wec_brs`, `wec_con`, `wec_sa`, `wec_hue`, `wcc_v` and `wcc_amt`) are
+also kept under their original keys in the installed manifest's top-level `preset`
+object. WallpaperMachine validates them and uses them as defaults for the preset,
+even when the base declares no matching properties. To recover colors discarded by an
+older import, choose **Reinstall from Workshop…** or import the original preset folder
+with **Replace if changed**. Other undeclared values are ignored.
+A value for a `file` or `directory` property is written too but never used. Such a
+property starts empty and only the user's own pick fills it
 ([user files](user-files.md#in-the-inspector)), so a preset cannot point a wallpaper at
 a folder of the user's. The renderer reads the preset's files where they land, beside
 the base's `scene.pkg`: a scene mounts its folder under its package, so a property

@@ -137,8 +137,7 @@ pub struct BridgeActorState {
     pub lock_screen_audio_active: bool,
     /// The image filters the shared assets offer, read again when their folder
     /// changes (see [`crate::engine::lut_catalog::LutCatalog::refreshed`]).
-    /// Refreshed when a wallpaper is selected or its options are asked for,
-    /// never per frame.
+    /// Refreshed on library scan and when a wallpaper's options are opened.
     pub lut_catalog: Option<crate::engine::lut_catalog::LutCatalog>,
     /// What each scene's own file says about the options Wallpaper Engine
     /// offers for it, refreshed at the same moments as `lut_catalog`.
@@ -355,8 +354,13 @@ impl BridgeActorState {
         pending: Vec<crate::api::BridgeEngineOptionEdit>,
     ) -> Result<(crate::config::EngineOptionsCfg, crate::config::EngineOptionsCfg), BridgeError> {
         let edits = self.checked_engine_edits(wallpaper_id, pending)?;
-        let draft = self.wallpaper_draft(wallpaper_id)?.with_engine_edits(&edits);
-        Ok((draft.current().engine_options.clone(), draft.committed().engine_options.clone()))
+        let authored = self.project_models.get(wallpaper_id)
+            .and_then(|model| model.engine_option_defaults.as_deref());
+        let draft = self.wallpaper_draft(wallpaper_id)?.with_engine_edits(&edits, authored);
+        Ok((
+            draft.current().effective_engine_options(authored).into_owned(),
+            draft.committed().effective_engine_options(authored).into_owned(),
+        ))
     }
 
     pub fn project_model(&self, wallpaper_id: &str) -> Result<&ProjectModel, BridgeError> {

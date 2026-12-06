@@ -631,7 +631,7 @@ actor WallpaperImportService {
     /// responsible for staging cleanup.
     ///
     /// A Workshop preset is assembled first: its base's content, the preset's own files on top,
-    /// and the base's manifest carrying the preset's title and property values. The base comes
+    /// and the base's manifest carrying the preset's title, property values and color options. The base comes
     /// from the same staging (see `presetBaseToDownload`) or, failing that, from the library.
     func importDownloadedItem(_ itemID: String, from staging: URL, into library: URL, replacing: Bool = false) throws {
         try Task.checkCancellation()
@@ -720,7 +720,7 @@ actor WallpaperImportService {
     }
 
     /// A Workshop preset: no wallpaper `type`, only the Workshop item it is `dependency` on and,
-    /// under `preset`, values for that item's properties.
+    /// under `preset`, values for that item's properties and built-in options.
     private struct Preset {
         let manifest: [String: Any]
         let dependency: String
@@ -874,8 +874,11 @@ actor WallpaperImportService {
         }
     }
 
-    /// Rewrites the base's manifest in `built` as the preset's: its title, description, tags,
-    /// rating and preview, its Workshop id, and its values for the base's properties.
+    private static let presetColorOptionNames: Set<String> = [
+        "wec_e", "wec_brs", "wec_con", "wec_sa", "wec_hue", "wcc_v", "wcc_amt",
+    ]
+
+    /// Rewrites the base's manifest in `built` with the preset's metadata, property values and color options.
     private func writePresetManifest(_ preset: Preset, into built: URL, workshopID: String?) throws {
         let url = built.appendingPathComponent("project.json")
         guard var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
@@ -892,8 +895,12 @@ actor WallpaperImportService {
         manifest.removeValue(forKey: "workshopurl")
         manifest["workshopid"] = workshopID ?? Self.workshopID(preset.manifest["workshopid"])
         manifest["dependency"] = preset.dependency
-        if let values = preset.manifest["preset"] as? [String: Any],
-           var general = manifest["general"] as? [String: Any],
+        let values = preset.manifest["preset"] as? [String: Any] ?? [:]
+        // The engine supplies these options even when the base has no matching property. Keep
+        // their original JSON values for the runtime to validate when resolving defaults.
+        let colorOptions = values.filter { Self.presetColorOptionNames.contains($0.key) }
+        manifest["preset"] = colorOptions.isEmpty ? nil : colorOptions
+        if !values.isEmpty, var general = manifest["general"] as? [String: Any],
            var properties = general["properties"] as? [String: Any] {
             // Only properties the base declares take a value; nulls are the preset's group headings.
             for (name, value) in values where !(value is NSNull) {

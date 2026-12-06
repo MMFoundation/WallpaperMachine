@@ -59,6 +59,8 @@ fn with_records(properties: Vec<ProjectProperty>) -> ProjectModel {
         entry_file: None,
         properties,
         localization: Arc::new(ProjectLocalization::default()),
+        engine_option_defaults: None,
+        unresolved_image_filter: String::new(),
     }
 }
 
