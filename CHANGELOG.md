@@ -12,6 +12,56 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.18.2](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.1...v1.18.2) (2026-12-06)
+
+### English
+
+This update keeps wallpapers running across Spaces and full-screen apps and fixes several display problems in scenes, previews and the control panel
+
+#### Bug Fixes
+
+- Live wallpapers keep playing after you swipe between Spaces instead of stalling (closes [#347](https://github.com/MMFoundation/WallpaperMachine/issues/347)) ([a6aab24](https://github.com/MMFoundation/WallpaperMachine/commit/a6aab24db421fb0b49c213d4b3ca0c763490eb69))
+- Opening an app in full screen no longer restarts the wallpaper or removes the Liquid Glass tint from the menu bar on other displays (closes [#357](https://github.com/MMFoundation/WallpaperMachine/issues/357)) ([32847b9](https://github.com/MMFoundation/WallpaperMachine/commit/32847b98b6f128123f762981768f74a098c8311b))
+- Color options from Workshop presets now carry over to the preview and to the wallpaper on the desktop ([3f863d8](https://github.com/MMFoundation/WallpaperMachine/commit/3f863d8112b3afc8fe6393c3d3896013868ba6ab))
+- Scene effects that showed an opaque block instead of their animation now draw correctly (closes [#352](https://github.com/MMFoundation/WallpaperMachine/issues/352)) ([138361b](https://github.com/MMFoundation/WallpaperMachine/commit/138361b3ce642dc9c38d3f588a556abbbfae8964))
+- 3D models in scenes now show textures that come from hidden image layers (closes [#349](https://github.com/MMFoundation/WallpaperMachine/issues/349)) ([a1a8fdd](https://github.com/MMFoundation/WallpaperMachine/commit/a1a8fdd15ed38f58f890e5466bce5fdaecfd7242))
+- Particle sprites keep their attached details as they move, stop and start again, instead of leaving them behind in one spot (closes [#348](https://github.com/MMFoundation/WallpaperMachine/issues/348)) ([1ee03ae](https://github.com/MMFoundation/WallpaperMachine/commit/1ee03ae2d0d48c8b1a62246fd7b344dbb2400959))
+- Whole-number sliders in wallpaper properties move in steps of one, so image pickers always land on a valid image (closes [#351](https://github.com/MMFoundation/WallpaperMachine/issues/351)) ([a4f46e5](https://github.com/MMFoundation/WallpaperMachine/commit/a4f46e5c44eb6ce441d506bb2f623393deb6f35c))
+- Wallpaper previews in the menu bar keep playing while you drag a slider, press a button or open a menu (closes [#350](https://github.com/MMFoundation/WallpaperMachine/issues/350)) ([b939495](https://github.com/MMFoundation/WallpaperMachine/commit/b939495b75b4bfebb6aacf6a4c32ccf96f12217c))
+- The control panel keeps its Liquid Glass look in native full screen ([3ed8ef1](https://github.com/MMFoundation/WallpaperMachine/commit/3ed8ef1245dffda0642d6789480a0cb0547fca0c))
+
+### 简体中文
+
+本次更新让壁纸在切换空间和使用全屏应用时持续运行，并修复了场景、预览和控制面板中的多项显示问题
+
+#### 问题修复
+
+- 在空间之间轻扫切换后，动态壁纸会继续播放，不再停住 (closes [#347](https://github.com/MMFoundation/WallpaperMachine/issues/347)) ([a6aab24](https://github.com/MMFoundation/WallpaperMachine/commit/a6aab24db421fb0b49c213d4b3ca0c763490eb69))
+- 将应用切换为全屏时，壁纸不再重新启动，其他显示器上的菜单栏也会保留 Liquid Glass 着色 (closes [#357](https://github.com/MMFoundation/WallpaperMachine/issues/357)) ([32847b9](https://github.com/MMFoundation/WallpaperMachine/commit/32847b98b6f128123f762981768f74a098c8311b))
+- 创意工坊预设中的颜色选项现在会保留到预览和桌面壁纸中 ([3f863d8](https://github.com/MMFoundation/WallpaperMachine/commit/3f863d8112b3afc8fe6393c3d3896013868ba6ab))
+- 部分场景特效之前显示为不透明色块，现在可以正常绘制 (closes [#352](https://github.com/MMFoundation/WallpaperMachine/issues/352)) ([138361b](https://github.com/MMFoundation/WallpaperMachine/commit/138361b3ce642dc9c38d3f588a556abbbfae8964))
+- 场景中的 3D 模型现在能正确显示来自隐藏图像图层的纹理 (closes [#349](https://github.com/MMFoundation/WallpaperMachine/issues/349)) ([a1a8fdd](https://github.com/MMFoundation/WallpaperMachine/commit/a1a8fdd15ed38f58f890e5466bce5fdaecfd7242))
+- 粒子精灵在移动、停止和重新开始时，附带的细节会始终跟随，不再停留在原处 (closes [#348](https://github.com/MMFoundation/WallpaperMachine/issues/348)) ([1ee03ae](https://github.com/MMFoundation/WallpaperMachine/commit/1ee03ae2d0d48c8b1a62246fd7b344dbb2400959))
+- 壁纸属性中的整数滑块现按 1 递增，图像选择器始终能选中有效图片 (closes [#351](https://github.com/MMFoundation/WallpaperMachine/issues/351)) ([a4f46e5](https://github.com/MMFoundation/WallpaperMachine/commit/a4f46e5c44eb6ce441d506bb2f623393deb6f35c))
+- 拖动滑块、按下按钮或打开菜单时，菜单栏中的壁纸预览会继续播放 (closes [#350](https://github.com/MMFoundation/WallpaperMachine/issues/350)) ([b939495](https://github.com/MMFoundation/WallpaperMachine/commit/b939495b75b4bfebb6aacf6a4c32ccf96f12217c))
+- 控制面板在原生全屏模式下仍保持 Liquid Glass 外观 ([3ed8ef1](https://github.com/MMFoundation/WallpaperMachine/commit/3ed8ef1245dffda0642d6789480a0cb0547fca0c))
+
+### 한국어
+
+이번 업데이트로 스페이스를 전환하거나 전체 화면 앱을 쓸 때도 배경화면이 계속 실행되며, 장면과 미리보기, 제어판의 여러 표시 문제가 수정되었습니다
+
+#### 버그 수정
+
+- 스페이스 사이를 스와이프해 전환한 뒤에도 라이브 배경화면이 멈추지 않고 계속 재생됩니다 (closes [#347](https://github.com/MMFoundation/WallpaperMachine/issues/347)) ([a6aab24](https://github.com/MMFoundation/WallpaperMachine/commit/a6aab24db421fb0b49c213d4b3ca0c763490eb69))
+- 앱을 전체 화면으로 열어도 배경화면이 다시 시작되지 않고, 다른 디스플레이의 메뉴 막대도 Liquid Glass 색조를 유지합니다 (closes [#357](https://github.com/MMFoundation/WallpaperMachine/issues/357)) ([32847b9](https://github.com/MMFoundation/WallpaperMachine/commit/32847b98b6f128123f762981768f74a098c8311b))
+- 창작마당 프리셋의 색상 옵션이 이제 미리보기와 바탕화면 배경화면에도 그대로 적용됩니다 ([3f863d8](https://github.com/MMFoundation/WallpaperMachine/commit/3f863d8112b3afc8fe6393c3d3896013868ba6ab))
+- 애니메이션 대신 불투명한 블록으로 표시되던 일부 장면 효과가 이제 제대로 그려집니다 (closes [#352](https://github.com/MMFoundation/WallpaperMachine/issues/352)) ([138361b](https://github.com/MMFoundation/WallpaperMachine/commit/138361b3ce642dc9c38d3f588a556abbbfae8964))
+- 장면 속 3D 모델이 숨겨진 이미지 레이어의 텍스처를 제대로 표시합니다 (closes [#349](https://github.com/MMFoundation/WallpaperMachine/issues/349)) ([a1a8fdd](https://github.com/MMFoundation/WallpaperMachine/commit/a1a8fdd15ed38f58f890e5466bce5fdaecfd7242))
+- 파티클 스프라이트가 움직이거나 멈추고 다시 움직일 때 붙어 있는 디테일이 한곳에 남지 않고 함께 따라갑니다 (closes [#348](https://github.com/MMFoundation/WallpaperMachine/issues/348)) ([1ee03ae](https://github.com/MMFoundation/WallpaperMachine/commit/1ee03ae2d0d48c8b1a62246fd7b344dbb2400959))
+- 배경화면 속성의 정수 슬라이더가 1 단위로 움직여 이미지 선택기가 항상 올바른 이미지를 고릅니다 (closes [#351](https://github.com/MMFoundation/WallpaperMachine/issues/351)) ([a4f46e5](https://github.com/MMFoundation/WallpaperMachine/commit/a4f46e5c44eb6ce441d506bb2f623393deb6f35c))
+- 슬라이더를 끌거나 버튼을 누르거나 메뉴를 열어도 메뉴 막대의 배경화면 미리보기가 계속 재생됩니다 (closes [#350](https://github.com/MMFoundation/WallpaperMachine/issues/350)) ([b939495](https://github.com/MMFoundation/WallpaperMachine/commit/b939495b75b4bfebb6aacf6a4c32ccf96f12217c))
+- 제어판이 macOS 전체 화면 모드에서도 Liquid Glass 모양을 유지합니다 ([3ed8ef1](https://github.com/MMFoundation/WallpaperMachine/commit/3ed8ef1245dffda0642d6789480a0cb0547fca0c))
+
 ## [1.18.1](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.0...v1.18.1) (2026-12-03)
 
 ### English
