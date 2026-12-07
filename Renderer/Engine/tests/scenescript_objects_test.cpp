@@ -678,3 +678,163 @@ export function applyUserProperties(changed) {
     EXPECT_NEAR(sky_after[0], -4.0f, 1e-4f);
     EXPECT_NEAR(sky_after[1], -3.0f, 1e-4f);
 }
+
+// ---- thisObject of a script on a layer's own material constant --------------------------
+
+namespace
+{
+// An image model whose own material (not an effect pass) draws through a shader that declares
+// the material constants `background_color` (vec3) and `Zoom` (float), with `constants` as the
+// pass's `constantshadervalues`. Returns the path `PlainImage` takes.
+std::string AddScriptedMaterialModel(ScenePackage& package, const Json& constants)
+{
+    package.InstallStandardAssets();
+    package.AddShader("harness_material", StandardVertexShader(), R"GLSL(
+varying vec2 v_TexCoord;
+uniform sampler2D g_Texture0;
+uniform vec4 g_Color4;
+uniform vec3 g_Background; // {"material":"background_color","default":"1 1 1","type":"color"}
+uniform float g_Zoom; // {"material":"Zoom","default":0.65}
+void main() {
+    vec4 texel = texSample2D(g_Texture0, v_TexCoord);
+    gl_FragColor = vec4(texel.rgb * g_Background * g_Zoom, texel.a) * g_Color4;
+}
+)GLSL");
+    package.PutJson("materials/scripted_material.json",
+                    { { "passes", Json::array({ { { "shader", "harness_material" },
+                                                   { "textures", Json::array({ "util/white" }) },
+                                                   { "blending", "translucent" },
+                                                   { "cullmode", "nocull" },
+                                                   { "depthtest", "disabled" },
+                                                   { "depthwrite", "disabled" },
+                                                   { "constantshadervalues", constants } } }) } });
+    package.PutJson("models/scripted_material.json",
+                    { { "material", "materials/scripted_material.json" }, { "autosize", false } });
+    return "models/scripted_material.json";
+}
+
+constexpr const char* kMaterialColorScript = R"JS(
+let custom = false;
+const fallback = new Vec3(0.75, 0.5, 1);
+let chosen = fallback.copy();
+function check(ok, msg) { if (!ok) throw new Error(msg); }
+export function applyUserProperties(userProperties) {
+  if (userProperties.custom_colors != undefined) custom = userProperties.custom_colors;
+  if (userProperties.schemecolor != undefined) chosen = userProperties.schemecolor;
+  thisObject.background_color = custom ? chosen.copy() : fallback.copy();
+  check(thisObject.background_color instanceof Vec3, 'expected the constant back as a Vec3');
+  check(thisObject.name === thisLayer.name, 'names the material lacks reach the layer');
+  check('background_color' in thisObject, 'a declared constant is in thisObject');
+  check(!('not_a_constant' in thisObject), 'an undeclared name is not in thisObject');
+  thisObject.origin = new Vec3(64, 32, 0);
+}
+)JS";
+
+constexpr const char* kMaterialZoomScript = R"JS(
+export function applyUserProperties(userProperties) {
+  if (userProperties.depth !== undefined) thisObject.Zoom = 0.5 + userProperties.depth;
+}
+)JS";
+
+constexpr const char* kVoidUpdateMaterialScript = R"JS(
+let calls = 0;
+export function update(value) {
+  calls += 1;
+  if (calls === 1) {
+    if (Math.abs(thisObject.g_Zoom - 0.65) > 1e-4) throw new Error('expected default g_Zoom');
+    thisObject.g_Zoom = 0.85;
+    thisObject.background_color = new Vec3(0.25, 0.5, 0.75);
+  } else if (Math.abs(value.x - 0.25) > 1e-4) {
+    throw new Error('expected retained value on next update: ' + value.x);
+  }
+}
+)JS";
+
+void PublishScriptedMaterialScene(ScenePackage& package)
+{
+    Json       background = ScriptedValue(kMaterialColorScript, "0.75 0.5 1");
+    Json       zoom       = ScriptedValue(kMaterialZoomScript, 0.65);
+    const auto model      = AddScriptedMaterialModel(package, { { "background_color", background }, { "Zoom", zoom } });
+    Publish(package, { PlainImage(model, 1, "backdrop") },
+            { { "custom_colors", BoolProperty(false) },
+              { "schemecolor", ColorProperty("0.25 0.5 1") },
+              { "depth", SliderProperty(0.25, 0.0, 1.0) } });
+}
+
+void ExpectBackdropColor(ScriptScene& scene, const std::vector<float>& expected)
+{
+    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Background"), expected);
+}
+
+void ExpectBackdropZoom(ScriptScene& scene, const std::vector<float>& expected)
+{
+    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Zoom"), expected);
+}
+} // namespace
+
+// A handler-only script on a shader constant of the layer's own material (Wallpaper Engine's
+// IMaterial) writes the material's constants by their material names through `thisObject` at
+// load with the user's saved choices; names the material does not declare still reach the layer.
+TEST(ScriptMaterialObject, AHandlerOnlyScriptOnALayersOwnConstantWritesTheMaterialThroughThisObject)
+{
+    ScenePackage package;
+    PublishScriptedMaterialScene(package);
+
+    ScriptSceneOptions options;
+    options.saved_properties = { { "custom_colors", true }, { "schemecolor", "1 0.25 0" } };
+    ScriptScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    scene.Tick(2);
+    EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
+    ExpectBackdropColor(scene, { 1.0f, 0.25f, 0.0f });
+    ExpectBackdropZoom(scene, { 0.75f });
+    EXPECT_EQ(scene.Origin("backdrop"), (std::array<float, 3> { 64.0f, 32.0f, 0.0f }));
+}
+
+// Subsequent property edits reach the layer's own material constants through `thisObject`, and
+// quiet frames preserve what the handler wrote.
+TEST(ScriptMaterialObject, EditingPropertiesUpdatesALayersOwnMaterialConstantsAndHoldsAcrossQuietFrames)
+{
+    ScenePackage package;
+    PublishScriptedMaterialScene(package);
+
+    ScriptSceneOptions options;
+    options.saved_properties = { { "custom_colors", true }, { "schemecolor", "1 0.25 0" } };
+    ScriptScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    scene.Tick();
+
+    // A preview document replaces the saved values, so the custom colours are held on first.
+    ASSERT_TRUE(scene.SetProperty("custom_colors", true));
+    ASSERT_TRUE(scene.SetProperty("schemecolor", "0 1 0.5"));
+    scene.Tick();
+    ExpectBackdropColor(scene, { 0.0f, 1.0f, 0.5f });
+
+    ASSERT_TRUE(scene.SetProperty("custom_colors", false));
+    scene.Tick();
+    ExpectBackdropColor(scene, { 0.75f, 0.5f, 1.0f });
+
+    ASSERT_TRUE(scene.SetProperty("depth", 0.5));
+    scene.Tick(3);
+    ExpectBackdropZoom(scene, { 1.0f });
+    ExpectBackdropColor(scene, { 0.75f, 0.5f, 1.0f });
+    EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
+}
+
+// A void `update` handler writing its own material constant keeps its write across ticks and
+// hands the updated value to the next `update(value)`, and default-only uniforms resolve by
+// uniform name without an authored `constantshadervalues` entry.
+TEST(ScriptMaterialObject, VoidUpdateHandlerKeepsOwnConstantWriteAndResolvesDefaultOnlyUniform)
+{
+    ScenePackage package;
+    Json         background = ScriptedValue(kVoidUpdateMaterialScript, "1 1 1");
+    const auto   model      = AddScriptedMaterialModel(package, { { "background_color", background } });
+    Publish(package, { PlainImage(model, 1, "backdrop") });
+
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    scene.Tick(3);
+    EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
+    ExpectBackdropColor(scene, { 0.25f, 0.5f, 0.75f });
+    ExpectBackdropZoom(scene, { 0.85f });
+}

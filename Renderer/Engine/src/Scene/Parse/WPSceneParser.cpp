@@ -1443,7 +1443,9 @@ ConstantTimelineTable BuildConstantTimelines(SceneRuntimeContext& runtime,
 
 /// The constants of one material pass that a property, a script or a timeline
 /// drives, registered with the runtime on the material (R45, R46). When the pass
-/// belongs to an effect, `effect_reference` binds any script's `thisObject` to it.
+/// belongs to an effect, `effect_reference` binds any script's `thisObject` to it; a layer's
+/// own material has none, so the first constant a script drives makes a material object for it
+/// (Wallpaper Engine's IMaterial), whose constants that script and its siblings read and write.
 void RegisterDrivenMaterialConstants(ParseContext& context, const std::shared_ptr<SceneMaterial>& material,
                                      const wpscene::WPMaterial& wpmat, const WPShaderInfo& info,
                                      std::string_view layer_name,
@@ -1455,6 +1457,18 @@ void RegisterDrivenMaterialConstants(ParseContext& context, const std::shared_pt
     // The constants a script drives that are also keyed: the script's `thisObject` finds the
     // setting's own timeline, on a clock of its own.
     const auto keyed = CollectMaterialConstantAnimations(wpmat);
+    std::string script_reference(effect_reference);
+    const auto  reference_for = [&](const nlohmann::json& setting) -> const std::string& {
+        if (script_reference.empty() && HasPropertyScript(setting)) {
+            script_reference = runtime->RegisterMaterialObject(
+                layer_name, SceneRuntimeContext::EffectMaterialPass {
+                                .material = material,
+                                .aliases  = { info.alias.begin(), info.alias.end() },
+                                .rad2deg  = { info.alias_rad2deg.begin(), info.alias_rad2deg.end() },
+                            });
+        }
+        return script_reference;
+    };
     for (const auto& entry : ResolveConstantUniforms(wpmat, info)) {
         const auto setting = MaterialConstantSettingJson(*entry.constant);
         if (HasDynamicSetting(setting)) {
@@ -1467,12 +1481,11 @@ void RegisterDrivenMaterialConstants(ParseContext& context, const std::shared_pt
                     own_clock = runtime->RegisterSettingClock(std::move(clock));
                 }
             }
+            const auto reference = reference_for(setting);
             auto       value = lanes == 0
-                                   ? ResolveStringSetting(*runtime, setting, layer_name,
-                                                          std::string(effect_reference))
+                                   ? ResolveStringSetting(*runtime, setting, layer_name, reference)
                                    : ResolveVectorSetting(*runtime, setting, lanes, layer_name,
-                                                          std::move(own_clock),
-                                                          std::string(effect_reference));
+                                                          std::move(own_clock), reference);
             runtime->RegisterMaterialConstant(material, entry.uniform, std::move(value));
         } else if (const auto timeline = timelines.find(entry.key); timeline != timelines.end()) {
             // A script that exports no `update` leaves the timeline the value, and its
@@ -1481,18 +1494,17 @@ void RegisterDrivenMaterialConstants(ParseContext& context, const std::shared_pt
             std::unique_ptr<DynamicValue> value;
             if (setting.contains("script")) {
                 value = ResolveVectorSetting(*runtime, setting, entry.constant->value.size(), layer_name,
-                                             timeline->second->playback, std::string(effect_reference));
+                                             timeline->second->playback, reference_for(setting));
             } else {
                 value = std::make_unique<DynamicValue>(0.0f);
             }
             runtime->RegisterMaterialConstant(material, entry.uniform, std::move(value), timeline->second);
         } else if (HasPropertyScript(setting)) {
             const auto lanes = entry.constant->value.size();
+            const auto reference = reference_for(setting);
             auto       value = lanes == 0
-                                   ? ResolveStringSetting(*runtime, setting, layer_name,
-                                                          std::string(effect_reference))
-                                   : ResolveVectorSetting(*runtime, setting, lanes, layer_name, {},
-                                                          std::string(effect_reference));
+                                   ? ResolveStringSetting(*runtime, setting, layer_name, reference)
+                                   : ResolveVectorSetting(*runtime, setting, lanes, layer_name, {}, reference);
             runtime->RegisterMaterialConstant(material, entry.uniform, std::move(value));
         } else if (setting.is_object()) {
             if (const auto script = setting.find("script");

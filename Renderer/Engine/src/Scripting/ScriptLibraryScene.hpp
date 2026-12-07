@@ -632,6 +632,44 @@ function effectObjectOf(layer, reference) {
   effectCache.set(reference, found);
   return found;
 }
+// What a script on a shader constant of a layer's own material (image, model or particle) has:
+// that material, as Wallpaper Engine's IMaterial. A name the material declares (its material name
+// or a uniform) reads and writes the constant, live, from any handler; every other name is the
+// layer's, so a script that writes `thisObject.scale` there still moves the layer.
+var layerMaterialCache = new WeakMap();
+function layerMaterialObjectOf(layer, reference) {
+  var perLayer = layerMaterialCache.get(layer);
+  if (perLayer === undefined) {
+    perLayer = Object.create(null);
+    layerMaterialCache.set(layer, perLayer);
+  }
+  var found = perLayer[reference];
+  if (found !== undefined) return found;
+  var constants = new Set(n.materialConstantNames(reference, 0));
+  found = new Proxy(layer, {
+    get: function (obj, prop) {
+      if (typeof prop === 'string' && constants.has(prop)) {
+        var live = n.materialConstant(reference, 0, prop);
+        return live !== undefined ? constantValueOf(live, null, prop) : undefined;
+      }
+      return Reflect.get(obj, prop);
+    },
+    set: function (obj, prop, value) {
+      if (typeof prop === 'string' && constants.has(prop)) {
+        var floats = materialConstantFloats(value);
+        if (floats.length > 0) n.setMaterialConstant(reference, 0, prop, floats);
+        return true;
+      }
+      return Reflect.set(obj, prop, value);
+    },
+    has: function (obj, prop) {
+      return (typeof prop === 'string' && constants.has(prop)) || Reflect.has(obj, prop);
+    }
+  });
+  nativeLifetimes.set(found, nativeLifetimes.get(layer));
+  perLayer[reference] = found;
+  return found;
+}
 function particleInstanceObjectOf(layer) {
   var st = layer[KEY];
   if (st.particleInstance === null) st.particleInstance = new ParticleInstance(st.key);

@@ -395,6 +395,12 @@ public:
                                        std::string_view effect_name = {},
                                        std::vector<EffectMaterialPass> passes = {},
                                        bool listed_on_layer = false);
+    /// Makes the material of layer `layer_key` itself (its image, model, or particle material,
+    /// not an effect pass) the `thisObject` of the scripts on its shader constants, as Wallpaper
+    /// Engine's IMaterial, and returns the reference scripts reach it by. It reads and writes
+    /// through `EffectMaterialConstant` and `SetEffectMaterialConstant` at pass 0, is no effect
+    /// of the layer (`getEffect` never lists it), and is empty when `pass` has no material.
+    std::string   RegisterMaterialObject(std::string_view layer_key, EffectMaterialPass pass);
     std::string   EffectObjectName(std::string_view reference) const;
     bool          HasEffectObject(std::string_view reference) const;
     /// What a script reads from, and writes to, `thisObject.visible` of an effect object. A write
@@ -411,8 +417,12 @@ public:
     /// The constant `name` (a material name or a uniform) of an effect pass's material as it
     /// holds it now: what the scene or a script set, else the shader's default; empty when the
     /// pass has no such constant.
-    std::vector<float> EffectMaterialConstant(std::string_view reference, std::size_t pass_index,
-                                              std::string_view name) const;
+    std::vector<float>       EffectMaterialConstant(std::string_view reference, std::size_t pass_index,
+                                                    std::string_view name) const;
+    /// Declared material-constant names (aliases, authored constants, and shader defaults) on
+    /// `pass_index`, cached once by `layerMaterialObjectOf` so layer-property lookups skip native.
+    std::vector<std::string> EffectMaterialConstantNames(std::string_view reference,
+                                                         std::size_t pass_index) const;
     /// Reads a material property alias directly from an effect (the first pass defining `name`),
     /// reversing `rad2deg` on scalar angles to match `SetEffectMaterialProperty`.
     std::vector<float> EffectMaterialProperty(std::string_view reference,
