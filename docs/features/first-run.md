@@ -1,13 +1,14 @@
 # First-run guide and one-time prompts
 
-One-time offers on a Mac that has not seen them: the welcome guide that covers the
+One-time and long-term offers on a Mac that has not seen them: the welcome guide that covers the
 first window, a single request to star or support the project a day after the first
 downloaded wallpaper is applied, a later request for a GitHub star, one question
 about [performance data](telemetry.md) for someone who finished the guide before it
 had that switch, one question about saving battery for someone whose wallpaper plays on
 battery with nothing chosen to save it, one offer to import the Steam subscriptions for
-someone signed in to Steam who has not met that import, and, after a few weeks of use, one
-invitation to MMFoundation's Discord. Each is shown once and remembered in the app's defaults. The panel
+someone signed in to Steam who has not met that import, after a few weeks of use one
+invitation to MMFoundation's Discord, and after a month of use a prompt to sponsor
+MMFoundation on Open Collective. Their state is remembered in the app's defaults. The panel
 they appear in is described in [control panel](control-panel.md).
 
 ## First run
@@ -165,12 +166,12 @@ finishes that action in their browser. See [Supporter details](../../SPONSORS.md
 
 ## Star prompt, the performance data question and the subscriptions offer
 
-`SupportPromptStore` schedules all six prompts and `PanelController.pendingPrompt`
+`SupportPromptStore` schedules all seven prompts and `PanelController.pendingPrompt`
 names at most one; `SupportPromptPresenter` shows it in the same sheet with the same
 waiting rules as above (`SupportPromptSheet`). When several are due, the order is the
 performance data question, then the [battery question](#the-battery-question), then the
 subscriptions offer, then the support prompt, then the star prompt, then the
-[Discord invitation](#discord-invitation), and no
+[Discord invitation](#discord-invitation), then the [sponsor prompt](#sponsor-prompt), and no
 prompt appears on the same calendar day as another, nor on the day the first-run guide
 was finished or skipped: the guide was that day's question (a guide replayed from Settings does not
 count). Once one has been answered or dismissed, no other appears in
@@ -198,8 +199,8 @@ that window.
   wallpaper, and so never sees the support prompt, gets it too.
 
 Settings → About also has **Share WallpaperMachine…**, the system share menu with the
-website's home page (the Chinese page for either Chinese app language), and **Star on
-GitHub**. A Workshop wallpaper's details offer **Share…**; see
+website's home page (the Chinese page for either Chinese app language), **Star on
+GitHub**, and **Sponsor on Open Collective**. A Workshop wallpaper's details offer **Share…**; see
 [control panel](control-panel.md#sharing-a-wallpaper).
 
 ## The battery question
@@ -262,3 +263,25 @@ invited soon after the update that brings the invitation.
 **Join Discord** in Settings → About, beside **MMFoundation**, and **Help → Join
 Discord** in the menu bar open the same address at any time. Opening it from either
 counts as having joined, and the invitation does not come up afterwards.
+
+## Sponsor prompt
+
+**Support WallpaperMachine?** asks whether to sponsor MMFoundation on Open Collective
+(https://opencollective.com/mmfoundation), the same page in every interface language,
+for anyone who has not already sponsored. It runs on the star prompt's clock and waits
+until 30 days (`SupportPromptStore.sponsorDelay`) after the first day the panel was on
+screen with a build that counts it, and until the panel has been on screen on at least
+10 different days (`SupportPromptStore.sponsorUseDays`). Both thresholds sit above the
+star and Discord prompts, so it comes last and reaches users who never download a
+Workshop or pixiv wallpaper too.
+
+- **Sponsor on Open Collective** opens MMFoundation's Collective and ends the prompt for
+  good. A link that fails to open says so and leaves the sheet up.
+- **Remind me later**, the close button and Escape snooze the prompt for 30 days
+  (`SupportPromptStore.sponsorSnoozeDelay`), and showing the sheet does the same so
+  closing the window or quitting without clicking still waits 30 days.
+- **Don’t ask again** dismisses the prompt for good without opening anything.
+
+Opening **Sponsor on Open Collective** from the day-one [support prompt](#first-wallpaper-support-prompt),
+Settings → About or **Help → Sponsor on Open Collective** in the menu bar answers it as
+well, so the prompt does not come up afterwards.

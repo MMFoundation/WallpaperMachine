@@ -226,6 +226,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
         helpMenu.addItem(menuItem("Report an Issue…", action: #selector(openIssues)))
         helpMenu.addItem(.separator())
         helpMenu.addItem(menuItem("Join Discord", action: #selector(openDiscord)))
+        helpMenu.addItem(menuItem("Sponsor on Open Collective", action: #selector(openOpenCollective)))
         if ExternalLink.offersOhMyShot() {
             helpMenu.addItem(menuItem("OhMyShot Screenshot Tool", action: #selector(openOhMyShot)))
         }
@@ -512,6 +513,11 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
     /// MMFoundation's Discord, which also answers the panel's one-time Discord invitation.
     @objc private func openDiscord() {
         if ExternalLink.open(ExternalLink.discord) { store?.supportPrompt?.recordDiscordChosen() }
+    }
+
+    /// MMFoundation's Open Collective, which also answers the panel's sponsor prompt.
+    @objc private func openOpenCollective() {
+        if ExternalLink.open(ExternalLink.openCollective) { store?.supportPrompt?.recordSponsorChosen() }
     }
 
     /// The website of OhMyShot, MMFoundation's capture app, offered only on a Mac that can run it.

@@ -55,8 +55,9 @@ enum ExternalLink {
   /// MMFoundation's Discord server. The website redirects this address to the current invite, so a
   /// new invite needs no app release; never link the invite itself.
   static let discord = URL(string: "https://mmfoundation.dev/discord")!
-  /// MMFoundation's Open Collective, where sponsoring goes: the support prompt's **Sponsor on Open
-  /// Collective**. Open Collective picks its own language, so every app language opens this page.
+  /// MMFoundation's Open Collective, where sponsoring goes: the support and sponsor prompts'
+  /// **Sponsor on Open Collective**, Settings › About and the Help menu. Open Collective picks its
+  /// own language, so every app language opens this page.
   static let openCollective = URL(string: "https://opencollective.com/mmfoundation")!
 
   // MARK: Built links

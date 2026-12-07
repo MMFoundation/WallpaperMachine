@@ -143,6 +143,7 @@ final class AboutSettingsTests: SettingsBTestCase {
     XCTAssertTrue(search("Diagnostics").shows(StorageSettingsSection.diagnostics))
     XCTAssertTrue(search("Check Now").shows(AboutSettingsSection.updateActions))
     XCTAssertTrue(search("Show Update").shows(AboutSettingsSection.updateActions))
+    XCTAssertTrue(search("Open Collective").shows(AboutSettingsSection.shareApp))
     XCTAssertFalse(search("Restart and Install").shows(AboutSettingsSection.updateActions))
     XCTAssertTrue(search("Record").shows(ShortcutsSettingsSection.togglePlayback))
     XCTAssertTrue(

@@ -337,8 +337,9 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   up a version already found. **Check for updates automatically** controls discovery
   only. Sparkle asks before downloading and restarting (see [updates](updates.md)).
   **Release notes** shows the installed build’s bundled history, including earlier versions.
-  **Spread the word** has **Share WallpaperMachine…** and **Star on
-  GitHub** ([one-time prompts](first-run.md#star-prompt-the-performance-data-question-and-the-subscriptions-offer)).
+  **Spread the word** has **Share WallpaperMachine…**, **Star on GitHub** and
+  **Sponsor on Open Collective** (https://opencollective.com/mmfoundation, also in the
+  Help menu; [sponsor prompt](first-run.md#sponsor-prompt)).
   On macOS 26 and later, **More from MMFoundation** shows OhMyShot, the capture app the same
   organization makes, and **Get OhMyShot** opens its website (https://www.ohmyshot.org/, the
   Chinese pages for either Chinese); **Help → OhMyShot Screenshot Tool** opens the same page.

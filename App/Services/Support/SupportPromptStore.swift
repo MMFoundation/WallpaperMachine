@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The panel's six one-time prompts and when each may appear.
+/// The panel's seven prompts and when each may appear.
 ///
 /// - `support` asks for support once a successfully downloaded wallpaper has been applied, but not
 ///   then: it waits at least `supportDelay` (a day) after that apply, and comes the first time the
@@ -26,17 +26,23 @@ import Observation
 ///   days of opening the panel: the star's clock, a week and two days of use later, so it never
 ///   comes before the star and, for someone new, usually not right after it. Joining from
 ///   Settings › About or the Help menu spends it.
+/// - `sponsor` asks whether to sponsor MMFoundation on Open Collective, after 30 days and on at
+///   least 10 different days of opening the panel: the star's clock, later still, for anyone who
+///   has not already sponsored from the support prompt, Settings › About or the Help menu, and
+///   including someone who never downloads a wallpaper. Showing it or choosing **Remind me later**
+///   snoozes it for `sponsorSnoozeDelay` (30 days); sponsoring or choosing **Don’t ask again**
+///   ends it for good.
 ///
 /// At most one is pending at a time, in that order of priority (telemetry, battery, subscriptions,
-/// support, star, discord), and none appears on the same day as another, or on the day the
-/// first-run guide ended: the guide was that day's question. "First use" for the star and Discord
-/// prompts is the first day the panel was opened with a build that counts it, so an existing
-/// user's clock starts at the update that brought the star prompt.
+/// support, star, discord, sponsor), and none appears on the same day as another, or on the day the
+/// first-run guide ended: the guide was that day's question. "First use" for the star, Discord and
+/// sponsor prompts is the first day the panel was opened with a build that counts it, so an
+/// existing user's clock starts at the update that brought the star prompt.
 @MainActor
 @Observable
 final class SupportPromptStore {
     enum Prompt: String {
-        case telemetry, battery, subscriptions, support, star, discord
+        case telemetry, battery, subscriptions, support, star, discord, sponsor
     }
 
     /// What the battery question depends on, as the panel reads it when it asks for the prompt.
@@ -61,6 +67,9 @@ final class SupportPromptStore {
     static let starUseDays = 5
     static let discordDelay: TimeInterval = 21 * 24 * 60 * 60
     static let discordUseDays = 7
+    static let sponsorDelay: TimeInterval = 30 * 24 * 60 * 60
+    static let sponsorUseDays = 10
+    static let sponsorSnoozeDelay: TimeInterval = 30 * 24 * 60 * 60
 
     private struct State: Codable {
         var downloadedWallpaperIDs: Set<String> = []
@@ -76,6 +85,9 @@ final class SupportPromptStore {
         var subscriptionsOffered = false
         var discordChosen = false
         var discordPresented = false
+        var sponsorChosen = false
+        var sponsorDismissed = false
+        var sponsorSnoozedUntil: Date?
         var firstUseAt: Date?
         var useDays = 0
         var lastUseDay: Date?
@@ -97,6 +109,9 @@ final class SupportPromptStore {
             subscriptionsOffered = try container.decodeIfPresent(Bool.self, forKey: .subscriptionsOffered) ?? false
             discordChosen = try container.decodeIfPresent(Bool.self, forKey: .discordChosen) ?? false
             discordPresented = try container.decodeIfPresent(Bool.self, forKey: .discordPresented) ?? false
+            sponsorChosen = try container.decodeIfPresent(Bool.self, forKey: .sponsorChosen) ?? false
+            sponsorDismissed = try container.decodeIfPresent(Bool.self, forKey: .sponsorDismissed) ?? false
+            sponsorSnoozedUntil = try container.decodeIfPresent(Date.self, forKey: .sponsorSnoozedUntil)
             firstUseAt = try container.decodeIfPresent(Date.self, forKey: .firstUseAt)
             useDays = try container.decodeIfPresent(Int.self, forKey: .useDays) ?? 0
             lastUseDay = try container.decodeIfPresent(Date.self, forKey: .lastUseDay)
@@ -154,7 +169,17 @@ final class SupportPromptStore {
            now.timeIntervalSince(first) >= Self.discordDelay, state.useDays >= Self.discordUseDays {
             return .discord
         }
+        if sponsorIsDue(at: now) { return .sponsor }
         return nil
+    }
+
+    /// The sponsor prompt waits for 30 days and 10 days of use, and after a snooze waits for that
+    /// snooze to expire. Sponsoring or choosing **Don’t ask again** ends it for good.
+    private func sponsorIsDue(at now: Date) -> Bool {
+        guard !state.sponsorChosen, !state.sponsorDismissed, let first = state.firstUseAt,
+              now.timeIntervalSince(first) >= Self.sponsorDelay, state.useDays >= Self.sponsorUseDays
+        else { return false }
+        return state.sponsorSnoozedUntil.map { now >= $0 } ?? true
     }
 
     /// The support offer waited long enough: the panel window was shown at least `supportDelay` after
@@ -249,6 +274,22 @@ final class SupportPromptStore {
         persist(next)
     }
 
+    /// The user opened MMFoundation's Open Collective, here or anywhere else that offers it.
+    func recordSponsorChosen() {
+        guard !state.sponsorChosen else { return }
+        var next = state
+        next.sponsorChosen = true
+        persist(next)
+    }
+
+    /// The user chose **Don’t ask again** in the sponsor prompt, ending it for good.
+    func recordSponsorDismissed() {
+        guard !state.sponsorDismissed else { return }
+        var next = state
+        next.sponsorDismissed = true
+        persist(next)
+    }
+
     /// The welcome guide showed the performance data switch, so the prompt is not needed.
     func recordTelemetryAsked() {
         guard !state.telemetryAsked else { return }
@@ -288,6 +329,13 @@ final class SupportPromptStore {
         case .discord:
             guard !state.discordPresented else { return }
             next.discordPresented = true
+        case .sponsor:
+            if !state.sponsorChosen && !state.sponsorDismissed {
+                let snoozeUntil = now.addingTimeInterval(Self.sponsorSnoozeDelay)
+                if state.sponsorSnoozedUntil.map({ snoozeUntil > $0 }) ?? true {
+                    next.sponsorSnoozedUntil = snoozeUntil
+                }
+            }
         }
         next.lastPromptAt = now
         persist(next)

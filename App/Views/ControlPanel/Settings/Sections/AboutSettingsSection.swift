@@ -30,7 +30,7 @@ struct AboutSettingsSection: View {
     note: "Release notes include up to 20 recent versions. Older changes are available on GitHub.")
   static let shareApp = SettingsItem(
     id: "about.share", section: .about, group: share, title: "Share WallpaperMachine…",
-    keywords: ["Star on GitHub"])
+    keywords: ["Star on GitHub", "Sponsor on Open Collective"])
   static let ohmyshot = SettingsItem(
     id: "about.ohmyshot", section: .about, group: moreApps, title: "Get OhMyShot",
     note:
@@ -187,7 +187,8 @@ private struct AboutUpdatesRows: View {
 // MARK: - Credits
 
 /// **Share WallpaperMachine…** opens the system share menu with the website; **Star on GitHub**
-/// opens the repository and counts as the star the star prompt would ask for.
+/// opens the repository and counts as the star the star prompt would ask for; **Sponsor on Open
+/// Collective** opens MMFoundation's Collective and answers the sponsor prompt.
 private struct AboutShareRow: View {
   @Environment(PanelController.self) private var controller
 
@@ -195,7 +196,7 @@ private struct AboutShareRow: View {
     let item = AboutSettingsSection.shareApp
     if controller.settings.search.shows(item) {
       let share = controller.appShare
-      HStack(spacing: 8) {
+      TagFlow(spacing: 8) {
         ShareLink(
           item: share.url, subject: Text(verbatim: share.subject),
           message: Text(verbatim: share.message)
@@ -209,8 +210,15 @@ private struct AboutShareRow: View {
           }
         }
         .buttonStyle(.panelSecondary(size: .small))
-        Spacer(minLength: 0)
+        Button("Sponsor on Open Collective") {
+          controller.launch(PanelActionCoordinator.key("sponsorOnOpenCollective")) {
+            try await controller.sponsorOnOpenCollective()
+          }
+        }
+        .buttonStyle(.panelSecondary(size: .small))
+        .help(ExternalLink.openCollective.absoluteString)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
       .accessibilityElement(children: .contain)

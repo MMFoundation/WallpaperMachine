@@ -437,4 +437,91 @@ final class SupportPromptStoreTests: XCTestCase {
         // Earned under a build that did not record when: it already waited, so it is due at once.
         XCTAssertEqual(store.pendingPrompt(welcomeSeen: false, telemetryOn: true, now: start), .support)
     }
+
+    // MARK: - The sponsor prompt
+
+    /// The sponsor prompt waits for 30 days and 10 days of use, snoozes for 30 days when shown
+    /// (a relaunch included), and ends for good once dismissed or chosen.
+    func testSponsorPromptWaitsForThirtyDaysAndTenDaysOfUseAndSnoozesThirtyDays() {
+        let store = SupportPromptStore(defaults: defaults, calendar: calendar)
+        store.recordTelemetryAsked()
+        store.recordStarChosen()
+        store.recordDiscordChosen()
+        useOnDays(store, 9)
+        XCTAssertNil(store.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 60 * day),
+                     "enough elapsed time, but only nine days of use")
+        store.recordPanelUse(now: start + 9 * day)
+        XCTAssertNil(store.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 29 * day),
+                     "ten days of use, but not thirty days yet")
+        XCTAssertEqual(store.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 30 * day), .sponsor)
+
+        store.markPresented(.sponsor, now: start + 30 * day)
+        XCTAssertNil(store.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 30 * day + 60),
+                     "not again the same day")
+        XCTAssertNil(SupportPromptStore(defaults: defaults, calendar: calendar)
+            .pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 59 * day),
+                     "still snoozed a day short of thirty days later")
+        XCTAssertEqual(SupportPromptStore(defaults: defaults, calendar: calendar)
+            .pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 60 * day), .sponsor,
+                       "returns after the 30-day snooze, a relaunch included")
+
+        store.recordSponsorDismissed()
+        XCTAssertNil(SupportPromptStore(defaults: defaults, calendar: calendar)
+            .pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 120 * day),
+                     "Don’t ask again ends it for good")
+    }
+
+    /// Sponsoring from the support prompt, About or the Help menu ends the sponsor prompt for good,
+    /// including when it is currently snoozed.
+    func testSponsoringElsewhereSkipsTheSponsorPrompt() {
+        let store = SupportPromptStore(defaults: defaults, calendar: calendar)
+        store.recordTelemetryAsked()
+        store.recordStarChosen()
+        store.recordDiscordChosen()
+        useOnDays(store, 10)
+        store.markPresented(.sponsor, now: start + 30 * day)
+        store.recordSponsorChosen()
+        XCTAssertNil(SupportPromptStore(defaults: defaults, calendar: calendar)
+            .pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 90 * day))
+    }
+
+    /// When every prompt is due at once, the sponsor prompt comes last, on a day of its own.
+    func testTheSponsorPromptComesLastAfterEveryOtherPrompt() {
+        let store = SupportPromptStore(defaults: defaults, calendar: calendar)
+        store.recordDownload(wallpaperID: "downloaded")
+        store.recordSuccessfulActivation(wallpaperID: "downloaded", now: start)
+        useOnDays(store, 10)
+        var now = start + 30 * day
+        var shown = [SupportPromptStore.Prompt]()
+        while let prompt = store.pendingPrompt(
+            welcomeSeen: true, telemetryOn: false, steamSignedIn: true, battery: unplugged, now: now) {
+            shown.append(prompt)
+            store.markPresented(prompt, now: now)
+            XCTAssertNil(store.pendingPrompt(
+                welcomeSeen: true, telemetryOn: false, steamSignedIn: true, battery: unplugged, now: now + 60),
+                         "one prompt a day")
+            now += day
+        }
+        XCTAssertEqual(shown, [.telemetry, .battery, .subscriptions, .support, .star, .discord, .sponsor])
+    }
+
+    /// State saved by a build without the sponsor prompt reads it as unspent, so a long-time user
+    /// sees it after updating.
+    func testStateSavedBeforeTheSponsorPromptLoadsWithItUnspent() throws {
+        let earlier = SupportPromptStore(defaults: defaults, calendar: calendar)
+        earlier.recordTelemetryAsked()
+        useOnDays(earlier, 10)
+        earlier.markPresented(.star, now: start + 20 * day)
+        earlier.markPresented(.discord, now: start + 25 * day)
+        let key = "WallpaperMachine.supportPrompt.state"
+        var saved = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: try XCTUnwrap(defaults.data(forKey: key))) as? [String: Any])
+        saved["sponsorChosen"] = nil
+        saved["sponsorDismissed"] = nil
+        saved["sponsorSnoozedUntil"] = nil
+        defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: key)
+
+        let updated = SupportPromptStore(defaults: defaults, calendar: calendar)
+        XCTAssertEqual(updated.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: start + 30 * day), .sponsor)
+    }
 }

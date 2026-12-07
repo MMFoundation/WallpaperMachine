@@ -443,6 +443,31 @@ final class WelcomeRenderTests: PanelTestCase {
     }
   }
 
+  /// The sponsor prompt too, with **Don’t ask again** and **Remind me later**, in every language,
+  /// with and without the error line of a link that could not be opened.
+  func testTheSponsorPromptFitsItsWidthInEveryLanguage() async throws {
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    let prompt = SupportPromptStore(defaults: defaults)
+    prompt.qualifyForSponsorPrompt()
+    try await withPanel(supportPrompt: prompt) { panel in
+      let controller = panel.controller
+      panel.show()
+      XCTAssertEqual(controller.supportPrompt.prompt, .sponsor)
+      for failing in [false, true] {
+        if failing {
+          controller.openSupportURL = { _ in false }
+          await controller.supportPrompt.choose(.sponsor)
+          XCTAssertNotNil(controller.supportPrompt.error)
+        }
+        for language in AppLanguage.supported.map(\.tag) {
+          try controller.appLanguage.set(language)
+          PanelLocale.shared.bind(to: controller.appLanguage)
+          assertSheetFits(controller, language)
+        }
+      }
+    }
+  }
+
   /// The battery question too, with its three choices and the playing wallpaper's measured share of
   /// a charge, in every language, with and without the error line of a refused setting.
   func testTheBatteryQuestionFitsItsWidthInEveryLanguage() async throws {

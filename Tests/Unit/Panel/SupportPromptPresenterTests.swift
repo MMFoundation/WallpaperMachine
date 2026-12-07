@@ -312,4 +312,62 @@ final class SupportPromptPresenterTests: PanelTestCase {
       }
     }
   }
+
+  /// Showing the sponsor prompt snoozes it for 30 days. **Sponsor on Open Collective** opens the
+  /// Collective and ends it for good (keeping the sheet up if the link fails); **Remind me later**
+  /// keeps the 30-day snooze; **Don’t ask again** ends it for good without opening anything.
+  func testTheSponsorPromptOpensSnoozesOrEndsForGood() async throws {
+    try pinPanelLanguageToEnglish()
+    enum Outcome { case sponsor, remindLater, dontAskAgain }
+    for outcome in [Outcome.sponsor, .remindLater, .dontAskAgain] {
+      try await withPresenter { panel, presenter, prompt, defaults in
+        var allowsOpening = false
+        var opened = [URL]()
+        panel.controller.openSupportURL = { opened.append($0); return allowsOpening }
+        prompt.qualifyForSponsorPrompt()
+        panel.show()
+        XCTAssertEqual(presenter.prompt, .sponsor)
+        XCTAssertTrue(presenter.wantsPresentation)
+        presenter.sheetDidAppear()
+        XCTAssertNil(
+          SupportPromptStore(defaults: defaults).pendingPrompt(
+            welcomeSeen: true, telemetryOn: true, now: Date() + 15 * 86_400),
+          "Seen: snoozed for 30 days")
+        XCTAssertEqual(
+          SupportPromptStore(defaults: defaults).pendingPrompt(
+            welcomeSeen: true, telemetryOn: true, now: Date() + 31 * 86_400), .sponsor,
+          "Seen alone does not silence future reminders")
+
+        await presenter.choose(.sponsor)
+        XCTAssertEqual(presenter.error, "The link could not be opened. Please try again.")
+        XCTAssertTrue(presenter.wantsPresentation, "A failed link keeps the sheet up")
+
+        switch outcome {
+        case .sponsor:
+          allowsOpening = true
+          await presenter.choose(.sponsor)
+          XCTAssertNil(presenter.error)
+          XCTAssertEqual(opened.map(\.absoluteString).last, "https://opencollective.com/mmfoundation")
+          XCTAssertEqual(opened.count, 2)
+          XCTAssertNil(
+            SupportPromptStore(defaults: defaults).pendingPrompt(
+              welcomeSeen: true, telemetryOn: true, now: Date() + 60 * 86_400))
+        case .remindLater:
+          await presenter.dismiss().value
+          XCTAssertEqual(opened.count, 1, "Remind me later opens nothing")
+          XCTAssertEqual(
+            SupportPromptStore(defaults: defaults).pendingPrompt(
+              welcomeSeen: true, telemetryOn: true, now: Date() + 31 * 86_400), .sponsor)
+        case .dontAskAgain:
+          await presenter.choose(.dontAskAgain)
+          XCTAssertEqual(opened.count, 1, "Don’t ask again opens nothing")
+          XCTAssertNil(
+            SupportPromptStore(defaults: defaults).pendingPrompt(
+              welcomeSeen: true, telemetryOn: true, now: Date() + 60 * 86_400))
+        }
+        XCTAssertTrue(presenter.isDismissed)
+        XCTAssertFalse(presenter.wantsPresentation)
+      }
+    }
+  }
 }

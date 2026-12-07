@@ -242,6 +242,106 @@ final class PanelSupportPromptTests: PanelTestCase {
       XCTAssertNil(panel.controller.pendingPrompt, "Someone who joined is not invited")
     }
   }
+
+  // MARK: The sponsor prompt
+
+  /// **Sponsor on Open Collective** opens MMFoundation's Collective in every language and ends the
+  /// sponsor prompt for good.
+  func testSponsorPromptOpensOpenCollectiveInEveryLanguageAndEndsForGood() async throws {
+    for language in ["en", "zh-Hans", "zh-Hant", "ja"] {
+      try await withPromptPanel { panel, prompt, defaults in
+        var opened = [URL]()
+        panel.controller.openSupportURL = { opened.append($0); return true }
+        try panel.controller.appLanguage.set(language)
+        prompt.qualifyForSponsorPrompt()
+        panel.show()
+        XCTAssertEqual(panel.controller.pendingPrompt, .sponsor, language)
+
+        try await panel.controller.supportPromptChoice(.sponsor, for: .sponsor)
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://opencollective.com/mmfoundation"], language)
+        XCTAssertNil(
+          SupportPromptStore(defaults: defaults).pendingPrompt(
+            welcomeSeen: true, telemetryOn: true, now: Date() + 60 * 86_400), "\(language): sponsored once")
+      }
+    }
+  }
+
+  /// Choosing **Sponsor on Open Collective** in the day-one support offer also answers the later
+  /// sponsor prompt so it never comes up afterwards.
+  func testSponsoringFromTheSupportOfferAnswersTheLaterSponsorPrompt() async throws {
+    try await withPromptPanel { panel, prompt, defaults in
+      var opened = [URL]()
+      panel.controller.openSupportURL = { opened.append($0); return true }
+      prompt.qualifyForSponsorPrompt()
+      prompt.qualifyForSupportOffer()
+      panel.show()
+      XCTAssertEqual(panel.controller.pendingPrompt, .support)
+
+      try await panel.controller.supportPromptChoice(.sponsor, for: .support)
+      XCTAssertEqual(opened.map(\.absoluteString), ["https://opencollective.com/mmfoundation"])
+      XCTAssertNil(
+        SupportPromptStore(defaults: defaults).pendingPrompt(
+          welcomeSeen: true, telemetryOn: true, now: Date() + 60 * 86_400))
+    }
+  }
+
+  /// **Remind me later** snoozes the sponsor prompt for 30 days and opens nothing; **Don’t ask
+  /// again** ends it for good and is rejected for other prompts.
+  func testRemindMeLaterSnoozesAndDontAskAgainEndsTheSponsorPrompt() async throws {
+    try await withPromptPanel { panel, prompt, defaults in
+      prompt.qualifyForSponsorPrompt()
+      panel.show()
+      XCTAssertEqual(panel.controller.pendingPrompt, .sponsor)
+
+      try await panel.controller.supportPromptChoice(.dismiss, for: .sponsor)
+      let reloaded = SupportPromptStore(defaults: defaults)
+      XCTAssertNil(
+        reloaded.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: Date() + 15 * 86_400),
+        "still snoozed halfway through")
+      XCTAssertEqual(
+        reloaded.pendingPrompt(welcomeSeen: true, telemetryOn: true, now: Date() + 31 * 86_400), .sponsor,
+        "comes back after 30 days")
+    }
+    try await withPromptPanel { panel, prompt, defaults in
+      prompt.qualifyForSponsorPrompt()
+      panel.show()
+      try await panel.controller.supportPromptChoice(.dontAskAgain, for: .sponsor)
+      XCTAssertNil(
+        SupportPromptStore(defaults: defaults).pendingPrompt(
+          welcomeSeen: true, telemetryOn: true, now: Date() + 90 * 86_400),
+        "never returns after Don’t ask again")
+      do {
+        try await panel.controller.supportPromptChoice(.dontAskAgain, for: .star)
+        XCTFail("Other prompts have no Don’t ask again choice")
+      } catch is InvalidControlValue {}
+    }
+  }
+
+  /// **Sponsor on Open Collective** in Settings › About opens the Collective and answers the
+  /// sponsor prompt before it comes up; a link the Mac refuses to open answers nothing.
+  func testSponsoringFromAboutAnswersTheSponsorPrompt() async throws {
+    try pinPanelLanguageToEnglish()
+    try await withPromptPanel { panel, prompt, _ in
+      var allowsOpening = false
+      var opened = [URL]()
+      panel.controller.openSupportURL = { opened.append($0); return allowsOpening }
+      do {
+        try await panel.controller.sponsorOnOpenCollective()
+        XCTFail("The link could not be opened")
+      } catch let error as WallpaperActionError {
+        XCTAssertEqual(error.localizedDescription, "The link could not be opened. Please try again.")
+      }
+      prompt.qualifyForSponsorPrompt()
+      panel.show()
+      XCTAssertEqual(panel.controller.pendingPrompt, .sponsor, "A failed link answered nothing")
+
+      allowsOpening = true
+      try await panel.controller.sponsorOnOpenCollective()
+      XCTAssertEqual(
+        opened.map(\.absoluteString), Array(repeating: "https://opencollective.com/mmfoundation", count: 2))
+      XCTAssertNil(panel.controller.pendingPrompt, "Someone who already sponsored is not prompted")
+    }
+  }
 }
 
 extension SupportPromptStore {
@@ -259,5 +359,16 @@ extension SupportPromptStore {
     recordTelemetryAsked()
     recordStarChosen()
     for daysAgo in [28, 24, 20, 16, 12, 8, 4] { recordPanelUse(now: now - Double(daysAgo) * 86_400) }
+  }
+
+  /// Ten days of use over the last 35 days, with the earlier prompts answered: the sponsor prompt
+  /// is due today.
+  func qualifyForSponsorPrompt(now: Date = Date()) {
+    recordTelemetryAsked()
+    recordStarChosen()
+    recordDiscordChosen()
+    for daysAgo in [35, 31, 28, 24, 21, 17, 14, 10, 7, 3] {
+      recordPanelUse(now: now - Double(daysAgo) * 86_400)
+    }
   }
 }
