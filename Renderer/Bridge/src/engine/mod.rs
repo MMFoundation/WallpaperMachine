@@ -14,7 +14,9 @@ pub(crate) mod revalidate;
 mod scene_control;
 pub mod scene_traits;
 
-pub use activation::{ActivationInputs, AudioGain, RenderBackendSurvey, VideoBackendRouting};
+pub use activation::{
+    ActivationInputs, AudioGain, RenderBackendSurvey, VideoBackendRouting, WebWallpaperDesc,
+};
 pub use activation_remaining::WallpaperAssignmentExt;
 #[cfg(test)]
 pub use facade::FakeEngineFacade;
