@@ -46,4 +46,5 @@ mod wallpaper_options_draft;
 mod wake_revalidation;
 mod wallpaper_preview;
 mod web_audio_media;
+mod web_property_definitions;
 mod state_consistency;
