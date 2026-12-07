@@ -106,6 +106,7 @@ in
         60
       ]) "Minutes without input before applying the inactivity action.";
       playOnlyOnActiveDisplay = optionalPreference types.bool "Whether to play wallpapers only on the display containing the pointer.";
+      hideWindowsForScreenTime = optionalPreference types.bool "Whether to hide desktop wallpaper windows behind the macOS desktop picture while another app is in front or the Mac is inactive, for macOS Screen Time compatibility.";
       muted = optionalPreference types.bool "Whether to mute every wallpaper.";
     };
 

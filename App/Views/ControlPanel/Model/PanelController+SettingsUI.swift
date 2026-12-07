@@ -12,7 +12,7 @@ enum SettingsSwitchKey: String, CaseIterable, Sendable {
   case writeDesktopPicture, refreshDesktopPicture, keepWindowsOnWallpaperClick, livePropertyEdits
   case hideDesktopIcons, hideNotch
   case lockScreenEnabled, screenSaverEnabled
-  case wallpapersMuted, playOnlyOnActiveDisplay
+  case wallpapersMuted, playOnlyOnActiveDisplay, hideWindowsForScreenTime
   case metalFXUpscaling
   case sceneOptimization, sceneOnDemand, sceneVideoPlaneSampling, sceneDisplayFraming
   case sceneReflections
@@ -47,6 +47,8 @@ extension PanelController {
       { _ = revisions.playback; return playback.wallpapersMuted }()
     case .playOnlyOnActiveDisplay:
       { _ = revisions.playback; return playback.playsOnlyOnActiveDisplay }()
+    case .hideWindowsForScreenTime:
+      { _ = revisions.playback; return playback.hidesWindowsForScreenTime }()
     case .metalFXUpscaling: store.settingsSnapshot.metalfxUpscalingEnabled
     case .sceneOptimization: store.settingsSnapshot.sceneOptimizationEnabled
     case .sceneOnDemand: store.settingsSnapshot.sceneOnDemandEnabled
@@ -101,6 +103,7 @@ extension PanelController {
     case .screenSaverEnabled: try await setScreenSaverEnabled(on)
     case .wallpapersMuted: try await setWallpapersMuted(on)
     case .playOnlyOnActiveDisplay: try await setPlaysOnlyOnActiveDisplay(on)
+    case .hideWindowsForScreenTime: try await setHidesWindowsForScreenTime(on)
     case .metalFXUpscaling: try await setMetalFXUpscaling(on)
     case .sceneOptimization: try await setSceneOptimization(on)
     case .sceneOnDemand: try await setSceneOnDemand(on)

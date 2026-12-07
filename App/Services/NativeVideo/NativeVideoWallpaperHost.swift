@@ -56,6 +56,9 @@ final class NativeVideoWallpaperHost {
     /// occluded screen cannot stop a video on a visible screen.
     private var suspendedDisplays: Set<UInt32> = []
     private var suspended = false
+    /// Set while desktop windows are withdrawn from WindowServer (unattended
+    /// display sleep/lock or Screen Time window hiding).
+    private var presentationHidden = false
     /// What this host knows has failed for a display's current offer, so the file is not opened
     /// again for every snapshot. A failure that is a verdict on the file is kept in
     /// `admissionCache` under its key; one that is not (a read that never finished, a pipeline that
@@ -300,7 +303,7 @@ final class NativeVideoWallpaperHost {
         }
         guard kept[display]?[wallpaper.wallpaperId]?.surface === surface else { throw PreloadError.refused }
         notifySurfacesChanged()
-        surface.present()
+        if !presentationHidden { surface.present() }
     }
 
     private enum PreloadError: Error { case refused }
@@ -695,7 +698,7 @@ final class NativeVideoWallpaperHost {
                         guard surfaces[displayID] === follower else { continue }
                         update(surface: follower, with: wallpaper, displayID: displayID)
                         let holding = adoptHeldPicture(into: follower, displayID: displayID)
-                        follower.present()
+                        if !presentationHidden { follower.present() }
                         if follower.isReadyForDisplay {
                             if holding { switchHold?.contentReady(displayID: displayID) }
                         } else if leaderSurface.isReadyForDisplay,
@@ -982,7 +985,7 @@ final class NativeVideoWallpaperHost {
         // The window opens with the picture it replaces over the clip, so that it never
         // reaches the screen black. The veil is on before `present`, which orders it in.
         let holding = adoptHeldPicture(into: surface, displayID: displayID)
-        surface.present()
+        if !presentationHidden { surface.present() }
         // A layer that already had its picture when the callback was installed reported it
         // before the veil existed; the veil goes now.
         if holding, surface.isReadyForDisplay { switchHold?.contentReady(displayID: displayID) }
@@ -1657,6 +1660,25 @@ final class NativeVideoWallpaperHost {
         refreshAudioOutputs()
         if !value {
             for displayID in Array(firstFrameWatches.keys) { resumeParkedFirstFrameWatch(displayID) }
+        }
+    }
+
+    /// Withdraws or restores every hosted native video wallpaper window
+    /// (`orderOut` / `orderFrontRegardless`) without tearing down its player.
+    func setPresentationHidden(_ hidden: Bool) {
+        guard hidden != presentationHidden else { return }
+        presentationHidden = hidden
+        if hidden {
+            for surface in surfaces.values { surface.setHidden(true) }
+            for clips in kept.values {
+                for entry in clips.values { entry.surface.setHidden(true) }
+            }
+        } else {
+            // Order kept windows first so the current desktop's active window stays on top.
+            for clips in kept.values {
+                for entry in clips.values { entry.surface.setHidden(false) }
+            }
+            for surface in surfaces.values { surface.setHidden(false) }
         }
     }
 

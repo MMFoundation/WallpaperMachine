@@ -364,6 +364,40 @@ final class AppRuleMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.actions.isEmpty)
         XCTAssertTrue(monitor.wallpaperSwitches.isEmpty)
     }
+
+    func testHideWindowsForScreenTimePausesWhileAnotherAppIsInFront() {
+        XCTAssertFalse(AppRuleMonitor.isNeeded(for: preferences))
+        preferences.hidesWindowsForScreenTime = true
+        XCTAssertTrue(AppRuleMonitor.isNeeded(for: preferences))
+
+        frontmost = "com.apple.finder"
+        let monitor = makeMonitor()
+        monitor.start()
+        defer { monitor.stop() }
+        XCTAssertTrue(monitor.actions.isEmpty, "Finder counts as the desktop")
+
+        activate("com.example.Editor")
+        XCTAssertEqual(monitor.actions, [.pause], "Screen Time mode pauses even when otherAppInFrontAction is keepRunning")
+
+        activate("com.example.Self")
+        XCTAssertTrue(monitor.actions.isEmpty, "WallpaperMachine itself counts as the desktop")
+
+        activate("com.example.Browser")
+        XCTAssertEqual(monitor.actions, [.pause])
+
+        showsWindow = false
+        windowsChanged()
+        XCTAssertTrue(monitor.actions.isEmpty, "Closing or minimizing the other app's last window resumes")
+
+        showsWindow = true
+        windowsChanged()
+        XCTAssertEqual(monitor.actions, [.pause])
+
+        preferences.hidesWindowsForScreenTime = false
+        XCTAssertTrue(monitor.actions.isEmpty, "Turning Screen Time mode off clears the pause")
+        activate("com.example.Editor")
+        XCTAssertTrue(monitor.actions.isEmpty, "Turning it off with no other rules stops watching activations")
+    }
 }
 
 private final class ChangeCount: @unchecked Sendable {

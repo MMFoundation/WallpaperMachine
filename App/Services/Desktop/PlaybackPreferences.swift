@@ -244,6 +244,7 @@ final class PlaybackPreferences {
     private static let periodicDesktopPictureKey = "WallpaperMachine.refreshDesktopPicturePeriodically"
     private static let writeDesktopPictureKey = "WallpaperMachine.writeDesktopPicture"
     nonisolated static let playOnlyOnActiveDisplayKey = "WallpaperMachine.playOnlyOnActiveDisplay"
+    nonisolated static let hideWindowsForScreenTimeKey = "WallpaperMachine.hideWindowsForScreenTime"
     private static let wallpapersMutedKey = "WallpaperMachine.wallpapersMuted"
     nonisolated static let switchTransitionStyleKey = "WallpaperMachine.switchTransitionStyle"
     nonisolated static let switchTransitionDurationKey = "WallpaperMachine.switchTransitionDuration"
@@ -388,6 +389,19 @@ final class PlaybackPreferences {
         }
     }
 
+    /// Off by default. While another app is in front, or while the Mac is inactive or globally
+    /// paused/stopped, withdraws all desktop wallpaper windows behind the macOS desktop picture so
+    /// macOS Screen Time stops attributing active window time to WallpaperMachine. Never changes
+    /// the user's own Play/Pause.
+    var hidesWindowsForScreenTime: Bool {
+        get { defaults.bool(forKey: Self.hideWindowsForScreenTimeKey) }
+        set {
+            guard newValue != hidesWindowsForScreenTime else { return }
+            defaults.set(newValue, forKey: Self.hideWindowsForScreenTimeKey)
+            postChange()
+        }
+    }
+
     /// Off by default. Silences every wallpaper, in addition to whatever a wallpaper's own saved
     /// mute and volume say, which it never rewrites: turning it off lets each play as it was
     /// saved. It composes with the mute app rules, Focus filters and other-app audio rather than
@@ -516,6 +530,7 @@ final class PlaybackPreferences {
             Self.displaySleepKey, Self.otherAudioKey, Self.otherAudioVolumeKey, Self.otherAppInFrontKey, Self.desktopCoveredKey, Self.appRulesKey,
             Self.lowPowerModeKey, Self.thermalKey, Self.lowBatteryActionKey, Self.lowBatteryThresholdKey,
             Self.inactivityActionKey, Self.inactivityMinutesKey, Self.periodicDesktopPictureKey, Self.writeDesktopPictureKey, Self.playOnlyOnActiveDisplayKey,
+            Self.hideWindowsForScreenTimeKey,
             Self.wallpapersMutedKey, Self.switchTransitionStyleKey, Self.switchTransitionDurationKey,
         ] {
             defaults.removeObject(forKey: key)

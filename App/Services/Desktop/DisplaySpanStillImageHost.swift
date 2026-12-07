@@ -13,7 +13,12 @@ protocol StillImageSpanSurface: AnyObject {
     func apply(image: CGImage, slice: DisplaySpanGeometry.DisplaySlice)
     func posterImage() -> CGImage?
     func present()
+    func setHidden(_ hidden: Bool)
     func stop()
+}
+
+extension StillImageSpanSurface {
+    func setHidden(_ hidden: Bool) {}
 }
 
 /// One per-display desktop window showing its exact `contentsRect` slice of a single shared
@@ -80,6 +85,15 @@ final class StillImageSpanWindow: NSWindow, StillImageSpanSurface {
     func present() {
         guard !stopped else { return }
         orderFrontRegardless()
+    }
+
+    func setHidden(_ hidden: Bool) {
+        guard !stopped else { return }
+        if hidden {
+            orderOut(nil)
+        } else {
+            orderFrontRegardless()
+        }
     }
 
     func stop() {
@@ -155,6 +169,7 @@ final class DisplaySpanStillImageHost {
     private var reconcileInFlight = false
     private var reconcileRequested = false
     private var applyGeneration: UInt64 = 0
+    private var presentationHidden = false
     private var stopped = false
 
     var onError: (@MainActor (String) -> Void)?
@@ -488,7 +503,7 @@ final class DisplaySpanStillImageHost {
                     if let layer = surface.posterLayer {
                         _ = switchHold?.adopt(into: layer, displayID: member.displayId)
                     }
-                    surface.present()
+                    if !presentationHidden { surface.present() }
                     switchHold?.contentReady(displayID: member.displayId)
                 } else if wallpaperChanged {
                     if let layer = surface.posterLayer {
@@ -503,6 +518,16 @@ final class DisplaySpanStillImageHost {
         guard generation == applyGeneration else { return false }
         onSurfacesChanged?()
         return fellBackToWeb
+    }
+
+    /// Withdraws or restores every still-image span window (`orderOut` /
+    /// `orderFrontRegardless`) without discarding the shared decoded image.
+    func setPresentationHidden(_ hidden: Bool) {
+        guard hidden != presentationHidden else { return }
+        presentationHidden = hidden
+        for surface in surfaces.values {
+            surface.setHidden(hidden)
+        }
     }
 
     func shutdown() {

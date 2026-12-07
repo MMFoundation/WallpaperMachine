@@ -291,6 +291,15 @@ extension WebMVideoWallpaperWindow: NativeVideoSurface {
 
     func present() { orderFrontRegardless() }
 
+    func setHidden(_ hidden: Bool) {
+        guard !closed else { return }
+        if hidden {
+            orderOut(nil)
+        } else {
+            orderFrontRegardless()
+        }
+    }
+
     func stop() {
         guard !closed else { return }
         closed = true

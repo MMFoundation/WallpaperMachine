@@ -171,6 +171,10 @@ struct PlaybackSettings: Equatable {
   var mutedWallpaperCount: Int = 0
   var desktopCoveredAction: DesktopCoveredAction
   var playsOnlyOnActiveDisplay: Bool
+  var hidesWindowsForScreenTime: Bool = false
+  /// Mirrors `PlaybackPreferences.writesDesktopPicture` so the Screen Time row can note when the
+  /// static desktop picture fallback is turned off.
+  var writesDesktopPicture: Bool = true
   var otherAudioAction: OtherAudioAction
   /// The share of its own volume, in percent, each wallpaper keeps under Reduce volume.
   var otherAudioVolume: Int = PlaybackPreferences.defaultOtherAudioVolume
@@ -245,6 +249,14 @@ struct PlaybackSettings: Equatable {
     guard otherAppInFrontAction == .pauseOnBattery else { return nil }
     return L(
       "Pause on battery applies only on battery: the wallpaper holds its last frame and plays again when you click the desktop or plug in your Mac. Clicking the desktop brings Finder to the front, so Finder and this app count as the desktop. Mute and Pause work as they do when another app plays sound."
+    )
+  }
+
+  /// Note for "Hide windows for Screen Time" when the static desktop picture fallback is turned off.
+  @MainActor var hideWindowsForScreenTimeNote: String? {
+    guard hidesWindowsForScreenTime, !writesDesktopPicture else { return nil }
+    return L(
+      "Turn on “Use the wallpaper as the macOS desktop picture” under Desktop & Lock Screen to keep a still frame of your wallpaper visible while windows are hidden. Otherwise macOS shows your system wallpaper while another app is in front or the Mac is inactive."
     )
   }
 

@@ -55,6 +55,8 @@ extension PanelController {
       mutedWallpaperCount: Int(settings.mutedWallpaperCount),
       desktopCoveredAction: playback.desktopCoveredAction,
       playsOnlyOnActiveDisplay: playback.playsOnlyOnActiveDisplay,
+      hidesWindowsForScreenTime: playback.hidesWindowsForScreenTime,
+      writesDesktopPicture: playback.writesDesktopPicture,
       otherAudioAction: playback.otherAudioAction, otherAudioVolume: playback.otherAudioVolume,
       otherAppInFrontAction: playback.otherAppInFrontAction, displaySleepAction: playback.displaySleepAction,
       batteryMode: settings.batteryMode, onBatteryPower: settings.onBatteryPower,

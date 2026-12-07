@@ -654,7 +654,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             desktopSpaces = spaces
             spaces.start()
             let policy = WallpaperPresentationPolicy(
+                displaysAsleepProbe: { DisplayPowerProbe.system.displaysAsleep(for: nil) },
                 displaySleepAction: { preferences.displaySleepAction },
+                hidesWindowsForScreenTime: { preferences.hidesWindowsForScreenTime },
                 // Low Power Mode, a hot Mac and a Focus filter act exactly as app rules do, and so
                 // does the library's drive going away, as a Stop.
                 appRuleActions: { [weak self] in
@@ -746,6 +748,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                             completion(.failure(error))
                         }
                     }
+                },
+                applyDesktopWindowsHidden: { [weak self] hidden in
+                    guard let self, !self.shutdownInProgress, !self.shutdownComplete else { return }
+                    self.applyDesktopWindowsHidden(hidden)
                 },
                 applyAudio: { [weak self] suppressed, completion in
                     guard let self, let store = self.store,
@@ -853,7 +859,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // After the Space monitor, whose topology the auditor reads to tell a
             // full-screen Space from a wallpaper window that is missing.
             let auditor = WallpaperWindowAuditor(
-                canExpectVisible: { [weak self] in self?.presentationPolicy?.globalPresentation == .running },
+                canExpectVisible: { [weak self] in
+                    self?.presentationPolicy?.globalPresentation == .running
+                        && self?.presentationPolicy?.desktopWindowsHidden != true
+                },
                 isDesktopSpace: { WallpaperWindowAuditor.spaceIsDesktop(displayID: $0, in: .shared) },
                 isConcealed: { [weak self] display in display.map { self?.spacePinning?.isConcealed($0) ?? false } ?? false },
                 isAwayFromCurrentDesktop: { [weak self] in self?.spacePinning?.isAwayFromCurrentDesktop($0) ?? false })
@@ -1875,6 +1884,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             otherAudioMonitor?.start()
         }
         activeDisplayTracker?.setEnabled(preferences.playsOnlyOnActiveDisplay)
+    }
+
+    /// Withdraws (`orderOut`) or restores every desktop-level window this process owns —
+    /// scenes, web pages, native/WebM videos, still-image spans, Space replicas, desktop widgets
+    /// and notch masks — while `WallpaperPresentationPolicy` also removes coverage probes.
+    private func applyDesktopWindowsHidden(_ hidden: Bool) {
+        store?.bridge.setDesktopWindowsHidden(hidden: hidden)
+        if hidden {
+            desktopWidgets?.setPresentationHidden(true)
+            notchMask?.setPresentationHidden(true)
+            spaceReplicas?.setPresentationHidden(true)
+            webWallpaperHost?.setPresentationHidden(true)
+            nativeVideoHost?.setPresentationHidden(true)
+            stillImageSpanHost?.setPresentationHidden(true)
+            for window in Self.sceneDesktopWindows() {
+                window.orderOut(nil)
+            }
+            return
+        }
+        // Pin before ordering back in so background-Space windows land on their own desktops.
+        spacePinning?.update()
+        for window in Self.sceneDesktopWindows() {
+            if spacePinning?.isAwayFromCurrentDesktop(window.windowNumber) == true {
+                window.orderBack(nil)
+            } else {
+                window.orderFrontRegardless()
+            }
+        }
+        webWallpaperHost?.setPresentationHidden(false)
+        nativeVideoHost?.setPresentationHidden(false)
+        stillImageSpanHost?.setPresentationHidden(false)
+        spaceReplicas?.setPresentationHidden(false)
+        spacePinning?.update()
+        desktopWidgets?.setPresentationHidden(false)
+        notchMask?.setPresentationHidden(false)
+    }
+
+    private static func sceneDesktopWindows() -> [NSWindow] {
+        guard let sceneClass = NSClassFromString("MWEWallpaperDesktopWindow") else { return [] }
+        return NSApp.windows.filter { $0.isKind(of: sceneClass) }
     }
 
     private func stopPlaybackMonitoring() {

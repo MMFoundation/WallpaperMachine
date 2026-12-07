@@ -27,6 +27,7 @@ final class PlaybackPreferencesTests: XCTestCase {
         XCTAssertEqual(preferences.lowBatteryThreshold, 20)
         XCTAssertFalse(preferences.refreshesDesktopPicturePeriodically, "The Mission Control picture refreshes on a timer only when chosen")
         XCTAssertFalse(preferences.playsOnlyOnActiveDisplay, "Every display plays unless the user asks otherwise")
+        XCTAssertFalse(preferences.hidesWindowsForScreenTime, "Desktop windows stay visible while paused unless the user opts in")
         XCTAssertFalse(preferences.wallpapersMuted, "Wallpapers keep their own sound until the user mutes them all")
         XCTAssertEqual(preferences.switchTransitionStyle, .fade)
         XCTAssertEqual(preferences.switchTransitionDuration, 0.2, accuracy: 1e-9)
@@ -45,6 +46,7 @@ final class PlaybackPreferencesTests: XCTestCase {
         preferences.lowBatteryThreshold = 30
         preferences.refreshesDesktopPicturePeriodically = true
         preferences.playsOnlyOnActiveDisplay = true
+        preferences.hidesWindowsForScreenTime = true
         let added = preferences.addRule(bundleIdentifier: "com.example.Player", name: "Player")
         try? preferences.updateRule(id: added.id, condition: .frontmost)
         try? preferences.updateRule(id: added.id, action: .stop)
@@ -60,6 +62,7 @@ final class PlaybackPreferencesTests: XCTestCase {
         XCTAssertEqual(reloaded.lowBatteryThreshold, 30)
         XCTAssertTrue(reloaded.refreshesDesktopPicturePeriodically)
         XCTAssertTrue(reloaded.playsOnlyOnActiveDisplay)
+        XCTAssertTrue(reloaded.hidesWindowsForScreenTime)
         XCTAssertEqual(reloaded.appRules.count, 1)
         XCTAssertEqual(reloaded.appRules[0].bundleIdentifier, "com.example.Player")
         XCTAssertEqual(reloaded.appRules[0].condition, .frontmost)
@@ -403,9 +406,12 @@ final class PlaybackPreferencesTests: XCTestCase {
 
         preferences.switchTransitionStyle = .wipe
         preferences.switchTransitionDuration = 1.25
+        preferences.hidesWindowsForScreenTime = true
         preferences.resetToDefaults()
         XCTAssertEqual(preferences.switchTransitionStyle, .fade)
         XCTAssertEqual(preferences.switchTransitionDuration, 0.2, accuracy: 1e-9)
+        XCTAssertFalse(preferences.hidesWindowsForScreenTime)
+        XCTAssertFalse(PlaybackPreferences(defaults: defaults).hidesWindowsForScreenTime)
     }
 
     func testSwitchWallpaperAppRulePersistsDecodesLegacyAndRejectsInvalidPayloads() throws {

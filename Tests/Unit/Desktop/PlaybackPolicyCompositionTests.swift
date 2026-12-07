@@ -1096,4 +1096,66 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
         input.fireTimer()
         XCTAssertEqual(presentations.last, .unloaded)
     }
+
+    // MARK: Hide windows for Screen Time
+
+    func testHideWindowsForScreenTimeWithdrawsOnGlobalPauseOrStopAndRestoresImmediately() {
+        let probe = CompositionProbe()
+        var hidesForScreenTime = false
+        var hiddenCalls: [Bool] = []
+        let policy = WallpaperPresentationPolicy(
+            workspaceCenter: workspaceCenter,
+            lockCenter: lockCenter,
+            windowCenter: windowCenter,
+            surfaces: { probe.surfaces },
+            sessionState: { .init(locked: probe.sessionLocked) },
+            displaySleepAction: { probe.sleepAction },
+            hidesWindowsForScreenTime: { hidesForScreenTime },
+            appRuleActions: { probe.rules },
+            occlusionSettleDelay: .zero,
+            applyGlobal: { presentation, completion in
+                probe.presentations.append(presentation)
+                completion(.success(()))
+            },
+            applyDesktopWindowsHidden: { hiddenCalls.append($0) },
+            applyDisplay: { display, suspended, completion in
+                probe.displays.append((display, suspended))
+                completion(.success(()))
+            })
+        policy.start()
+        defer { policy.stop() }
+
+        // With the option off, an awake pause rule suspends presentation but leaves windows visible.
+        probe.rules = [.pause]
+        policy.evaluate()
+        XCTAssertEqual(policy.globalPresentation, .suspended)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [])
+
+        // Turning the option on while paused withdraws desktop windows immediately.
+        hidesForScreenTime = true
+        policy.evaluate()
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true])
+
+        // Returning to the desktop restores desktop windows and resumes presentation.
+        probe.rules = []
+        policy.evaluate()
+        XCTAssertEqual(policy.globalPresentation, .running)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false])
+
+        // A global stop rule (such as inactivity stop) also withdraws desktop windows.
+        probe.rules = [.stop]
+        policy.evaluate()
+        XCTAssertEqual(policy.globalPresentation, .unloaded)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true])
+
+        // Turning the option back off while stopped (awake) restores windows immediately.
+        hidesForScreenTime = false
+        policy.evaluate()
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false])
+    }
 }

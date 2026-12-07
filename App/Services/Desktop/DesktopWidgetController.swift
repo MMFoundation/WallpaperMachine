@@ -76,6 +76,9 @@ final class DesktopWidgetController {
     private var cancelTimer: (() -> Void)?
     private(set) var nextChange: Date?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    /// Set while desktop presentation withdraws all desktop windows (unattended
+    /// display sleep/lock or Screen Time window hiding).
+    private var presentationHidden = false
     /// The battery's notification, kept only while a battery widget is placed.
     private var battery: (any BatteryLevelSource)?
     private var batteryReading: BatteryReading?
@@ -260,9 +263,34 @@ final class DesktopWidgetController {
         stacked.removeAll()
     }
 
+    /// Withdraws all desktop widget windows while desktop windows are hidden
+    /// (displays asleep, screen locked, or Screen Time window hiding) and
+    /// restores them once presentation returns.
+    func setPresentationHidden(_ hidden: Bool) {
+        guard hidden != presentationHidden else { return }
+        presentationHidden = hidden
+        guard isStarted else { return }
+        if hidden {
+            cancelTimer?()
+            cancelTimer = nil
+            nextChange = nil
+            battery?.stop()
+            battery = nil
+            batteryReading = nil
+            for surface in surfaces.values { surface.remove() }
+            surfaces.removeAll()
+            drawn.removeAll()
+            stacked.removeAll()
+            reconcileMediaDemand()
+        } else {
+            place()
+        }
+    }
+
     /// The words are due to change: draws them, which schedules the next change.
     func tick() {
         cancelTimer = nil
+        guard !presentationHidden else { return }
         render()
     }
 
@@ -277,6 +305,7 @@ final class DesktopWidgetController {
     /// Makes a window for each widget on each display it belongs on, removes the rest, applies
     /// Space pinning, reconciles battery/media demand, and draws.
     private func place() {
+        guard !presentationHidden else { return }
         let screens = screens()
         let needsSpaces = widgets.contains { $0.pinnedSpaceIDs != nil }
         let topology = needsSpaces ? spaceTopology() : nil
@@ -349,9 +378,13 @@ final class DesktopWidgetController {
         for key in order { surfaces[key]?.raise() }
     }
 
-    private func render() { render(screens: screens()) }
+    private func render() {
+        guard !presentationHidden else { return }
+        render(screens: screens())
+    }
 
     private func render(screens: [Screen]) {
+        guard !presentationHidden else { return }
         let store = imageStore
         let inputs = DesktopWidgetRendering.Inputs(
             date: clock.now(), calendar: clock.calendar(), locale: clock.locale(), battery: batteryReading,

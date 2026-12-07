@@ -1658,4 +1658,129 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(probe.applied.last, false, "teardown still resumes the engine")
         XCTAssertEqual(resumes, 0, "but it is not the wallpaper presenting again for a wake to be checked")
     }
+
+    // MARK: Desktop window withdrawal (unattended & Screen Time)
+
+    func testUnattendedStatesAlwaysWithdrawDesktopWindowsAndRestoreOnReturn() {
+        let probe = PolicyProbe()
+        var hiddenCalls: [Bool] = []
+        let policy = WallpaperPresentationPolicy(
+            workspaceCenter: workspaceCenter,
+            lockCenter: lockCenter,
+            windowCenter: windowCenter,
+            surfaces: { probe.surfaces },
+            sessionState: { .init(locked: probe.sessionLocked, onConsole: probe.onConsole) },
+            displaySleepAction: { .pause },
+            occlusionSettleDelay: .zero,
+            applyGlobal: { presentation, completion in
+                probe.applied.append(presentation != .running)
+                completion(.success(()))
+            },
+            applyDesktopWindowsHidden: { hiddenCalls.append($0) },
+            applyDisplay: { display, suspended, completion in
+                probe.appliedDisplays.append((display, suspended))
+                completion(.success(()))
+            })
+        policy.start()
+        defer { policy.stop() }
+
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [])
+
+        // Display sleep with `.pause` still withdraws desktop windows.
+        workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true])
+
+        // Surface occlusion caused by our own withdrawal must not mark displays suspended.
+        probe.setVisible(false, display: 1)
+        policy.evaluate()
+        XCTAssertTrue(policy.suspendedDisplayIDs.isEmpty)
+        XCTAssertTrue(probe.appliedDisplays.isEmpty)
+
+        // Wake restores windows; restored surface is visible again.
+        probe.setVisible(true, display: 1)
+        workspaceCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false])
+        XCTAssertTrue(probe.appliedDisplays.isEmpty)
+
+        // System willSleep withdraws windows; didWake restores them.
+        workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true])
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false])
+
+        // Lock screen withdraws windows; unlock restores them.
+        probe.sessionLocked = true
+        lockCenter.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false, true])
+        probe.sessionLocked = false
+        lockCenter.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false, true, false])
+
+        // Fast user switching off console withdraws windows; returning restores them.
+        probe.onConsole = false
+        workspaceCenter.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false, true, false, true])
+        probe.onConsole = true
+        workspaceCenter.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false, true, false, true, false])
+    }
+
+    func testDisplayPowerProbeReconcilesInitialSleepScreenChangeAndWake() {
+        let probe = PolicyProbe()
+        var displaysAsleep = true
+        var hiddenCalls: [Bool] = []
+        let policy = WallpaperPresentationPolicy(
+            workspaceCenter: workspaceCenter,
+            lockCenter: lockCenter,
+            windowCenter: windowCenter,
+            surfaces: { probe.surfaces },
+            sessionState: { .init(locked: probe.sessionLocked, onConsole: probe.onConsole) },
+            displaysAsleepProbe: { displaysAsleep },
+            displaySleepAction: { .stop },
+            occlusionSettleDelay: .zero,
+            applyGlobal: { presentation, completion in
+                probe.applied.append(presentation != .running)
+                completion(.success(()))
+            },
+            applyDesktopWindowsHidden: { hiddenCalls.append($0) },
+            applyDisplay: { _, _, completion in completion(.success(())) })
+        policy.start()
+
+        // Already asleep at start: windows are immediately withdrawn and presentation unloaded.
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(policy.globalPresentation, .unloaded)
+        XCTAssertEqual(hiddenCalls, [true])
+
+        // System wakes while displays are still asleep according to probe: stay hidden.
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true])
+
+        // Once displays report awake, screenParametersChanged restores windows.
+        displaysAsleep = false
+        windowCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(policy.globalPresentation, .running)
+        XCTAssertEqual(hiddenCalls, [true, false])
+
+        // Missed display-sleep notification caught via screenParametersChanged withdraws windows.
+        displaysAsleep = true
+        windowCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true])
+
+        // Teardown restores hidden desktop windows cleanly.
+        policy.stop()
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(hiddenCalls, [true, false, true, false])
+    }
 }

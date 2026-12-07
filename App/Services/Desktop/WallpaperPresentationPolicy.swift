@@ -86,7 +86,13 @@ final class WallpaperPresentationPolicy {
     private let windowCenter: NotificationCenter
     private let surfaces: @MainActor () -> [WallpaperSurfaceVisibility]
     private let sessionState: @MainActor () -> WallpaperPresentationAuthority.SessionState
+    /// Optional live hardware probe (`DisplayPowerProbe.system.displaysAsleep(for: nil)`) used on
+    /// startup, wake, screen-parameter changes and session transitions so missed sleep or wake
+    /// notifications cannot leave displays misclassified. Nil in unit tests that drive notifications
+    /// directly without display hardware.
+    private let displaysAsleepProbe: (@MainActor () -> Bool)?
     private let displaySleepAction: @MainActor () -> DisplaySleepAction
+    private let hidesWindowsForScreenTime: @MainActor () -> Bool
     private let appRuleActions: @MainActor () -> Set<AppRuleAction>
     private let otherAudioActive: @MainActor () -> Bool
     private let otherAudioAction: @MainActor () -> OtherAudioAction
@@ -107,6 +113,7 @@ final class WallpaperPresentationPolicy {
     private let occlusionSettleDelay: Duration
     private let counters: RuntimeCounters
     private let applyGlobal: @MainActor (GlobalPresentation, @escaping ApplyCompletion) -> Void
+    private let applyDesktopWindowsHidden: @MainActor (Bool) -> Void
     private let applyAudio: @MainActor (Bool, @escaping ApplyCompletion) -> Void
     private let applyAudioGain: @MainActor (Float, @escaping ApplyCompletion) -> Void
     private let applyQuality: @MainActor (Set<QualityReduction>, @escaping ApplyCompletion) -> Void
@@ -150,6 +157,10 @@ final class WallpaperPresentationPolicy {
     private var deliveryInFlight = false
     /// Conditions under which no display at all can present, and how hard.
     private(set) var globalPresentation: GlobalPresentation = .running
+    /// Whether desktop-level windows are currently withdrawn (`orderOut`) from WindowServer:
+    /// always while displays sleep, the screen is locked or another user session has the console,
+    /// and additionally while any global pause/stop rule holds when `hidesWindowsForScreenTime` is on.
+    private(set) var desktopWindowsHidden = false
     /// Wallpaper audio held down by the user's mute of every wallpaper, a mute rule, a covered
     /// desktop or other-app audio.
     private(set) var isAudioSuppressed = false
@@ -228,7 +239,9 @@ final class WallpaperPresentationPolicy {
         probeOcclusion: (@MainActor (UInt32) -> NSWindow.OcclusionState?)? = nil,
         spaceTopology: WallpaperSpaceMonitor.Provider? = nil,
         sessionState: (@MainActor () -> WallpaperPresentationAuthority.SessionState)? = nil,
+        displaysAsleepProbe: (@MainActor () -> Bool)? = nil,
         displaySleepAction: (@MainActor () -> DisplaySleepAction)? = nil,
+        hidesWindowsForScreenTime: (@MainActor () -> Bool)? = nil,
         appRuleActions: (@MainActor () -> Set<AppRuleAction>)? = nil,
         otherAudioActive: (@MainActor () -> Bool)? = nil,
         otherAudioAction: (@MainActor () -> OtherAudioAction)? = nil,
@@ -244,6 +257,7 @@ final class WallpaperPresentationPolicy {
         occlusionSettleDelay: Duration = .seconds(1),
         counters: RuntimeCounters? = nil,
         applyGlobal: @escaping @MainActor (GlobalPresentation, @escaping ApplyCompletion) -> Void,
+        applyDesktopWindowsHidden: (@MainActor (Bool) -> Void)? = nil,
         applyAudio: (@MainActor (Bool, @escaping ApplyCompletion) -> Void)? = nil,
         applyAudioGain: (@MainActor (Float, @escaping ApplyCompletion) -> Void)? = nil,
         applyQuality: (@MainActor (Set<QualityReduction>, @escaping ApplyCompletion) -> Void)? = nil,
@@ -253,7 +267,9 @@ final class WallpaperPresentationPolicy {
         self.lockCenter = lockCenter
         self.windowCenter = windowCenter
         self.sessionState = sessionState ?? { .current() }
+        self.displaysAsleepProbe = displaysAsleepProbe
         self.displaySleepAction = displaySleepAction ?? { .pause }
+        self.hidesWindowsForScreenTime = hidesWindowsForScreenTime ?? { false }
         self.appRuleActions = appRuleActions ?? { [] }
         self.otherAudioActive = otherAudioActive ?? { false }
         self.otherAudioAction = otherAudioAction ?? { .keepRunning }
@@ -285,6 +301,7 @@ final class WallpaperPresentationPolicy {
         self.occlusionSettleDelay = occlusionSettleDelay
         self.counters = counters ?? .shared
         self.applyGlobal = applyGlobal
+        self.applyDesktopWindowsHidden = applyDesktopWindowsHidden ?? { _ in }
         self.applyAudio = applyAudio ?? { _, completion in completion(.success(())) }
         self.applyAudioGain = applyAudioGain ?? { _, completion in completion(.success(())) }
         self.applyQuality = applyQuality ?? { _, completion in completion(.success(())) }
@@ -296,6 +313,7 @@ final class WallpaperPresentationPolicy {
         for (name, asleep) in [
             (NSWorkspace.screensDidSleepNotification, true),
             (NSWorkspace.screensDidWakeNotification, false),
+            (NSWorkspace.willSleepNotification, true),
         ] {
             observers.append((workspaceCenter, workspaceCenter.addObserver(
                 forName: name, object: nil, queue: .main
@@ -309,6 +327,16 @@ final class WallpaperPresentationPolicy {
                 }
             }))
         }
+        observers.append((workspaceCenter, workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.displaysAsleep = self.displaysAsleepProbe?() ?? false
+                self.sessionLockStale = true
+                self.evaluate()
+            }
+        }))
         // Switching users away and back changes the session without a lock notification:
         // away, another session has the screens; back, this one has them again.
         for name in [
@@ -351,6 +379,9 @@ final class WallpaperPresentationPolicy {
             MainActor.assumeIsolated { self?.screenParametersChanged() }
         }))
         evaluatedScreenLayout = screenLayout()
+        if let probe = displaysAsleepProbe {
+            displaysAsleep = probe()
+        }
         evaluate()
     }
 
@@ -383,10 +414,14 @@ final class WallpaperPresentationPolicy {
     }
 
     /// An XDR display posts a screen change for every frame of an EDR headroom ramp.
-    /// Only a screen or working area that moved changes what the policy decides from here.
+    /// Only a screen or working area that moved — or a display-sleep state change detected
+    /// via `displaysAsleepProbe` — changes what the policy decides from here.
     private func screenParametersChanged() {
         let layout = screenLayout()
-        guard layout != evaluatedScreenLayout else { return }
+        let probedSleep = displaysAsleepProbe?()
+        let sleepChanged = probedSleep.map { $0 != displaysAsleep } ?? false
+        guard layout != evaluatedScreenLayout || sleepChanged else { return }
+        if let probedSleep { displaysAsleep = probedSleep }
         evaluatedScreenLayout = layout
         evaluate()
     }
@@ -404,6 +439,10 @@ final class WallpaperPresentationPolicy {
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
         probes?.removeAll()
+        if desktopWindowsHidden {
+            desktopWindowsHidden = false
+            applyDesktopWindowsHidden(false)
+        }
         displaysAsleep = false
         sessionLocked = false
         sessionOnConsole = true
@@ -552,11 +591,12 @@ final class WallpaperPresentationPolicy {
 
     /// Probes exist only while a covered desktop pauses or acts on sound, or while
     /// `keepsCoverageProbes` asks for their occlusion changes (the sign `AppRuleMonitor` takes
-    /// that the app in front lost or regained its windows), so keeping the wallpaper running costs
-    /// no extra windows otherwise. Kept for that alone, a covered probe pauses nothing.
-    private func syncProbes() {
+    /// that the app in front lost or regained its windows), and never while desktop windows are
+    /// withdrawn or unloaded, so keeping the wallpaper running or withdrawn costs no extra windows.
+    /// Kept for that alone, a covered probe pauses nothing.
+    private func syncProbes(hiding: Bool) {
         guard let probes, !observers.isEmpty else { return }
-        if desktopCoveredAction().watchesCoverage || keepsCoverageProbes() {
+        if !hiding && (desktopCoveredAction().watchesCoverage || keepsCoverageProbes()) {
             probes.sync()
         } else {
             probes.removeAll()
@@ -575,7 +615,6 @@ final class WallpaperPresentationPolicy {
                 onAttendanceChanged?()
             }
         }
-        syncProbes()
         if sessionLockStale || sessionLocked || !sessionOnConsole {
             let wasLocked = sessionLocked
             let wasOnConsole = sessionOnConsole
@@ -588,9 +627,37 @@ final class WallpaperPresentationPolicy {
             if wasOnConsole != sessionOnConsole {
                 AppLog.info(sessionOnConsole ? "session is on the console again" : "session switched away from the console")
             }
+            if let probe = displaysAsleepProbe {
+                if !displaysAsleep, sessionLocked || !sessionOnConsole, probe() {
+                    displaysAsleep = true
+                } else if displaysAsleep, unlocked || (!wasOnConsole && sessionOnConsole), !probe() {
+                    displaysAsleep = false
+                }
+            }
         }
         let presentation = resolvedPresentation()
+        let hideWindows = resolvedDesktopWindowsHidden(presentation: presentation)
         let quality = requestedQualityReductions()
+        if desktopWindowsHidden != hideWindows {
+            desktopWindowsHidden = hideWindows
+            AppLog.info(hideWindows ? "desktop windows hidden" : "desktop windows restored")
+            applyDesktopWindowsHidden(hideWindows)
+        }
+        syncProbes(hiding: hideWindows || presentation == .unloaded)
+        if hideWindows {
+            // While desktop windows are intentionally ordered out by this policy, AppKit reports
+            // them invisible/occluded; do not let that pollute per-display occlusion state.
+            settle?.cancel()
+            settle = nil
+            if presentation != globalPresentation {
+                globalPresentation = presentation
+                AppLog.info("presentation \(presentation.logLabel)")
+            }
+            adoptAudio()
+            adopt(quality: quality)
+            deliverPending()
+            return
+        }
         let current = currentSurfaces()
         let hidden = Set(current.filter { !$0.isVisible }.map(\.displayID))
         let known = Set(current.map(\.displayID))
@@ -710,6 +777,15 @@ final class WallpaperPresentationPolicy {
             strongest = max(strongest, .suspended)
         }
         return strongest
+    }
+
+    /// Whether desktop-level windows should be ordered out of WindowServer: always while the
+    /// desktop cannot be seen at all (displays asleep, screen locked, or another user session has
+    /// the console), and additionally whenever any global rule pauses or stops presentation while
+    /// Screen Time compatibility mode is enabled.
+    private func resolvedDesktopWindowsHidden(presentation: GlobalPresentation) -> Bool {
+        if displaysAsleep || sessionLocked || !sessionOnConsole { return true }
+        return hidesWindowsForScreenTime() && presentation != .running
     }
 
     /// The user's mute holds on its own; the rules, a covered desktop and other-app audio each hold

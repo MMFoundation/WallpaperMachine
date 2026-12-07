@@ -42,7 +42,9 @@ pub use owe::scene_demand::{
     SurfaceStopReason,
 };
 pub use owe::scene_registry::SceneRegistry;
-pub use window::{PlaceholderStyle, WallpaperWindow, WallpaperWindowBuilder};
+pub use window::{
+    PlaceholderStyle, WallpaperWindow, WallpaperWindowBuilder, set_desktop_windows_hidden,
+};
 
 #[cfg(feature = "bridge-contract-tests")]
 #[doc(hidden)]

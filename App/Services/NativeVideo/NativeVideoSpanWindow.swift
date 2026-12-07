@@ -103,6 +103,15 @@ extension NativeVideoSpanFollowerWindow: NativeVideoSurface {
         orderFrontRegardless()
     }
 
+    func setHidden(_ hidden: Bool) {
+        guard !stopped else { return }
+        if hidden {
+            orderOut(nil)
+        } else {
+            orderFrontRegardless()
+        }
+    }
+
     func stop() {
         guard !stopped else { return }
         stopped = true

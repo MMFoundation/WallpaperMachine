@@ -14,6 +14,7 @@ lib.filterAttrs (_: value: value != null) {
   "WallpaperMachine.inactivityAction" = config.settings.playback.inactivityAction;
   "WallpaperMachine.inactivityMinutes" = config.settings.playback.inactivityMinutes;
   "WallpaperMachine.playOnlyOnActiveDisplay" = config.settings.playback.playOnlyOnActiveDisplay;
+  "WallpaperMachine.hideWindowsForScreenTime" = config.settings.playback.hideWindowsForScreenTime;
   "WallpaperMachine.wallpapersMuted" = config.settings.playback.muted;
   "WallpaperMachine.writeDesktopPicture" = config.settings.desktopPicture.enable;
   "WallpaperMachine.refreshDesktopPicturePeriodically" =

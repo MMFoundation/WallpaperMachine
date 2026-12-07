@@ -117,6 +117,7 @@ enum WallpaperBackupPreferenceCatalog {
         .value(PlaybackPreferences.inactivityActionKey, .choice(InactivityAction.self)),
         .value(PlaybackPreferences.inactivityMinutesKey, .integer { PlaybackPreferences.inactivityMinuteChoices.contains($0) }),
         .value(PlaybackPreferences.playOnlyOnActiveDisplayKey, .bool),
+        .value(PlaybackPreferences.hideWindowsForScreenTimeKey, .bool),
         .value(PlaybackPreferences.switchTransitionStyleKey, .choice(SwitchTransitionStyle.self)),
         .value(PlaybackPreferences.switchTransitionDurationKey, .number {
             PlaybackPreferences.switchTransitionDurationRange.contains($0)

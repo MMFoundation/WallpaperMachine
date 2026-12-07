@@ -41,9 +41,13 @@ final class AppRuleMonitor {
         ["com.apple.finder", Bundle.main.bundleIdentifier].compactMap { $0 })
 
     /// Whether the monitor has anything to watch for these preferences. Pause on battery is
-    /// watched on mains power too, so unplugging finds the app in front already known.
+    /// watched on mains power too, so unplugging finds the app in front already known. Screen Time
+    /// window hiding also watches the frontmost app so desktop windows withdraw whenever another
+    /// app is in front.
     static func isNeeded(for preferences: PlaybackPreferences) -> Bool {
-        !preferences.appRules.isEmpty || preferences.otherAppInFrontAction.watchesFrontmostApp
+        !preferences.appRules.isEmpty
+            || preferences.otherAppInFrontAction.watchesFrontmostApp
+            || preferences.hidesWindowsForScreenTime
     }
 
     var onChange: (@MainActor () -> Void)?
@@ -198,7 +202,8 @@ final class AppRuleMonitor {
     /// window while another app is in front and the choice watches it: on mains power too for
     /// Pause on battery, so an unplug finds the answer current.
     private func windowsChanged() {
-        guard started, preferences.otherAppInFrontAction.watchesFrontmostApp,
+        guard started,
+              preferences.otherAppInFrontAction.watchesFrontmostApp || preferences.hidesWindowsForScreenTime,
               let frontmost = frontmostBundleID(), !desktopBundleIDs.contains(frontmost) else { return }
         frontmostIsWindowless = !frontmostShowsWindow()
         recompute()
@@ -234,9 +239,13 @@ final class AppRuleMonitor {
         }
         // No app in front (a moment between activations) is not another app, nor is one
         // left in front with every window minimized or closed.
-        if let frontmost, !desktopBundleIDs.contains(frontmost), !frontmostIsWindowless,
-           let action = preferences.otherAppInFrontAction.ruleAction(onBattery: onBattery()) {
-            next.insert(action)
+        if let frontmost, !desktopBundleIDs.contains(frontmost), !frontmostIsWindowless {
+            if let action = preferences.otherAppInFrontAction.ruleAction(onBattery: onBattery()) {
+                next.insert(action)
+            }
+            if preferences.hidesWindowsForScreenTime {
+                next.insert(.pause)
+            }
         }
         publish(next, wallpaperSwitches: nextSwitches)
     }

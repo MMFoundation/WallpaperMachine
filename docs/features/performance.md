@@ -539,6 +539,7 @@ wins. There is no timer and no per-frame check (bridge `tests::playback_reconcil
 | When windows cover the desktop | **Pause**, **Mute**, **Reduce volume**, **Keep running**; Reduce volume uses the level of **Reduce volume to** | Pause |
 | When another app plays sound | **Keep running**, **Reduce volume**, **Mute**, **Pause**; Reduce volume plays wallpapers at **0%** to **100%** of their own volume | Keep running, 30% |
 | When another app is in front | **Keep running**, **Mute**, **Pause**, **Pause on battery** | Keep running |
+| Hide windows for Screen Time | On, Off | Off |
 | When displays sleep | **Pause**, **Stop (free memory)** | Pause |
 | When the Mac is inactive | **Keep running**, **Pause**, **Stop (free memory)**; inactive after **5**, **10**, **15** or **30 minutes** or **1 hour** without input | Keep running, 10 minutes |
 | Only play on the display I’m using | On, Off; shown with two or more displays | Off |
@@ -746,8 +747,34 @@ Pro, two ordinary scenes (3802900973 and 3413921910) drew 1.6 and 2.3 W of GPU p
 (power benchmarking). How much battery
 that keeps depends on the wallpaper and on how much of the time other apps are in front.
 
+**Hide windows for Screen Time** withdraws every desktop-level window the app owns
+(scene, web, video, span, Space replica, coverage probe, desktop widget and notch-mask
+windows) whenever another app is in front or any global rule pauses or stops
+wallpapers, instead of leaving paused windows ordered on screen. Because macOS Screen
+Time attributes app usage whenever an app keeps an on-screen window — including
+desktop-level windows, especially on multi-display setups where one screen remains
+exposed — withdrawing those windows lets macOS stop counting WallpaperMachine while you
+work in other apps or step away. When **Use the wallpaper as the macOS desktop picture**
+is on (the default), the static macOS desktop picture stays visible behind the withdrawn
+windows; clicking the desktop brings Finder to the front and orders the live windows
+back without reloading. If **Use the wallpaper as the macOS desktop picture** is off,
+the row notes that macOS shows the system wallpaper while windows are hidden. The switch
+is off by default, carried in backups, reset by **Reset all settings**, and configured in
+Nix via `settings.playback.hideWindowsForScreenTime`.
+
 **Stop** on display sleep frees renderer memory. The wallpaper is reloaded when the
-display wakes. **Pause** keeps it loaded.
+display wakes. **Pause** keeps it loaded. In both modes — and whenever the Mac sleeps,
+the screen locks or another user takes the console — the app also withdraws all desktop
+windows, coverage probes, desktop widgets and notch masks for the duration of the
+unattended state and restores them on wake, unlock or return to the console.
+`WallpaperPresentationPolicy` checks `DisplayPowerProbe` on startup, wake, screen-list
+changes and lock/unlock transitions so a missed display-sleep or wake notification on
+external monitors does not leave hidden windows stuck in the wrong state. Removing
+coverage probes whenever presentation is globally unloaded or desktop windows are hidden
+ensures no transparent probe window remains on screen during sleep or stop. Note that on
+newer macOS versions, active `AVPlayer` playback while the live video desktop is visible
+may still be reported by macOS's own media usage tracking; pausing or hiding windows
+stops playback too.
 
 **When the Mac is inactive** pauses or stops every wallpaper once the Mac has had no
 keyboard, mouse or trackpad input for the time chosen under **Inactive after**, and

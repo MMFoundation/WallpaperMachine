@@ -81,6 +81,7 @@ let
       inactivityAction = "pause";
       inactivityMinutes = 10;
       playOnlyOnActiveDisplay = true;
+      hideWindowsForScreenTime = true;
       muted = false;
     };
     desktopPicture = {
@@ -112,6 +113,7 @@ let
     "WallpaperMachine.inactivityAction" = "pause";
     "WallpaperMachine.inactivityMinutes" = 10;
     "WallpaperMachine.playOnlyOnActiveDisplay" = true;
+    "WallpaperMachine.hideWindowsForScreenTime" = true;
     "WallpaperMachine.wallpapersMuted" = false;
     "WallpaperMachine.writeDesktopPicture" = false;
     "WallpaperMachine.refreshDesktopPicturePeriodically" = true;

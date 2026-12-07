@@ -44,6 +44,12 @@ struct PlaybackSettingsSection: View {
     note:
       "Clicking the desktop brings Finder to the front, so Finder and this app count as the desktop. Mute and Pause work as they do when another app plays sound. Pause on battery applies only on battery: the wallpaper holds its last frame and plays again when you click the desktop or plug in your Mac."
   )
+  static let hideWindowsForScreenTime = SettingsItem(
+    id: "playback.hide-windows-for-screen-time", section: .playback, group: playback,
+    title: "Hide windows for Screen Time",
+    note:
+      "Hides desktop wallpaper windows behind the macOS desktop picture while another app is in front or the Mac is inactive, so macOS Screen Time stops counting WallpaperMachine. Click the desktop to resume."
+  )
   static let displaySleep = SettingsItem(
     id: "playback.display-sleep", section: .playback, group: playback,
     title: "When displays sleep",
@@ -124,7 +130,8 @@ struct PlaybackSettingsSection: View {
     title: "What these settings change")
 
   static let items = [
-    muteAll, desktopCovered, activeDisplayOnly, otherAudio, otherAudioVolume, otherAppInFront, displaySleep,
+    muteAll, desktopCovered, activeDisplayOnly, otherAudio, otherAudioVolume, otherAppInFront,
+    hideWindowsForScreenTime, displaySleep,
     inactivity,
     inactivityTime, batteryMode, batteryWallpaper, batteryScale,
     batteryFps, reducedQuality, lowBattery, lowBatteryLevel, lowPowerMode, thermal, focus, appRules,
@@ -194,6 +201,9 @@ struct PlaybackSettingsSection: View {
             "otherAppInFrontAction", saved: playback.otherAppInFrontAction,
             options: OtherAppInFrontAction.allCases.map { ($0, $0.title) }
           ) { try await controller.setOtherAppInFrontAction($0) }
+        }
+        SettingsRow(Self.hideWindowsForScreenTime, note: playback.hideWindowsForScreenTimeNote) {
+          SettingsSwitchControl(key: .hideWindowsForScreenTime)
         }
         SettingsRow(Self.displaySleep) {
           menu(

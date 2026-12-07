@@ -1160,6 +1160,14 @@ public protocol WallpaperBridgeProtocol : AnyObject {
     func setBatteryQualityProfile(renderScale: Float, targetFps: UInt32) async throws  -> BridgeSnapshotBundle
 
     /**
+     * Controls whether newly created scene wallpaper windows order themselves
+     * onto screen. While desktop windows are withdrawn (displays asleep,
+     * screen locked, or hidden for Screen Time compatibility), windows created
+     * for a reload stay ordered out until the host restores them.
+     */
+    func setDesktopWindowsHidden(hidden: Bool)
+
+    /**
      * # Errors
      *
      * Returns an error when the wallpaper or display id is unknown.
@@ -3115,6 +3123,19 @@ open func setBatteryQualityProfile(renderScale: Float, targetFps: UInt32)async t
             liftFunc: FfiConverterTypeBridgeSnapshotBundle.lift,
             errorHandler: FfiConverterTypeBridgeError.lift
         )
+}
+
+    /**
+     * Controls whether newly created scene wallpaper windows order themselves
+     * onto screen. While desktop windows are withdrawn (displays asleep,
+     * screen locked, or hidden for Screen Time compatibility), windows created
+     * for a reload stay ordered out until the host restores them.
+     */
+open func setDesktopWindowsHidden(hidden: Bool) {try! rustCall() {
+    uniffi_wallpaper_bridge_fn_method_wallpaperbridge_set_desktop_windows_hidden(self.uniffiClonePointer(),
+        FfiConverterBool.lower(hidden),$0
+    )
+}
 }
 
     /**
@@ -13747,6 +13768,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_battery_quality_profile() != 23514) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_desktop_windows_hidden() != 14469) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_display_config_enabled() != 62288) {

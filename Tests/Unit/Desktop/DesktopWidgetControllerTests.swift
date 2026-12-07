@@ -552,4 +552,35 @@ final class DesktopWidgetControllerTests: XCTestCase {
         XCTAssertNil(fixture.imageStore.loadImage(for: asset),
                      "launch cleanup removes stickers no saved widget references")
     }
+
+    func testPresentationHiddenRemovesWidgetSurfacesSuspendsTimersAndRestoresOnUnhide() throws {
+        let fixture = try makeFixture(screens: [laptop])
+        _ = try fixture.store.add(.time)
+        _ = try fixture.store.add(.battery)
+        _ = try fixture.store.add(.nowPlaying)
+        fixture.controller.start()
+        XCTAssertEqual(fixture.live.count, 3)
+        XCTAssertEqual(fixture.battery.starts, 1)
+        XCTAssertEqual(fixture.mediaProvider.consumers, 1)
+
+        let cancelledBeforeHide = fixture.cancelled
+        fixture.controller.setPresentationHidden(true)
+        XCTAssertTrue(fixture.live.isEmpty, "hiding withdraws every desktop widget window")
+        XCTAssertEqual(fixture.battery.stops, 1)
+        XCTAssertEqual(fixture.mediaProvider.consumers, 0)
+        XCTAssertGreaterThan(fixture.cancelled, cancelledBeforeHide)
+
+        // Screen changes and store updates while hidden must not recreate widget surfaces.
+        let madeWhileHidden = fixture.made.count
+        fixture.screensChanged()
+        _ = try fixture.store.add(.date)
+        XCTAssertEqual(fixture.made.count, madeWhileHidden)
+        XCTAssertTrue(fixture.live.isEmpty)
+
+        // Restoring places all current widgets (including edits made while hidden).
+        fixture.controller.setPresentationHidden(false)
+        XCTAssertEqual(fixture.live.count, 4)
+        XCTAssertEqual(fixture.battery.starts, 2)
+        XCTAssertEqual(fixture.mediaProvider.consumers, 1)
+    }
 }

@@ -338,6 +338,7 @@ final class WallpaperBackupPreferenceCatalogTests: XCTestCase {
                 Refused(20), Refused(10.5), Refused(true),
             ]),
             Row(key: "WallpaperMachine.playOnlyOnActiveDisplay", stored: true, refused: [Refused(NSNumber(value: 1))]),
+            Row(key: "WallpaperMachine.hideWindowsForScreenTime", stored: true, refused: [Refused(NSNumber(value: 1))]),
             Row(key: "WallpaperMachine.switchTransitionStyle", stored: "zoomFade", refused: [Refused("ripple")]),
             Row(key: "WallpaperMachine.switchTransitionDuration", stored: 0.85, alsoRestored: [0.15, 2], refused: [
                 Refused(0.14), Refused(2.01), Refused("0.5"), Refused(true), Refused(Double.nan), Refused(Double.infinity),
@@ -405,6 +406,7 @@ final class WallpaperBackupPreferenceCatalogTests: XCTestCase {
             "WallpaperMachine.displaySpanEnabled",
             "WallpaperMachine.favoriteWallpaperIDs",
             "WallpaperMachine.hideAfterActivating",
+            "WallpaperMachine.hideWindowsForScreenTime",
             "WallpaperMachine.hotKeys",
             "WallpaperMachine.imagePlacements",
             "WallpaperMachine.inactivityAction",

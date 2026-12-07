@@ -16,6 +16,7 @@ private final class FakeStillSpanSurface: StillImageSpanSurface {
     private(set) var appliedImage: CGImage?
     private(set) var appliedSlice: DisplaySpanGeometry.DisplaySlice?
     private(set) var presented = false
+    private(set) var hiddenCalls: [Bool] = []
     private(set) var stopped = false
 
     init(frame: NSRect, displayID: UInt32, windowNumber: Int) {
@@ -35,6 +36,7 @@ private final class FakeStillSpanSurface: StillImageSpanSurface {
         return DisplaySpanGeometry.composePoster(from: appliedImage, slice: appliedSlice)
     }
     func present() { presented = true }
+    func setHidden(_ hidden: Bool) { hiddenCalls.append(hidden) }
     func stop() { stopped = true }
 }
 
@@ -877,5 +879,60 @@ final class DisplaySpanGeometryTests: XCTestCase {
             spanEnabled: true, monitors: monitorsSame, screens: leftScreens)
         XCTAssertNotEqual(topoOff, topoOnRight)
         XCTAssertNotEqual(topoOnRight, topoOnLeft)
+    }
+
+    func testStillImageSpanHostPresentationHiddenHidesAndSuppressesPresentUntilRestored() async throws {
+        let (defaults, _) = try TemporaryDefaults.make(for: self)
+        let spanStore = DisplaySpanStore(defaults: defaults)
+        spanStore.setEnabled(true)
+
+        let sharedCGImage = try makeQuadrantImage(width: 400, height: 200)
+        var surfacesByDisplay: [UInt32: FakeStillSpanSurface] = [:]
+        var nextWindow = 700
+        let displays = [
+            display(1, x: 0, y: 0, w: 1920, h: 1080, scale: 2),
+            display(2, x: 1920, y: 0, w: 1920, h: 1080, scale: 1),
+        ]
+        let host = DisplaySpanStillImageHost(
+            fetch: { [] },
+            screens: { displays.map { ($0.id, $0.frame) } },
+            displayConfiguration: { DisplayConfiguration(displays: displays) },
+            spanStore: spanStore,
+            resolveImageURL: { URL(fileURLWithPath: "/tmp/\($0.wallpaperId).jpg") },
+            decodeImage: { _ in sharedCGImage },
+            makeSurface: { frame, displayID in
+                nextWindow += 1
+                let surface = FakeStillSpanSurface(frame: frame, displayID: displayID, windowNumber: nextWindow)
+                surfacesByDisplay[displayID] = surface
+                return surface
+            })
+        defer { host.shutdown() }
+        host.start()
+
+        let pair = [1, 2].map { id in
+            BridgeWebWallpaper(
+                displayId: UInt32(id), startupRevision: 1, displayKey: "display-\(id)",
+                audioSourceDisplayId: 1, wallpaperId: "image-hidden", title: "Hidden",
+                projectPath: "/tmp/image-hidden", entryFile: "index.html", fps: 60, renderScale: 1,
+                paused: false, volume: 0, muted: true, audioResponseEnabled: false,
+                mediaIntegrationEnabled: false, propertiesJson: "{}")
+        }
+
+        // Start hidden: newly opened surfaces must not present yet.
+        host.setPresentationHidden(true)
+        await host.apply(pair)
+        let s1 = try XCTUnwrap(surfacesByDisplay[1])
+        let s2 = try XCTUnwrap(surfacesByDisplay[2])
+        XCTAssertFalse(s1.presented)
+        XCTAssertFalse(s2.presented)
+
+        // Restore unhides both surfaces; hiding again withdraws them.
+        host.setPresentationHidden(false)
+        XCTAssertEqual(s1.hiddenCalls, [false])
+        XCTAssertEqual(s2.hiddenCalls, [false])
+
+        host.setPresentationHidden(true)
+        XCTAssertEqual(s1.hiddenCalls, [false, true])
+        XCTAssertEqual(s2.hiddenCalls, [false, true])
     }
 }

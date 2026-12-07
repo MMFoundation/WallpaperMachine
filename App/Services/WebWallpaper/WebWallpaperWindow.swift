@@ -10,7 +10,12 @@ protocol WebWallpaperSurface: AnyObject {
     var posterLayer: CALayer? { get }
     func setScreenFrame(_ frame: NSRect)
     func present()
+    func setHidden(_ hidden: Bool)
     func retire()
+}
+
+extension WebWallpaperSurface {
+    func setHidden(_ hidden: Bool) {}
 }
 
 /// Borderless desktop-level window hosting one web wallpaper on one display.
@@ -68,8 +73,9 @@ final class WebWallpaperWindow: NSWindow {
     /// WebKit only hit-tests hover moves for pages whose window is active, and
     /// it derives that from `isKeyWindow`. A desktop window can never really be
     /// key (it must not take keyboard focus from the user's app), so it reports
-    /// key to WebKit alone; AppKit never routes events to it either way.
-    override var isKeyWindow: Bool { true }
+    /// key to WebKit while it is visible and live; AppKit never routes events
+    /// to it either way.
+    override var isKeyWindow: Bool { isVisible && !page.hostSuspended }
 
     /// Desktop windows must cover the whole display, including under the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -79,6 +85,13 @@ extension WebWallpaperWindow: WebWallpaperSurface {
     var posterLayer: CALayer? { contentView?.layer }
     func setScreenFrame(_ frame: NSRect) { setFrame(frame, display: true) }
     func present() { orderFrontRegardless() }
+    func setHidden(_ hidden: Bool) {
+        if hidden {
+            orderOut(nil)
+        } else {
+            orderFrontRegardless()
+        }
+    }
     func retire() { orderOut(nil); close() }
 }
 

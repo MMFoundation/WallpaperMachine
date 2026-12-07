@@ -92,6 +92,9 @@ protocol NativeVideoSurface: AnyObject {
     /// Puts the surface on the desktop. Separate from construction so the
     /// caller decides when a surface becomes visible.
     func present()
+    /// Withdraws (`orderOut`) or restores the surface's desktop window without
+    /// tearing down its player.
+    func setHidden(_ hidden: Bool)
     func stop()
 }
 
@@ -99,6 +102,7 @@ extension NativeVideoSurface {
     func setTrimRange(_ range: VideoTrimRange?) {}
     func setSpanDisplays(_ displays: [DisplayConfiguration.Display], displayID: UInt32) {}
     func clearSpanLayout() {}
+    func setHidden(_ hidden: Bool) {}
 }
 
 /// One desktop window playing a plain local video with the platform player.
@@ -240,6 +244,13 @@ extension NativeVideoWallpaperWindow: NativeVideoSurface {
     func watchNextLoop(_ handler: @escaping @MainActor () -> Void) -> Bool { player.watchNextLoop(handler) }
     func cancelLoopWatch() { player.cancelLoopWatch() }
     func present() { orderFrontRegardless() }
+    func setHidden(_ hidden: Bool) {
+        if hidden {
+            orderOut(nil)
+        } else {
+            orderFrontRegardless()
+        }
+    }
     func stop() {
         player.stop()
         copyLease?.release()

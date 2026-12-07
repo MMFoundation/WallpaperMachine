@@ -268,6 +268,11 @@ extension PanelController {
     try await change { playback.playsOnlyOnActiveDisplay = only }
   }
 
+  /// `hidesWindowsForScreenTime`.
+  func setHidesWindowsForScreenTime(_ hides: Bool) async throws {
+    try await change { playback.hidesWindowsForScreenTime = hides }
+  }
+
   /// `otherAudioAction`.
   func setOtherAudioAction(_ action: OtherAudioAction) async throws {
     try await change { playback.otherAudioAction = action }

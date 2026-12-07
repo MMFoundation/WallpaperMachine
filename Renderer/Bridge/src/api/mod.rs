@@ -2866,6 +2866,15 @@ impl WallpaperBridge {
         }
     }
 
+    /// Controls whether newly created scene wallpaper windows order themselves
+    /// onto screen. While desktop windows are withdrawn (displays asleep,
+    /// screen locked, or hidden for Screen Time compatibility), windows created
+    /// for a reload stay ordered out until the host restores them.
+    #[allow(clippy::unused_self)]
+    pub fn set_desktop_windows_hidden(&self, hidden: bool) {
+        wallpaper_core::set_desktop_windows_hidden(hidden);
+    }
+
     /// # Errors
     ///
     /// Returns an error when the engine cannot shut down active scenes.

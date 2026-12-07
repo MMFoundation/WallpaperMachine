@@ -197,10 +197,15 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
             if posterDelay != .zero { try? await Task.sleep(for: posterDelay) }
             return poster
         }
+        private(set) var hiddenCalls: [Bool] = []
         func present() {
             recorder.presented += 1
             let veiled = posterLayer?.sublayers?.contains { $0.name == SwitchHoldVeil.layerName } == true
             recorder.events.append(veiled ? "present+veil" : "present")
+        }
+        func setHidden(_ hidden: Bool) {
+            hiddenCalls.append(hidden)
+            recorder.events.append(hidden ? "hide" : "unhide")
         }
         func stop() {
             isStopped = true
@@ -3683,6 +3688,26 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         let second = try XCTUnwrap(surfacesMade[7])
         XCTAssertEqual(recorder.events, ["probe", "stop", "make", "present"])
         XCTAssertNil(second.posterLayer?.sublayers)
+    }
+
+    func testPresentationHiddenHidesSurfacesAndSuppressesPresentWhileHidden() async throws {
+        let recorder = Recorder()
+        let host = makeHost(wallpapers: [], recorder: recorder)
+        defer { host.shutdown() }
+        await host.apply([wallpaper(id: "300", admissionKey: 1)])
+        let first = try XCTUnwrap(surfacesMade[7])
+        XCTAssertEqual(recorder.presented, 1)
+
+        host.setPresentationHidden(true)
+        XCTAssertEqual(first.hiddenCalls, [true])
+
+        // Replacing the clip while hidden creates its surface without presenting it on screen.
+        await host.apply([wallpaper(id: "301", admissionKey: 2)])
+        let second = try XCTUnwrap(surfacesMade[7])
+        XCTAssertEqual(recorder.presented, 1, "new native video surfaces stay off-screen while hidden")
+
+        host.setPresentationHidden(false)
+        XCTAssertEqual(second.hiddenCalls, [false])
     }
 
     private final class PosterWorkspace: DesktopPictureWorkspace {

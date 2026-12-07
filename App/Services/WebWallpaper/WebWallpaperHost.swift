@@ -56,6 +56,9 @@ final class WebWallpaperHost {
     private var reconcileRequested = false
     private var applyGeneration: UInt64 = 0
     private var suspended = false
+    /// Set while desktop windows are withdrawn from WindowServer (unattended
+    /// display sleep/lock or Screen Time window hiding).
+    private var presentationHidden = false
     /// Displays suspended on their own, kept apart from the global flag so one
     /// occluded screen cannot suspend a page on a visible screen.
     private var suspendedDisplays: Set<UInt32> = []
@@ -482,7 +485,7 @@ final class WebWallpaperHost {
         // Publish ownership before ordering in; the app pins this window to its assigned Spaces.
         onSurfacesChanged?()
         page.load()
-        window.present()
+        if !presentationHidden { window.present() }
     }
 
     /// The wallpaper each of this host's windows shows, live and kept, by window number.
@@ -631,7 +634,7 @@ final class WebWallpaperHost {
                 // The window opens with the picture it replaces over the page, so that it never
                 // reaches the screen black. The veil is on before `present` orders it in.
                 adoptHeldPicture(into: window, displayID: displayID)
-                window.present()
+                if !presentationHidden { window.present() }
                 AppLog.info("web wallpaper \(wallpaper.wallpaperId) opened on display \(displayID)", load: load)
                 changed = true
             }
@@ -904,6 +907,25 @@ final class WebWallpaperHost {
         }
         refreshPointerMonitor()
         refreshAudioOutputs()
+    }
+
+    /// Withdraws or restores every hosted web wallpaper window (`orderOut` /
+    /// `orderFrontRegardless`) without tearing down the page.
+    func setPresentationHidden(_ hidden: Bool) {
+        guard hidden != presentationHidden else { return }
+        presentationHidden = hidden
+        if hidden {
+            for window in windows.values { window.setHidden(true) }
+            for pages in kept.values {
+                for entry in pages.values { entry.window.setHidden(true) }
+            }
+        } else {
+            // Order kept windows first so the current desktop's active window stays on top.
+            for pages in kept.values {
+                for entry in pages.values { entry.window.setHidden(false) }
+            }
+            for window in windows.values { window.setHidden(false) }
+        }
     }
 
     /// Suspends the page on one display only. A window covering the wallpaper
