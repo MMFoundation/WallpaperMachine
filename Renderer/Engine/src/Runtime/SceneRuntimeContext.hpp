@@ -395,6 +395,12 @@ public:
                                        std::string_view effect_name = {},
                                        std::vector<EffectMaterialPass> passes = {},
                                        bool listed_on_layer = false);
+    /// Makes the material of layer `layer_key` itself (its image, model, or particle material,
+    /// not an effect pass) the `thisObject` of the scripts on its shader constants, as Wallpaper
+    /// Engine's IMaterial, and returns the reference scripts reach it by. It reads and writes
+    /// through `EffectMaterialConstant` and `SetEffectMaterialConstant` at pass 0, is no effect
+    /// of the layer (`getEffect` never lists it), and is empty when `pass` has no material.
+    std::string   RegisterMaterialObject(std::string_view layer_key, EffectMaterialPass pass);
     std::string   EffectObjectName(std::string_view reference) const;
     bool          HasEffectObject(std::string_view reference) const;
     /// What a script reads from, and writes to, `thisObject.visible` of an effect object. A write

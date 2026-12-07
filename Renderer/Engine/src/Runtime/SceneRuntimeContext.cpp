@@ -1864,6 +1864,20 @@ std::string SceneRuntimeContext::RegisterEffectObject(std::string_view layer_key
     return reference;
 }
 
+std::string SceneRuntimeContext::RegisterMaterialObject(std::string_view layer_key,
+                                                        EffectMaterialPass pass) {
+    if (pass.material == nullptr) return {};
+    std::string reference = "material:" + std::to_string(m_next_object_reference++);
+    m_effect_objects.emplace(
+        reference,
+        EffectObject {
+            .layer  = ResolveLayerName(layer_key),
+            .effect = nullptr,
+            .passes = { std::move(pass) },
+        });
+    return reference;
+}
+
 bool SceneRuntimeContext::HasEffectObject(std::string_view reference) const {
     return m_effect_objects.contains(std::string(reference));
 }

@@ -85,6 +85,7 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef) {
   if (layer !== undefined) {
     if (animIndex >= 0) object = animationLayerOf(layerKey, animIndex);
     else if (effectRef === 'particle:') object = particleInstanceObjectOf(layer);
+    else if (effectRef && effectRef.indexOf('material:') === 0) object = layerMaterialObjectOf(layer, effectRef);
     else if (effectRef) object = effectObjectOf(layer, effectRef);
     if (animRef) object = settingObjectOf(object, layer, animRef);
   }

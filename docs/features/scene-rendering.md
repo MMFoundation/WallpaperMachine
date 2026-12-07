@@ -348,7 +348,12 @@ for unknown names, leaving the layer's own properties untouched. A script on an 
 pass's shader constant — including handler-only scripts exporting `init` or
 `applyUserProperties` without `update` — receives that effect as `thisObject` (with
 `getAnimation()` still returning the setting's own timeline when keyed); a script on a
-particle layer's `instanceoverride` receives `thisLayer.instance` as `thisObject`, and
+shader constant of a layer's own material (image, model or particle) receives that material
+as `thisObject`, as Wallpaper Engine's `IMaterial`: reading or writing a name the material
+declares (its material name or a uniform) reads or writes that constant, live, from any
+handler, shadowing a layer property of the same name, while other names still reach the
+layer; a script on a particle layer's `instanceoverride` receives `thisLayer.instance` as
+`thisObject`, and
 handler-only scripts on layer `color`, `alpha`, `brightness` and `parallaxDepth`
 (coercing scalar user properties to `Vec2`/`Vec4` on vector settings) attach and run
 their handlers as well. Material constants retain floating-point storage,

@@ -240,6 +240,26 @@ std::vector<float> ScriptScene::EffectConstant(std::size_t effect, const std::st
     return {};
 }
 
+std::vector<float> ScriptScene::LayerConstant(const std::string& layer, const std::string& uniform, std::size_t slot)
+{
+    if (!ok() || impl_->scene->sceneGraph == nullptr) return {};
+    std::vector<SceneNode*> pending { impl_->scene->sceneGraph.get() };
+    while (!pending.empty()) {
+        SceneNode* node = pending.back();
+        pending.pop_back();
+        if (node->Name() == layer && node->Mesh() != nullptr) {
+            const auto& slots = node->Mesh()->MaterialSlots();
+            if (slot >= slots.size() || slots[slot] == nullptr) return {};
+            const auto& constants = slots[slot]->customShader.constValues;
+            const auto  found     = constants.find(uniform);
+            if (found == constants.end()) return {};
+            return std::vector<float>(found->second.data(), found->second.data() + found->second.size());
+        }
+        for (const auto& child : node->GetChildren()) pending.push_back(child.get());
+    }
+    return {};
+}
+
 std::string MakeWav(double seconds)
 {
     const uint32_t rate    = 8000;
