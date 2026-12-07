@@ -184,9 +184,11 @@ struct LockScreenScene: Codable, Equatable {
   /// Whether a surface already showing `other` can take this scene without a new
   /// renderer. Frame rate, render scale, language, title, pause, media integration and
   /// audio response apply to the running renderer, and the preview path is not read by it.
-  /// The scaling and the position are, like the project, only read when the renderer is built,
-  /// so a change of either replaces it. So are the kind of wallpaper and the file
-  /// a video plays.
+  /// A web project that declares `supportsaudioprocessing` gets the audio response as its
+  /// built-in `audioprocessing` property, so there it travels in `propertiesJSON` like any
+  /// other property change. The scaling and the position are, like the project, only
+  /// read when the renderer is built, so a change of either replaces it. So are the
+  /// kind of wallpaper and the file a video plays.
   func sharesRenderer(with other: LockScreenScene) -> Bool {
     projectPath == other.projectPath && assetsPath == other.assetsPath
       && webEntryFile == other.webEntryFile && propertiesJSON == other.propertiesJSON

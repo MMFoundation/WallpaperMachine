@@ -20,6 +20,9 @@ pub struct ProjectModel {
     pub preview_file: Option<PathBuf>,
     pub entry_file: Option<String>,
     pub properties: Vec<ProjectProperty>,
+    /// `general.supportsaudioprocessing`: the project opts in to Wallpaper
+    /// Engine's per-wallpaper audio-processing toggle.
+    pub supports_audio_processing: bool,
     pub localization: Arc<ProjectLocalization>,
     pub(crate) engine_option_defaults: Option<Arc<EngineOptionsCfg>>,
     /// The parsed filter name while it is absent from the resolved defaults.
@@ -140,6 +143,10 @@ impl ProjectModel {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             properties,
+            supports_audio_processing: general
+                .and_then(|general| general.get("supportsaudioprocessing"))
+                .and_then(Value::as_bool)
+                == Some(true),
             engine_option_defaults,
             unresolved_image_filter,
             localization: Arc::new(

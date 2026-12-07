@@ -10753,10 +10753,13 @@ public struct BridgeWebWallpaper {
     public var mediaIntegrationEnabled: Bool
     /**
      * Wallpaper Engine `applyUserProperties` payload for every user-editable
-     * property, overrides applied over defaults. Each entry is
-     * `{ "value": …, "type": "<authored kind>" }`, plus `"fileFilter"` on
-     * file and directory properties that declared one and `"mode"` on
-     * directory properties.
+     * property, overrides applied over defaults. Each entry is the property as
+     * authored, with its current value: `{ "value": ..., "type": ... }` plus
+     * `text`, `order` and `condition`, a slider's `min`, `max`, `step`,
+     * `precision` and `fraction`, a combo's `options`, and a file or directory's
+     * `fileType`, `fileFilter` and (directories) `mode`. Projects that declare
+     * `supportsaudioprocessing` also get the built-in `"audioprocessing"` bool,
+     * which follows the wallpaper's audio-response setting.
      */
     public var propertiesJson: String
 
@@ -10789,10 +10792,13 @@ public struct BridgeWebWallpaper {
          */mediaIntegrationEnabled: Bool,
         /**
          * Wallpaper Engine `applyUserProperties` payload for every user-editable
-         * property, overrides applied over defaults. Each entry is
-         * `{ "value": …, "type": "<authored kind>" }`, plus `"fileFilter"` on
-         * file and directory properties that declared one and `"mode"` on
-         * directory properties.
+         * property, overrides applied over defaults. Each entry is the property as
+         * authored, with its current value: `{ "value": ..., "type": ... }` plus
+         * `text`, `order` and `condition`, a slider's `min`, `max`, `step`,
+         * `precision` and `fraction`, a combo's `options`, and a file or directory's
+         * `fileType`, `fileFilter` and (directories) `mode`. Projects that declare
+         * `supportsaudioprocessing` also get the built-in `"audioprocessing"` bool,
+         * which follows the wallpaper's audio-response setting.
          */propertiesJson: String) {
         self.displayId = displayId
         self.startupRevision = startupRevision

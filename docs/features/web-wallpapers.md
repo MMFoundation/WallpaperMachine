@@ -159,7 +159,7 @@ installs once per document and marks it with a non-enumerable `window.__mweFontA
 
 | Call into the page | When |
 |---|---|
-| `wallpaperPropertyListener.applyUserProperties({ id: { value } })` | Once after load with every property, then after an Apply with only the properties whose values changed; colors are `"r g b"` floats in 0–1 as in `project.json` |
+| `wallpaperPropertyListener.applyUserProperties({ id: { value, type, … } })` | Once after load with every property, then after an Apply with only the properties whose values changed; colors are `"r g b"` floats in 0–1 as in `project.json` |
 | `wallpaperPropertyListener.applyGeneralProperties({ fps, language })` | Once after load, then when the display's target FPS or the app's resolved lowercase BCP-47 `language` (e.g. `en-us`, `zh-cn`, `ja-jp`) changes; below the rate the page draws at (60 by default) the host also [enforces the limit](#frame-rate-limit) |
 | `wallpaperPropertyListener.setPaused(bool)` | Play/Pause, battery Pause, presentation suspension; the page's cooperative half, the host suspends it as well ([Suspension](#runtime-shape)) |
 | `wallpaperPropertyListener.userDirectoryFilesAddedOrChanged(property, files)` / `userDirectoryFilesRemoved(property, files)` | A watched `fetchall` folder gained or lost files |
@@ -171,6 +171,20 @@ only when the Web payload is exported, so strict comparisons and `switch`
 statements in the page keep working. Property `order`/`index` values are ordering
 hints, not identity: fractional values are preserved and properties that share one
 all stay, in declaration order.
+
+Each property reaches the page as Wallpaper Engine hands it over: its `project.json`
+definition with the current `value` in it. Beside `value` and `type` that is `text`,
+`order` and `condition`, a slider's `min`, `max`, `step`, `precision` and `fraction`,
+a combo's `options` (`{ label, value }`), and a file or directory's authored
+`fileType`. Pages read the definition, not only the value: a combo parser that
+falls back to `options[0]` or a slider clamped to `min`/`max` threw or misread when
+it was missing, and the throw left every property unapplied. A project that declares
+`general.supportsaudioprocessing` also gets Wallpaper Engine's built-in
+`audioprocessing` bool, which it does not list itself; it follows the wallpaper's
+[Audio response](#audio-response) setting, and visualizers that gate drawing on it
+stayed blank without it. Like any property change, turning the setting over rebuilds
+a lock-screen or screen-saver page rather than updating it in place. A property the
+project declares under that id is passed as authored.
 
 Assigning `wallpaperPropertyListener` is not a delivery, as in Wallpaper Engine: the
 host never calls a listener from inside the statement that assigned it, and a
@@ -768,7 +782,7 @@ and not Songti, Segoe UI's digits are PT Sans's at 98.7 percent and the four Lat
 real fonts' digit advance, a page's own `@font-face` of the same name wins, the style comes first in the
 document, subframes get it, an https document does not, and every surface's user scripts hold it) and the bridge contract in
 `Renderer/Bridge/src/tests/` (`apply_options.rs`,
-`quality_settings.rs`, `web_audio_media.rs`); file and directory properties are
+`quality_settings.rs`, `web_audio_media.rs`, `web_property_definitions.rs`); file and directory properties are
 covered under [user files](user-files.md#verification), and the domain inventory is in
 coverage. The held picture over a replacement page is covered
 there with a fake window, and the wait for its first committed frame in

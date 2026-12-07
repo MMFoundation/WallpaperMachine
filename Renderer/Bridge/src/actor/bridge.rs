@@ -84,7 +84,7 @@ use crate::{
     display::{DisplaySelectorExt, DisplaySnapshotExt},
     engine::{
         ActivationInputs, AudioCaptureDemand, AudioGain, EngineFacade, LiveOverlay, LoadJournal,
-        lut_catalog::LutCatalog,
+        WebWallpaperDesc, lut_catalog::LutCatalog,
     },
     library::scan,
     login::LaunchAtLoginController,
@@ -340,14 +340,24 @@ fn web_audio_consumers(
     .unwrap_or(u32::MAX)
 }
 
-/// Adds the authored kind, and the file/directory options, beside a property's
-/// value in an `applyUserProperties` payload.
+/// Wallpaper Engine's built-in audio-processing toggle in an
+/// `applyUserProperties` payload.
 ///
-/// Wallpaper Engine passes the property type through to the page, and a page
-/// cannot act on a file or directory property without it: the value alone says
-/// nothing about whether to screen extensions, nor whether the directory is
-/// pulled from on demand or pushed wholesale.
-fn describe_property_kind(
+/// It is passed only to projects that declare `general.supportsaudioprocessing`,
+/// which do not normally list it among their `properties`; pages that draw audio
+/// gate on it. The wallpaper's audio-response setting stands in for it, and a
+/// property the project does declare under this id is passed as authored.
+const AUDIO_PROCESSING_PROPERTY: &str = "audioprocessing";
+
+/// Adds the authored definition beside a property's value in an
+/// `applyUserProperties` payload.
+///
+/// Wallpaper Engine hands the page each property as its project.json entry with
+/// the current `value` in it, and pages read from that: a combo's `options`, a
+/// slider's `min` and `max`. The type matters most for files and directories,
+/// where the value alone says nothing about whether to screen extensions, nor
+/// whether the directory is pulled from on demand or pushed wholesale.
+fn describe_property(
     property: &ProjectProperty,
     entry: &mut serde_json::Map<String, serde_json::Value>,
 ) {
@@ -368,22 +378,70 @@ fn describe_property_kind(
         "type".to_string(),
         serde_json::Value::String(kind.to_string()),
     );
+    // `json!` turns a non-finite number into null rather than failing.
+    let _ = entry.insert("order".to_string(), serde_json::json!(property.order));
+    if !property.label_html.is_empty() {
+        let _ = entry.insert("text".to_string(), serde_json::json!(property.label_html));
+    }
+    if let Some(condition) = &property.condition {
+        let _ = entry.insert("condition".to_string(), serde_json::json!(condition));
+    }
+    describe_property_metadata(&property.metadata, entry);
+}
 
-    let (filter, mode) = match &property.metadata {
-        PropertyMetadata::File { filter } => (Some(filter), None),
-        PropertyMetadata::Directory { filter, mode } => (Some(filter), Some(*mode)),
-        _ => return,
-    };
+fn describe_property_metadata(
+    metadata: &PropertyMetadata,
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    match metadata {
+        PropertyMetadata::Slider { min, max, step, precision, fraction } => {
+            entry.extend([
+                ("min".to_string(), serde_json::json!(min)),
+                ("max".to_string(), serde_json::json!(max)),
+                ("step".to_string(), serde_json::json!(step)),
+                ("precision".to_string(), serde_json::json!(precision)),
+                ("fraction".to_string(), serde_json::json!(fraction)),
+            ]);
+        }
+        PropertyMetadata::Combo { options } => {
+            let options = options
+                .iter()
+                .map(|option| serde_json::json!({ "label": option.label, "value": option.json_value }))
+                .collect::<Vec<_>>();
+            let _ = entry.insert("options".to_string(), serde_json::Value::Array(options));
+        }
+        PropertyMetadata::File { filter } => {
+            describe_file_property(filter.raw.as_deref(), filter.media, None, entry);
+        }
+        PropertyMetadata::Directory { filter, mode } => {
+            describe_file_property(filter.raw.as_deref(), filter.media, Some(*mode), entry);
+        }
+        _ => {}
+    }
+}
+
+fn describe_file_property(
+    raw: Option<&str>,
+    media: FileMedia,
+    mode: Option<DirectoryMode>,
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+) {
     // Absent when the project declared nothing, so a page can tell "any file"
-    // from a filter this build happened to fall back to.
-    if filter.is_some_and(|filter| filter.raw.is_some()) {
-        let media = match filter.map(|filter| filter.media) {
-            Some(FileMedia::Video) => "video",
+    // from a filter this build happened to fall back to. `fileType` is the
+    // authored key a Wallpaper Engine page reads; `fileFilter` is the media
+    // kind this build resolved it to, which the host reads.
+    if let Some(raw) = raw {
+        let media = match media {
+            FileMedia::Video => "video",
             _ => "image",
         };
         let _ = entry.insert(
             "fileFilter".to_string(),
             serde_json::Value::String(media.to_string()),
+        );
+        let _ = entry.insert(
+            "fileType".to_string(),
+            serde_json::Value::String(raw.to_string()),
         );
     }
     if let Some(mode) = mode {
@@ -1309,13 +1367,18 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .collect()
     }
 
+    fn web_properties_json_for(&self, desc: &WebWallpaperDesc) -> String {
+        self.web_properties_json(&desc.wallpaper_id, &desc.properties, desc.audio_response_enabled)
+    }
+
     fn web_properties_json(
         &self,
         wallpaper_id: &str,
         properties: &BTreeMap<String, PropertyValue>,
+        audio_processing: bool,
     ) -> String {
         let model = self.state.project_models.get(wallpaper_id);
-        let properties = properties
+        let mut properties = properties
             .iter()
             .map(|(id, value)| {
                 let mut entry = serde_json::Map::new();
@@ -1323,13 +1386,21 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                     model.properties.iter().find(|property| property.id == *id)
                 }) {
                     let _ = entry.insert("value".to_string(), property.web_value(value));
-                    describe_property_kind(property, &mut entry);
+                    describe_property(property, &mut entry);
                 } else {
                     let _ = entry.insert("value".to_string(), value.to_json());
                 }
                 (id.clone(), serde_json::Value::Object(entry))
             })
             .collect::<serde_json::Map<_, _>>();
+        if model.is_some_and(|model| model.supports_audio_processing)
+            && !properties.contains_key(AUDIO_PROCESSING_PROPERTY)
+        {
+            let _ = properties.insert(
+                AUDIO_PROCESSING_PROPERTY.to_string(),
+                serde_json::json!({ "value": audio_processing, "type": "bool" }),
+            );
+        }
         serde_json::Value::Object(properties).to_string()
     }
 
@@ -1360,8 +1431,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                     .into_os_string()
                     .into_string()
                     .map_err(|_| BridgeError::invalid_input("web wallpaper path is not UTF-8"))?;
-                let properties_json =
-                    self.web_properties_json(&desc.wallpaper_id, &desc.properties);
+                let properties_json = self.web_properties_json_for(&desc);
                 let render_scale = self.effective_render_scale_for_wallpaper(&desc.wallpaper_id);
                 let media_integration_enabled = self
                     .state
@@ -1438,7 +1508,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             .map(|property| (property.id.clone(), property.effective_value(&overrides)))
             .collect::<BTreeMap<_, _>>();
         let properties_json = if entry.kind == BridgeWallpaperKind::Webpage {
-            self.web_properties_json(wallpaper_id, &properties)
+            self.web_properties_json(wallpaper_id, &properties, config.audio.response_enabled)
         } else {
             let values = properties.iter().map(|(id, value)| (id.clone(), value.to_json()))
                 .collect::<serde_json::Map<_, _>>();
@@ -1676,8 +1746,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
                 })?
                 .title
                 .clone();
-            let properties_json =
-                self.web_properties_json(&desc.wallpaper_id, &desc.properties);
+            let properties_json = self.web_properties_json_for(&desc);
             let media_integration_enabled = inputs
                 .wallpapers
                 .get(&desc.wallpaper_id)
