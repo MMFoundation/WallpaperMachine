@@ -2029,6 +2029,7 @@ std::string EffectPassUniform(const SceneRuntimeContext::EffectMaterialPass& pas
 std::string FormatWideShaderValue(const ShaderValue& value) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
+    out.precision(std::numeric_limits<float>::max_digits10);
     for (std::size_t i = 0; i < value.size(); ++i) {
         if (i > 0) out << ' ';
         out << value[i];

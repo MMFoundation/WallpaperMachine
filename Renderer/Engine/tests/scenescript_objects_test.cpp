@@ -717,14 +717,15 @@ constexpr const char* kMaterialColorScript = R"JS(
 let custom = false;
 const fallback = new Vec3(0.75, 0.5, 1);
 let chosen = fallback.copy();
+function check(ok, msg) { if (!ok) throw new Error(msg); }
 export function applyUserProperties(userProperties) {
   if (userProperties.custom_colors != undefined) custom = userProperties.custom_colors;
   if (userProperties.schemecolor != undefined) chosen = userProperties.schemecolor;
   thisObject.background_color = custom ? chosen.copy() : fallback.copy();
-  if (!(thisObject.background_color instanceof Vec3)) throw new Error('expected the constant back as a Vec3');
-  if (thisObject.name !== thisLayer.name) throw new Error('names the material lacks reach the layer');
-  if (!('background_color' in thisObject)) throw new Error('a declared constant is in thisObject');
-  if ('not_a_constant' in thisObject) throw new Error('an undeclared name is not in thisObject');
+  check(thisObject.background_color instanceof Vec3, 'expected the constant back as a Vec3');
+  check(thisObject.name === thisLayer.name, 'names the material lacks reach the layer');
+  check('background_color' in thisObject, 'a declared constant is in thisObject');
+  check(!('not_a_constant' in thisObject), 'an undeclared name is not in thisObject');
   thisObject.origin = new Vec3(64, 32, 0);
 }
 )JS";
