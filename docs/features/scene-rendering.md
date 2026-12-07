@@ -347,10 +347,12 @@ aliases (reversing `rad2deg` on reads) and fall back to a script-owned property 
 for unknown names, leaving the layer's own properties untouched. A script on an effect
 pass's shader constant — including handler-only scripts exporting `init` or
 `applyUserProperties` without `update` — receives that effect as `thisObject` (with
-`getAnimation()` still returning the setting's own timeline when keyed); a script on a
-shader constant of a layer's own material (image, model or particle) receives that material
+`getAnimation()` still returning the setting's own timeline when keyed); a property script on a
+shader constant of a layer's own material (image, model or particle — excluding scene-event
+scripts using `engine.on`/`scene.on`/`thisScene.on` without `update`, which attach as
+layer-keyed scene scripts) receives that material
 as `thisObject`, as Wallpaper Engine's `IMaterial`: reading or writing a name the material
-declares (its material name or a uniform) reads or writes that constant, live, from any
+declares (its material name or a uniform, including shader-default-only uniforms) reads or writes that constant, live, from any
 handler, shadowing a layer property of the same name, while other names still reach the
 layer; a script on a particle layer's `instanceoverride` receives `thisLayer.instance` as
 `thisObject`, and

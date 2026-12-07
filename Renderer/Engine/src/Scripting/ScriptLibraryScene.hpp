@@ -636,19 +636,26 @@ function effectObjectOf(layer, reference) {
 // that material, as Wallpaper Engine's IMaterial. A name the material declares (its material name
 // or a uniform) reads and writes the constant, live, from any handler; every other name is the
 // layer's, so a script that writes `thisObject.scale` there still moves the layer.
+var layerMaterialCache = new WeakMap();
 function layerMaterialObjectOf(layer, reference) {
-  var found = effectCache.get(reference);
+  var perLayer = layerMaterialCache.get(layer);
+  if (perLayer === undefined) {
+    perLayer = Object.create(null);
+    layerMaterialCache.set(layer, perLayer);
+  }
+  var found = perLayer[reference];
   if (found !== undefined) return found;
+  var constants = new Set(n.materialConstantNames(reference, 0));
   found = new Proxy(layer, {
     get: function (obj, prop) {
-      if (typeof prop === 'string') {
+      if (typeof prop === 'string' && constants.has(prop)) {
         var live = n.materialConstant(reference, 0, prop);
-        if (live !== undefined) return constantValueOf(live, null, prop);
+        return live !== undefined ? constantValueOf(live, null, prop) : undefined;
       }
       return Reflect.get(obj, prop);
     },
     set: function (obj, prop, value) {
-      if (typeof prop === 'string' && n.materialConstant(reference, 0, prop) !== undefined) {
+      if (typeof prop === 'string' && constants.has(prop)) {
         var floats = materialConstantFloats(value);
         if (floats.length > 0) n.setMaterialConstant(reference, 0, prop, floats);
         return true;
@@ -656,12 +663,11 @@ function layerMaterialObjectOf(layer, reference) {
       return Reflect.set(obj, prop, value);
     },
     has: function (obj, prop) {
-      return (typeof prop === 'string' && n.materialConstant(reference, 0, prop) !== undefined) ||
-        Reflect.has(obj, prop);
+      return (typeof prop === 'string' && constants.has(prop)) || Reflect.has(obj, prop);
     }
   });
   nativeLifetimes.set(found, nativeLifetimes.get(layer));
-  effectCache.set(reference, found);
+  perLayer[reference] = found;
   return found;
 }
 function particleInstanceObjectOf(layer) {

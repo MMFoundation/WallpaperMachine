@@ -2012,15 +2012,53 @@ bool SceneRuntimeContext::RunEffectFunction(std::string_view effect_reference, s
 namespace
 {
 // The uniform an effect pass's constant `name` stands for: a material name through the shader's
-// annotations, or a uniform the material holds a value for. Empty when it is neither.
+// annotations, a uniform the material holds a value for, or a shader-declared default uniform.
+// Empty when it is none of those.
 std::string EffectPassUniform(const SceneRuntimeContext::EffectMaterialPass& pass, std::string_view name) {
-    if (const auto alias = pass.aliases.find(std::string(name)); alias != pass.aliases.end()) {
-        return alias->second;
+    const std::string key(name);
+    if (const auto alias = pass.aliases.find(key); alias != pass.aliases.end()) return alias->second;
+    if (pass.material->customShader.constValues.contains(key)) return key;
+    const auto* shader = pass.material->customShader.shader.get();
+    if (shader != nullptr && shader->default_uniforms.contains(key)) return key;
+    for (const auto& [_, target] : pass.aliases) {
+        if (target == key) return key;
     }
-    if (pass.material->customShader.constValues.contains(std::string(name))) return std::string(name);
     return {};
 }
+
+void WriteShaderValueToDynamicValue(DynamicValue& target, const ShaderValue& value) {
+    const std::size_t n = value.size();
+    if (n == 1) {
+        if (target.getType() == DynamicValue::Boolean) target.update(value[0] != 0.0f);
+        else if (target.getType() == DynamicValue::Int) target.update(static_cast<int>(value[0]));
+        else target.update(value[0]);
+    } else if (n == 2) {
+        target.update(linalg::Vector2f(value[0], value[1]));
+    } else if (n == 3) {
+        target.update(linalg::Vector3f(value[0], value[1], value[2]));
+    } else if (n >= 4) {
+        target.update(linalg::Vector4f(value[0], value[1], value[2], value[3]));
+    }
+}
 } // namespace
+
+std::vector<std::string> SceneRuntimeContext::EffectMaterialConstantNames(
+    std::string_view reference, std::size_t pass_index) const {
+    const auto found = m_effect_objects.find(std::string(reference));
+    if (found == m_effect_objects.end() || pass_index >= found->second.passes.size()) return {};
+    const auto& pass = found->second.passes[pass_index];
+    if (pass.material == nullptr) return {};
+    std::unordered_set<std::string> names;
+    for (const auto& [alias, uniform] : pass.aliases) {
+        names.insert(alias);
+        names.insert(uniform);
+    }
+    for (const auto& [uniform, _] : pass.material->customShader.constValues) names.insert(uniform);
+    if (const auto* shader = pass.material->customShader.shader.get(); shader != nullptr) {
+        for (const auto& [uniform, _] : shader->default_uniforms) names.insert(uniform);
+    }
+    return { names.begin(), names.end() };
+}
 
 std::vector<float> SceneRuntimeContext::EffectMaterialConstant(std::string_view reference,
                                                                std::size_t pass_index,
@@ -2083,7 +2121,9 @@ bool SceneRuntimeContext::SetEffectMaterialConstant(std::string_view reference,
     for (auto& binding : m_material_constants) {
         if (binding.material.lock() == pass.material && binding.name == uniform &&
             binding.value != nullptr) {
-            binding.cached_value        = pass.material->customShader.constValues[uniform];
+            const auto& written = pass.material->customShader.constValues[uniform];
+            if (binding.animation == nullptr) WriteShaderValueToDynamicValue(*binding.value, written);
+            binding.cached_value        = written;
             binding.cached_value_valid  = true;
             binding.observed_generation = binding.value->Generation();
         }

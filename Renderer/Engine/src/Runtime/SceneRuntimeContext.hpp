@@ -417,8 +417,12 @@ public:
     /// The constant `name` (a material name or a uniform) of an effect pass's material as it
     /// holds it now: what the scene or a script set, else the shader's default; empty when the
     /// pass has no such constant.
-    std::vector<float> EffectMaterialConstant(std::string_view reference, std::size_t pass_index,
-                                              std::string_view name) const;
+    std::vector<float>       EffectMaterialConstant(std::string_view reference, std::size_t pass_index,
+                                                    std::string_view name) const;
+    /// Declared material-constant names (aliases, authored constants, and shader defaults) on
+    /// `pass_index`, cached once by `layerMaterialObjectOf` so layer-property lookups skip native.
+    std::vector<std::string> EffectMaterialConstantNames(std::string_view reference,
+                                                         std::size_t pass_index) const;
     /// Reads a material property alias directly from an effect (the first pass defining `name`),
     /// reversing `rad2deg` on scalar angles to match `SetEffectMaterialProperty`.
     std::vector<float> EffectMaterialProperty(std::string_view reference,

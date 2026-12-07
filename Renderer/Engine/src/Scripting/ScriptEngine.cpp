@@ -1102,7 +1102,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(light) X(setLight) X(soundMember) X(setSoundMember) X(cameraTransforms) X(setCameraTransforms) \
     X(sceneGeneral) X(setSceneGeneral) X(hasParticles) X(particle) X(particleInstance) X(setParticleInstance) \
     X(modelDataCreate) X(modelDataUpdate) X(modelDataDestroy) X(modelDataLayer) X(cursorData) X(materialConstant) \
-    X(waiting)
+    X(materialConstantNames) X(waiting)
 
 enum NativeId : int
 {
@@ -2488,6 +2488,14 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         if (values.empty()) return JS_UNDEFINED;
         JSValue out = JS_NewArray(ctx);
         for (uint32_t i = 0; i < values.size(); ++i) JS_SetPropertyUint32(ctx, out, i, JS_NewFloat64(ctx, values[i]));
+        return out;
+    }
+    case kNative_materialConstantNames: {
+        const double index = num(1);
+        JSValue      out   = JS_NewArray(ctx);
+        if (rt_ == nullptr || index < 0) return out;
+        const auto names = rt_->EffectMaterialConstantNames(str(0), static_cast<std::size_t>(index));
+        for (uint32_t i = 0; i < names.size(); ++i) JS_SetPropertyUint32(ctx, out, i, text(names[i]));
         return out;
     }
     case kNative_effectMaterialProperty: {
