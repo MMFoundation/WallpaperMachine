@@ -2026,6 +2026,16 @@ std::string EffectPassUniform(const SceneRuntimeContext::EffectMaterialPass& pas
     return {};
 }
 
+std::string FormatWideShaderValue(const ShaderValue& value) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (i > 0) out << ' ';
+        out << value[i];
+    }
+    return out.str();
+}
+
 void WriteShaderValueToDynamicValue(DynamicValue& target, const ShaderValue& value) {
     const std::size_t n = value.size();
     if (n == 1) {
@@ -2036,8 +2046,10 @@ void WriteShaderValueToDynamicValue(DynamicValue& target, const ShaderValue& val
         target.update(linalg::Vector2f(value[0], value[1]));
     } else if (n == 3) {
         target.update(linalg::Vector3f(value[0], value[1], value[2]));
-    } else if (n >= 4) {
+    } else if (n == 4) {
         target.update(linalg::Vector4f(value[0], value[1], value[2], value[3]));
+    } else if (n > 4) {
+        target.update(FormatWideShaderValue(value));
     }
 }
 } // namespace

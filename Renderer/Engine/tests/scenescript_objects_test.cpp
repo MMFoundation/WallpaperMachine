@@ -713,9 +713,7 @@ void main() {
     return "models/scripted_material.json";
 }
 
-void PublishScriptedMaterialScene(ScenePackage& package)
-{
-    Json background = ScriptedValue(R"JS(
+constexpr const char* kMaterialColorScript = R"JS(
 let custom = false;
 const fallback = new Vec3(0.75, 0.5, 1);
 let chosen = fallback.copy();
@@ -729,27 +727,47 @@ export function applyUserProperties(userProperties) {
   if ('not_a_constant' in thisObject) throw new Error('an undeclared name is not in thisObject');
   thisObject.origin = new Vec3(64, 32, 0);
 }
-)JS", "0.75 0.5 1");
-    Json zoom = ScriptedValue(R"JS(
+)JS";
+
+constexpr const char* kMaterialZoomScript = R"JS(
 export function applyUserProperties(userProperties) {
   if (userProperties.depth !== undefined) thisObject.Zoom = 0.5 + userProperties.depth;
 }
-)JS", 0.65);
-    const auto model = AddScriptedMaterialModel(package, { { "background_color", background }, { "Zoom", zoom } });
+)JS";
+
+constexpr const char* kVoidUpdateMaterialScript = R"JS(
+let calls = 0;
+export function update(value) {
+  calls += 1;
+  if (calls === 1) {
+    if (Math.abs(thisObject.g_Zoom - 0.65) > 1e-4) throw new Error('expected default g_Zoom');
+    thisObject.g_Zoom = 0.85;
+    thisObject.background_color = new Vec3(0.25, 0.5, 0.75);
+  } else if (Math.abs(value.x - 0.25) > 1e-4) {
+    throw new Error('expected retained value on next update: ' + value.x);
+  }
+}
+)JS";
+
+void PublishScriptedMaterialScene(ScenePackage& package)
+{
+    Json       background = ScriptedValue(kMaterialColorScript, "0.75 0.5 1");
+    Json       zoom       = ScriptedValue(kMaterialZoomScript, 0.65);
+    const auto model      = AddScriptedMaterialModel(package, { { "background_color", background }, { "Zoom", zoom } });
     Publish(package, { PlainImage(model, 1, "backdrop") },
             { { "custom_colors", BoolProperty(false) },
               { "schemecolor", ColorProperty("0.25 0.5 1") },
               { "depth", SliderProperty(0.25, 0.0, 1.0) } });
 }
 
-void ExpectBackdropColor(ScriptScene& scene, float r, float g, float b)
+void ExpectBackdropColor(ScriptScene& scene, const std::vector<float>& expected)
 {
-    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Background"), (std::vector<float> { r, g, b }));
+    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Background"), expected);
 }
 
-void ExpectBackdropZoom(ScriptScene& scene, float expected)
+void ExpectBackdropZoom(ScriptScene& scene, const std::vector<float>& expected)
 {
-    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Zoom"), (std::vector<float> { expected }));
+    EXPECT_EQ(scene.LayerConstant("backdrop", "g_Zoom"), expected);
 }
 } // namespace
 
@@ -767,8 +785,8 @@ TEST(ScriptMaterialObject, AHandlerOnlyScriptOnALayersOwnConstantWritesTheMateri
     ASSERT_TRUE(scene.ok()) << scene.error();
     scene.Tick(2);
     EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
-    ExpectBackdropColor(scene, 1.0f, 0.25f, 0.0f);
-    ExpectBackdropZoom(scene, 0.75f);
+    ExpectBackdropColor(scene, { 1.0f, 0.25f, 0.0f });
+    ExpectBackdropZoom(scene, { 0.75f });
     EXPECT_EQ(scene.Origin("backdrop"), (std::array<float, 3> { 64.0f, 32.0f, 0.0f }));
 }
 
@@ -789,16 +807,16 @@ TEST(ScriptMaterialObject, EditingPropertiesUpdatesALayersOwnMaterialConstantsAn
     ASSERT_TRUE(scene.SetProperty("custom_colors", true));
     ASSERT_TRUE(scene.SetProperty("schemecolor", "0 1 0.5"));
     scene.Tick();
-    ExpectBackdropColor(scene, 0.0f, 1.0f, 0.5f);
+    ExpectBackdropColor(scene, { 0.0f, 1.0f, 0.5f });
 
     ASSERT_TRUE(scene.SetProperty("custom_colors", false));
     scene.Tick();
-    ExpectBackdropColor(scene, 0.75f, 0.5f, 1.0f);
+    ExpectBackdropColor(scene, { 0.75f, 0.5f, 1.0f });
 
     ASSERT_TRUE(scene.SetProperty("depth", 0.5));
     scene.Tick(3);
-    ExpectBackdropZoom(scene, 1.0f);
-    ExpectBackdropColor(scene, 0.75f, 0.5f, 1.0f);
+    ExpectBackdropZoom(scene, { 1.0f });
+    ExpectBackdropColor(scene, { 0.75f, 0.5f, 1.0f });
     EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
 }
 
@@ -808,26 +826,14 @@ TEST(ScriptMaterialObject, EditingPropertiesUpdatesALayersOwnMaterialConstantsAn
 TEST(ScriptMaterialObject, VoidUpdateHandlerKeepsOwnConstantWriteAndResolvesDefaultOnlyUniform)
 {
     ScenePackage package;
-    Json background = ScriptedValue(R"JS(
-let calls = 0;
-export function update(value) {
-  calls += 1;
-  if (calls === 1) {
-    if (Math.abs(thisObject.g_Zoom - 0.65) > 1e-4) throw new Error('expected default g_Zoom');
-    thisObject.g_Zoom = 0.85;
-    thisObject.background_color = new Vec3(0.25, 0.5, 0.75);
-  } else if (Math.abs(value.x - 0.25) > 1e-4) {
-    throw new Error('expected retained value on next update: ' + value.x);
-  }
-}
-)JS", "1 1 1");
-    const auto model = AddScriptedMaterialModel(package, { { "background_color", background } });
+    Json         background = ScriptedValue(kVoidUpdateMaterialScript, "1 1 1");
+    const auto   model      = AddScriptedMaterialModel(package, { { "background_color", background } });
     Publish(package, { PlainImage(model, 1, "backdrop") });
 
     ScriptScene scene(package);
     ASSERT_TRUE(scene.ok()) << scene.error();
     scene.Tick(3);
     EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
-    ExpectBackdropColor(scene, 0.25f, 0.5f, 0.75f);
-    ExpectBackdropZoom(scene, 0.85f);
+    ExpectBackdropColor(scene, { 0.25f, 0.5f, 0.75f });
+    ExpectBackdropZoom(scene, { 0.85f });
 }
