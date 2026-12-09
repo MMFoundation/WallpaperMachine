@@ -158,8 +158,8 @@ extension PanelController {
   }
 
   /// The problem report of an installed wallpaper: GitHub's bug report form with the app version,
-  /// the backend drawing it, whether playback is paused, the properties changed from their defaults when its options are the
-  /// ones loaded, the files a scene lacks when its compatibility check found any, and `failure`
+  /// the backend drawing it, whether playback is paused, the properties changed from their defaults and the Wallpaper Engine
+  /// options in effect when its options are the ones loaded, the files a scene lacks when its compatibility check found any, and `failure`
   /// when applying it just failed. Nil for a wallpaper that is not installed or when the repository
   /// address cannot carry the draft.
   func issueReportURL(for id: String, failure: String? = nil) -> URL? {
@@ -171,6 +171,7 @@ extension PanelController {
       renderers: LibraryIssueReport.renderers(for: id, in: store.settingsSnapshot),
       paused: isPlaybackPaused,
       properties: options?.properties ?? [],
+      engineOptions: options?.engineOptions?.rows ?? [],
       missingFiles: checked.first { $0.id == "missingFiles" }?.missingFiles ?? [])
   }
 

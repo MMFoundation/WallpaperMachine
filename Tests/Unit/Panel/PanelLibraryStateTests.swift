@@ -535,6 +535,47 @@ final class PanelLibraryStateTests: PanelTestCase {
     XCTAssertTrue(lines[1].hasSuffix("(not applied)"), lines[1])
   }
 
+  /// A Workshop preset's colours are the wallpaper's defaults, so they are what the report must
+  /// carry even though nothing was changed; an option that acts on nothing is noise.
+  func testTheReportListsTheWallpaperEngineOptionsInEffect() throws {
+    let preset: [BridgeEngineOptionId: BridgePropertyValue] = [
+      .colorEnabled: .bool(value: true), .saturation: .number(value: 12), .hueShift: .number(value: 0),
+      .imageFilter: .string(value: "lutx32_amber"),
+    ]
+    var rows = BridgeSnapshotFixtures.engineOptions(values: preset, staged: [.contrast]).rows
+    for index in rows.indices where preset[rows[index].id] != nil {
+      rows[index].defaultValue = rows[index].value
+      rows[index].modified = false
+    }
+    let contrast = try XCTUnwrap(rows.firstIndex { $0.id == .contrast })
+    rows[contrast].value = .number(value: 65)
+
+    XCTAssertEqual(
+      LibraryIssueReport.engineOptionLines(rows),
+      [
+        "- `wec_e`: true (default: true)", "- `wec_con`: 65 (default: 50) (not applied)",
+        "- `wec_sa`: 12 (default: 12)", "- `wec_hue`: 0 (default: 0)",
+        "- `wcc_v`: lutx32_amber (default: lutx32_amber)",
+      ], "at its default a preset's option is listed; brightness, strength, flip and rate change nothing")
+
+    let off = try XCTUnwrap(rows.firstIndex { $0.id == .colorEnabled })
+    rows[off].value = .bool(value: false)
+    let sliders: Set<BridgeEngineOptionId> = [.contrast, .saturation, .hueShift]
+    for index in rows.indices where sliders.contains(rows[index].id) {
+      rows[index].enabled = false
+    }
+    XCTAssertEqual(
+      LibraryIssueReport.engineOptionLines(rows),
+      ["- `wec_e`: false (default: true)", "- `wcc_v`: lutx32_amber (default: lutx32_amber)"],
+      "the preset's colours turned off is the fact; sliders that act on nothing are left out")
+    XCTAssertEqual(LibraryIssueReport.engineOptionLines(BridgeSnapshotFixtures.engineOptions().rows), [])
+
+    let url = LibraryIssueReport.url(for: row("rain"), engineOptions: rows, version: "1.0")
+    let items = try XCTUnwrap(URLComponents(url: XCTUnwrap(url), resolvingAgainstBaseURL: false)?.queryItems)
+    let details = try XCTUnwrap(items.first { $0.name == "app-details" }?.value)
+    XCTAssertTrue(details.contains("**Wallpaper Engine options:**\n- `wec_e`: false (default: true)"), details)
+  }
+
   func testTheChangedPropertyListIsCappedAndCountsTheRest() {
     let changed = (0..<25).map {
       PanelPropertyContext.property("p\($0)", .slider, .number(value: 1), defaultValue: .number(value: 0))

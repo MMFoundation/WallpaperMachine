@@ -662,7 +662,11 @@ wallpaper holds one frame, which reads like a stalled renderer) and, when its op
 changed from the author's defaults pre-filled: each with its value and default, marked not
 applied only while the change still waits for **Apply changes** (a change that was applied is
 what the wallpaper uses), at most 20 with the rest counted. Typed text and the paths of chosen
-files are not included, only that they were changed. When the inspector's
+files are not included, only that they were changed. Wallpaper Engine's own options in effect
+(color adjustments, image filter, flip, mouse parallax and playback rate) are listed the same
+way under the names Wallpaper Engine's project files use (`wec_hue`, `wcc_v`…): each one whose
+value changes the picture or is not its default, so a Workshop preset's colors are in the report
+even when nothing was changed, and an option its switch disables is left out. When the inspector's
 [Compatibility check](wallpaper-properties.md#compatibility-check) of the wallpaper found files
 the scene refers to that are not installed, the report lists each one's path and the layer that
 asked for it. The fields the form requires (what the

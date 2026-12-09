@@ -13,11 +13,15 @@ enum LibraryIssueReport {
   ///     a renderer that stopped.
   ///   - properties: Its property rows, when the panel has them; the ones changed from the author's
   ///     default are listed (see `changedProperties(_:)`).
+  ///   - engineOptions: Wallpaper Engine's own option rows for it (colour adjustments, image filter,
+  ///     flip, mouse parallax, playback rate), when the panel has them; the ones in effect that
+  ///     change the picture are listed (see `engineOptionLines(_:)`).
   ///   - missingFiles: The files the scene names and lacks, from the last compatibility check of it.
   ///   - version: The running app's version; "unknown" when the bundle has none.
   static func url(
     for row: LibraryRow, failure: String? = nil, renderers: [String] = [], paused: Bool = false,
-    properties: [BridgePropertyDescriptor] = [], missingFiles: [MissingSceneFile] = [],
+    properties: [BridgePropertyDescriptor] = [], engineOptions: [BridgeEngineOptionRow] = [],
+    missingFiles: [MissingSceneFile] = [],
     version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
       as? String
   ) -> URL? {
@@ -28,6 +32,8 @@ enum LibraryIssueReport {
     if let failure { facts.append("**Error:** \(failure)") }
     let changed = changedProperties(properties)
     if !changed.isEmpty { facts.append(contentsOf: ["**Changed properties:**"] + changed) }
+    let options = engineOptionLines(engineOptions)
+    if !options.isEmpty { facts.append(contentsOf: ["**Wallpaper Engine options:**"] + options) }
     if !missingFiles.isEmpty {
       let listed = missingFiles.prefix(changedPropertyLimit).map { file in
         "- `\(file.path)`" + (file.layer.isEmpty ? "" : " (layer “\(file.layer)”)")
@@ -65,6 +71,38 @@ enum LibraryIssueReport {
     }
     guard lines.count > changedPropertyLimit else { return lines }
     return lines.prefix(changedPropertyLimit) + ["- and \(lines.count - changedPropertyLimit) more"]
+  }
+
+  /// One line for each of Wallpaper Engine's own options that changes the picture, under the name
+  /// Wallpaper Engine's project files use for it, so a reference frame can be taken with the same
+  /// options. An option is listed when its value is not the one that changes nothing, or is not
+  /// its default: a Workshop preset's colours are the wallpaper's defaults, so a row at its default
+  /// still counts, and so does a preset's option the user turned back off. An option its switch
+  /// disables (a colour slider while the colour options are off) acts on nothing and is left out.
+  /// A value that waits for Apply changes is marked not applied, as in `changedProperties(_:)`.
+  static func engineOptionLines(_ rows: [BridgeEngineOptionRow]) -> [String] {
+    rows.compactMap { row in
+      let (name, neutral) = engineOption(row.id)
+      guard row.enabled, row.value != neutral || row.value != row.defaultValue else { return nil }
+      let shown = "\(text(row.value)) (default: \(text(row.defaultValue)))"
+      return "- `\(name)`: \(shown)\(row.staged ? " (not applied)" : "")"
+    }
+  }
+
+  /// The name a Wallpaper Engine project file gives an option, and the value that changes nothing.
+  private static func engineOption(_ id: BridgeEngineOptionId) -> (name: String, neutral: BridgePropertyValue) {
+    switch id {
+    case .colorEnabled: ("wec_e", .bool(value: false))
+    case .brightness: ("wec_brs", .number(value: 50))
+    case .contrast: ("wec_con", .number(value: 50))
+    case .saturation: ("wec_sa", .number(value: 50))
+    case .hueShift: ("wec_hue", .number(value: 50))
+    case .imageFilter: ("wcc_v", .string(value: ""))
+    case .filterStrength: ("wcc_amt", .number(value: 100))
+    case .flipHorizontal: ("alignmentfliph", .bool(value: false))
+    case .mouseParallax: ("cameraparallax", .bool(value: true))
+    case .playbackRate: ("rate", .number(value: 100))
+    }
   }
 
   /// A value the way a project file writes it: numbers without a locale and with every digit, so
