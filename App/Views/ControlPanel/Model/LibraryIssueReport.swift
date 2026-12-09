@@ -78,32 +78,45 @@ enum LibraryIssueReport {
   /// options. An option is listed when its value is not the one that changes nothing, or is not
   /// its default: a Workshop preset's colours are the wallpaper's defaults, so a row at its default
   /// still counts, and so does a preset's option the user turned back off. An option its switch
-  /// disables (a colour slider while the colour options are off) acts on nothing and is left out.
+  /// disables (a colour slider while the colour options are off) acts on nothing and is left out,
+  /// unless that switch still waits for Apply changes: until then the picture on screen uses it.
   /// A value that waits for Apply changes is marked not applied, as in `changedProperties(_:)`.
   static func engineOptionLines(_ rows: [BridgeEngineOptionRow]) -> [String] {
-    rows.compactMap { row in
-      let (name, neutral) = engineOption(row.id)
-      guard row.enabled, row.value != neutral || row.value != row.defaultValue else { return nil }
-      let shown = "\(text(row.value)) (default: \(text(row.defaultValue)))"
-      return "- `\(name)`: \(shown)\(row.staged ? " (not applied)" : "")"
+    let waiting = Set(rows.filter(\.staged).map(\.id))
+    return rows.compactMap { row in
+      engineOptions[row.id].flatMap { engineOptionLine(row, $0, waiting: waiting) }
     }
   }
 
-  /// The name a Wallpaper Engine project file gives an option, and the value that changes nothing.
-  private static func engineOption(_ id: BridgeEngineOptionId) -> (name: String, neutral: BridgePropertyValue) {
-    switch id {
-    case .colorEnabled: ("wec_e", .bool(value: false))
-    case .brightness: ("wec_brs", .number(value: 50))
-    case .contrast: ("wec_con", .number(value: 50))
-    case .saturation: ("wec_sa", .number(value: 50))
-    case .hueShift: ("wec_hue", .number(value: 50))
-    case .imageFilter: ("wcc_v", .string(value: ""))
-    case .filterStrength: ("wcc_amt", .number(value: 100))
-    case .flipHorizontal: ("alignmentfliph", .bool(value: false))
-    case .mouseParallax: ("cameraparallax", .bool(value: true))
-    case .playbackRate: ("rate", .number(value: 100))
-    }
+  private static func engineOptionLine(
+    _ row: BridgeEngineOptionRow, _ option: EngineOption, waiting: Set<BridgeEngineOptionId>
+  ) -> String? {
+    let acts = row.enabled || option.switchedBy.map(waiting.contains) == true
+    guard acts, row.value != option.neutral || row.value != row.defaultValue else { return nil }
+    let shown = "\(text(row.value)) (default: \(text(row.defaultValue)))"
+    return "- `\(option.name)`: \(shown)\(row.staged ? " (not applied)" : "")"
   }
+
+  /// What the report knows of one option: the name a Wallpaper Engine project file gives it, the
+  /// value that changes nothing, and the option that enables it when another one does.
+  private struct EngineOption {
+    let name: String
+    let neutral: BridgePropertyValue
+    var switchedBy: BridgeEngineOptionId?
+  }
+
+  private static let engineOptions: [BridgeEngineOptionId: EngineOption] = [
+    .colorEnabled: EngineOption(name: "wec_e", neutral: .bool(value: false)),
+    .brightness: EngineOption(name: "wec_brs", neutral: .number(value: 50), switchedBy: .colorEnabled),
+    .contrast: EngineOption(name: "wec_con", neutral: .number(value: 50), switchedBy: .colorEnabled),
+    .saturation: EngineOption(name: "wec_sa", neutral: .number(value: 50), switchedBy: .colorEnabled),
+    .hueShift: EngineOption(name: "wec_hue", neutral: .number(value: 50), switchedBy: .colorEnabled),
+    .imageFilter: EngineOption(name: "wcc_v", neutral: .string(value: "")),
+    .filterStrength: EngineOption(name: "wcc_amt", neutral: .number(value: 100), switchedBy: .imageFilter),
+    .flipHorizontal: EngineOption(name: "alignmentfliph", neutral: .bool(value: false)),
+    .mouseParallax: EngineOption(name: "cameraparallax", neutral: .bool(value: true)),
+    .playbackRate: EngineOption(name: "rate", neutral: .number(value: 100)),
+  ]
 
   /// A value the way a project file writes it: numbers without a locale and with every digit, so
   /// the option can be set again exactly, a colour as three numbers.

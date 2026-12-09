@@ -666,7 +666,8 @@ files are not included, only that they were changed. Wallpaper Engine's own opti
 (color adjustments, image filter, flip, mouse parallax and playback rate) are listed the same
 way under the names Wallpaper Engine's project files use (`wec_hue`, `wcc_v`…): each one whose
 value changes the picture or is not its default, so a Workshop preset's colors are in the report
-even when nothing was changed, and an option its switch disables is left out. When the inspector's
+even when nothing was changed. An option its switch disables is left out, unless turning that
+switch off still waits for **Apply changes**. When the inspector's
 [Compatibility check](wallpaper-properties.md#compatibility-check) of the wallpaper found files
 the scene refers to that are not installed, the report lists each one's path and the layer that
 asked for it. The fields the form requires (what the
