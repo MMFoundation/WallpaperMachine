@@ -19,6 +19,10 @@ enum PanelImageSource: Hashable, Sendable {
   case pixivThumbnail(URL)
   /// Artwork an author's property label shows. Only the fixed list of image hosts is read.
   case propertyImage(URL)
+  /// A wallpaper's still from `WallpaperStillStore`: how it last looked on a desktop, larger than
+  /// its preview file. The file must be one of the store's own JPEGs, directly in its folder;
+  /// `stamp` moves when the still is replaced.
+  case wallpaperStill(file: URL, stamp: UInt64)
 
   fileprivate var cacheKey: String {
     switch self {
@@ -27,6 +31,7 @@ enum PanelImageSource: Hashable, Sendable {
     case .steamThumbnail(let url): "steam|\(url.absoluteString)"
     case .pixivThumbnail(let url): "pixiv|\(url.absoluteString)"
     case .propertyImage(let url): "property|\(url.absoluteString)"
+    case .wallpaperStill(let file, let stamp): "still|\(stamp)|\(file.path)"
     }
   }
 }
@@ -72,6 +77,8 @@ final class PanelImagePipeline {
   let propertyImages: PropertyImageCache
   /// Resolved on each request, so a library root that moves (a test's temporary home) is followed.
   private let libraryRoot: @Sendable () -> URL
+  /// The folder `wallpaperStill` sources must lie in, resolved on each request like the library's.
+  private let stillRoot: @Sendable () -> URL
   private let memory: NSCache<NSString, DecodedPanelImage>
   /// Covers that could not be made, by source: they show the downsampled preview instead and
   /// are not asked for again until their stamp, and so their key, changes.
@@ -90,6 +97,7 @@ final class PanelImagePipeline {
       sourceByteLimit: LibraryPreviewFetcher.maximumBytes),
     propertyImages: PropertyImageCache = PropertyImageCache(),
     libraryRoot: @escaping @Sendable () -> URL = { ClientPaths.libraryURL },
+    stillRoot: @escaping @Sendable () -> URL = { ClientPaths.wallpaperStillCacheURL },
     memory: NSCache<NSString, DecodedPanelImage> = NSCache()
   ) {
     self.thumbnailCache = thumbnailCache
@@ -97,6 +105,7 @@ final class PanelImagePipeline {
     self.libraryThumbnailCache = libraryThumbnailCache
     self.propertyImages = propertyImages
     self.libraryRoot = libraryRoot
+    self.stillRoot = stillRoot
     self.memory = memory
     memory.totalCostLimit = Self.memoryLimit
   }
@@ -147,7 +156,7 @@ final class PanelImagePipeline {
     case .propertyImage(let url):
       guard PropertyImageCache.allowedURL(url) else { throw Failure.refused }
       data = try await propertyImages.image(for: url).data
-    case .libraryCover, .pixivThumbnail:
+    case .libraryCover, .pixivThumbnail, .wallpaperStill:
       throw Failure.notAnimated
     }
     try Task.checkCancellation()
@@ -189,6 +198,30 @@ final class PanelImagePipeline {
     case .propertyImage(let url):
       guard PropertyImageCache.allowedURL(url) else { throw Failure.refused }
       return try await propertyImages.image(for: url).data
+    case .wallpaperStill(let file, _):
+      return try await wallpaperStillData(file)
+    }
+  }
+
+  /// The bytes of one of `WallpaperStillStore`'s JPEGs. Anything that is not a regular `.jpg`
+  /// directly in the store's folder, or is larger than a still can be, is refused.
+  private func wallpaperStillData(_ file: URL) async throws -> Data {
+    let root = stillRoot()
+    do {
+      return try await Task.detached(priority: .utility) {
+        let folder = root.resolvingSymlinksInPath().standardizedFileURL
+        let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+        let values = try resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard resolved.deletingLastPathComponent().path == folder.path,
+          resolved.pathExtension == WallpaperStillStore.fileExtension,
+          values.isRegularFile == true, let size = values.fileSize, size > 0, size <= 16 * 1024 * 1024
+        else { throw Failure.refused }
+        return try Data(contentsOf: resolved)
+      }.value
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      throw Failure.refused
     }
   }
 

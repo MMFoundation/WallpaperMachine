@@ -51,6 +51,7 @@
 | [features/telemetry.md](features/telemetry.md) | Opt-in performance telemetry |
 | [features/updates.md](features/updates.md) | Signed Sparkle updates |
 | [features/user-files.md](features/user-files.md) | Managed copies of user-chosen property files |
+| [features/wallpaper-carousel.md](features/wallpaper-carousel.md) | Overlay of slanted preview cards for picking a wallpaper |
 | [features/wallpaper-properties.md](features/wallpaper-properties.md) | Inspector properties, presets and placement |
 | [features/wallpaper-switching.md](features/wallpaper-switching.md) | Seamless switch-hold transitions |
 | [features/web-wallpapers.md](features/web-wallpapers.md) | HTML/JS wallpapers and host protocol |

@@ -11,6 +11,10 @@ for them.
 - [Live preview](wallpaper-properties.md#live-preview) runs an installed project in its
   own window and temporary website data store, with independent playback and
   default mute. It never replaces the desktop page or its stored state.
+- With the user's go-ahead, a page that was never on a desktop is also loaded once, out of
+  sight and off the network, for a
+  [still of it](wallpaper-carousel.md#web-pages) the wallpaper carousel draws. It shares the
+  preview's page: muted, with a temporary website data store, apart from the desktop page.
 - Web wallpapers import, download and apply like scene and video wallpapers, and
   their user properties (combos, sliders, colors, text, booleans) are edited in the
   same inspector. Apply pushes the committed values into the running page.

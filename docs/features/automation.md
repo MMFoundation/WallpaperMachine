@@ -138,6 +138,7 @@ over 2 MiB, or holds more than 64 displays is still dropped whole.
 | Toggle desktop widgets | App Intents and global shortcuts only (no link): temporarily hides all desktop widgets or shows them again without altering individual widget settings. |
 | Toggle desktop icons | App Intents and global shortcuts only (never exposed to links): shows or hides Finder's desktop icons, restarting Finder to apply the change. |
 | Presentation mode | App Intents and global shortcuts only (no link): pauses playback, mutes wallpapers, and hides desktop widgets, restoring each prior state when turned off. Hiding Finder's desktop icons is strictly opt-in and off by default (`WallpaperMachine.presentationHidesDesktopIcons`), because it restarts Finder. |
+| Wallpaper carousel | Global shortcuts and the menu bar only (no link, no App Intent): opens the [wallpaper carousel](wallpaper-carousel.md) over a display, or closes it when it is open. With no display named it opens over the one under the pointer when that can be switched, otherwise over the target display. |
 | Open | Brings up the control panel, on Installed, Steam Workshop (`page=discover`), pixiv or Settings when named. |
 | Remove from display | Menu bar only, with no link: takes whatever the named display shows off it and leaves it empty, so its playlist waits ([a display you cleared](playlists.md#a-display-you-cleared)). It takes the display's turn in the command queue and removes what the display shows then; an empty display is left as it is. |
 
@@ -156,11 +157,13 @@ the foot of the menu bar menu; the Shortcuts app shows its own.
 
 **Settings → Keyboard shortcuts** records one shortcut each for
 **Play or pause wallpapers**, **Mute or unmute wallpapers**, **Previous wallpaper**, **Next wallpaper**, **Random wallpaper** (from every
-wallpaper, on the target display), **Open the control panel**, **Toggle desktop widgets**, **Toggle desktop icons**, and **Presentation mode**, plus optional per-layout shortcuts for saved display layouts.
+wallpaper, on the target display), **Open the control panel**, **Toggle desktop widgets**, **Toggle desktop icons**, **Presentation mode**, and **Wallpaper carousel** ([the carousel](wallpaper-carousel.md)), plus optional per-layout shortcuts for saved display layouts.
 None is set until recorded, so the app never takes a combination another app
 expects. **Record…** takes the next key pressed in that row (Escape alone, or
 moving focus away, gives up); the key must be held with ⌘, ⌥ or ⌃, except F13
-to F20, which type nothing and may stand alone. The recorder takes the key's
+to F20, which type nothing and may stand alone. Tab can be used with ⌥ or ⌃ (⌥Tab suits
+the [wallpaper carousel](wallpaper-carousel.md)), never with ⌘: ⌘Tab is the system's app
+switcher. Escape, Delete and the numeric keypad cannot be used. The recorder takes the key's
 position (`NSEvent.keyCode`, which is Carbon's virtual key code), which
 `GlobalHotKeys.hotKey(keyCode:modifierFlags:)` checks against the keys a shortcut
 may use, so a shortcut stays on the same key whatever the keyboard layout. One
@@ -260,7 +263,8 @@ wallpapermachine://open?page=settings
 there is no per-display or per-wallpaper mute link, and no link that sets a volume.
 Desktop icons (which restart Finder), desktop widgets, presentation mode, volume and favorite
 toggles are never exposed through `wallpapermachine://` links; use Shortcuts or global
-keyboard shortcuts instead.
+keyboard shortcuts instead. The wallpaper carousel has no link either, so a web page cannot
+cover a display; a keyboard shortcut or the menu bar opens it.
 
 `display=all` is accepted by `apply` only and cannot be a display's own selector
 (`primary`, a number or `identity:{…}`); `next`, `previous`, `random` and `playlist` treat it as

@@ -298,6 +298,9 @@ final class DesktopWallpaperSync {
     var desktopPosters: @MainActor (String) -> [String: Data] = { _ in [:] }
     /// A poster was taken from a surface on a display, for the scope it was taken in.
     var onPosterAccepted: (@MainActor (String, DesktopPosterScope, Data) -> Void)?
+    /// A poster settled for a wallpaper, under the rules `settledPosters` keeps one by: the
+    /// wallpaper's id and the poster's JPEG.
+    var onPosterSettled: (@MainActor (String, Data) -> Void)?
     /// The settled posters kept for wallpapers that come back; nil keeps none and reuses none.
     var settledPosters: DesktopSettledPosterStore?
     /// What a surface's poster would show now, or nil when that cannot be told (its wallpaper
@@ -878,6 +881,7 @@ final class DesktopWallpaperSync {
         guard let keepable, let store = settledPosters,
               isSettled(keepable.look, requested: keepable.requested, surface: surface) else { return }
         store.store(poster, for: keepable.look)
+        onPosterSettled?(keepable.look.wallpaperID, poster)
     }
 
     /// Only the newest frame of a surface still on screen may become its poster.

@@ -222,6 +222,10 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     var onFailure: (@MainActor (String) -> Void)?
     var onLoaded: (@MainActor () -> Void)?
     var onLoading: (@MainActor () -> Void)?
+    /// A content rule list the page's owner added blocked a load the page asked for. Only the
+    /// still renderer adds one (`WebStillOffline`), to keep a page drawn in the background off
+    /// the network, and it gives no still of a page that was denied something.
+    var onLoadBlocked: (@MainActor (URL) -> Void)?
 
     /// Which of the page's own media listeners a payload belongs to. Kept as a
     /// plain slot name so this file never has to know what a media property or
@@ -1238,6 +1242,17 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
             return
         }
         decisionHandler(action.request.url?.standardizedFileURL == entryURL.standardizedFileURL ? .allow : .cancel)
+    }
+
+    /// WebKit tells its navigation delegate what a content rule list did to a load through this
+    /// method, which has no public counterpart. Where a later WebKit no longer calls it, the
+    /// still renderer is left with what the page itself shows of its remote loads.
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String,
+                 performedAction action: NSObject, for url: URL) {
+        let blocked = NSSelectorFromString("blockedLoad")
+        guard action.responds(to: blocked), action.value(forKey: "blockedLoad") as? Bool == true else { return }
+        onLoadBlocked?(url)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

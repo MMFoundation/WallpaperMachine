@@ -50,6 +50,12 @@ enum AutomationCommand: Equatable, Sendable {
     /// widgets, and hides Finder icons only when explicitly opted in), restoring prior state on exit.
     /// Internal / App Intents / Global Hotkeys only; refused from external links.
     case togglePresentationMode
+    /// Opens the wallpaper carousel over `display`, or closes it when it is open: the wallpapers
+    /// that can play as a row of cards to pick one from (`WallpaperCarouselOverlay`). With no
+    /// display named it opens over the one under the pointer when that can be switched, otherwise
+    /// over the target display. A keyboard shortcut and the menu bar send it; it has no link, so a
+    /// web page cannot cover a display.
+    case showCarousel(display: String?)
     /// Brings up the control panel, on one of its pages when named.
     case open(page: Page?)
 

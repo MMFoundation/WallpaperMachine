@@ -61,6 +61,8 @@ extension PanelController {
     }
     defaults.removeObject(forKey: PanelPreferences.hideAfterActivatingKey)
     PanelPreferences.setLibraryPreviewsOnHover(nil, in: defaults)
+    // The question is asked again after the next use of the carousel; the stills made stay.
+    stillRendering?.reset()
     MenuBarIconVisibility.save(true, in: defaults)
     StatusItemClick.save(.panel, in: defaults)
     MenuBarEnergyPreference.save(false, in: defaults)

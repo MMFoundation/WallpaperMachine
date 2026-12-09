@@ -65,7 +65,7 @@ struct ControlPanelView: View {
   init(
     store: BridgeStore, navigation: ControlPanelNavigation, workshop: WorkshopStore,
     pixiv: PixivStore, updater: SoftwareUpdateStatus, imports: LibraryImportStore,
-    linkedFolders: LinkedFolderCoordinator? = nil,
+    linkedFolders: LinkedFolderCoordinator? = nil, stillRendering: WallpaperStillBaker? = nil,
     defaults: UserDefaults = ClientPreferences.defaults, appLanguage: AppLanguageStore? = nil,
     searchTranslation: WorkshopSearchTranslator? = nil
   ) {
@@ -73,7 +73,8 @@ struct ControlPanelView: View {
       store: store, navigation: navigation, workshop: workshop, pixiv: pixiv, updater: updater,
       imports: imports, linkedFolders: linkedFolders, defaults: defaults, appLanguage: appLanguage, automations: .shared,
       solarLocationTracker: .shared,
-      displayLayouts: .shared, spaces: .shared, searchTranslation: searchTranslation)
+      displayLayouts: .shared, spaces: .shared, searchTranslation: searchTranslation,
+      stillRendering: stillRendering)
     // The panel's strings follow the language of the store the controller was built over.
     PanelLocale.shared.bind(to: controller.appLanguage)
     _controller = State(initialValue: controller)

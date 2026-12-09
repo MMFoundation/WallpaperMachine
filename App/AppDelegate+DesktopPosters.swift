@@ -69,6 +69,10 @@ extension AppDelegate {
         }
         // A wallpaper that comes back with the same look gets its settled poster back.
         sync.settledPosters = makeSettledPosters()
+        // The same settled frame, scaled down, is the wallpaper's still wherever it is drawn large.
+        sync.onPosterSettled = { [weak self] wallpaperID, poster in
+            self?.wallpaperStills.keepDesktopPoster(poster, of: wallpaperID)
+        }
         sync.posterLook = { [weak self] surface in self?.desktopPosterLook(surface) }
         sync.refreshesPeriodically = PlaybackPreferences.shared.refreshesDesktopPicturePeriodically
         sync.start()
@@ -583,13 +587,18 @@ extension AppDelegate {
         return posters
     }
 
-    /// Lets go of the settled posters of wallpapers that left the library.
+    /// Lets go of the settled posters and the stills of wallpapers that left the library.
     func retainSettledPosters() {
-        guard let store, let posters = settledPosters, store.libraryLoadState == .loaded else { return }
+        guard let store, store.libraryLoadState == .loaded else { return }
         let library = Set(store.librarySnapshot.wallpapers.map(\.id))
         guard library != settledPosterLibrary else { return }
         settledPosterLibrary = library
-        posters.retain(wallpaperIDs: library)
+        settledPosters?.retain(wallpaperIDs: library)
+        // Stills outlive a launch, so a library that reads as empty because its drive is away
+        // must not cost every one of them.
+        if !library.isEmpty, LibraryDriveStatus.shared.disconnectedRoot == nil {
+            wallpaperStills.retain(wallpaperIDs: library)
+        }
     }
 
     /// What the current snapshot shows on the displays, as far as desktop posters are concerned.

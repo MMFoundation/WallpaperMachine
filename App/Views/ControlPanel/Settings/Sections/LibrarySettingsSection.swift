@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings › Library & Steam: where wallpapers live, the folders the library follows, SteamCMD, the shared scene resources, the
-/// Workshop updates check, how many downloads run at once, and the Steam account.
+/// Workshop updates check, how many downloads run at once, background rendering of sharper previews, and the Steam account.
 struct LibrarySettingsSection: View {
   private static let folder = SettingsItem.Group("folder")
   private static let linked = SettingsItem.Group("linked-folders", title: "Linked folders")
@@ -9,6 +9,7 @@ struct LibrarySettingsSection: View {
   private static let scene = SettingsItem.Group("scene", title: "Shared scene resources")
   private static let updates = SettingsItem.Group("updates", title: "Workshop updates")
   private static let downloads = SettingsItem.Group("downloads", title: "Downloads")
+  private static let previews = SettingsItem.Group("previews", title: "Sharper previews")
   private static let account = SettingsItem.Group("account")
 
   static let libraryFolder = SettingsItem(
@@ -77,6 +78,13 @@ struct LibrarySettingsSection: View {
       "Steam ended one of the sessions, so downloads run one at a time until you reopen the app."
     ])
 
+  static let stillRendering = SettingsItem(
+    id: "library.still-rendering", section: .library, group: previews,
+    title: "Render sharper previews in the background",
+    note:
+      "Draws each wallpaper once, out of sight, and keeps a sharp picture of it for the wallpaper carousel. Web wallpapers are drawn without internet access. It uses the GPU while it runs, and waits while the Mac is on battery, in Low Power Mode or hot.",
+    keywords: ["Wallpaper carousel", "Pause", "Resume"])
+
   static let steamAccount = SettingsItem(
     id: "library.steam-account", section: .library, group: account, title: "Steam account",
     note: "You sign in when a download starts.", keywords: ["Log out…", "Not signed in"])
@@ -91,8 +99,10 @@ struct LibrarySettingsSection: View {
 
   static let items = [
     libraryFolder, linkedFolders, steamStatus, steamActions, steamCandidate, sceneStatus, sceneActions,
-    updatesDaily, updatesCheck, downloadsAtOnce, steamAccount, workshopAccount, context,
+    updatesDaily, updatesCheck, downloadsAtOnce, stillRendering, steamAccount, workshopAccount, context,
   ]
+
+  @Environment(PanelController.self) private var controller
 
   var body: some View {
     SettingsPage(.library) {
@@ -102,6 +112,9 @@ struct LibrarySettingsSection: View {
       SettingsGroup(Self.scene, in: .library) { LibrarySceneRows() }
       SettingsGroup(Self.updates, in: .library) { LibraryUpdatesRows() }
       SettingsGroup(Self.downloads, in: .library) { LibraryDownloadsRow() }
+      if controller.stillRenderingRow != nil {
+        SettingsGroup(Self.previews, in: .library) { LibraryStillRenderingRow() }
+      }
       SettingsGroup(Self.account, in: .library) {
         LibraryAccountRow()
         LibraryWorkshopAccountRow()
@@ -111,6 +124,51 @@ struct LibrarySettingsSection: View {
     // Row buttons, menus and switches share one size across Settings, the left-aligned action
     // rows (SteamCMD, scene resources) included.
     .controlSize(.small)
+  }
+}
+
+// MARK: - Sharper previews
+
+/// The switch that allows rendering a still of each wallpaper in the background, how far the
+/// rendering is, and Pause or Resume while wallpapers are left.
+private struct LibraryStillRenderingRow: View {
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    if let row = controller.stillRenderingRow {
+      DisplaysRow(
+        item: LibrarySettingsSection.stillRendering, details: row.status.map { [$0] } ?? [], labelsControl: false
+      ) {
+        HStack(spacing: 8) {
+          if row.offersPause {
+            Button {
+              controller.launch(PanelActionCoordinator.key("stillRenderingPause"), policy: .latestWins) {
+                try await controller.setStillRenderingPaused(!row.isPaused)
+              }
+            } label: {
+              if row.isPaused { Text("Resume") } else { Text("Pause") }
+            }
+            .buttonStyle(.panelSecondary(size: .small))
+            .accessibilityIdentifier("library.still-rendering.pause")
+          }
+          Toggle(
+            noLabel,
+            isOn: Binding(
+              get: { row.isOn },
+              set: { on in
+                controller.launch(PanelActionCoordinator.key("stillRendering"), policy: .latestWins) {
+                  try await controller.setStillRendering(on)
+                }
+              })
+          )
+          .labelsHidden()
+          .toggleStyle(.switch)
+          .accessibilityLabel(Text("Render sharper previews in the background"))
+          .accessibilityIdentifier("library.still-rendering.toggle")
+        }
+      }
+      .announcesChanges(of: row.status)
+    }
   }
 }
 

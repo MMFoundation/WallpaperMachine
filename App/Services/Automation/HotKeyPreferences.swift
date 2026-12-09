@@ -4,6 +4,7 @@ import Foundation
 enum HotKeyAction: String, CaseIterable, Sendable {
     case togglePlayback, toggleMute, previousWallpaper, nextWallpaper, randomWallpaper, openControlPanel
     case toggleDesktopWidgets, toggleDesktopIcons, togglePresentationMode
+    case showCarousel
 
     var command: AutomationCommand {
         switch self {
@@ -16,6 +17,7 @@ enum HotKeyAction: String, CaseIterable, Sendable {
         case .toggleDesktopWidgets: .toggleDesktopWidgets
         case .toggleDesktopIcons: .toggleDesktopIcons
         case .togglePresentationMode: .togglePresentationMode
+        case .showCarousel: .showCarousel(display: nil)
         }
     }
 
@@ -31,6 +33,7 @@ enum HotKeyAction: String, CaseIterable, Sendable {
         case .toggleDesktopWidgets: 7
         case .toggleDesktopIcons: 8
         case .togglePresentationMode: 9
+        case .showCarousel: 10
         }
     }
 
@@ -45,6 +48,7 @@ enum HotKeyAction: String, CaseIterable, Sendable {
         case .toggleDesktopWidgets: String(localized: "Toggle desktop widgets")
         case .toggleDesktopIcons: String(localized: "Toggle desktop icons")
         case .togglePresentationMode: String(localized: "Presentation mode")
+        case .showCarousel: String(localized: "Wallpaper carousel")
         }
     }
 }

@@ -57,7 +57,9 @@ enum LibraryResolution {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private static func localFile(_ value: Any?, folder: URL) -> URL? {
+    /// The regular file a manifest names inside `folder`, or nil for a name that is absolute,
+    /// leaves the folder (through `..` or a symlink) or is not a file.
+    static func localFile(_ value: Any?, folder: URL) -> URL? {
         guard let name = value as? String, !name.isEmpty, !name.hasPrefix("/"), !name.contains("\0") else { return nil }
         let root = folder.resolvingSymlinksInPath().standardizedFileURL
         let file = root.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL

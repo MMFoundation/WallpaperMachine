@@ -17,8 +17,12 @@ struct FeatureIntroduction: Equatable, Sendable {
     static let desktopWidgets = FeatureIntroduction(
         id: "desktopWidgets", lastVersionWithout: SemanticVersion("1.10.0")!)
 
+    /// The wallpaper carousel came after 1.18.2.
+    static let wallpaperCarousel = FeatureIntroduction(
+        id: "wallpaperCarousel", lastVersionWithout: SemanticVersion("1.18.2")!)
+
     /// Every introduction, the one to show first first.
-    static let all: [FeatureIntroduction] = [.desktopWidgets]
+    static let all: [FeatureIntroduction] = [.desktopWidgets, .wallpaperCarousel]
 }
 
 /// What decides whether a launch introduces a feature, and remembers the answer.

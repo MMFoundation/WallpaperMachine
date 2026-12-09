@@ -263,7 +263,10 @@ Each poster is a second decode of a few frames and is counted as
   first), forgets a wallpaper that leaves the library, and is emptied when the app
   starts, since files or settings may have changed while it was not running.
   `WALLPAPER_MACHINE_DESKTOP_POSTER_REUSE=0` turns it off for an A/B comparison
-  (power benchmark).
+  (power benchmark). A poster kept this way is also announced (`onPosterSettled`), and a
+  scaled-down copy becomes the wallpaper's still, which the
+  [wallpaper carousel](wallpaper-carousel.md#pictures) draws in place of a small preview; a
+  poster given back is not announced again.
 - **Periodically**, every `periodicRefreshInterval` (300 s), while the setting is on.
   Turning it off also cancels a timer whose wait ended but whose capture has not run
   yet. Replacing a settle sequence similarly prevents its cancelled timers from

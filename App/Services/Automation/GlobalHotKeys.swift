@@ -143,6 +143,10 @@ final class GlobalHotKeys {
         guard command || option || control || standaloneKeys.contains(Int(keyCode)) else {
             throw AutomationError(message: String(localized: "Hold ⌘, ⌥ or ⌃ with the key, so the shortcut doesn’t take it away from typing."))
         }
+        // ⌘Tab and ⌘⇧Tab are the system's app switcher, with or without other modifiers held.
+        guard Int(keyCode) != kVK_Tab || !command else {
+            throw AutomationError(message: String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead."))
+        }
         var modifiers = 0
         var prefix = ""
         if control { modifiers |= controlKey; prefix += "⌃" }
@@ -158,7 +162,8 @@ final class GlobalHotKeys {
     ]
 
     /// The keys a shortcut can use, by Carbon virtual key code, and how its label writes them.
-    /// Escape, Tab, Delete and the numeric keypad are left out, so ⌘Esc and the like are refused.
+    /// Escape, Delete and the numeric keypad are left out, so ⌘Esc and the like are refused. Tab is
+    /// a shortcut key with ⌥ or ⌃ (`hotKey` refuses it with ⌘, which is the system's app switcher).
     private static let keyLabels: [Int: String] = [
         kVK_ANSI_A: "A", kVK_ANSI_B: "B", kVK_ANSI_C: "C", kVK_ANSI_D: "D", kVK_ANSI_E: "E",
         kVK_ANSI_F: "F", kVK_ANSI_G: "G", kVK_ANSI_H: "H", kVK_ANSI_I: "I", kVK_ANSI_J: "J",
@@ -171,7 +176,7 @@ final class GlobalHotKeys {
         kVK_ANSI_Minus: "-", kVK_ANSI_Equal: "=", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
         kVK_ANSI_Backslash: "\\", kVK_ANSI_Semicolon: ";", kVK_ANSI_Quote: "'", kVK_ANSI_Comma: ",",
         kVK_ANSI_Period: ".", kVK_ANSI_Slash: "/", kVK_ANSI_Grave: "`",
-        kVK_Space: "Space", kVK_Return: "↩",
+        kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥",
         kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
         kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
         kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",

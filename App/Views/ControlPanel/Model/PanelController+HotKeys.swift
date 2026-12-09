@@ -95,6 +95,7 @@ extension PanelController {
     case .toggleDesktopWidgets: L("Toggle desktop widgets")
     case .toggleDesktopIcons: L("Toggle desktop icons")
     case .togglePresentationMode: L("Presentation mode")
+    case .showCarousel: L("Wallpaper carousel")
     }
   }
 
@@ -104,9 +105,10 @@ extension PanelController {
   /// `modifierFlags` are the key-down event's: the key's position, which does not change with the
   /// keyboard layout, and the modifiers held.
   ///
-  /// A key that cannot be a shortcut (a letter, a number, a function key, Space, Return, an arrow, or
-  /// Home, End, Page Up or Down can) is refused with the reason, as is a key with none of ⌘, ⌥ and ⌃
-  /// unless it is one of F13 to F20, and a combination another action already uses. Nothing is
+  /// A key that cannot be a shortcut (a letter, a number, a function key, Space, Return, Tab, an
+  /// arrow, or Home, End, Page Up or Down can) is refused with the reason, as is a key with none of
+  /// ⌘, ⌥ and ⌃ unless it is one of F13 to F20, Tab with ⌘ (the system's app switcher), and a
+  /// combination another action already uses. Nothing is
   /// changed by a refusal. macOS may still refuse the registration later, which the row then shows.
   func setHotKey(_ action: HotKeyAction, keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) async throws {
     let hotKey = try GlobalHotKeys.hotKey(keyCode: keyCode, modifierFlags: modifierFlags)

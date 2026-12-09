@@ -74,7 +74,10 @@ ordinary relaunch do not open the notes.
 
 ### Feature introductions
 
-A release can introduce a feature in a separate window. The first version after 1.10.0,
-for example, introduced desktop widgets. `FeatureIntroductionStore` records the newest
-version launched and the introductions already shown. The window appears only for an
+A release can introduce a feature in a separate window. The first version after 1.10.0
+introduced desktop widgets, and the first after 1.18.2 the
+[wallpaper carousel](wallpaper-carousel.md#the-introduction-after-an-update).
+`FeatureIntroductionStore` records the newest
+version launched and the introductions already shown; someone who crosses several at once
+sees the oldest. The window appears only for an
 existing user who crossed a feature’s introduction version, not on every software update.
