@@ -1486,7 +1486,9 @@ also kept under their original keys in the installed manifest's top-level `prese
 object. WallpaperMachine validates them and uses them as defaults for the preset,
 even when the base declares no matching properties. To recover colors discarded by an
 older import, choose **Reinstall from Workshop…** or import the original preset folder
-with **Replace if changed**. Other undeclared values are ignored.
+with **Replace if changed**. A wallpaper that is on screen while its manifest is rewritten
+takes the new defaults when the library is rescanned, without another **Apply changes**; a
+rescan that finds its manifest unchanged leaves it alone. Other undeclared values are ignored.
 A value for a `file` or `directory` property is written too but never used. Such a
 property starts empty and only the user's own pick fills it
 ([user files](user-files.md#in-the-inspector)), so a preset cannot point a wallpaper at

@@ -2432,7 +2432,19 @@ impl<E: EngineFacade + Clone> Message<RefreshLibrary> for BridgeActor<E> {
         _msg: RefreshLibrary,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        let shown = self.state.configured_project_models(&self.state.app_config);
         self.refresh_library()?;
+        // A running scene was opened from the manifest read before. When that
+        // manifest was rewritten (a reinstall that adds a preset's colour
+        // options, an edited project file), what is saved now describes another
+        // scene, and nothing else would tell the one on screen.
+        let rewritten = shown
+            .iter()
+            .any(|(id, model)| self.state.project_models.get(id).is_some_and(|read| read != model));
+        if rewritten && let Err(error) = self.reconcile_configured_operation().await {
+            // The library did refresh; the scene keeps what it showed.
+            log::warn!("could not show a rewritten project on its running scene: {}", error.message());
+        }
         self.invalidate_operations();
         Ok(self.all_snapshots())
     }

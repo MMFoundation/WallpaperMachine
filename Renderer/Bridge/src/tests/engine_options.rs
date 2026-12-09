@@ -524,3 +524,36 @@ async fn workshop_preset_video_defaults_reach_preview_and_native_playback_with_l
     let playback = h.bridge.native_video_wallpapers().await.unwrap();
     assert_eq!(playback[0].engine_options, options);
 }
+
+#[tokio::test]
+async fn a_running_scene_takes_the_defaults_of_a_manifest_rewritten_under_it() {
+    use serde_json::json;
+
+    let engine = FakeEngineFacade::default();
+    let h = harness(&engine);
+    let id = "100";
+    engine.set_snapshot(vec![identified_display(7)]);
+    // An import that kept none of the preset's colour options, applied and running.
+    let manifest = h.paths.project_json(id);
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    std::fs::write(&manifest, SCENE).unwrap();
+    h.bridge.refresh_library().await.unwrap();
+    h.bridge.set_display_config_enabled(id.into(), "7".into(), true).await.unwrap();
+    h.bridge.apply_wallpaper_options(id.into(), true).await.unwrap();
+    assert_eq!(engine.rendered_scenes()[0].user_options, SceneUserOptions::default());
+    engine.set_snapshot(running(&engine.rendered_scenes()));
+
+    // The same refresh with nothing rewritten leaves the scene alone.
+    let reconciles = engine.reconcile_call_count();
+    h.bridge.refresh_library().await.unwrap();
+    assert_eq!(engine.reconcile_call_count(), reconciles);
+
+    // Reinstalled with the options: the scene on screen takes them without another Apply.
+    install_preset(&h.paths, id, SCENE, json!({"wec_e": true, "wec_brs": 58, "wec_con": 50, "wec_sa": 12,
+        "wec_hue": 0, "wcc_v": "amber", "wcc_amt": 100}));
+    h.bridge.refresh_library().await.unwrap();
+    let shown = &engine.rendered_scenes()[0].user_options;
+    assert_eq!((shown.color_enabled, shown.brightness, shown.saturation, shown.hue), (true, 58.0, 12.0, 0.0));
+    assert_eq!((shown.lut.as_str(), shown.lut_strength), ("amber", 100.0));
+    assert!(h.options(id).await.unwrap().rows.iter().all(|row| !row.modified && !row.staged));
+}
