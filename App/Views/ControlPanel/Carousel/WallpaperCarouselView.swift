@@ -30,6 +30,8 @@ struct WallpaperCarouselView: View {
 
   /// How far the scopes and the keys stand from the focused card.
   private static let chromeSpacing: CGFloat = 36
+  /// The least room kept under the keys and what stands below them.
+  private static let bottomMargin: CGFloat = 16
 
   /// A wallpaper and where its card sits, identified by the wallpaper so a card keeps its picture
   /// while the row slides, and across a change of scope.
@@ -61,18 +63,25 @@ struct WallpaperCarouselView: View {
           }
         }
         // Under the row: the keys, then the question about sharper previews until it is
-        // answered, or how far their rendering is.
-        VStack(spacing: 12) {
-          WallpaperCarouselCaption { Text("← → to browse · Return to apply · Esc to close") }
-            .accessibilityHidden(true)
-          if let offer = controller.offer {
-            WallpaperCarouselOffer(offer: offer)
-          } else if let rendering = controller.rendering, let summary = rendering.summary {
-            WallpaperCarouselRendering(summary: summary, isPaused: rendering.isPaused)
+        // answered, or how far their rendering is. On a display too short for all of it under
+        // the row, it moves up over the cards' lower edge rather than off the screen: the space
+        // above it gives way first, the margin below it last.
+        VStack(spacing: 0) {
+          Spacer(minLength: 0)
+            .frame(maxHeight: size.height / 2 + metrics.cardHeight / 2 + Self.chromeSpacing - 13)
+          VStack(spacing: 12) {
+            WallpaperCarouselCaption { Text("← → to browse · Return to apply · Esc to close") }
+              .accessibilityHidden(true)
+            if let offer = controller.offer {
+              WallpaperCarouselOffer(offer: offer)
+            } else if let rendering = controller.rendering, let summary = rendering.summary {
+              WallpaperCarouselRendering(summary: summary, isPaused: rendering.isPaused)
+            }
           }
+          .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: Self.bottomMargin).layoutPriority(-1)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.top, size.height / 2 + metrics.cardHeight / 2 + Self.chromeSpacing - 13)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
       .onChange(of: sharpPixels(metrics), initial: true) { _, pixels in
         controller.setSharpPixels(pixels)

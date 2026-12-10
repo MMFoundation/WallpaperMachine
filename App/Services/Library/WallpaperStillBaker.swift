@@ -49,11 +49,17 @@ final class WallpaperStillBaker {
         var total = 0
         /// Those that have a still, or were tried and gave none.
         var done = 0
+        /// Those that could not be started in this run and are left for the next launch.
+        var postponed = 0
         var isRendering = false
 
-        var remaining: Int { max(0, total - done) }
+        /// The wallpapers still to render in this run.
+        var remaining: Int { max(0, total - done - postponed) }
+        /// The user allowed rendering and wallpapers are left, paused or not: while its progress
+        /// and the button that pauses it are shown.
+        var isUnfinished: Bool { consent == .allowed && remaining > 0 }
         /// Rendering would go on right now if nothing held it.
-        var isActive: Bool { consent == .allowed && !isPaused && remaining > 0 }
+        var isActive: Bool { isUnfinished && !isPaused }
     }
 
     nonisolated static let consentKey = "WallpaperMachine.stillRendering"
@@ -99,6 +105,8 @@ final class WallpaperStillBaker {
     /// Moves with every count, so a change of the stills seen by an older count does nothing.
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var stopped = false
+    /// How often `reset` ran.
+    @ObservationIgnored private var resets = 0
 
     init(
         stills: WallpaperStillStore, defaults: UserDefaults = ClientPreferences.defaults,
@@ -150,6 +158,7 @@ final class WallpaperStillBaker {
         for key in [Self.consentKey, Self.pausedKey, Self.attemptedKey] { defaults.removeObject(forKey: key) }
         attempted = []
         deferred = []
+        resets += 1
         status.consent = nil
         status.isPaused = false
         announce()
@@ -166,8 +175,8 @@ final class WallpaperStillBaker {
         generation &+= 1
         let generation = generation
         // A still kept meanwhile (a desktop poster of a wallpaper waiting its turn) counts at once.
-        let pending = withObservationTracking {
-            pending(in: wallpapers)
+        let waiting = withObservationTracking {
+            waiting(in: wallpapers)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation else { return }
@@ -185,7 +194,8 @@ final class WallpaperStillBaker {
         let hold = hold()
         var next = status
         next.total = wallpapers.count
-        next.done = wallpapers.count - pending.count
+        next.done = wallpapers.count - waiting.pending.count - waiting.postponed
+        next.postponed = waiting.postponed
         next.hold = next.isActive ? hold : nil
         let runs = next.isActive && hold == nil
         if !runs, let worker {
@@ -210,10 +220,20 @@ final class WallpaperStillBaker {
     func stop() {
         stopped = true
         generation &+= 1
-        worker?.cancel()
+        if let worker {
+            worker.cancel()
+            retiring = worker
+        }
         worker = nil
         defaults.removeObject(forKey: Self.inProgressKey)
         if status.isRendering { status.isRendering = false }
+    }
+
+    /// The quit was called off and the app stays: rendering goes on where it stopped.
+    func resume() {
+        guard stopped else { return }
+        stopped = false
+        evaluate()
     }
 
     /// Resolves once the rendering under way has ended, so a test never sleeps for it.
@@ -227,37 +247,17 @@ final class WallpaperStillBaker {
 
     // MARK: Rendering
 
-    private func pending(in wallpapers: [String]) -> [String] {
-        wallpapers.filter { !attempted.contains($0) && !deferred.contains($0) && stills.still(for: $0) == nil }
+    /// The wallpapers of `wallpapers` without a still that were not tried: those to render in
+    /// this run, in order, and how many are left for the next launch.
+    private func waiting(in wallpapers: [String]) -> (pending: [String], postponed: Int) {
+        let waiting = wallpapers.filter { !attempted.contains($0) && stills.still(for: $0) == nil }
+        let pending = waiting.filter { !deferred.contains($0) }
+        return (pending, waiting.count - pending.count)
     }
 
     private func work() async {
-        while !Task.isCancelled, !stopped, let next = pending(in: candidates()).first {
-            defaults.set(next, forKey: Self.inProgressKey)
-            var picture: Data?
-            do {
-                picture = try await render(next)
-            } catch is CancellationError {
-                // Paused, held or quitting: the wallpaper is drawn again when rendering goes on.
-                defaults.removeObject(forKey: Self.inProgressKey)
-                return
-            } catch let notNow as NotNow {
-                AppLog.info("wallpaper stills: \(next) is left for later: \(notNow.reason)")
-                defaults.removeObject(forKey: Self.inProgressKey)
-                guard !Task.isCancelled, !stopped else { return }
-                deferred.insert(next)
-                recount()
-                continue
-            } catch {
-                AppLog.info("wallpaper stills: \(next) gave no still: \(error.localizedDescription)")
-            }
-            defaults.removeObject(forKey: Self.inProgressKey)
-            guard !Task.isCancelled, !stopped else { return }
-            if let picture { await stills.keepFrame(of: next) { picture }.value }
-            attempted.insert(next)
-            defaults.set(attempted.sorted(), forKey: Self.attemptedKey)
-            recount()
-            do { try await Task.sleep(for: gap) } catch { return }
+        while !Task.isCancelled, !stopped, let next = waiting(in: candidates()).pending.first {
+            guard await renderAndRecord(next) else { return }
         }
         guard !Task.isCancelled, !stopped else { return }
         worker = nil
@@ -265,11 +265,67 @@ final class WallpaperStillBaker {
         if status.isRendering { status.isRendering = false }
     }
 
+    /// How rendering one wallpaper went.
+    private enum Attempt {
+        /// It was drawn, and gave a picture or none.
+        case tried(Data?)
+        /// It could not be started.
+        case notNow
+        /// Rendering was paused, held or stopped meanwhile.
+        case interrupted
+    }
+
+    /// Renders `wallpaperID` and records how it went. False when the rendering is not to go on:
+    /// it was paused, held or stopped, and the wallpaper is drawn again when it resumes.
+    private func renderAndRecord(_ wallpaperID: String) async -> Bool {
+        let attempt = await attempt(wallpaperID)
+        guard !Task.isCancelled, !stopped else { return false }
+        switch attempt {
+        case .interrupted:
+            return false
+        case .notNow:
+            deferred.insert(wallpaperID)
+            recount()
+            return true
+        case .tried(let picture):
+            // Reset all settings may forget what was tried while the picture is written. The
+            // worker being cancelled says nothing here: the last still to land ends the work.
+            let resets = resets
+            if let picture { await stills.keepFrame(of: wallpaperID) { picture }.value }
+            guard resets == self.resets else { return false }
+            attempted.insert(wallpaperID)
+            defaults.set(attempted.sorted(), forKey: Self.attemptedKey)
+            recount()
+            return (try? await Task.sleep(for: gap)) != nil
+        }
+    }
+
+    /// Draws `wallpaperID`, with the note that it is being drawn kept for as long as it is.
+    private func attempt(_ wallpaperID: String) async -> Attempt {
+        defaults.set(wallpaperID, forKey: Self.inProgressKey)
+        defer { defaults.removeObject(forKey: Self.inProgressKey) }
+        do {
+            return .tried(try await render(wallpaperID))
+        } catch is CancellationError {
+            // A renderer that gave up by itself says nothing about the wallpaper either.
+            return Task.isCancelled ? .interrupted : .notNow
+        } catch let notNow as NotNow {
+            AppLog.info("wallpaper stills: \(wallpaperID) is left for later: \(notNow.reason)")
+            return .notNow
+        } catch {
+            AppLog.info("wallpaper stills: \(wallpaperID) gave no still: \(error.localizedDescription)")
+            return .tried(nil)
+        }
+    }
+
     private func recount() {
         let wallpapers = candidates()
-        let done = wallpapers.count - pending(in: wallpapers).count
-        if status.total != wallpapers.count { status.total = wallpapers.count }
-        if status.done != done { status.done = done }
+        let waiting = waiting(in: wallpapers)
+        var next = status
+        next.total = wallpapers.count
+        next.done = wallpapers.count - waiting.pending.count - waiting.postponed
+        next.postponed = waiting.postponed
+        if next != status { status = next }
     }
 
     private func announce() {

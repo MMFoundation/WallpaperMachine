@@ -481,8 +481,8 @@ final class PanelFixture {
       backup: backup, imagePlacement: imagePlacement, compatibility: compatibility, letterbox: letterbox,
       automations: automations, solarLocationTracker: solarLocationTracker,
       spaces: self.spaces, systemConditions: systemConditions,
-      searchTranslation: .fake(defaults: defaults, backend: translation, language: language),
-      stillRendering: stillRendering)
+      searchTranslation: .fake(defaults: defaults, backend: translation, language: language))
+    controller.stillRendering = stillRendering
     controller.signInToPixiv = { nil }
     return controller
   }

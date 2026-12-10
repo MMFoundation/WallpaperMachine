@@ -113,12 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// A still of each wallpaper as it last looked on a desktop, for pictures larger than its
     /// preview file (the wallpaper carousel's cards).
     let wallpaperStills = WallpaperStillStore()
-    /// Renders a still of each scene that has none, in the background, once the user allows it
+    /// Renders a still of each wallpaper that has none, in the background, once the user allows it
     /// (`AppDelegate+StillBaker`).
     private(set) lazy var wallpaperStillBaker = makeWallpaperStillBaker()
-    var stillRenderingObservers: [NSObjectProtocol] = []
-    /// The power source as the monitor last read it; nil before the monitor exists.
-    var stillRenderingPowerSource: (@MainActor () -> PowerSourceMonitor.Source)?
     /// The library the settled posters were last trimmed to.
     var settledPosterLibrary: Set<String>?
     var retainedSpacePosters: Set<DesktopSpacePosterCache.Key>?
@@ -127,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appRuleMonitor: AppRuleMonitor?
     private var otherAudioMonitor: OtherAudioMonitor?
     private var systemConditionMonitor: SystemConditionMonitor?
-    private var powerSourceMonitor: PowerSourceMonitor?
+    private(set) var powerSourceMonitor: PowerSourceMonitor?
     /// The source `powerSourceChanged` last heard, so a change can tell what it left.
     private var reportedPowerSource: PowerSourceMonitor.Source?
     private var powerSourceRefresh: Task<Void, Never>?
@@ -865,7 +862,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             conditions.start()
             let power = PowerSourceMonitor()
             powerSourceMonitor = power
-            stillRenderingPowerSource = { [weak power] in power?.source ?? PowerSourceMonitor.systemSource() }
             reportedPowerSource = power.source
             power.onChange = { [weak self] source in self?.powerSourceChanged(source) }
             power.start()
@@ -902,13 +898,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self, !self.shutdownInProgress else { return }
                 self.playlistScheduler?.noteUnlock()
             }
-            // The menu bar's energy figure is not kept current while nobody can see it.
             policy.onAttendanceChanged = { [weak self, weak policy] in
                 guard let self, let policy else { return }
-                self.menuBarEnergy.setUnattended(policy.isUnattended)
-                self.wallpaperStillBaker.evaluate()
-                self.store?.syncUsage(flushingIfStopped: policy.isUnattended)
-                if !policy.isUnattended { self.presentUpdateReminderIfNeeded() }
+                self.attendanceChanged(unattended: policy.isUnattended)
             }
             // The policy started above, so a session locked at launch is already known.
             menuBarEnergy.setUnattended(policy.isUnattended)
@@ -1567,9 +1559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         previewWindow = nil
         featureIntroWindow?.close()
         wallpaperCarousel.close()
+        // Given up cleanly, and taken up again if the quit is called off (`cancelQuit`).
         wallpaperStillBaker.stop()
-        for observer in stillRenderingObservers { NotificationCenter.default.removeObserver(observer) }
-        stillRenderingObservers = []
         // The quit restores the desktop itself; a restore the switch started must not race it.
         restoringDesktopPicture?.cancel()
         desktopWallpaperSync?.suspendForNativeProvider()
@@ -1791,6 +1782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         powerOffNotice.clear()
         terminationSignal = nil
         terminationSignals?.reset()
+        wallpaperStillBaker.resume()
         // Native restoration may already have released the desktop even
         // though poster restoration failed. Resume without waiting for
         // another bridge snapshot, but never overwrite an owned provider.
@@ -2207,6 +2199,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if notification.object as? NSWindow === controlPanelWindow { presentUpdateReminderIfNeeded() }
     }
 
+    /// Somebody is at the Mac again, or nobody is any more (asleep, locked).
+    private func attendanceChanged(unattended: Bool) {
+        // The menu bar's energy figure is not kept current while nobody can see it.
+        menuBarEnergy.setUnattended(unattended)
+        wallpaperStillBaker.evaluate()
+        store?.syncUsage(flushingIfStopped: unattended)
+        if !unattended { presentUpdateReminderIfNeeded() }
+    }
+
     private func presentUpdateReminderIfNeeded() {
         guard finishedLaunching, !shutdownInProgress, PanelPreferences.welcomeSeen(), NSApp.isActive,
               presentationPolicy?.isUnattended != true, featureIntroWindow == nil,
@@ -2600,27 +2601,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let presentationMode else { throw AutomationError.notReady }
             try await presentationMode.toggle()
         case .showCarousel(let display):
-            // The shortcut that opened it closes it again, like the menu bar icon and its panel.
-            if wallpaperCarousel.isShown {
-                wallpaperCarousel.close()
-            } else {
-                try showWallpaperCarousel(on: try carouselDisplay(display, store: store), store: store)
-            }
+            try toggleWallpaperCarousel(on: display, store: store)
         case .open(let page):
-            switch page {
-            case .discover?:
-                showDiscover()
-            case .pixiv?:
-                pixivStore.loadIfNeeded()
-                showControlPanel(selection: .pixiv)
-            case .settings?:
-                showControlPanel(selection: .settings)
-            case .installed?:
-                showControlPanel(selection: .wallpaper)
-            case nil:
-                showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
-            }
+            showControlPanel(page: page)
         }
+    }
+
+    /// Brings up the control panel on `page`, or where it was when none is named.
+    private func showControlPanel(page: AutomationCommand.Page?) {
+        switch page {
+        case .discover?:
+            showDiscover()
+        case .pixiv?:
+            pixivStore.loadIfNeeded()
+            showControlPanel(selection: .pixiv)
+        case .settings?:
+            showControlPanel(selection: .settings)
+        case .installed?:
+            showControlPanel(selection: .wallpaper)
+        case nil:
+            showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
+        }
+    }
+
+    /// Opens the wallpaper carousel, or closes it: the shortcut that opened it closes it again,
+    /// like the menu bar icon and its panel.
+    private func toggleWallpaperCarousel(on display: String?, store: BridgeStore) throws {
+        if wallpaperCarousel.isShown { return wallpaperCarousel.close() }
+        try showWallpaperCarousel(on: try carouselDisplay(display, store: store), store: store)
     }
 
     private static func availableAutomationDisplays(store: BridgeStore) -> [BridgeDisplaySettingsRow] {

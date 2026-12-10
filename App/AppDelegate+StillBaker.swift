@@ -8,8 +8,11 @@ extension AppDelegate {
     func makeWallpaperStillBaker() -> WallpaperStillBaker {
         let baker = WallpaperStillBaker(stills: wallpaperStills)
         baker.candidates = { [weak self] in
+            // A library whose drive is away lists wallpapers whose files cannot be read: trying
+            // them now would count every one as tried.
             guard let self, let store = self.store, !self.shutdownInProgress, !self.shutdownComplete,
-                  store.libraryLoadState == .loaded else { return [] }
+                  store.libraryLoadState == .loaded, LibraryDriveStatus.shared.disconnectedRoot == nil
+            else { return [] }
             let held = Set(store.heldWallpaperIDs)
             return store.librarySnapshot.wallpapers
                 .filter { $0.kind != .unknown && $0.supported && !held.contains($0.id) }
@@ -19,7 +22,7 @@ extension AppDelegate {
             guard let self, self.store != nil, !self.shutdownInProgress, !self.shutdownComplete,
                   self.presentationPolicy?.isUnattended != true else { return .unattended }
             return WallpaperStillBaker.Hold.system(
-                onBattery: (self.stillRenderingPowerSource?() ?? PowerSourceMonitor.systemSource()) == .battery,
+                onBattery: (self.powerSourceMonitor?.source ?? PowerSourceMonitor.systemSource()) == .battery,
                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
                 thermalState: ProcessInfo.processInfo.thermalState,
                 wallpapersPaused: self.store?.appSnapshot.playbackState == .paused)
@@ -28,15 +31,14 @@ extension AppDelegate {
             guard let self else { throw CancellationError() }
             return try await self.renderWallpaperStill(of: wallpaperID)
         }
-        let center = NotificationCenter.default
+        // The baker lives as long as the app, and so do these.
         for name in [
             PowerSourceMonitor.didChangeNotification, .NSProcessInfoPowerStateDidChange,
             ProcessInfo.thermalStateDidChangeNotification,
         ] {
-            stillRenderingObservers.append(
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak baker] _ in
-                    MainActor.assumeIsolated { baker?.evaluate() }
-                })
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak baker] _ in
+                MainActor.assumeIsolated { baker?.evaluate() }
+            }
         }
         return baker
     }
@@ -46,29 +48,34 @@ extension AppDelegate {
     /// wallpaper's saved properties, as the target display would draw them.
     private func renderWallpaperStill(of wallpaperID: String) async throws -> Data {
         guard let store, let entry = store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaperID })
-        else { throw CancellationError() }
-        let library = ClientPaths.libraryURL
+        else { throw WallpaperStillBaker.NotNow(reason: "the wallpaper is not in the library") }
         switch entry.kind {
         case .video:
             return try await WallpaperStillStore.videoFrame(
-                ofWallpaperIn: library.appendingPathComponent(wallpaperID, isDirectory: true))
+                ofWallpaperIn: ClientPaths.libraryURL.appendingPathComponent(wallpaperID, isDirectory: true))
         case .webpage:
-            // A still image is packaged as a page around its picture, which needs no page loaded.
-            let picture = await Task.detached(priority: .utility) {
-                try? WallpaperStillStore.picture(ofWallpaper: wallpaperID, in: library)
-            }.value
-            try Task.checkCancellation()
-            if let picture { return picture }
-            let request = try await wallpaperStillRequest(for: wallpaperID, store: store)
-            do {
-                return try await WebStillRenderer.jpeg(of: request)
-            } catch let unavailable as WebStillRenderer.Unavailable {
-                throw WallpaperStillBaker.NotNow(reason: unavailable.reason)
-            }
+            return try await renderWebStill(of: wallpaperID, store: store)
         case .projectScene:
             return try await SceneStillRenderer.jpeg(of: try await wallpaperStillRequest(for: wallpaperID, store: store))
         case .unknown:
             throw WallpaperPreviewFailure(message: "a wallpaper of no known kind")
+        }
+    }
+
+    /// A picture of a web wallpaper. A still image is packaged as a page around its picture and
+    /// gives that picture, with no page loaded; any other page is drawn.
+    private func renderWebStill(of wallpaperID: String, store: BridgeStore) async throws -> Data {
+        let library = ClientPaths.libraryURL
+        let picture = await Task.detached(priority: .utility) {
+            try? WallpaperStillStore.picture(ofWallpaper: wallpaperID, in: library)
+        }.value
+        try Task.checkCancellation()
+        if let picture { return picture }
+        let request = try await wallpaperStillRequest(for: wallpaperID, store: store)
+        do {
+            return try await WebStillRenderer.jpeg(of: request)
+        } catch let unavailable as WebStillRenderer.Unavailable {
+            throw WallpaperStillBaker.NotNow(reason: unavailable.reason)
         }
     }
 

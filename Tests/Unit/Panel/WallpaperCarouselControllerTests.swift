@@ -451,6 +451,13 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
     XCTAssertEqual(source.stillRequests, ["w1"])
     guard case .libraryPreview? = carousel.sharp?.source else { return XCTFail("\(String(describing: carousel.sharp?.source))") }
 
+    // Back on it before any still has arrived: nothing but the request already made holds a second one back.
+    carousel.perform(.move(1))
+    try await waitUntil("the focus rests on the other wallpaper") { carousel.sharp?.wallpaperID == "w2" }
+    carousel.perform(.move(-1))
+    try await waitUntil("the focus is back on the video") { carousel.sharp?.wallpaperID == "w1" }
+    XCTAssertEqual(source.stillRequests, ["w1"], "asked once in an opening")
+
     // The frame was kept: the next input offers it, and the card keeps its picture until it is read.
     let kept = try still(of: "w1", width: 1600, height: 900)
     source.input.library[0].still = kept
@@ -458,11 +465,24 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
       carousel.sharp?.source == .wallpaperStill(file: kept.file, stamp: kept.stamp)
     }
     XCTAssertEqual(carousel.sharp?.wallpaperID, "w1")
+    XCTAssertEqual(source.stillRequests, ["w1"])
+  }
 
+  func testAVideoWithNoPreviewOrOnASmallCardStillAsksForItsPicture() async throws {
+    let (pipeline, files) = try library(with: ["w2"], width: 640, height: 360)
+    let source = Source(Self.input(2, shown: "w1", previews: files))
+    source.input.library[0].mayHoldItsPicture = true
+    source.input.library[1].mayHoldItsPicture = true
+    XCTAssertNil(source.input.library[0].previewFile, "w1 came without a preview picture")
+    let carousel = controller(source, images: pipeline)
+    carousel.start()
+    carousel.setSharpPixels(1200)
+    try await waitUntil("the video without a preview is asked for its frame") { source.stillRequests == ["w1"] }
+
+    carousel.setSharpPixels(WallpaperCarouselController.coverPixels)
     carousel.perform(.move(1))
-    carousel.perform(.move(-1))
-    try await waitUntil("the focus is back on the video") { carousel.sharp?.wallpaperID == "w1" }
-    XCTAssertEqual(source.stillRequests, ["w1"], "asked once in an opening")
+    try await waitUntil("so is one on a card no larger than a cover") { source.stillRequests == ["w1", "w2"] }
+    XCTAssertNil(carousel.sharp, "which needs no second picture decoded")
   }
 
   func testAFocusThatMovesOnBeforeItSettlesReadsNothing() async throws {

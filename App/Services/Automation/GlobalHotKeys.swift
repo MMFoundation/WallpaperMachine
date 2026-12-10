@@ -143,10 +143,7 @@ final class GlobalHotKeys {
         guard command || option || control || standaloneKeys.contains(Int(keyCode)) else {
             throw AutomationError(message: String(localized: "Hold ⌘, ⌥ or ⌃ with the key, so the shortcut doesn’t take it away from typing."))
         }
-        // ⌘Tab and ⌘⇧Tab are the system's app switcher, with or without other modifiers held.
-        guard Int(keyCode) != kVK_Tab || !command else {
-            throw AutomationError(message: String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead."))
-        }
+        try refuseTheAppSwitcher(keyCode: keyCode, command: command)
         var modifiers = 0
         var prefix = ""
         if control { modifiers |= controlKey; prefix += "⌃" }
@@ -154,6 +151,12 @@ final class GlobalHotKeys {
         if shift { modifiers |= shiftKey; prefix += "⇧" }
         if command { modifiers |= cmdKey; prefix += "⌘" }
         return HotKey(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers), label: prefix + label)
+    }
+
+    /// ⌘Tab and ⌘⇧Tab are the system's app switcher, with or without other modifiers held.
+    private static func refuseTheAppSwitcher(keyCode: UInt16, command: Bool) throws {
+        guard Int(keyCode) == kVK_Tab, command else { return }
+        throw AutomationError(message: String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead."))
     }
 
     /// The keys that type nothing, which a shortcut may use without a modifier.

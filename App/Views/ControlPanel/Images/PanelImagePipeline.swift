@@ -172,21 +172,7 @@ final class PanelImagePipeline {
   private func stillData(for source: PanelImageSource) async throws -> Data {
     switch source {
     case .libraryCover(let file, _):
-      if brokenCovers.contains(source.cacheKey) { return try await libraryPreviewData(file) }
-      do {
-        let root = libraryRoot()
-        let identity = try await Task.detached(priority: .utility) {
-          try LibraryPreviewFetcher.identity(of: file, in: root)
-        }.value
-        return try await libraryThumbnailCache.thumbnail(for: identity)
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        // The cover could not be made: show the preview itself, downsampled, and do not try the
-        // cover again until the preview changes. A path outside the library is refused there too.
-        brokenCovers.insert(source.cacheKey)
-        return try await libraryPreviewData(file)
-      }
+      return try await libraryCoverData(file, key: source.cacheKey)
     case .libraryPreview(let file):
       return try await libraryPreviewData(file)
     case .steamThumbnail(let url):
@@ -200,6 +186,25 @@ final class PanelImagePipeline {
       return try await propertyImages.image(for: url).data
     case .wallpaperStill(let file, _):
       return try await wallpaperStillData(file)
+    }
+  }
+
+  /// The small cover of the preview `file`, kept under `key`.
+  private func libraryCoverData(_ file: URL, key: String) async throws -> Data {
+    if brokenCovers.contains(key) { return try await libraryPreviewData(file) }
+    do {
+      let root = libraryRoot()
+      let identity = try await Task.detached(priority: .utility) {
+        try LibraryPreviewFetcher.identity(of: file, in: root)
+      }.value
+      return try await libraryThumbnailCache.thumbnail(for: identity)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      // The cover could not be made: show the preview itself, downsampled, and do not try the
+      // cover again until the preview changes. A path outside the library is refused there too.
+      brokenCovers.insert(key)
+      return try await libraryPreviewData(file)
     }
   }
 

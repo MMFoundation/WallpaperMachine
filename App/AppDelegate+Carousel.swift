@@ -44,7 +44,7 @@ extension AppDelegate: WallpaperCarouselSource {
         return WallpaperCarouselModel.Input(
             displayID: display, isAvailable: isAvailable, shownWallpaperID: store.shownWallpaperID(on: display),
             library: library, collections: collections, libraryRevision: store.libraryRefreshRevision,
-            rendering: rendering.isActive ? rendering : nil,
+            rendering: rendering.isUnfinished ? rendering : nil,
             // Asked in the carousel itself, where the small previews are in front of the user,
             // until it is answered there or in Settings.
             offer: rendering.consent == nil && rendering.remaining > 0

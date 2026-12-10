@@ -169,22 +169,35 @@ final class WallpaperCarouselController {
   /// its wallpaper left the row; a new scope instead starts on what the display shows.
   private func rebuild(keepingPlace: Bool) {
     guard let input else { return }
-    let offered = Model.scopes(input)
-    if offered != scopes { scopes = offered }
-    if !offered.contains(scope) { scope = .all }
-    let names = Dictionary(input.collections.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    if names != collectionNames { collectionNames = names }
+    readScopes(input)
     let previous = focusedWallpaper?.id
     let row = Model.items(input, scope: scope)
     let place = Model.focus(
       in: row, previous: previous, previousIndex: keepingPlace ? focus : nil, shown: input.shownWallpaperID)
     if row != items { items = row }
     if place != focus { focus = place }
+    readDisplayAndRendering(input)
+    readCovers(input)
+    readSharp()
+  }
+
+  // What the view reads is written only when it changed, so nothing is drawn again for a refresh
+  // that brought nothing new.
+
+  /// The scopes on offer and their names; a scope that is gone gives way to every wallpaper.
+  private func readScopes(_ input: Model.Input) {
+    let offered = Model.scopes(input)
+    if offered != scopes { scopes = offered }
+    if !offered.contains(scope) { scope = .all }
+    let names = Dictionary(input.collections.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    if names != collectionNames { collectionNames = names }
+  }
+
+  /// What the display shows, and what the row says about rendering stills.
+  private func readDisplayAndRendering(_ input: Model.Input) {
     if input.shownWallpaperID != shownWallpaperID { shownWallpaperID = input.shownWallpaperID }
     if input.rendering != rendering { rendering = input.rendering }
     if input.offer != offer { offer = input.offer }
-    readCovers(input)
-    readSharp()
   }
 
   // MARK: What the view draws
@@ -313,38 +326,47 @@ final class WallpaperCarouselController {
     sharpTask = nil
     let wallpaper = focusedWallpaper
     if sharp?.wallpaperID != wallpaper?.id { sharp = nil }
-    guard isStarted, sharpPixels > Self.coverPixels, let wallpaper, let source = sharpSource(for: wallpaper),
-      sharp?.source != source
-    else { return }
+    guard isStarted, let wallpaper else { return }
+    // A card no larger than a cover needs no second picture, and one without a preview or a still
+    // has none to read; either can still be given a still from its own files.
+    let source = sharpPixels > Self.coverPixels ? sharpSource(for: wallpaper) : nil
+    guard source != sharp?.source || needsStill(wallpaper) else { return }
     let pixels = sharpPixels
-    sharpTask = Task { [weak self, images, settle] in
-      do {
-        try await Task.sleep(for: settle)
-        guard let self else { return }
-        self.requestStillIfNeeded(for: wallpaper)
-        var image = try await images.image(for: source, maxPixelSize: pixels)
-        if case .libraryPreview = source,
-          PreviewSmoother.wantsSmoothing(pixels: Int(max(image.pixelSize.width, image.pixelSize.height)), drawn: pixels)
-        {
-          let smoother = self.smoother
-          let small = image
-          let smooth = await Task.detached(priority: .userInitiated) {
-            smoother.smoothed(small.cgImage, longSide: pixels).map(DecodedPanelImage.init)
-          }.value
-          if let smooth { image = smooth }
-        }
-        guard !Task.isCancelled, self.isStarted, self.focusedWallpaper?.id == wallpaper.id else { return }
-        self.sharp = Sharp(wallpaperID: wallpaper.id, source: source, image: image)
-      } catch {
-        // Cancelled, or a picture the pipeline refuses or cannot decode: the cover stays.
-      }
+    sharpTask = Task { [weak self, settle] in
+      // Cancelled, or a picture the pipeline refuses or cannot decode: the cover stays.
+      guard (try? await Task.sleep(for: settle)) != nil, let self else { return }
+      self.requestStillIfNeeded(for: wallpaper)
+      guard let source, source != self.sharp?.source,
+        let image = try? await self.sharpImage(from: source, pixels: pixels),
+        !Task.isCancelled, self.isStarted, self.focusedWallpaper?.id == wallpaper.id
+      else { return }
+      self.sharp = Sharp(wallpaperID: wallpaper.id, source: source, image: image)
     }
+  }
+
+  /// `source` decoded for a card `pixels` on its long side. A preview much smaller than the card
+  /// is smoothed, so it is not drawn as blocks.
+  private func sharpImage(from source: PanelImageSource, pixels: Int) async throws -> DecodedPanelImage {
+    let image = try await images.image(for: source, maxPixelSize: pixels)
+    guard case .libraryPreview = source,
+      PreviewSmoother.wantsSmoothing(pixels: Int(max(image.pixelSize.width, image.pixelSize.height)), drawn: pixels)
+    else { return image }
+    let smoother = self.smoother
+    let smooth = await Task.detached(priority: .userInitiated) {
+      smoother.smoothed(image.cgImage, longSide: pixels).map(DecodedPanelImage.init)
+    }.value
+    return smooth ?? image
   }
 
   /// A wallpaper the focus rests on whose files may hold its picture (a video, a still image) is
   /// given that picture as its still, asked for once.
   private func requestStillIfNeeded(for wallpaper: Model.Wallpaper) {
-    guard wallpaper.mayHoldItsPicture, wallpaper.still == nil, requestedStills.insert(wallpaper.id).inserted else { return }
+    guard needsStill(wallpaper), requestedStills.insert(wallpaper.id).inserted else { return }
     source?.requestWallpaperCarouselStill(for: wallpaper.id)
+  }
+
+  /// `wallpaper` has no still, its files may hold its picture and it was not asked for it yet.
+  private func needsStill(_ wallpaper: Model.Wallpaper) -> Bool {
+    wallpaper.mayHoldItsPicture && wallpaper.still == nil && !requestedStills.contains(wallpaper.id)
   }
 }

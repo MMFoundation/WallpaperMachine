@@ -31,9 +31,10 @@ final class PanelController {
   let imports: LibraryImportStore
   /// The folders the library follows; the app's, so they are followed while the panel is closed.
   let linkedFolders: LinkedFolderCoordinator
-  /// The app's background rendering of scene stills, which Settings › Library & Steam switches and
-  /// pauses; nil where nothing renders (a test's panel), and its rows are then left out.
-  let stillRendering: WallpaperStillBaker?
+  /// The app's background rendering of wallpaper stills, which Settings › Library & Steam switches
+  /// and pauses; nil where nothing renders (a test's panel), and its rows are then left out. Whoever
+  /// builds the controller sets it before the panel is shown.
+  @ObservationIgnored var stillRendering: WallpaperStillBaker?
   let importPicker = WallpaperImportPicker()
   let theme: AppThemeStore
   let appLanguage: AppLanguageStore
@@ -322,8 +323,7 @@ final class PanelController {
     searchTranslation: WorkshopSearchTranslator? = nil,
     surfaceDiagnostics: LiveSurfaceDiagnosticsMonitor? = nil,
     videoTrim: VideoTrimStore? = nil,
-    displaySpan: DisplaySpanStore? = nil,
-    stillRendering: WallpaperStillBaker? = nil
+    displaySpan: DisplaySpanStore? = nil
   ) {
     let pixiv = pixiv ?? PixivStore()
     let imports = imports ?? LibraryImportStore()
@@ -354,7 +354,6 @@ final class PanelController {
     self.updater = updater ?? SoftwareUpdateStatus()
     self.imports = imports
     self.linkedFolders = linkedFolders ?? LinkedFolderCoordinator()
-    self.stillRendering = stillRendering
     self.theme = theme
     self.appLanguage = appLanguage
     self.playback = playback

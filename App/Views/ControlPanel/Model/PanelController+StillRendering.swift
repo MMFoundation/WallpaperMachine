@@ -18,7 +18,12 @@ extension WallpaperStillBaker.Status {
   var summary: String? {
     guard consent == .allowed else { return nil }
     guard total > 0 else { return L("No wallpapers to render.") }
-    guard remaining > 0 else { return L("All \(total) wallpapers have a sharp picture.") }
+    guard remaining > 0 else {
+      // Finished says nothing of how each one went: a wallpaper that gave no picture keeps its preview.
+      return postponed > 0
+        ? L("Rendering finished for now: \(postponed) of \(total) wallpapers wait for the next launch.")
+        : L("Rendering finished for all \(total) wallpapers.")
+    }
     if isPaused { return L("Paused: \(done) of \(total) wallpapers done.") }
     switch hold {
     case .battery: return L("Waiting for mains power: \(done) of \(total) wallpapers done.")

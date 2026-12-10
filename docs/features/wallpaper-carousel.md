@@ -12,7 +12,8 @@ The first launch of a version that has the carousel, by someone who updates from
 older, opens a window that introduces it once
 ([feature introductions](updates.md#feature-introductions)): a picture of the row, what it
 does, and **Set Up Shortcut**, which opens Settings → Keyboard shortcuts, or **Not now**. A
-fresh install never sees it.
+fresh install never sees it, and someone who crosses an older feature's introduction in the
+same update sees that one instead: one window an update, the oldest.
 
 ## Opening it
 
@@ -209,9 +210,13 @@ once the wallpaper has been on a desktop.
 
 **Progress and pausing.** While wallpapers are left, the row in Settings says how far the
 rendering is (**Rendering: 12 of 77 wallpapers done.**) and has **Pause** or **Resume**;
-the carousel shows the same line under the row of cards with a pause button. A pause holds
-until it is resumed, across launches, and gives up the wallpaper being drawn, which is drawn
-again afterwards. Turning the switch on takes a pause off.
+the carousel shows the same line under the row of cards with a button that pauses it or lets
+it go on, paused or not. A pause holds until it is resumed, across launches, and gives up the
+wallpaper being drawn, which is drawn again afterwards. Turning the switch on takes a pause
+off. Once nothing is left the row says **Rendering finished for all 77 wallpapers.**, which
+is not a promise that each gave a picture, or how many wait for the next launch because they
+could not be started in this one. On a display too short to hold the question under the row,
+it moves up over the lower edge of the cards instead of off the screen.
 
 **When it waits by itself.** Nothing is rendered while every wallpaper is paused (your own
 Pause, which is often there to free the GPU), while the Mac is on battery (a UPS counts),
@@ -224,7 +229,7 @@ presentation policy's attendance; no timer polls for it).
 **A wallpaper that brings the app down.** A scene's renderer runs inside the app, so a scene
 that crashes it would do so at every launch. The wallpaper being rendered is written down first
 (`WallpaperMachine.stillRenderingInProgress`) and cleared when it is done, on a pause and on
-a clean quit. Finding it at the next start means the last run ended mid-render: that
+a clean quit; a quit that is called off lets rendering go on. Finding it at the next start means the last run ended mid-render: that
 wallpaper counts as tried, and rendering starts paused until the user resumes it.
 
 The answer, the pause and what was tried are local preferences

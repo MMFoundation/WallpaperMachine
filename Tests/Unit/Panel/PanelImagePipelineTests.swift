@@ -236,12 +236,17 @@ final class PanelImagePipelineTests: XCTestCase {
     } catch { XCTAssertTrue(error is CancellationError, "the view that left is told it was cancelled") }
   }
 
-  func testAWallpaperStillIsReadOnlyFromTheStoresOwnFolder() async throws {
+  /// A still of "ocean" in the store's folder, and its bytes.
+  private func writeStill() throws -> (file: URL, jpeg: Data) {
     let jpeg = try WallpaperStillStore.scaled(try Self.png(width: 1600, height: 900))
-    let name = WallpaperStillStore.fileName(for: "ocean")
     try FileManager.default.createDirectory(at: stills, withIntermediateDirectories: true)
-    let still = stills.appendingPathComponent(name)
+    let still = stills.appendingPathComponent(WallpaperStillStore.fileName(for: "ocean"))
     try jpeg.write(to: still)
+    return (still, jpeg)
+  }
+
+  func testAWallpaperStillIsDecodedForTheViewUnderItsStamp() async throws {
+    let still = try writeStill().file
     let pipeline = pipeline()
 
     let image = try await pipeline.image(for: .wallpaperStill(file: still, stamp: 1), maxPixelSize: 800)
@@ -249,6 +254,12 @@ final class PanelImagePipelineTests: XCTestCase {
     XCTAssertNotNil(pipeline.cachedImage(for: .wallpaperStill(file: still, stamp: 1), maxPixelSize: 800))
     XCTAssertNil(pipeline.cachedImage(for: .wallpaperStill(file: still, stamp: 2), maxPixelSize: 800),
                  "a replaced still under a new stamp is another image")
+  }
+
+  func testAWallpaperStillIsReadOnlyFromTheStoresOwnFolder() async throws {
+    let (still, jpeg) = try writeStill()
+    let name = still.lastPathComponent
+    let pipeline = pipeline()
 
     // Not the store's: a file in a folder under it, one beside it, a picture of another kind, a
     // link out of it and a preview in the library.

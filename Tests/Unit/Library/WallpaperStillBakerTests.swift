@@ -165,6 +165,7 @@ final class WallpaperStillBakerTests: XCTestCase {
         rig.baker.setPaused(true)
         XCTAssertTrue(rig.baker.status.isPaused)
         XCTAssertFalse(rig.baker.status.isRendering)
+        XCTAssertTrue(rig.baker.status.isUnfinished, "its progress stays on show, with the button that resumes it")
         gate.open()
         await rig.baker.idle()
         XCTAssertEqual(rig.renderer.rendered, ["a", "b"], "nothing more is started while paused")
@@ -227,12 +228,27 @@ final class WallpaperStillBakerTests: XCTestCase {
         XCTAssertEqual(defaults.stringArray(forKey: Baker.attemptedKey), ["c"], "nothing was learned about a and b")
         XCTAssertFalse(rig.baker.status.isRendering)
         XCTAssertEqual(rig.baker.status.remaining, 0, "nothing more can be done in this run")
+        XCTAssertEqual([rig.baker.status.done, rig.baker.status.postponed], [1, 2], "and two are not called done")
 
         unavailable = []
         let relaunched = try self.rig(renderer: rig.renderer)
         relaunched.baker.evaluate()
         await relaunched.baker.idle()
         XCTAssertEqual(rig.renderer.rendered, ["!a", "!b", "c", "a", "b"], "the next launch tries them")
+    }
+
+    func testARendererThatGivesUpByItselfDoesNotStopTheWallpapersAfterIt() async throws {
+        let rig = try rig()
+        rig.baker.render = { id in
+            if id == "a" { throw CancellationError() }
+            return try await rig.renderer.render(id)
+        }
+        rig.baker.setConsent(.allowed)
+        await rig.baker.idle()
+        XCTAssertEqual(rig.renderer.rendered, ["b", "c"], "nobody paused or held the rendering, so it went on")
+        XCTAssertEqual(defaults.stringArray(forKey: Baker.attemptedKey), ["b", "c"], "nothing was learned about a")
+        XCTAssertFalse(rig.baker.status.isRendering)
+        XCTAssertNil(defaults.string(forKey: Baker.inProgressKey))
     }
 
     // MARK: The crash guard
@@ -268,7 +284,27 @@ final class WallpaperStillBakerTests: XCTestCase {
         await rig.baker.idle()
         rig.baker.evaluate()
         XCTAssertEqual(rig.renderer.rendered, ["a"], "a stopped baker starts nothing")
+        XCTAssertNil(rig.stills.still(for: "a"), "what was being drawn is not kept once the app quits")
+        XCTAssertNil(defaults.stringArray(forKey: Baker.attemptedKey), "nor counted as tried")
         XCTAssertFalse(Baker(stills: rig.stills, defaults: defaults).status.isPaused)
+    }
+
+    func testAQuitThatWasCalledOffLetsRenderingGoOn() async throws {
+        let rig = try rig()
+        let gate = AsyncGate()
+        rig.renderer.gates["a"] = gate
+        rig.baker.setConsent(.allowed)
+        try await waitUntil("a is being drawn") { rig.renderer.rendered == ["a"] }
+        rig.baker.stop()
+        rig.renderer.gates = [:]
+        gate.open()
+
+        rig.baker.resume()
+        XCTAssertTrue(rig.baker.status.isRendering)
+        await rig.baker.idle()
+        XCTAssertEqual(rig.renderer.rendered, ["a", "a", "b", "c"], "the wallpaper given up for the quit is drawn again")
+        XCTAssertEqual(rig.renderer.mostAtOnce, 1, "after the one given up was taken down")
+        XCTAssertEqual(rig.baker.status.remaining, 0)
     }
 
     // MARK: Other changes

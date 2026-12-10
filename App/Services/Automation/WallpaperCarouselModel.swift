@@ -50,8 +50,9 @@ enum WallpaperCarouselModel {
         var collections: [Collection] = []
         /// Moves when the library was rescanned, so covers are stamped again.
         var libraryRevision: UInt64 = 0
-        /// Background rendering of stills while the user allows it and wallpapers are left
-        /// (`WallpaperStillBaker`); nil otherwise, and the row then says nothing about it.
+        /// Background rendering of stills while the user allows it and wallpapers are left,
+        /// paused or not (`WallpaperStillBaker`); nil otherwise, and the row then says nothing
+        /// about it.
         var rendering: WallpaperStillBaker.Status?
         /// The question whether to render stills at all, while it was never answered and
         /// wallpapers are left; nil otherwise.
@@ -143,21 +144,22 @@ enum WallpaperCarouselModel {
     /// Reads a key-down by the key's position (`NSEvent.keyCode`), so the keys stay where they
     /// are whatever the keyboard layout. Nil for a key the carousel has no use for.
     static func action(keyCode: UInt16, command: Bool = false, option: Bool = false, shift: Bool = false) -> Action? {
-        switch Int(keyCode) {
-        case kVK_LeftArrow: return command ? .first : .move(option ? -pageStep : -1)
-        case kVK_RightArrow: return command ? .last : .move(option ? pageStep : 1)
-        case kVK_PageUp: return .move(-pageStep)
-        case kVK_PageDown: return .move(pageStep)
-        case kVK_Home: return .first
-        case kVK_End: return .last
-        case kVK_UpArrow: return .scope(-1)
-        case kVK_DownArrow: return .scope(1)
-        case kVK_Tab: return .scope(shift ? -1 : 1)
-        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space: return .apply
-        case kVK_Escape: return .dismiss
-        default: return nil
+        let key = Int(keyCode)
+        if key == kVK_LeftArrow || key == kVK_RightArrow {
+            let forward = key == kVK_RightArrow
+            if command { return forward ? .last : .first }
+            return .move((forward ? 1 : -1) * (option ? pageStep : 1))
         }
+        if key == kVK_Tab { return .scope(shift ? -1 : 1) }
+        return plainKeys[key]
     }
+
+    /// The keys that mean the same whatever is held with them.
+    private static let plainKeys: [Int: Action] = [
+        kVK_PageUp: .move(-pageStep), kVK_PageDown: .move(pageStep), kVK_Home: .first, kVK_End: .last,
+        kVK_UpArrow: .scope(-1), kVK_DownArrow: .scope(1),
+        kVK_Return: .apply, kVK_ANSI_KeypadEnter: .apply, kVK_Space: .apply, kVK_Escape: .dismiss,
+    ]
 
     /// Turns scrolling into whole cards. A trackpad's deltas add up until they are worth a card,
     /// so a slow swipe moves one at a time and a fast one several; a wheel's notch is one card.

@@ -14,7 +14,9 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
 
   private static let screen = CGSize(width: 1440, height: 900)
 
-  private func host(_ source: Source) -> (NSHostingView<WallpaperCarouselRoot>, WallpaperCarouselController) {
+  private func host(
+    _ source: Source, size: CGSize = WallpaperCarouselRenderTests.screen
+  ) -> (NSHostingView<WallpaperCarouselRoot>, WallpaperCarouselController) {
     let controller = WallpaperCarouselController(source: source, display: "primary", center: NotificationCenter())
     controller.start()
     addTeardownBlock { @MainActor in
@@ -23,7 +25,7 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
     }
     let hosting = NSHostingView(rootView: WallpaperCarouselRoot(controller: controller))
     hosting.sizingOptions = []
-    hosting.frame = NSRect(origin: .zero, size: Self.screen)
+    hosting.frame = NSRect(origin: .zero, size: size)
     hosting.layoutSubtreeIfNeeded()
     return (hosting, controller)
   }
@@ -90,7 +92,7 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
     var input = WallpaperCarouselControllerTests.input(5)
     input.offer = .init(wallpapers: 92, minutes: 10)
     let source = Source(input)
-    let (hosting, controller) = host(source)
+    let (hosting, _) = host(source)
     let elements = AccessibilityElement.everything(in: hosting)
     XCTAssertTrue(elements.contains { $0.text == "Render sharper previews for the wallpaper carousel?" })
     XCTAssertTrue(elements.contains { $0.text.contains("draw 92 of your wallpapers") && $0.text.contains("without internet access") && $0.text.contains("about 10 min") },
@@ -101,11 +103,59 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
     XCTAssertEqual([accept.label, decline.label], ["Render Previews", "Not now"])
     XCTAssertFalse(elements.contains { $0.identifier == "wallpaper-carousel-rendering-pause" }, "no progress before the answer")
 
-    controller.answerOffer(true)
-    XCTAssertEqual(source.offerAnswers, [true])
+    // Each button gives its own answer, pressed the way an assistive app presses it.
+    for (button, answer) in [(accept, true), (decline, false)] {
+      source.offerAnswers = []
+      XCTAssertTrue(button.object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)), button.label)
+      _ = button.object.perform(#selector(NSAccessibilityButton.accessibilityPerformPress))
+      XCTAssertEqual(source.offerAnswers, [answer], button.label)
+    }
 
     let (quiet, _) = host(Source(WallpaperCarouselControllerTests.input(5)))
     XCTAssertFalse(AccessibilityElement.everything(in: quiet).contains { $0.identifier == "wallpaper-carousel-offer-accept" })
+  }
+
+  /// Where the elements named by `identifiers` are drawn in a carousel of `size`, which is put
+  /// in a window that is never shown so its elements have a place.
+  private func frames(
+    of identifiers: [String], in input: Model.Input, size: CGSize
+  ) async throws -> (whole: CGRect, found: [String: [CGRect]]) {
+    let (hosting, _) = host(Source(input), size: size)
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    window.contentView = hosting
+    addTeardownBlock { @MainActor in window.contentView = nil }
+    window.layoutIfNeeded()
+    try await Task.sleep(for: .milliseconds(200))
+    hosting.layoutSubtreeIfNeeded()
+    XCTAssertFalse(window.isVisible, "layout stays offscreen")
+    let elements = AccessibilityElement.everything(in: hosting)
+    var found: [String: [CGRect]] = [:]
+    for identifier in identifiers {
+      found[identifier] = elements.filter { $0.identifier == identifier }.map(\.frame).filter { !$0.isEmpty }
+    }
+    return (window.convertToScreen(hosting.convert(hosting.bounds, to: nil)), found)
+  }
+
+  func testTheAnswersToTheQuestionStayOnADisplayTooShortToHoldThemUnderTheRow() async throws {
+    try pinPanelLanguageToEnglish()
+    var input = WallpaperCarouselControllerTests.input(5)
+    input.offer = .init(wallpapers: 92, minutes: 10)
+    let answers = ["wallpaper-carousel-offer-accept", "wallpaper-carousel-offer-decline"]
+    for size in [Self.screen, CGSize(width: 1280, height: 720), CGSize(width: 1024, height: 640)] {
+      let (whole, found) = try await frames(of: answers, in: input, size: size)
+      for answer in answers {
+        let button = try XCTUnwrap(found[answer]?.first, "\(size): \(answer) is drawn")
+        XCTAssertTrue(whole.insetBy(dx: 0, dy: 8).contains(button), "\(size): \(answer) at \(button) is off the edge of \(whole)")
+      }
+    }
+    // Where there is room, the question stands under the row, not over it.
+    let (_, found) = try await frames(of: answers + ["wallpaper-carousel-card"], in: input, size: Self.screen)
+    let cards = try XCTUnwrap(found["wallpaper-carousel-card"])
+    let accept = try XCTUnwrap(found["wallpaper-carousel-offer-accept"]?.first)
+    XCTAssertFalse(cards.isEmpty)
+    XCTAssertTrue(cards.allSatisfy { $0.minY > accept.maxY }, "every card is above the answers (\(accept))")
   }
 
   func testACardsOutlineLeansToTheRightAndStaysInsideItsBox() {

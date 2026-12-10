@@ -37,11 +37,11 @@ final class WebStillRendererTests: XCTestCase {
 
     /// The still of `page`. A machine with no display to put the window on, or one that keeps it
     /// off screen, cannot try a page at all, which is the renderer's `Unavailable` and no failure
-    /// of what is tested here.
+    /// of what is tested here. Rules that do not compile are one: nothing would be tested without them.
     private func still(_ name: String, page: String, files: [String: Data] = [:]) async throws -> Data {
         do {
             return try await WebStillRenderer.jpeg(of: try request(name, page: page, files: files), configuration: configuration)
-        } catch let unavailable as WebStillRenderer.Unavailable {
+        } catch let unavailable as WebStillRenderer.Unavailable where !unavailable.reason.contains("blocked") {
             throw XCTSkip("no page can be drawn here: \(unavailable.reason)")
         }
     }
@@ -137,18 +137,19 @@ final class WebStillRendererTests: XCTestCase {
         let request = try request("slow", page: Self.animated)
         let task = Task { try await WebStillRenderer.jpeg(of: request, configuration: configuration) }
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while !NSApp.windows.contains(where: { $0 is WebStillWindow && $0.isVisible }), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        let isUp = { NSApp.windows.contains { $0 is WebStillWindow && $0.isVisible } }
+        while !isUp(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let wasUp = isUp()
         task.cancel()
         do {
             _ = try await task.value
             XCTFail("a cancelled still was made")
         } catch is CancellationError {
+            XCTAssertTrue(wasUp, "the page's window was up when the still was cancelled")
         } catch is WebStillRenderer.Unavailable {
             throw XCTSkip("no page can be drawn here")
         }
-        XCTAssertFalse(NSApp.windows.contains { $0 is WebStillWindow && $0.isVisible })
+        XCTAssertFalse(isUp())
     }
 
     func testTheWindowIsNeverSeenOrInTheWay() throws {

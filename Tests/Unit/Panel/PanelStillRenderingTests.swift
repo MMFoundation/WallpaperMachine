@@ -20,7 +20,10 @@ final class PanelStillRenderingTests: PanelTestCase {
     XCTAssertNil(summary(Status(consent: nil, total: 9)), "nothing to say before the user allows it")
     XCTAssertNil(summary(Status(consent: .declined, total: 9)))
     XCTAssertEqual(summary(Status(consent: .allowed, total: 0)), "No wallpapers to render.")
-    XCTAssertEqual(summary(Status(consent: .allowed, total: 9, done: 9)), "All 9 wallpapers have a sharp picture.")
+    XCTAssertEqual(summary(Status(consent: .allowed, total: 9, done: 9)), "Rendering finished for all 9 wallpapers.",
+                   "which does not say every one gave a picture")
+    XCTAssertEqual(summary(Status(consent: .allowed, total: 9, done: 7, postponed: 2)),
+                   "Rendering finished for now: 2 of 9 wallpapers wait for the next launch.")
     XCTAssertEqual(summary(Status(consent: .allowed, total: 9, done: 4, isRendering: true)),
                    "Rendering: 4 of 9 wallpapers done.")
     XCTAssertEqual(summary(Status(consent: .allowed, isPaused: true, hold: .battery, total: 9, done: 4)),

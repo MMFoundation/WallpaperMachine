@@ -63,15 +63,7 @@ enum WebStillRenderer {
         guard request.kind == .web else { throw Failure(reason: "not a web page") }
         guard let screen else { throw Unavailable(reason: "there is no display") }
         // Before any of the page's code runs: a page that cannot be kept off the network is not loaded.
-        let rules: WKContentRuleList
-        do {
-            rules = try await WebStillOffline.ruleList(in: configuration.rules)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw Unavailable(reason: "remote loads could not be blocked: \(error.localizedDescription)")
-        }
-        try Task.checkCancellation()
+        let rules = try await offlineRules(in: configuration.rules)
 
         generation &+= 1
         let surface = WebWallpaperPreviewSurface(request: request, generation: generation, inspectable: false)
@@ -80,7 +72,7 @@ enum WebStillRenderer {
         page.addUserScript(WKUserScript(
             source: WebStillOffline.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let blocked = BlockedLoad()
-        page.onLoadBlocked = { url in if blocked.first == nil { blocked.first = url } }
+        page.onLoadBlocked = { url in blocked.first = blocked.first ?? url }
 
         let window = WebStillWindow.make(pixels: configuration.size, on: screen)
         surface.view.frame = CGRect(origin: .zero, size: window.frame.size)
@@ -93,6 +85,32 @@ enum WebStillRenderer {
             window.contentView = nil
         }
 
+        try await play(surface, configuration: configuration)
+        try await checkItRanOffline(page, in: window, blocked: blocked, timeout: configuration.answerTimeout)
+        let image = try await snapshot(of: page.webView, timeout: configuration.answerTimeout)
+        // A load blocked while the snapshot was taken counts as well.
+        try blocked.refuse()
+        return try await Task.detached(priority: .utility) {
+            guard !DesktopWallpaperFrames.isBlank(image) else { throw Failure(reason: "the page drew a blank frame") }
+            return try VideoPoster.encode(image)
+        }.value
+    }
+
+    /// The rules that block remote loads. A page that cannot be kept off the network is not tried.
+    private static func offlineRules(in folder: URL) async throws -> WKContentRuleList {
+        do {
+            let rules = try await WebStillOffline.ruleList(in: folder)
+            try Task.checkCancellation()
+            return rules
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw Unavailable(reason: "remote loads could not be blocked: \(error.localizedDescription)")
+        }
+    }
+
+    /// Loads the page and lets it run for as long as a still waits.
+    private static func play(_ surface: WebWallpaperPreviewSurface, configuration: Configuration) async throws {
         let ready = StillRenderReady()
         surface.onReady = { ready.finish(nil) }
         surface.onFailure = { ready.finish(Failure(reason: $0)) }
@@ -100,44 +118,51 @@ enum WebStillRenderer {
         try await ready.wait(
             timeout: configuration.readyTimeout, orThrow: Failure(reason: "the page did not load in time"))
         try await Task.sleep(for: configuration.settle)
+    }
 
-        let report = await WebStillOffline.report(of: page.webView, timeout: configuration.answerTimeout)
+    /// Throws unless the page ran where WebKit counted it as visible and asked for nothing from
+    /// the network.
+    private static func checkItRanOffline(
+        _ page: WebWallpaperPage, in window: NSWindow, blocked: BlockedLoad, timeout: Duration
+    ) async throws {
+        let report = await WebStillOffline.report(of: page.webView, timeout: timeout)
         try Task.checkCancellation()
         guard let report else { throw Failure(reason: "the page did not answer") }
         // A page WebKit held as hidden drew nothing, or only part of itself.
         guard report.isVisible, window.isVisible else { throw Unavailable(reason: "the page was not on a screen") }
-        if let asked = blocked.first?.absoluteString ?? report.asked.first {
-            throw Failure(reason: "the page needs the network (\(WebStillOffline.origin(of: asked)))")
-        }
-
-        let snapshot = await snapshot(of: page.webView, timeout: configuration.answerTimeout)
-        try Task.checkCancellation()
-        guard let image = snapshot?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            throw Failure(reason: "the page gave no snapshot")
-        }
-        return try await Task.detached(priority: .utility) {
-            guard !DesktopWallpaperFrames.isBlank(image) else { throw Failure(reason: "the page drew a blank frame") }
-            return try VideoPoster.encode(image)
-        }.value
+        try blocked.refuse(orAsked: report.asked.first)
     }
 
     /// The first load of the page that the rule list blocked.
     private final class BlockedLoad {
         var first: URL?
+
+        /// Throws when the page asked for something from the network: a load WebKit blocked,
+        /// or else the address the page's own report names.
+        func refuse(orAsked reported: String? = nil) throws {
+            guard let asked = first?.absoluteString ?? reported else { return }
+            throw Failure(reason: "the page needs the network (\(WebStillOffline.origin(of: asked)))")
+        }
     }
 
-    /// The page as WebKit draws it now, or nil when it does not answer in time.
-    private static func snapshot(of webView: WKWebView, timeout: Duration) async -> NSImage? {
-        await WebStillAnswer<NSImage>.wait(timeout: timeout) { answer in
+    /// The page as WebKit draws it now.
+    private static func snapshot(of webView: WKWebView, timeout: Duration) async throws -> CGImage {
+        let snapshot = await WebStillAnswer<NSImage>.wait(timeout: timeout) { answer in
             webView.takeSnapshot(with: nil) { image, _ in
                 MainActor.assumeIsolated { answer.finish(image) }
             }
         }
+        try Task.checkCancellation()
+        guard let image = snapshot?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw Failure(reason: "the page gave no snapshot")
+        }
+        return image
     }
 }
 
-/// One answer from WebKit, or nil once `timeout` has passed: a page that hangs must not hold
-/// the rendering of every wallpaper after it.
+/// One answer from WebKit, or nil once `timeout` has passed or the task was cancelled: a page
+/// that hangs must not hold the rendering of every wallpaper after it, nor keep its window up
+/// after rendering was paused.
 @MainActor
 final class WebStillAnswer<Value> {
     private var continuation: CheckedContinuation<Value?, Never>?
@@ -152,13 +177,18 @@ final class WebStillAnswer<Value> {
 
     static func wait(timeout: Duration, ask: (WebStillAnswer) -> Void) async -> Value? {
         let answer = WebStillAnswer()
-        return await withCheckedContinuation { continuation in
-            answer.continuation = continuation
-            answer.deadline = Task { [weak answer] in
-                do { try await Task.sleep(for: timeout) } catch { return }
-                answer?.finish(nil)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: nil) }
+                answer.continuation = continuation
+                answer.deadline = Task { [weak answer] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    answer?.finish(nil)
+                }
+                ask(answer)
             }
-            ask(answer)
+        } onCancel: {
+            Task { @MainActor in answer.finish(nil) }
         }
     }
 }
