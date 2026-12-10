@@ -45,6 +45,7 @@ final class PanelHotKeyActionsTests: PanelTestCase {
         L("Play or pause wallpapers"), L("Mute or unmute wallpapers"), L("Previous wallpaper"), L("Next wallpaper"),
         L("Random wallpaper"), L("Open the control panel"),
         L("Toggle desktop widgets"), L("Toggle desktop icons"), L("Presentation mode"),
+        L("Wallpaper carousel"),
       ])
     XCTAssertEqual(Set(titles).count, HotKeyAction.allCases.count)
   }
@@ -56,7 +57,9 @@ final class PanelHotKeyActionsTests: PanelTestCase {
     let unusable = String(localized: "This key can’t be used for a shortcut. Try a letter, a number or a function key.")
     let needsModifier = String(localized: "Hold ⌘, ⌥ or ⌃ with the key, so the shortcut doesn’t take it away from typing.")
     let attempts: [(UInt16, NSEvent.ModifierFlags, String)] = [
-      (UInt16(kVK_Escape), [.command], unusable), (UInt16(kVK_Tab), allThree, unusable),
+      (UInt16(kVK_Escape), [.command], unusable),
+      (UInt16(kVK_Tab), allThree, String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead.")),
+      (UInt16(kVK_Tab), [.shift], needsModifier),
       (UInt16(kVK_Delete), [.command], unusable), (UInt16(kVK_ANSI_Keypad5), [.command], unusable),
       (UInt16(kVK_ANSI_P), [], needsModifier), (UInt16(kVK_ANSI_P), [.shift], needsModifier),
       (UInt16(kVK_F5), [.shift], needsModifier),

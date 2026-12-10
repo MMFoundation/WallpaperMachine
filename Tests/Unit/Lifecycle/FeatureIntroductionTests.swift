@@ -78,4 +78,22 @@ final class FeatureIntroductionTests: XCTestCase {
         let store = FeatureIntroductionStore(defaults: defaults, currentVersion: "1.11.0")
         XCTAssertEqual(store.due(existingUser: true), .desktopWidgets)
     }
+
+    func testTheWallpaperCarouselIsIntroducedToUpdatesFrom1_18_2() {
+        defaults.set("1.18.2", forKey: FeatureIntroductionStore.lastLaunchedVersionKey)
+        XCTAssertNil(FeatureIntroductionStore(defaults: defaults, currentVersion: "1.18.2").due(existingUser: true),
+                     "the last version without it introduces nothing")
+        let updated = FeatureIntroductionStore(defaults: defaults, currentVersion: "1.19.0")
+        XCTAssertEqual(updated.due(existingUser: true), .wallpaperCarousel, "desktop widgets were there already")
+        updated.didPresent(.wallpaperCarousel)
+        XCTAssertNil(FeatureIntroductionStore(defaults: defaults, currentVersion: "1.19.0").due(existingUser: true))
+        XCTAssertNil(FeatureIntroductionStore(defaults: defaults, currentVersion: "1.20.0").due(existingUser: true))
+    }
+
+    func testAnUpdateFromBeforeBothIntroducesDesktopWidgetsFirst() {
+        defaults.set("1.9.0", forKey: FeatureIntroductionStore.lastLaunchedVersionKey)
+        let store = FeatureIntroductionStore(defaults: defaults, currentVersion: "1.19.0")
+        XCTAssertEqual(store.due(existingUser: true), .desktopWidgets)
+        XCTAssertEqual(FeatureIntroduction.all, [.desktopWidgets, .wallpaperCarousel])
+    }
 }

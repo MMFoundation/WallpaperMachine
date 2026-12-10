@@ -144,6 +144,9 @@ final class AutomationCommandTests: XCTestCase {
             "wallpapermachine://togglepresentationmode",
             "wallpapermachine://togglefavorite", "wallpapermachine://favorite?id=1",
             "wallpapermachine://setvolume?level=50", "wallpapermachine://volume?value=0.5",
+            // The wallpaper carousel covers a display: a keyboard shortcut or the menu bar opens it, no link.
+            "wallpapermachine://carousel", "wallpapermachine://carousel?display=primary",
+            "wallpapermachine://showcarousel", "wallpapermachine://open?page=carousel",
         ] {
             XCTAssertNil(command(link), link)
         }

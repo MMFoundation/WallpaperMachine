@@ -349,6 +349,8 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
             let randomPool = AutomationCommand.RandomPool.all.candidates(
                 library: Array(available), favorites: [], held: Set(store.heldWallpaperIDs),
                 excluded: WallpaperMetadataStore.shared.excludedIDs)
+            // The carousel shows them all, the ones left out of rotation too: picking is a choice.
+            let canBrowse = !available.isSubset(of: store.heldWallpaperIDs)
             displays = StatusMenuModel.orderedDisplays(candidates, mainDisplay: screens.first?.id).map { candidate in
                 let shown = store.shownWallpaperID(on: candidate.id)
                 return StatusMenuModel.Display(
@@ -356,6 +358,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
                     canPrevious: store.previousWallpaperID(displayId: candidate.id) != nil,
                     canNext: canActivateNextWallpaper(store: store, displayId: candidate.id),
                     canRandom: randomPool.contains { $0 != shown },
+                    canBrowse: canBrowse,
                     recent: store.history.recent(on: candidate.id, available: available).map {
                         StatusMenuModel.Recent(id: $0, title: wallpapers[$0] ?? $0)
                     })
@@ -460,7 +463,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
             toggleDesktopIcons()
         case .lockScreen:
             lockScreen()
-        case .playPause, .toggleMute, .previous, .next, .random, .apply, .remove, .startAgain:
+        case .playPause, .toggleMute, .previous, .next, .random, .carousel, .apply, .remove, .startAgain:
             break
         }
     }

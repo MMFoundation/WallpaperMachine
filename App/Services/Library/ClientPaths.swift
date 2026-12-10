@@ -104,6 +104,8 @@ enum ClientPaths {
     static var spacePosterCacheURL: URL { cacheURL.appendingPathComponent("SpacePosters", isDirectory: true) }
     /// The settled poster each wallpaper last had on each display, for a wallpaper that comes back.
     static var settledPosterCacheURL: URL { cacheURL.appendingPathComponent("SettledPosters", isDirectory: true) }
+    /// A still of each wallpaper as it last looked on a desktop, for pictures larger than its preview.
+    static var wallpaperStillCacheURL: URL { cacheURL.appendingPathComponent("WallpaperStills", isDirectory: true) }
     /// Cached post-download/post-import background compatibility pre-check verdicts.
     static var compatibilityCacheURL: URL { cacheURL.appendingPathComponent("CompatibilityCache.json") }
     /// The saved Steam sign-in. Kept out of backups so a token never travels to a backup drive.

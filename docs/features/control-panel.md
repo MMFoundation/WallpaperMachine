@@ -768,7 +768,7 @@ nothing.
 The menu bar menu opens on a right click or a Control-click on the icon (a left click opens the
 [menu bar panel](#menu-bar-panel) unless Settings says the menu). With one display that can show
 its own wallpaper it keeps a flat list:
-Previous Wallpaper, Next Wallpaper, Random Wallpaper and Recently used act on that display. Above
+Previous Wallpaper, Next Wallpaper, Random Wallpaper, Wallpaper Carousel and Recently used act on that display. Above
 them, after Play/Pause, **Mute Wallpapers** silences every wallpaper at once and is ticked while it
 is on ([Mute all wallpapers](performance.md#playback)); it is one item for the whole Mac, shown
 the same way with two or more displays, and shown while it is on even with nothing playing so it can
@@ -789,7 +789,8 @@ listed) the menu has one submenu per display, named as the panel names it and or
 the main display first, then left to right as the screens sit; screens with the same
 name get (2), (3). Each submenu holds that display's own Previous, Next, **Random Wallpaper**
 (a random wallpaper other than the one it shows, from the whole library; left out when no
-other wallpaper can play) and Recently used (the wallpaper on the display is ticked), then **Remove from Display** while it
+other wallpaper can play), **Wallpaper Carousel** (opens the [wallpaper carousel](wallpaper-carousel.md)
+over that display; left out when no wallpaper can play) and Recently used (the wallpaper on the display is ticked), then **Remove from Display** while it
 shows a wallpaper or **Start Again** once it is empty (it applies the wallpaper that
 was removed, the newest in the display's history, and is left out when the display has
 none), then **Open in Control Panel**, which makes that display the panel's target.

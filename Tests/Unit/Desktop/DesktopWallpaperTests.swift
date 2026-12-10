@@ -1975,7 +1975,9 @@ final class DesktopWallpaperTests: XCTestCase {
         rig.workspace.pictures = [one: original("one")]
         let store = DesktopSettledPosterStore(folder: root.appendingPathComponent("Settled"))
         var wallpaper = "a"
+        var settled: [String] = []
         rig.sync.settledPosters = store
+        rig.sync.onPosterSettled = { id, poster in settled.append("\(id):\(Array(poster))") }
         rig.sync.posterLook = { DesktopPosterLook(display: $0.display, wallpaperID: wallpaper, inputs: [:]) }
 
         // Refreshes stay 500 ms apart, so none waits behind the last while its settle captures run.
@@ -1984,6 +1986,7 @@ final class DesktopWallpaperTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(600))
         let settledA = try XCTUnwrap(rig.workspace.pictures[one]?.url)
         XCTAssertGreaterThan(store.writes, 0, "a settled poster is kept for the wallpaper's return")
+        XCTAssertEqual(settled, ["a:[3]"], "the settled frame, and no earlier one, is announced with its wallpaper")
 
         wallpaper = "b"
         rig.sync.refresh()
@@ -2002,6 +2005,7 @@ final class DesktopWallpaperTests: XCTestCase {
         XCTAssertEqual(rig.total, 6, "nothing was asked for, now or as it settles")
         XCTAssertEqual(rig.posterFiles, files, "the desktop got the file it had, no new one")
         XCTAssertEqual(store.reuses, 1)
+        XCTAssertEqual(settled.filter { $0.hasPrefix("a:") }.count, 1, "a poster given back is not announced again")
 
         // A renderer's first frame arrives unasked, often an intro: the settled poster stays.
         rig.draw()

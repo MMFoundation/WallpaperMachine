@@ -452,6 +452,10 @@ final class PanelFixture {
         libraryURL: library, assetsURL: { sceneAssetsFolder }))
   }
 
+  /// What the controller built next switches and pauses in Settings › Library & Steam; nil leaves
+  /// the rows out, as in the panels of most tests.
+  var stillRendering: WallpaperStillBaker?
+
   /// A controller over this fixture's stores. The fixture builds one on first use; a test that
   /// needs the panel reopened over the same stores builds another.
   func buildController() -> PanelController {
@@ -478,6 +482,7 @@ final class PanelFixture {
       automations: automations, solarLocationTracker: solarLocationTracker,
       spaces: self.spaces, systemConditions: systemConditions,
       searchTranslation: .fake(defaults: defaults, backend: translation, language: language))
+    controller.stillRendering = stillRendering
     controller.signInToPixiv = { nil }
     return controller
   }

@@ -78,6 +78,19 @@ final class HotKeyPreferencesTests: XCTestCase {
         XCTAssertThrowsError(try preferences.set(playPause, for: .nextWallpaper), "it shares the one-action-per-combination rule")
     }
 
+    func testTheCarouselShortcutOpensItOverNoNamedDisplay() throws {
+        XCTAssertTrue(HotKeyAction.allCases.contains(.showCarousel))
+        XCTAssertEqual(HotKeyAction.showCarousel.command, .showCarousel(display: nil),
+                       "no display named: the one under the pointer, or else the target display")
+        XCTAssertEqual(HotKeyAction.showCarousel.identifier, 10)
+        XCTAssertEqual(HotKeyAction(rawValue: "showCarousel"), .showCarousel, "the name a saved shortcut and a backup use")
+
+        let preferences = HotKeyPreferences(defaults: defaults)
+        try preferences.set(playPause, for: .showCarousel)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.showCarousel], playPause)
+        XCTAssertThrowsError(try preferences.set(playPause, for: .randomWallpaper), "it shares the one-action-per-combination rule")
+    }
+
     func testNewDesktopAndPresentationHotKeysHaveStableIDsAndLayoutBindingsStayBackwardCompatible() throws {
         XCTAssertEqual(HotKeyAction.toggleDesktopWidgets.command, .toggleDesktopWidgets)
         XCTAssertEqual(HotKeyAction.toggleDesktopWidgets.identifier, 7)

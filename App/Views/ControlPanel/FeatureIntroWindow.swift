@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The window that introduces desktop widgets once, after an update into them
-/// (`FeatureIntroductionStore`): a picture of a desktop with widgets on it, what they do, and
-/// **Set Up Desktop Widgets**, which opens Settings › Desktop Widgets, or **Not now**.
+/// The window that introduces a feature once, after an update into it
+/// (`FeatureIntroductionStore`): a picture of the feature, what it does, and a button that opens
+/// where it is set up, or **Not now**. Desktop widgets have **Set Up Desktop Widgets**, which
+/// opens Settings › Desktop Widgets (`DesktopWidgetsIntroView`); the wallpaper carousel has **Set
+/// Up Shortcut**, which opens Settings › Keyboard shortcuts (`WallpaperCarouselIntroView`).
 @MainActor
 enum FeatureIntroWindow {
   static let contentSize = NSSize(width: 560, height: 680)
@@ -14,19 +16,20 @@ enum FeatureIntroWindow {
     let close: () -> Void
   }
 
-  static func make(actions: Actions) -> NSWindow {
+  static func make(_ introduction: FeatureIntroduction = .desktopWidgets, actions: Actions) -> NSWindow {
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: contentSize),
       styleMask: [.titled, .closable, .fullSizeContentView],
       backing: .buffered, defer: false)
-    window.title = String(localized: "Desktop Widgets")
+    let isCarousel = introduction == .wallpaperCarousel
+    window.title = isCarousel ? String(localized: "Wallpaper Carousel") : String(localized: "Desktop Widgets")
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.isMovableByWindowBackground = true
     window.isReleasedWhenClosed = false
+    let content = isCarousel ? AnyView(WallpaperCarouselIntroView(actions: actions)) : AnyView(DesktopWidgetsIntroView(actions: actions))
     let hosting = NSHostingController(
-      rootView: DesktopWidgetsIntroView(actions: actions)
-        .panelTheme(theme: AppThemeStore.shared, locale: PanelLocale.shared))
+      rootView: content.panelTheme(theme: AppThemeStore.shared, locale: PanelLocale.shared))
     hosting.sizingOptions = []
     window.contentViewController = hosting
     // Installing a controller can resize the window to its content view's fitting size.

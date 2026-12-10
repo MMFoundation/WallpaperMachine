@@ -41,6 +41,9 @@ struct ShortcutsSettingsSection: View {
   static let togglePresentationMode = SettingsItem(
     id: "shortcuts.toggle-presentation-mode", section: .shortcuts, group: hotkeys,
     title: "Presentation mode", keywords: recordWords)
+  static let showCarousel = SettingsItem(
+    id: "shortcuts.show-carousel", section: .shortcuts, group: hotkeys,
+    title: "Wallpaper carousel", keywords: recordWords)
   static let footnote = SettingsItem(
     id: "shortcuts.footnote", section: .shortcuts, group: hotkeys, title: "Keyboard shortcuts",
     note:
@@ -61,7 +64,7 @@ struct ShortcutsSettingsSection: View {
 
   static let items = [
     togglePlayback, toggleMute, previousWallpaper, nextWallpaper, randomWallpaper, openControlPanel,
-    toggleDesktopWidgets, toggleDesktopIcons, togglePresentationMode,
+    toggleDesktopWidgets, toggleDesktopIcons, togglePresentationMode, showCarousel,
     footnote, presentationHideIcons, layoutShortcutsItem, links,
   ]
 
@@ -77,6 +80,7 @@ struct ShortcutsSettingsSection: View {
     case .toggleDesktopWidgets: toggleDesktopWidgets
     case .toggleDesktopIcons: toggleDesktopIcons
     case .togglePresentationMode: togglePresentationMode
+    case .showCarousel: showCarousel
     }
   }
 
