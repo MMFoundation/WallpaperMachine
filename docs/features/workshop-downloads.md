@@ -1488,7 +1488,12 @@ even when the base declares no matching properties. To recover colors discarded 
 older import, choose **Reinstall from Workshop…** or import the original preset folder
 with **Replace if changed**. A wallpaper that is on screen while its manifest is rewritten
 takes the new defaults when the library is rescanned, without another **Apply changes**; a
-rescan that finds its manifest unchanged leaves it alone. Other undeclared values are ignored.
+rescan that finds its manifest unchanged leaves it alone. Reinstalling or replacing the
+files also reloads an open **Preview** of that wallpaper, even if it is not on a display.
+The preview keeps its mute and pause settings. Saved color overrides still take priority.
+To use the preset's values again, reset the affected rows in **Wallpaper Engine options**
+or choose **Restore all defaults** for the entire card, then **Apply changes**. Other
+undeclared values are ignored.
 A value for a `file` or `directory` property is written too but never used. Such a
 property starts empty and only the user's own pick fills it
 ([user files](user-files.md#in-the-inspector)), so a preset cannot point a wallpaper at

@@ -247,6 +247,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             created.compatibilityCache = compatibilityCache
             compatibilityCache.loadCachedSummaries()
             created.openPreview = { [weak self] selection in self?.showWallpaperPreview(selection) }
+            created.onWallpaperFilesReplaced = { [weak self] id in
+                self?.previewWindow?.session.filesWereReplaced(wallpaperID: id)
+            }
             created.onPropertyDraftChanged = { [weak self] id in self?.previewWindow?.session.propertiesDidChange(wallpaperID: id) }
             created.onPropertyDragged = { [weak self] id in
                 self?.previewWindow?.session.propertiesDidChange(wallpaperID: id, whileDragging: true)

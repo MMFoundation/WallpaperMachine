@@ -50,6 +50,7 @@ final class BridgeStore {
     @ObservationIgnored var continuePlaylistAfterDeletion:
         (@MainActor (_ display: String, _ deleted: String, _ libraryBefore: [String], _ available: [String]) async throws -> Bool)?
     @ObservationIgnored var openPreview: (@MainActor (WallpaperPreviewSession.Selection) -> Void)?
+    @ObservationIgnored var onWallpaperFilesReplaced: (@MainActor (_ wallpaperID: String) -> Void)?
     /// A wallpaper's pending property edits changed: an edit, a restored default, a revert, an
     /// apply or a preset. It runs once the change is stored and names the wallpaper, so whatever
     /// shows a copy of the draft (the preview window) can follow it.
@@ -635,7 +636,10 @@ final class BridgeStore {
     /// drawing, which loads the same files again, so the posters made from them stay valid.
     func reloadWallpaperAsync(id: String, displayId: String? = nil) async throws {
         let id = canonicalWallpaperID(id)
-        if displayId == nil { wallpaperContentRevision &+= 1 }
+        if displayId == nil {
+            wallpaperContentRevision &+= 1
+            onWallpaperFilesReplaced?(id)
+        }
         let displays = monitorInformationSnapshot.rows.filter {
             $0.wallpaperId == id && $0.mirrorTargetDisplayId == nil
                 && (displayId == nil || $0.displayId == displayId)
