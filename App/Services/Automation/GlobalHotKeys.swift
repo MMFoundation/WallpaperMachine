@@ -138,26 +138,23 @@ final class GlobalHotKeys {
         guard let label = keyLabels[Int(keyCode)] else {
             throw AutomationError(message: String(localized: "This key can’t be used for a shortcut. Try a letter, a number or a function key."))
         }
-        let command = modifierFlags.contains(.command), option = modifierFlags.contains(.option)
-        let control = modifierFlags.contains(.control), shift = modifierFlags.contains(.shift)
-        guard command || option || control || standaloneKeys.contains(Int(keyCode)) else {
+        guard !modifierFlags.isDisjoint(with: [.command, .option, .control]) || standaloneKeys.contains(Int(keyCode)) else {
             throw AutomationError(message: String(localized: "Hold ⌘, ⌥ or ⌃ with the key, so the shortcut doesn’t take it away from typing."))
         }
-        try refuseTheAppSwitcher(keyCode: keyCode, command: command)
-        var modifiers = 0
-        var prefix = ""
-        if control { modifiers |= controlKey; prefix += "⌃" }
-        if option { modifiers |= optionKey; prefix += "⌥" }
-        if shift { modifiers |= shiftKey; prefix += "⇧" }
-        if command { modifiers |= cmdKey; prefix += "⌘" }
-        return HotKey(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers), label: prefix + label)
+        // ⌘Tab and ⌘⇧Tab are the system's app switcher, with or without other modifiers held.
+        guard Int(keyCode) != kVK_Tab || !modifierFlags.contains(.command) else {
+            throw AutomationError(message: String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead."))
+        }
+        let held = modifierKeys.filter { modifierFlags.contains($0.flag) }
+        return HotKey(
+            keyCode: UInt32(keyCode), modifiers: UInt32(held.reduce(0) { $0 | $1.carbon }),
+            label: held.map(\.glyph).joined() + label)
     }
 
-    /// ⌘Tab and ⌘⇧Tab are the system's app switcher, with or without other modifiers held.
-    private static func refuseTheAppSwitcher(keyCode: UInt16, command: Bool) throws {
-        guard Int(keyCode) == kVK_Tab, command else { return }
-        throw AutomationError(message: String(localized: "macOS keeps ⌘Tab for switching apps. Hold ⌥ or ⌃ with Tab instead."))
-    }
+    /// The modifiers a shortcut can hold, as Carbon names them, in the order its label writes them.
+    private static let modifierKeys: [(flag: NSEvent.ModifierFlags, carbon: Int, glyph: String)] = [
+        (.control, controlKey, "⌃"), (.option, optionKey, "⌥"), (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘"),
+    ]
 
     /// The keys that type nothing, which a shortcut may use without a modifier.
     private static let standaloneKeys: Set<Int> = [
