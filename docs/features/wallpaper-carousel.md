@@ -41,8 +41,8 @@ bar panel closes first.
 
 ## The row
 
-The row holds every installed wallpaper that can play, in library order, the order Next
-Wallpaper follows. A wallpaper the app is holding back after a crash is left out, as Random
+By default, the row holds every installed wallpaper that can play, in library order, the order
+Next Wallpaper follows. A wallpaper the app is holding back after a crash is left out, as Random
 Wallpaper leaves it out; one excluded from rotation is shown, since picking it is your own
 choice. It opens on the wallpaper the display shows, which wears a tick; a favorite wears its
 heart. The focused card names its wallpaper. With no wallpaper that can play it says **No
@@ -53,6 +53,13 @@ play is one, and each [local collection](control-panel.md#local-collections) tha
 With nothing to choose between there are no chips. A new scope keeps the focus on the
 wallpaper it was on when the scope holds it, otherwise starts on what the display shows. A
 scope that loses its last wallpaper while the carousel is open falls back to every wallpaper.
+
+**Sort wallpapers** uses the Library's sort keys: name, type, favorites, file size, date
+added, last used, most used and energy use. Pick **Ascending** or **Descending** to change
+direction, or **Default** to restore library order. **Filter** has the Library's Show only,
+type, age rating and genre options. Filters narrow the chosen scope: an empty result stays
+empty, and **Filter → Clear filters** brings its cards back. The carousel remembers its sort
+and filters independently of the Library; neither changes rotation order.
 
 | Input | What it does |
 | --- | --- |

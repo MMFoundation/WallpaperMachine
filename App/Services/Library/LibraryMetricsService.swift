@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Per-wallpaper facts the renderer's library snapshot does not carry: how much a
 /// wallpaper's folder weighs, when it entered the library, whether Wallpaper Engine
@@ -16,7 +17,18 @@ import Foundation
 /// Workshop item replaces its files) and is checked only when the library itself was
 /// reloaded (`revision`), never per snapshot. Ids that leave the library are forgotten.
 @MainActor
+@Observable
 final class LibraryMetricsService {
+  private static weak var current: LibraryMetricsService?
+
+  static var forCurrentLibrary: LibraryMetricsService {
+    let root = ClientPaths.libraryURL
+    if let current, current.libraryURL == root { return current }
+    let service = LibraryMetricsService(libraryURL: root)
+    current = service
+    return service
+  }
+
   struct Metrics: Equatable {
     /// Sum of the regular files inside the folder, in bytes.
     var size: Int64
@@ -43,22 +55,24 @@ final class LibraryMetricsService {
 
   let libraryURL: URL
   /// Called on the main actor after a background walk stored new values.
-  var onChange: (@MainActor () -> Void)?
+  @ObservationIgnored var onChange: (@MainActor () -> Void)?
   /// Called on the main actor when a background walk finishes (even if all folders were
   /// unmeasurable), so Storage metrics can leave their measuring state.
-  var onSettled: (@MainActor () -> Void)?
-  private(set) var measured: [String: Metrics] = [:]
+  @ObservationIgnored var onSettled: (@MainActor () -> Void)?
+  @ObservationIgnored private(set) var measured: [String: Metrics] = [:]
   private(set) var contentRevision: UInt64 = 0
   /// Ids the renderer lists but the library folder cannot show; left alone until a reload.
-  private var unmeasurable: Set<String> = []
-  private var pending: Set<String> = []
-  private var task: Task<Void, Never>?
-  private var generation = 0
-  private var revision: UInt64?
+  @ObservationIgnored private var unmeasurable: Set<String> = []
+  @ObservationIgnored private var pending: Set<String> = []
+  @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var revision: UInt64?
 
   init(libraryURL: URL = ClientPaths.libraryURL) {
     self.libraryURL = libraryURL
   }
+
+  deinit { task?.cancel() }
 
   /// What is known for `ids`. Missing ids are queued for a walk; a changed `revision`
   /// (the library was reloaded) re-checks every kept folder's stamp as well, since a
@@ -116,7 +130,7 @@ final class LibraryMetricsService {
     let batch = pending
     let known = measured
     task = Task { [weak self] in
-      let results = await Task.detached(priority: .utility) { () -> [String: Metrics?] in
+      let walk = Task.detached(priority: .utility) { () -> [String: Metrics?] in
         var results: [String: Metrics?] = [:]
         for id in batch.sorted() {
           guard !Task.isCancelled else { break }
@@ -130,7 +144,8 @@ final class LibraryMetricsService {
           }
         }
         return results
-      }.value
+      }
+      let results = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
       guard let self, !Task.isCancelled, self.generation == generation else { return }
       var changed = false
       for (id, metrics) in results {
@@ -187,6 +202,7 @@ final class LibraryMetricsService {
       options: [.skipsHiddenFiles, .skipsPackageDescendants])
     {
       for case let file as URL in enumerator {
+        if Task.isCancelled { break }
         guard let attributes = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
           attributes.isRegularFile == true
         else { continue }

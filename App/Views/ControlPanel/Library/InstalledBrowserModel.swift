@@ -301,21 +301,12 @@ final class InstalledBrowserModel {
 
   /// How the chip of `tag` stands: selected (required), hidden (excluded) or neither.
   func chipSelection(_ tag: String) -> TagChip.Selection {
-    let lowered = LibraryFilterCatalog.canonicalTag(tag).lowercased()
-    if filter.requiredTags.contains(where: { $0.lowercased() == lowered }) { return .required }
-    return filter.excludedTags.contains(where: { $0.lowercased() == lowered }) ? .excluded : .plain
+    filter.chipSelection(tag)
   }
 
   /// Selects, hides or lets go of a chip; a tag is never both required and excluded.
   func setChip(_ tag: String, _ selection: TagChip.Selection) {
-    let lowered = tag.lowercased()
-    filter.requiredTags.removeAll { $0.lowercased() == lowered }
-    filter.excludedTags.removeAll { $0.lowercased() == lowered }
-    switch selection {
-    case .plain: break
-    case .required: filter.requiredTags.append(tag)
-    case .excluded: filter.excludedTags.append(tag)
-    }
+    filter.setChip(tag, selection)
     filtersChanged(immediately: true)
   }
 

@@ -18,6 +18,7 @@ enum PanelPreferences {
   /// Whether Library tiles play their animated preview only while the pointer rests on one (or
   /// keyboard focus is on it), instead of every tile on screen playing.
   static let libraryPreviewsOnHoverKey = "WallpaperMachine.libraryPreviewsOnHover"
+  static let carouselBrowsingKey = "WallpaperMachine.carouselBrowsing"
   /// How far the tile grids are zoomed: a step of `TileZoom.steps`, 0 the standard size.
   static let tileZoomKey = "WallpaperMachine.tileZoom"
   /// Earlier builds stored a dragged inspector width here; the width now follows the window

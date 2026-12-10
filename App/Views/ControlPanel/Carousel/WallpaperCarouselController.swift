@@ -9,6 +9,7 @@ protocol WallpaperCarouselSource: AnyObject {
   /// Everything the carousel over `display` shows, read now. The carousel reads it inside
   /// observation tracking, so a change of an observable store it reads brings the next refresh.
   func wallpaperCarouselInput(display: String) -> WallpaperCarouselModel.Input
+  func wallpaperCarouselOrder(display: String, browsing: WallpaperCarouselModel.Browsing, metrics: LibraryMetricsService?) -> [String]
   /// Applies `wallpaper` on `display` down the path a menu item takes, so it shares the display's
   /// place in the command queue and a failure shows where a keyboard shortcut's does.
   func applyFromWallpaperCarousel(_ wallpaper: String, on display: String)
@@ -52,6 +53,7 @@ final class WallpaperCarouselController {
   private(set) var scopes: [Model.Scope] = [.all]
   private(set) var collectionNames: [String: String] = [:]
   private(set) var scope: Model.Scope = .all
+  private(set) var browsing: Model.Browsing
   /// The focused card's place in `items`; nil for an empty row.
   private(set) var focus: Int?
   /// What the display shows, which the row marks.
@@ -77,6 +79,8 @@ final class WallpaperCarouselController {
   @ObservationIgnored private weak var source: (any WallpaperCarouselSource)?
   @ObservationIgnored private let covers: LibraryCoverStamps
   @ObservationIgnored private let center: NotificationCenter
+  @ObservationIgnored private let defaults: UserDefaults?
+  @ObservationIgnored private lazy var metrics = LibraryMetricsService.forCurrentLibrary
   @ObservationIgnored private let settle: Duration
   @ObservationIgnored private let dismissOverlay: @MainActor () -> Void
   @ObservationIgnored private var input: Model.Input?
@@ -84,6 +88,8 @@ final class WallpaperCarouselController {
   /// Moves with every refresh and with `stop()`, so a change seen by an older observation does
   /// nothing.
   @ObservationIgnored private var generation: UInt64 = 0
+  @ObservationIgnored private var orderGeneration: UInt64 = 0
+  @ObservationIgnored private var orderedMatches: [String]?
   @ObservationIgnored private var scrolling = Model.ScrollStepper()
   @ObservationIgnored private var sharpPixels = 0
   @ObservationIgnored private var sharpTask: Task<Void, Never>?
@@ -108,7 +114,7 @@ final class WallpaperCarouselController {
   init(
     source: any WallpaperCarouselSource, display: String,
     images: PanelImagePipeline? = nil, covers: LibraryCoverStamps? = nil,
-    center: NotificationCenter = .default, settle: Duration = .milliseconds(220),
+    center: NotificationCenter = .default, settle: Duration = .milliseconds(220), defaults: UserDefaults? = nil,
     dismiss: @escaping @MainActor () -> Void = {}
   ) {
     self.source = source
@@ -117,6 +123,9 @@ final class WallpaperCarouselController {
     self.covers = covers ?? LibraryCoverStamps()
     self.center = center
     self.settle = settle
+    self.defaults = defaults
+    browsing = defaults?.data(forKey: PanelPreferences.carouselBrowsingKey)
+      .flatMap { try? JSONDecoder().decode(Model.Browsing.self, from: $0) } ?? .init()
     dismissOverlay = dismiss
   }
 
@@ -130,9 +139,13 @@ final class WallpaperCarouselController {
     for name in Self.notifications {
       observers.append(
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-          MainActor.assumeIsolated { self?.refresh() }
+          MainActor.assumeIsolated {
+            if name == PanelPreferences.favoritesDidChangeNotification { self?.readOrder() }
+            self?.refresh()
+          }
         })
     }
+    readOrder()
     refresh()
   }
 
@@ -141,6 +154,7 @@ final class WallpaperCarouselController {
     guard isStarted else { return }
     isStarted = false
     generation &+= 1
+    orderGeneration &+= 1
     for observer in observers { center.removeObserver(observer) }
     observers = []
     covers.onChange = nil
@@ -181,7 +195,7 @@ final class WallpaperCarouselController {
     guard let input else { return }
     readScopes(input)
     let previous = focusedWallpaper?.id
-    let row = Model.items(input, scope: scope)
+    let row = Model.items(input, scope: scope, orderedMatches: orderedMatches)
     let place = Model.focus(
       in: row, previous: previous, previousIndex: keepingPlace ? focus : nil, shown: input.shownWallpaperID)
     if row != items { items = row }
@@ -283,6 +297,37 @@ final class WallpaperCarouselController {
     scope = next
     scrolling.reset()
     rebuild(keepingPlace: false)
+  }
+
+  func setBrowsing(_ next: Model.Browsing) {
+    guard isStarted, next != browsing else { return }
+    browsing = next
+    if let defaults {
+      if next == Model.Browsing() { defaults.removeObject(forKey: PanelPreferences.carouselBrowsingKey) }
+      else if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: PanelPreferences.carouselBrowsingKey) }
+    }
+    scrolling.reset()
+    readOrder()
+    rebuild(keepingPlace: true)
+  }
+
+  private func readOrder() {
+    orderGeneration &+= 1
+    guard isStarted, let source, browsing.sort != nil || browsing.filter.hasFilters else {
+      orderedMatches = nil
+      return
+    }
+    let generation = orderGeneration
+    let browsing = browsing
+    orderedMatches = withObservationTracking {
+      source.wallpaperCarouselOrder(display: displayID, browsing: browsing, metrics: browsing.needsMetrics ? metrics : nil)
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, self.orderGeneration == generation else { return }
+        self.readOrder()
+        self.rebuild(keepingPlace: true)
+      }
+    }
   }
 
   /// Closes the overlay and applies the focused wallpaper, unless the display shows it already.

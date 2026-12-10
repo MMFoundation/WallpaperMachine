@@ -52,16 +52,24 @@ struct WallpaperCarouselView: View {
           .onTapGesture { controller.dismiss() }
           .accessibilityHidden(true)
         if placed.isEmpty {
-          WallpaperCarouselCaption { Text("No wallpapers") }
-            .position(x: size.width / 2, y: size.height / 2)
+          WallpaperCarouselCaption {
+            if controller.browsing.filter.hasFilters {
+              Text("No wallpapers match these filters")
+            } else {
+              Text("No wallpapers")
+            }
+          }
+          .position(x: size.width / 2, y: size.height / 2)
         } else {
           row(placed)
-          if controller.scopes.count > 1 {
-            WallpaperCarouselScopes()
-              .frame(maxWidth: size.width * 0.8)
-              .position(x: size.width / 2, y: size.height / 2 - metrics.cardHeight / 2 - Self.chromeSpacing)
-          }
         }
+        HStack(spacing: 8) {
+          if controller.scopes.count > 1 { WallpaperCarouselScopes() }
+          WallpaperCarouselBrowseMenus()
+            .fixedSize()
+        }
+        .frame(maxWidth: size.width * 0.9)
+        .position(x: size.width / 2, y: size.height / 2 - metrics.cardHeight / 2 - Self.chromeSpacing)
         // Under the row: the keys, then the question about sharper previews until it is
         // answered, or how far their rendering is. On a display too short for all of it under
         // the row, it moves up over the cards' lower edge rather than off the screen: the space

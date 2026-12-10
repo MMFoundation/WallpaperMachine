@@ -19,6 +19,7 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
   final class Source: WallpaperCarouselSource {
     var input: Model.Input
     @ObservationIgnored var reads = 0
+    var rows: [LibraryRow]?
     @ObservationIgnored var applied: [String] = []
     /// What happened, in order: the overlay closing and the app being asked to apply.
     @ObservationIgnored var log: [String] = []
@@ -30,6 +31,11 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
       var answer = input
       answer.displayID = display
       return answer
+    }
+
+    func wallpaperCarouselOrder(display: String, browsing: Model.Browsing, metrics: LibraryMetricsService?) -> [String] {
+      browsing.orderedIDs(in: rows ?? [], favorites: Set(input.library.filter(\.isFavorite).map(\.id)),
+                          lastUsed: [:], usage: [:], locale: .current)
     }
 
     func applyFromWallpaperCarousel(_ wallpaper: String, on display: String) {
@@ -99,6 +105,33 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
   }
 
   // MARK: Focus
+
+  func testBrowsingRemembersChoicesAndNeverAppliesAnItemHiddenByFilters() throws {
+    let source = Source(Self.input(3, shown: "w2"))
+    source.rows = [LibraryRows.row("w1", "Beta"), LibraryRows.row("w2", "Alpha"), LibraryRows.row("w3", "Gamma")]
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    let carousel = WallpaperCarouselController(source: source, display: "primary", defaults: defaults)
+    carousel.start()
+    carousel.setBrowsing(.init(sort: .title))
+    XCTAssertEqual(carousel.items.map(\.id), ["w2", "w1", "w3"])
+    XCTAssertEqual(carousel.focusedWallpaper?.id, "w2")
+    let empty = Model.Browsing(sort: .title, descending: true, filter: .init(excludedTags: ["Video"]))
+    carousel.setBrowsing(empty)
+    XCTAssertNil(carousel.focus)
+    carousel.apply()
+    XCTAssertTrue(source.log.isEmpty)
+    carousel.stop()
+
+    let reopened = WallpaperCarouselController(source: source, display: "primary", defaults: defaults)
+    reopened.start()
+    defer { reopened.stop() }
+    XCTAssertEqual(reopened.browsing, empty)
+    XCTAssertTrue(reopened.items.isEmpty)
+    reopened.setBrowsing(.init())
+    XCTAssertEqual(reopened.items.map(\.id), ["w1", "w2", "w3"])
+    XCTAssertEqual(reopened.focusedWallpaper?.id, "w2")
+    XCTAssertNil(defaults.data(forKey: PanelPreferences.carouselBrowsingKey))
+  }
 
   func testItOpensOnWhatTheDisplayShowsAndMovesWithinTheRow() {
     let source = Source(Self.input())

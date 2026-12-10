@@ -6,7 +6,7 @@ import Foundation
 ///
 /// Installed keeps Discover's filter model, applied in the app to each wallpaper's own tags. The
 /// library is the user's own, so nothing is excluded by default.
-struct LibraryFilter: Equatable, Sendable {
+struct LibraryFilter: Codable, Equatable, Sendable {
   var text = ""
   /// Tags every shown wallpaper must carry, in the order they were ticked. "Favorite" is the
   /// sidebar's Favorites view.
@@ -35,6 +35,23 @@ struct LibraryFilter: Equatable, Sendable {
 
   /// Tags and collection only; the search text is the search field's.
   var hasFilters: Bool { activeCount > 0 }
+
+  func chipSelection(_ tag: String) -> TagChip.Selection {
+    let lowered = LibraryFilterCatalog.canonicalTag(tag).lowercased()
+    if requiredTags.contains(where: { $0.lowercased() == lowered }) { return .required }
+    return excludedTags.contains(where: { $0.lowercased() == lowered }) ? .excluded : .plain
+  }
+
+  mutating func setChip(_ tag: String, _ selection: TagChip.Selection) {
+    let lowered = tag.lowercased()
+    requiredTags.removeAll { $0.lowercased() == lowered }
+    excludedTags.removeAll { $0.lowercased() == lowered }
+    switch selection {
+    case .plain: break
+    case .required: requiredTags.append(tag)
+    case .excluded: excludedTags.append(tag)
+    }
+  }
 
   /// The same filter with every tag and the collection cleared, keeping the text.
   func clearingFilters() -> LibraryFilter {

@@ -20,6 +20,28 @@ final class WallpaperCarouselModelTests: XCTestCase {
 
     // MARK: Scopes
 
+    @MainActor
+    func testLibraryRulesNarrowAndOrderTheCardsWithinEachScope() {
+        let rows = [
+            LibraryRows.row("a", size: 100, tags: ["Nature"]),
+            LibraryRows.row("b", kind: .scene, size: 200, tags: ["Nature"]),
+            LibraryRows.row("c", size: 300, tags: ["Nature"]),
+            LibraryRows.row("d", size: 400, tags: ["Music"]),
+        ]
+        let fixture = input(["a", "b", "c", "d"], favorites: ["b", "d"], collections: [
+            .init(id: "saved", name: "Saved", wallpaperIDs: ["a", "c", "d"]),
+        ])
+        let browsing = Model.Browsing(sort: .size, descending: true,
+                                      filter: .init(requiredTags: ["Nature"], excludedTags: ["Scene"]))
+        let order = browsing.orderedIDs(in: rows, favorites: ["b", "d"], lastUsed: [:], usage: [:], locale: .current)
+        XCTAssertEqual(Model.items(fixture, scope: .all, orderedMatches: order).map(\.id), ["c", "a"])
+        XCTAssertEqual(Model.items(fixture, scope: .collection("saved"), orderedMatches: order).map(\.id), ["c", "a"])
+        XCTAssertTrue(Model.items(fixture, scope: .favorites, orderedMatches: order).isEmpty)
+        XCTAssertTrue(Model.scopes(fixture).contains(.favorites), "filters must not silently drop the chosen scope")
+        XCTAssertTrue(browsing.needsMetrics)
+        XCTAssertFalse(Model.Browsing(sort: .lastUsed, filter: .init(excludedTags: ["Web"])).needsMetrics)
+    }
+
     func testScopesOfferOnlyWhatHasSomethingToShow() {
         let none = input(["a", "b"])
         XCTAssertEqual(Model.scopes(none), [.all], "no favorites and no collections: nothing to choose between")

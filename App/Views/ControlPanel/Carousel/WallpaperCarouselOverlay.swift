@@ -35,7 +35,7 @@ final class WallpaperCarouselOverlay: NSObject, NSWindowDelegate {
     close(animated: false)
     guard let source else { return }
     let controller = WallpaperCarouselController(
-      source: source, display: display, dismiss: { [weak self] in self?.close() })
+      source: source, display: display, defaults: ClientPreferences.defaults, dismiss: { [weak self] in self?.close() })
     let panel = WallpaperCarouselPanel.make(frame: screen.frame)
     panel.onAction = { [weak controller] in controller?.perform($0) }
     panel.onScroll = { [weak controller] deltaX, deltaY, isPrecise in

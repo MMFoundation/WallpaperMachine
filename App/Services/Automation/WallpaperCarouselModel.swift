@@ -38,6 +38,27 @@ enum WallpaperCarouselModel {
         case collection(String)
     }
 
+    struct Browsing: Codable, Equatable {
+        var sort: LibrarySort?
+        var descending = false
+        var filter = LibraryFilter()
+
+        var needsMetrics: Bool {
+            if sort == .size || sort == .added { return true }
+            let known = ["Scene", "Video", "Web", LibraryFilterCatalog.favoriteTag,
+                         LibraryFilterCatalog.activeTag, LibraryFilterCatalog.updateTag]
+            return (filter.requiredTags + filter.excludedTags).contains { !known.contains($0) }
+        }
+
+        func orderedIDs(in rows: [LibraryRow], favorites: Set<String>, lastUsed: [String: Date],
+                        usage: [String: WallpaperUsageStats], locale: Locale) -> [String] {
+            let matches = filter.apply(to: rows, favorites: favorites, members: nil)
+            let sorted = sort?.sorted(matches, descending: descending, favorites: favorites,
+                                      lastUsed: lastUsed, usage: usage, locale: locale)
+            return (sorted ?? matches).map(\.id)
+        }
+    }
+
     struct Input: Equatable {
         /// The display the carousel is over and a pick is applied to.
         var displayID: String
@@ -82,20 +103,27 @@ enum WallpaperCarouselModel {
         return scopes
     }
 
-    /// The row for `scope`, in library order. A scope that is no longer offered (its last
+    /// The row for `scope`, in the chosen order. A scope that is no longer offered (its last
     /// favorite was removed, its collection deleted) reads as every wallpaper.
-    static func items(_ input: Input, scope: Scope) -> [Wallpaper] {
+    static func items(_ input: Input, scope: Scope, orderedMatches: [String]? = nil) -> [Wallpaper] {
+        let scoped: [Wallpaper]
         switch scope {
         case .all:
-            return input.library
+            scoped = input.library
         case .favorites:
             let favorites = input.library.filter(\.isFavorite)
-            return favorites.isEmpty ? input.library : favorites
+            scoped = favorites.isEmpty ? input.library : favorites
         case .collection(let id):
-            guard let collection = input.collections.first(where: { $0.id == id }) else { return input.library }
-            let members = input.library.filter { collection.wallpaperIDs.contains($0.id) }
-            return members.isEmpty ? input.library : members
+            if let collection = input.collections.first(where: { $0.id == id }) {
+                let members = input.library.filter { collection.wallpaperIDs.contains($0.id) }
+                scoped = members.isEmpty ? input.library : members
+            } else {
+                scoped = input.library
+            }
         }
+        guard let order = orderedMatches else { return scoped }
+        let byID = Dictionary(scoped.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return order.compactMap { byID[$0] }
     }
 
     /// The scope `steps` chips after `scope`, wrapping around; `scope` itself when it is the

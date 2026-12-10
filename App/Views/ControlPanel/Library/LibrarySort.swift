@@ -5,7 +5,7 @@ import Foundation
 /// biggest, newest, most recently used, most used or heaviest first.
 ///
 /// The raw value is the key `PanelViewState` stores, so a reopened window restores it.
-enum LibrarySort: String, CaseIterable, Identifiable, Sendable {
+enum LibrarySort: String, CaseIterable, Identifiable, Codable, Sendable {
   case title
   case type
   case favorites

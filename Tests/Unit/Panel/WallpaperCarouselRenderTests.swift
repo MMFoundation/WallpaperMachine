@@ -32,6 +32,18 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
 
   // MARK: The view
 
+  func testSortAndFilterMenusAreReachableWithoutAnyMatchingCards() throws {
+    try pinPanelLanguageToEnglish()
+    let source = Source(WallpaperCarouselControllerTests.input(2))
+    let (hosting, controller) = host(source)
+    controller.setBrowsing(.init(filter: .init(requiredTags: ["Nature"])))
+    hosting.layoutSubtreeIfNeeded()
+    let elements = AccessibilityElement.everything(in: hosting)
+    XCTAssertTrue(elements.contains { $0.text == "No wallpapers match these filters" })
+    XCTAssertTrue(elements.contains { $0.identifier == "wallpaper-carousel-filter" })
+    XCTAssertTrue(elements.contains { $0.identifier == "wallpaper-carousel-sort" })
+  }
+
   func testVoiceOverFindsTheCardsOnTheDisplayAndTheScopes() throws {
     try pinPanelLanguageToEnglish()
     let nature = Model.Collection(id: "nature", name: "Nature", wallpaperIDs: ["w4"])

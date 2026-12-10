@@ -53,6 +53,28 @@ extension AppDelegate: WallpaperCarouselSource {
                 : nil)
     }
 
+    func wallpaperCarouselOrder(display: String, browsing: WallpaperCarouselModel.Browsing,
+                                metrics: LibraryMetricsService?) -> [String] {
+        guard let store else { return [] }
+        let entries = store.librarySnapshot.wallpapers
+        _ = metrics?.contentRevision
+        let measurements = metrics?.metrics(for: entries.map(\.id), revision: store.libraryRefreshRevision) ?? [:]
+        let updates = workshopStore.updates
+        let held = Set(store.heldWallpaperIDs)
+        let active = store.shownWallpaperID(on: display)
+        let rows = entries.compactMap { entry -> LibraryRow? in
+            guard entry.supported, !held.contains(entry.id) else { return nil }
+            return LibraryRow.make(entry, isActive: entry.id == active, covers: [:],
+                                   metrics: measurements[entry.id], update: updates.available[entry.id],
+                                   details: updates.details[entry.id], energy: browsing.sort == .energy
+                                       ? store.wallpaperEnergyRatings?.snapshot(for: entry.id, kind: entry.kind) : nil)
+        }
+        return browsing.orderedIDs(in: rows, favorites: PanelPreferences.favorites(),
+                                   lastUsed: browsing.sort == .lastUsed ? store.history.lastUsedDates() : [:],
+                                   usage: browsing.sort == .mostUsed ? store.usage.allStats() : [:],
+                                   locale: PanelLocale.shared.locale)
+    }
+
     func answerWallpaperCarouselRenderingOffer(_ allowed: Bool) {
         wallpaperStillBaker.setConsent(allowed ? .allowed : .declined)
         AppLog.info("wallpaper stills: the user \(allowed ? "allowed" : "declined") background rendering")

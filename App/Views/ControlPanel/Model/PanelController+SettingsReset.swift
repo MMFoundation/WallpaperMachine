@@ -60,6 +60,7 @@ extension PanelController {
       await attempt { try await store.setLaunchAtLoginAsync(enabled: false) }
     }
     defaults.removeObject(forKey: PanelPreferences.hideAfterActivatingKey)
+    defaults.removeObject(forKey: PanelPreferences.carouselBrowsingKey)
     PanelPreferences.setLibraryPreviewsOnHover(nil, in: defaults)
     // The question is asked again after the next use of the carousel; the stills made stay.
     stillRendering?.reset()

@@ -385,7 +385,7 @@ final class PanelController {
     self.videoTrim = videoTrim ?? (defaults === ClientPreferences.defaults ? .shared : VideoTrimStore(defaults: defaults))
     self.displaySpan = displaySpan ?? (defaults === ClientPreferences.defaults ? .shared : DisplaySpanStore(defaults: defaults))
     self.displayTitles = displayTitles
-    self.libraryMetrics = libraryMetrics ?? LibraryMetricsService()
+    self.libraryMetrics = libraryMetrics ?? .forCurrentLibrary
     self.libraryCovers = libraryCovers ?? LibraryCoverStamps()
     self.energyUsage = energyUsage ?? EnergyUsageMonitor()
     self.surfaceDiagnostics = surfaceDiagnostics ?? LiveSurfaceDiagnosticsMonitor(store: store)
