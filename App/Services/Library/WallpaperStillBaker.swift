@@ -176,7 +176,7 @@ final class WallpaperStillBaker {
         let generation = generation
         // A still kept meanwhile (a desktop poster of a wallpaper waiting its turn) counts at once.
         let waiting = withObservationTracking {
-            waiting(in: wallpapers)
+            self.waiting(in: wallpapers)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == generation else { return }
