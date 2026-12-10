@@ -12,6 +12,104 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.19.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.2...v1.19.0) (2026-12-10)
+
+### English
+
+This release adds a carousel for picking a wallpaper right over the desktop, and makes color settings, web visualizers and sleep behaviour more dependable
+
+#### Highlights
+
+- A new carousel lets you flip through your wallpapers right over the desktop and apply one with a keyboard shortcut (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- Wallpapers now step aside while your Mac or its displays sleep or the screen is locked (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- Audio visualizer web wallpapers that stayed blank now draw and react to your settings (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+- Color settings and Workshop presets now change the scene wallpaper you see on screen (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e), [f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+
+#### Features
+
+- Open a carousel over the desktop from a shortcut or the menu bar to browse wallpapers, favorites and collections and apply one with Return (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- The carousel shows a sharp still of each wallpaper and can optionally draw missing ones in the background, with web pages kept offline (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- Background drawing of carousel stills can be turned on or off in Settings under Library & Steam (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- An optional Playback setting hides wallpaper windows for Screen Time, showing the macOS desktop picture while another app is in front or playback is paused (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- Tab combined with Option or Control can now be recorded as a keyboard shortcut (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- Support the project through Open Collective from Settings under About or the Help menu ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### Improvements
+
+- A wallpaper's problem report now lists its color adjustments, image filter, flip, mouse parallax and playback rate, so color issues can be reproduced ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- Long-term users see an occasional invitation to sponsor on Open Collective, which can be snoozed or turned off for good ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### Bug Fixes
+
+- Wallpaper windows no longer linger while displays or the Mac sleep, the screen is locked or another user session is active (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- Reinstalling a Workshop wallpaper with preset colors now updates the wallpaper already on screen instead of keeping the old colors ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- Color settings now take effect on scene wallpapers whose layers apply their colors through scripts (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e))
+- Web wallpapers that read dropdown options or slider ranges now apply your settings, and audio visualizers that stayed blank now draw (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+
+### 简体中文
+
+本次更新新增了可直接在桌面上挑选壁纸的轮播视图，并让颜色设置、网页可视化效果和睡眠时的表现更加可靠
+
+#### 亮点
+
+- 全新轮播视图让你直接在桌面上翻看壁纸，并用键盘快捷键一键应用 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- Mac 或显示器睡眠、屏幕锁定时，壁纸窗口现在会自动退下 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 之前一片空白的音频可视化网页壁纸现在可以正常绘制，并响应你的设置 (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+- 颜色设置和创意工坊预设现在会真正改变屏幕上的场景壁纸 (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e), [f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+
+#### 新功能
+
+- 通过快捷键或菜单栏在桌面上打开轮播视图，浏览全部壁纸、收藏和合集，按 Return 即可应用 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 轮播视图会为每张壁纸显示清晰的静态画面，并可选择在后台绘制缺少的画面，网页绘制时保持离线 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 可在设置的“壁纸库与 Steam”中开启或关闭轮播静态画面的后台绘制 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 播放中新增可选设置，可为屏幕使用时间隐藏壁纸窗口，在其他应用位于前台或播放暂停时显示 macOS 桌面图片 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 现在可以将 Tab 配合 Option 或 Control 录制为键盘快捷键 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 可在设置的“关于”或帮助菜单中通过 Open Collective 支持本项目 ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### 改进
+
+- 壁纸的问题报告现在会列出颜色调整、图像滤镜、翻转、鼠标视差和播放速率，便于重现颜色问题 ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- 长期用户偶尔会看到通过 Open Collective 赞助的邀请，可稍后提醒或永久关闭 ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### 问题修复
+
+- 显示器或 Mac 睡眠、屏幕锁定或其他用户会话处于活跃状态时，壁纸窗口不再残留 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 重新安装带有预设颜色的创意工坊壁纸后，正在显示的壁纸会随之更新，不再保留旧颜色 ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- 对于通过脚本设置图层颜色的场景壁纸，颜色设置现在可以正常生效 (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e))
+- 读取下拉选项或滑块范围的网页壁纸现在能应用你的设置，之前空白的音频可视化效果也能正常显示 (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+
+### 한국어
+
+이번 릴리스는 데스크탑 위에서 바로 배경화면을 고를 수 있는 캐러셀을 추가하고, 색상 설정과 웹 시각화, 잠자기 동작을 더 안정적으로 만듭니다
+
+#### 주요 변경 사항
+
+- 새 캐러셀로 데스크탑 위에서 바로 배경화면을 넘겨 보고 키보드 단축키로 적용할 수 있습니다 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- Mac이나 디스플레이가 잠자기 상태이거나 화면이 잠기면 이제 배경화면 창이 물러납니다 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 빈 화면으로 남던 오디오 시각화 웹 배경화면이 이제 제대로 그려지고 설정에 반응합니다 (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+- 색상 설정과 창작마당 프리셋이 이제 화면에 보이는 장면 배경화면에 실제로 반영됩니다 (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e), [f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+
+#### 새로운 기능
+
+- 단축키나 메뉴 막대로 데스크탑 위에 캐러셀을 열어 배경화면, 즐겨찾기, 컬렉션을 둘러보고 Return 키로 적용할 수 있습니다 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 캐러셀은 각 배경화면을 선명한 정지 화면으로 보여 주며, 없는 화면은 선택 사항으로 백그라운드에서 그리고 웹 페이지는 오프라인으로 유지합니다 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 캐러셀 정지 화면의 백그라운드 그리기는 설정의 보관함 및 Steam에서 켜거나 끌 수 있습니다 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 재생에 선택 사항 설정이 추가되어 스크린 타임을 위해 배경화면 창을 숨기고, 다른 앱이 앞에 있거나 재생이 멈추면 macOS 데스크탑 사진을 보여 줍니다 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 이제 Option 또는 Control과 함께 Tab 키를 키보드 단축키로 지정할 수 있습니다 (closes [#363](https://github.com/MMFoundation/WallpaperMachine/issues/363)) ([b377c9d](https://github.com/MMFoundation/WallpaperMachine/commit/b377c9d6b7693269322033c57e92ef2354b7fb59))
+- 설정의 정보나 도움말 메뉴에서 Open Collective를 통해 프로젝트를 후원할 수 있습니다 ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### 개선 사항
+
+- 배경화면 문제 보고서에 색상 조정, 이미지 필터, 뒤집기, 마우스 시차, 재생 속도가 함께 표시되어 색상 문제를 재현하기 쉬워졌습니다 ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- 오래 사용한 분께는 Open Collective 후원 안내가 가끔 표시되며, 나중에 알림을 받거나 다시 보지 않도록 끌 수 있습니다 ([336f898](https://github.com/MMFoundation/WallpaperMachine/commit/336f8987a8c84b0d1c6675f6bdecc513f335983f))
+
+#### 버그 수정
+
+- 디스플레이나 Mac이 잠자기 상태이거나 화면이 잠겼거나 다른 사용자 세션이 활성화된 동안 배경화면 창이 더 이상 남아 있지 않습니다 (closes [#362](https://github.com/MMFoundation/WallpaperMachine/issues/362)) ([45db665](https://github.com/MMFoundation/WallpaperMachine/commit/45db66593cf06678ca2c30a5c3c509344420172f))
+- 프리셋 색상이 있는 창작마당 배경화면을 다시 설치하면 이제 이전 색상에 머물지 않고 화면의 배경화면이 바로 바뀝니다 ([f0c5a7d](https://github.com/MMFoundation/WallpaperMachine/commit/f0c5a7df5b8920bc58d1fac78be84175871d5a8d))
+- 스크립트로 레이어 색상을 적용하는 장면 배경화면에서도 이제 색상 설정이 제대로 반영됩니다 (closes [#358](https://github.com/MMFoundation/WallpaperMachine/issues/358)) ([1520d23](https://github.com/MMFoundation/WallpaperMachine/commit/1520d23e48ab2264bf1ea398618af05dc9b6131e))
+- 드롭다운 옵션이나 슬라이더 범위를 읽는 웹 배경화면이 이제 설정을 적용하고, 비어 있던 오디오 시각화도 제대로 그려집니다 (closes [#359](https://github.com/MMFoundation/WallpaperMachine/issues/359)) ([7f241cd](https://github.com/MMFoundation/WallpaperMachine/commit/7f241cd0493e88ade10d67a01c20a44e9ca54f36))
+
 ## [1.18.2](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.1...v1.18.2) (2026-12-06)
 
 ### English
