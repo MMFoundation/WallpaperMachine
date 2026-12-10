@@ -86,6 +86,9 @@ struct WallpaperCarouselView: View {
       .onChange(of: sharpPixels(metrics), initial: true) { _, pixels in
         controller.setSharpPixels(pixels)
       }
+      .onChange(of: reduceMotion, initial: true) { _, reduced in
+        controller.setAnimationsEnabled(!reduced)
+      }
     }
     .ignoresSafeArea()
     .accessibilityElement(children: .contain)
@@ -109,6 +112,7 @@ struct WallpaperCarouselView: View {
         let sharp = controller.sharp.flatMap { $0.wallpaperID == item.id && card.isFocused ? $0.image : nil }
         WallpaperCarouselCard(
           wallpaper: item.wallpaper, card: card, cover: controller.cover(for: item.wallpaper), sharp: sharp,
+          animation: card.isFocused && !reduceMotion ? controller.animationData : nil,
           isShown: item.id == controller.shownWallpaperID
         ) {
           controller.select(card.index)
@@ -138,6 +142,7 @@ private struct WallpaperCarouselCard: View {
   let card: WallpaperCarouselModel.Card
   let cover: PanelImageSource?
   let sharp: DecodedPanelImage?
+  let animation: Data?
   let isShown: Bool
   let action: () -> Void
 
@@ -157,6 +162,13 @@ private struct WallpaperCarouselCard: View {
             .resizable()
             .aspectRatio(contentMode: .fill)
             .transition(.opacity)
+        }
+      }
+      .overlay {
+        if let animation {
+          AnimatedPreview(data: animation, isPlaying: true)
+            .allowsHitTesting(false)
+            .transition(.identity)
         }
       }
       .overlay {

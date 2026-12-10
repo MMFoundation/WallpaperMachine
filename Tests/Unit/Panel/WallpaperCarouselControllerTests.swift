@@ -338,6 +338,44 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
 
   // MARK: Pictures
 
+  func testOnlyTheSettledFocusKeepsAnAnimationEvenWhenItHasASharpStill() async throws {
+    let images = try library(with: ["w1", "w2", "w3"], width: 32, height: 32)
+    var files = images.files
+    let moving = try PanelTestCase.gif(frames: 3, brightness: 0.3)
+    let single = try PanelTestCase.gif(frames: 1, brightness: 0.7)
+    for (id, data) in [("w1", moving), ("w2", single)] {
+      let file = try XCTUnwrap(files[id]).deletingPathExtension().appendingPathExtension("gif")
+      try data.write(to: file)
+      files[id] = file
+    }
+    var input = Self.input(3, shown: "w1", previews: files)
+    input.library[0].still = try still(of: "w1", width: 64, height: 64)
+    let source = Source(input)
+    let carousel = controller(source, images: images.pipeline, settle: .milliseconds(15))
+    carousel.setSharpPixels(600)
+    carousel.start()
+    XCTAssertNil(carousel.animationData)
+    carousel.setAnimationsEnabled(true)
+    try await waitUntil("the centered card plays its own preview, not its JPEG still") { carousel.animationData == moving }
+    carousel.setFocus(1)
+    XCTAssertNil(carousel.animationData, "the card moving aside immediately gives up its animation")
+    try await waitUntil("a single-frame GIF falls back to the sharp picture") { carousel.sharp?.wallpaperID == "w2" }
+    XCTAssertNil(carousel.animationData)
+    carousel.setFocus(0)
+    carousel.setFocus(2)
+    try await waitUntil("the static card is settled") { carousel.sharp?.wallpaperID == "w3" }
+    XCTAssertNil(carousel.animationData, "the skipped card cannot deliver a stale animation")
+    carousel.setFocus(0)
+    try await waitUntil("the focused animation returns") { carousel.animationData != nil }
+    carousel.setAnimationsEnabled(false)
+    XCTAssertNil(carousel.animationData)
+    try await waitUntil("Reduce Motion restores the sharp still") { carousel.sharp?.wallpaperID == "w1" }
+    carousel.setAnimationsEnabled(true)
+    carousel.stop()
+    try await Task.sleep(for: .milliseconds(40))
+    XCTAssertNil(carousel.animationData, "closing cancels an unsettled load")
+  }
+
   /// The folder the last `library(with:width:height:)` pipeline reads wallpaper stills from.
   private var stills = URL(fileURLWithPath: "/dev/null")
 

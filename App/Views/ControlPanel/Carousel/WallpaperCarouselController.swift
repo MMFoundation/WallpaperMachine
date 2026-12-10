@@ -59,6 +59,7 @@ final class WallpaperCarouselController {
   /// Stamps of the covers, by wallpaper id: a cover is drawn once its stamp is known.
   private(set) var coverStamps: [String: UInt64] = [:]
   private(set) var sharp: Sharp?
+  private(set) var animationData: Data?
   /// Background rendering of stills, while it has wallpapers left; nil shows nothing of it.
   private(set) var rendering: WallpaperStillBaker.Status?
   /// The question whether to render stills, until it is answered; nil asks nothing.
@@ -86,6 +87,14 @@ final class WallpaperCarouselController {
   @ObservationIgnored private var scrolling = Model.ScrollStepper()
   @ObservationIgnored private var sharpPixels = 0
   @ObservationIgnored private var sharpTask: Task<Void, Never>?
+  private struct AnimationTarget: Equatable {
+    let id: String
+    let file: URL
+    let revision: UInt64
+  }
+  @ObservationIgnored private var animationsEnabled = false
+  @ObservationIgnored private var animationTarget: AnimationTarget?
+  @ObservationIgnored private var animationTask: Task<Void, Never>?
   /// The videos a still was asked for in this opening, so each is asked for once.
   @ObservationIgnored private var requestedStills = Set<String>()
   /// Made for the first small preview the focus rests on, and let go with the controller.
@@ -138,6 +147,7 @@ final class WallpaperCarouselController {
     sharpTask?.cancel()
     sharpTask = nil
     sharp = nil
+    updateAnimation()
     scrolling.reset()
   }
 
@@ -178,6 +188,7 @@ final class WallpaperCarouselController {
     if place != focus { focus = place }
     readDisplayAndRendering(input)
     readCovers(input)
+    updateAnimation()
     readSharp()
   }
 
@@ -252,6 +263,7 @@ final class WallpaperCarouselController {
     let place = Model.focus(index, movedBy: 0, count: items.count)
     guard place != focus else { return }
     focus = place
+    updateAnimation()
     readSharp()
   }
 
@@ -317,6 +329,39 @@ final class WallpaperCarouselController {
     readCovers(input)
   }
 
+  func setAnimationsEnabled(_ enabled: Bool) {
+    guard enabled != animationsEnabled else { return }
+    animationsEnabled = enabled
+    updateAnimation()
+    readSharp()
+  }
+
+  private func updateAnimation() {
+    let wallpaper = focusedWallpaper
+    let target: AnimationTarget?
+    if isStarted, animationsEnabled, let wallpaper, let file = wallpaper.previewFile,
+       LibraryPreviewFetcher.canAnimate(file), let input {
+      target = AnimationTarget(id: wallpaper.id, file: file, revision: input.libraryRevision)
+    } else {
+      target = nil
+    }
+    guard target != animationTarget else { return }
+    animationTask?.cancel()
+    animationTask = nil
+    animationData = nil
+    animationTarget = target
+    guard let target, let wallpaper else { return }
+    animationTask = Task { [weak self, images, settle] in
+      guard (try? await Task.sleep(for: settle)) != nil else { return }
+      self?.requestStillIfNeeded(for: wallpaper)
+      let data = try? await images.animation(for: .libraryPreview(file: target.file))
+      guard !Task.isCancelled, let self, self.animationTarget == target else { return }
+      self.animationTask = nil
+      self.animationData = data
+      if data == nil { self.readSharp() }
+    }
+  }
+
   /// Reads the focused card's best picture once the focus has rested on it, when the card is
   /// drawn larger than a cover. A wallpaper whose still arrives while its card is focused keeps
   /// the picture it has until the still is decoded. A picture that cannot be read leaves the cover
@@ -326,7 +371,7 @@ final class WallpaperCarouselController {
     sharpTask = nil
     let wallpaper = focusedWallpaper
     if sharp?.wallpaperID != wallpaper?.id { sharp = nil }
-    guard isStarted, let wallpaper else { return }
+    guard isStarted, let wallpaper, animationTask == nil, animationData == nil else { return }
     // A card no larger than a cover needs no second picture, and one without a preview or a still
     // has none to read; either can still be given a still from its own files.
     let source = sharpPixels > Self.coverPixels ? sharpSource(for: wallpaper) : nil

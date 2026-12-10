@@ -80,8 +80,14 @@ and when the app quits.
 
 ## Pictures
 
+Once the focus rests on a card, it plays the animation from its local preview, if available.
+Only the middle card animates. Moving the focus or closing the overlay releases it. With
+Reduce Motion on, a single-frame preview, or an animation outside the Library's preview
+budget, the card keeps its still. Browsing never starts a wallpaper renderer or plays audio
+to animate a card.
+
 A Workshop preview is limited to 1 MB, so most are 256 px GIFs, which the focused card would
-stretch several times over. A card draws the best picture there is of its wallpaper:
+stretch several times over. For a still, each card draws the best picture available:
 
 1. **Its still**, when one was kept (`WallpaperStillStore`,
    `<support>/Cache/WallpaperStills/`): the wallpaper as it last looked on a desktop. Once a
