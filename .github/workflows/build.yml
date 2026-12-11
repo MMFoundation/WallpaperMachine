@@ -75,10 +75,11 @@ jobs:
   build:
     name: Build, sign and notarize (macOS 15)
     # Not `needs: app-icon`: the icon is only needed once the app is compiled.
-    # The oldest runner that carries Xcode 26. Homebrew pours bottles built for the
+    # A Namespace runner profile, which must stay on macOS 15 (Sequoia) with Xcode 26:
+    # the oldest macOS that carries Xcode 26. Homebrew pours bottles built for the
     # runner's own release, and the app bundles those dylibs, so the runner's macOS
     # is the lowest release the published app can launch on (docs/build.md).
-    runs-on: macos-15
+    runs-on: namespace-profile-wallpapermachine-build
     timeout-minutes: 150
     outputs:
       update-format: ${{ steps.format.outputs.name }}

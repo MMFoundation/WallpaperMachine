@@ -31,7 +31,8 @@ To ship an urgent fix without unreleased commits on `main`:
 
 Called by `version.yml`, `release.yml`, and `rehearsal.yml` (`workflow_call`). Compiles the app
 icon on `macos-26` (working around Xcode 26 `actool` crashes on macOS 15), builds/signs/notarizes
-the app on `macos-15`, then publishes the release and updates the Nix pin on `ubuntu-latest`.
+the app on the `namespace-profile-wallpapermachine-build` Namespace runner (macOS 15 with
+Xcode 26), then publishes the release and updates the Nix pin on `ubuntu-latest`.
 
 ## Recovering a failed release
 
