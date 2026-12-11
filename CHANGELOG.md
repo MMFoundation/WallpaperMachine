@@ -12,6 +12,74 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.20.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.19.0...v1.20.0) (2026-12-11)
+
+### English
+
+This release makes the wallpaper switcher easier to browse and fixes problems with some scene wallpapers and with wallpaper previews
+
+#### Highlights
+
+- Sort and filter your wallpapers right in the wallpaper switcher without changing your Library or rotation order (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- The wallpaper switcher brings the focused wallpaper to life with an animated preview (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+- More scene wallpapers display correctly thanks to better handling of their shader conditions ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+
+#### Features
+
+- Sort the wallpaper switcher in either direction and filter it by wallpaper details, with your choice remembered the next time you open it (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- The focused wallpaper in the switcher plays an animated preview, staying still when Reduce Motion is on (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+
+#### Bug Fixes
+
+- Scene wallpapers whose shaders use certain conditional checks no longer display incorrectly ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+- An open wallpaper preview now refreshes after you reinstall the wallpaper instead of showing old colors, and keeps its pause and mute state ([80a475c](https://github.com/MMFoundation/WallpaperMachine/commit/80a475cf20a483e8e09fa0fd7b04b185a4025edd))
+
+Thanks to [@widmonstertony](https://github.com/widmonstertony) for contributing to this release.
+
+### 简体中文
+
+本次更新让壁纸切换器更便于浏览，并修复了部分场景壁纸和壁纸预览的问题
+
+#### 亮点
+
+- 现在可直接在壁纸切换器中排序和筛选壁纸，不会改变壁纸库或轮播顺序 (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- 壁纸切换器会为当前选中的壁纸播放动态预览 (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+- 改进了着色器条件的处理，更多场景壁纸可以正确显示 ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+
+#### 新功能
+
+- 壁纸切换器支持升序或降序排列，并可按壁纸信息筛选，下次打开时会保留你的选择 (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- 切换器中选中的壁纸会播放动态预览，开启“减弱动态效果”时则显示静态图片 (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+
+#### 问题修复
+
+- 修复了着色器使用特定条件判断的场景壁纸显示异常的问题 ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+- 重新安装壁纸后，已打开的预览会随之刷新，不再显示旧的颜色，并保留暂停和静音状态 ([80a475c](https://github.com/MMFoundation/WallpaperMachine/commit/80a475cf20a483e8e09fa0fd7b04b185a4025edd))
+
+感谢 [@widmonstertony](https://github.com/widmonstertony) 为本版本做出的贡献。
+
+### 한국어
+
+이번 업데이트로 배경화면 전환기를 더 쉽게 둘러볼 수 있으며, 일부 장면 배경화면과 배경화면 미리보기 문제가 해결되었습니다
+
+#### 주요 변경 사항
+
+- 보관함이나 순환 재생 순서를 바꾸지 않고 배경화면 전환기에서 바로 배경화면을 정렬하고 필터링할 수 있습니다 (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- 배경화면 전환기에서 선택된 배경화면의 미리보기가 움직이는 화면으로 재생됩니다 (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+- 셰이더 조건 처리가 개선되어 더 많은 장면 배경화면이 올바르게 표시됩니다 ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+
+#### 새로운 기능
+
+- 배경화면 전환기를 오름차순 또는 내림차순으로 정렬하고 배경화면 정보로 필터링할 수 있으며, 다음에 열 때도 선택이 유지됩니다 (closes [#368](https://github.com/MMFoundation/WallpaperMachine/issues/368)) ([b35f3b8](https://github.com/MMFoundation/WallpaperMachine/commit/b35f3b845f78a6a6f2164e42c2e585fc3add58b5))
+- 전환기에서 선택된 배경화면은 움직이는 미리보기를 재생하며, 동작 줄이기가 켜져 있으면 정지 이미지로 표시됩니다 (closes [#367](https://github.com/MMFoundation/WallpaperMachine/issues/367)) ([247be2b](https://github.com/MMFoundation/WallpaperMachine/commit/247be2b422294462772868de0b494115661bda82))
+
+#### 버그 수정
+
+- 셰이더에 특정 조건 검사를 사용하는 장면 배경화면이 잘못 표시되던 문제가 해결되었습니다 ([2d897bb](https://github.com/MMFoundation/WallpaperMachine/commit/2d897bb19346fb2ba67317208b2a98c0aca77181))
+- 배경화면을 다시 설치하면 열려 있는 미리보기가 이전 색상 대신 새로 고쳐지고, 일시 정지와 음소거 상태도 유지됩니다 ([80a475c](https://github.com/MMFoundation/WallpaperMachine/commit/80a475cf20a483e8e09fa0fd7b04b185a4025edd))
+
+이번 릴리스에 기여해 주신 [@widmonstertony](https://github.com/widmonstertony) 님께 감사드립니다.
+
 ## [1.19.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.18.2...v1.19.0) (2026-12-10)
 
 ### English
