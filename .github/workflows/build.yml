@@ -94,6 +94,22 @@ jobs:
           # Release notes read the commits between this tag and the previous one.
           fetch-depth: 0
 
+      - name: Verify the v1.20.0 source and refresh the Homebrew catalog
+        if: inputs.tag == 'v1.20.0' && !inputs.rehearsal
+        env:
+          HOMEBREW_CACHE: ${{ runner.temp }}/release-homebrew
+          HOMEBREW_API_DOMAIN: https://formulae.brew.sh/api
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          os="$(sw_vers -productVersion)"
+          arch="$(uname -m)"
+          printf 'Tagged source: %s; runner: macOS %s %s\n' "$source_sha" "$os" "$arch"
+          [[ "$source_sha" == 4fbf7bedc3d423ce0029dd2684f0df74c52d0c7e && "${os%%.*}" == 15 && "$arch" == arm64 ]]
+          brew update --force
+          brew info --formula quickjs-ng
+          printf 'HOMEBREW_CACHE=%s\nHOMEBREW_API_DOMAIN=%s\n' "$HOMEBREW_CACHE" "$HOMEBREW_API_DOMAIN" >> "$GITHUB_ENV"
+
       - name: Build as the rehearsed version
         if: inputs.rehearsal
         # The tree as the bump commit would leave it: what a release of this ref builds.

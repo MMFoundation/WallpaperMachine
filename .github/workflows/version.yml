@@ -37,6 +37,7 @@ permissions:
 jobs:
   bump:
     name: Version, notes and tag
+    if: github.ref != 'refs/heads/ci/recover-v1.20.0-namespace'
     runs-on: ubuntu-latest
     # One release lock for every branch, held only while a version is chosen, committed and
     # tagged (and, for a hotfix, merged into main), never through the macOS build. Main and a
@@ -170,4 +171,20 @@ jobs:
       actions: read
     concurrency:
       group: publish-${{ needs.bump.outputs.tag }}
+      cancel-in-progress: false
+
+  recover:
+    name: Release existing v1.20.0
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/ci/recover-v1.20.0-namespace' && inputs.spec == 'v1.20.0'
+    uses: ./.github/workflows/build.yml
+    with:
+      tag: v1.20.0
+    secrets: inherit
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      actions: read
+    concurrency:
+      group: publish-v1.20.0
       cancel-in-progress: false
