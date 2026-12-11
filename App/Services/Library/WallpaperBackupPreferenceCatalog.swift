@@ -128,6 +128,7 @@ enum WallpaperBackupPreferenceCatalog {
         .value(PanelPreferences.hideAfterActivatingKey, .bool),
         .value(PanelPreferences.tileZoomKey, .integer { TileZoom.steps.contains($0) }),
         .value(PanelPreferences.libraryPreviewsOnHoverKey, .bool),
+        .value(PanelPreferences.carouselAnimatedPreviewsKey, .bool),
         .value(MenuBarIconVisibility.defaultsKey, .bool),
         .value(StatusItemClick.defaultsKey, .choice(StatusItemClick.self)),
         .value(MenuBarEnergyPreference.defaultsKey, .bool),

@@ -13,6 +13,8 @@ struct GeneralSettings: Equatable, Sendable {
   var hidesAfterActivating: Bool
   /// Whether Library tiles play their animated preview only on hover. Off until turned on.
   var playsLibraryPreviewsOnHover: Bool
+  /// Whether the wallpaper carousel's focused card plays its animated preview. On until turned off.
+  var playsCarouselAnimatedPreviews: Bool
   /// Whether WallpaperMachine keeps an icon in the menu bar. On until turned off.
   var showsMenuBarIcon: Bool
   /// Whether the menu bar icon carries what the app draws now. Off until turned on.

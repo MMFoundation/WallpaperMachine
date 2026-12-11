@@ -62,6 +62,7 @@ extension PanelController {
     defaults.removeObject(forKey: PanelPreferences.hideAfterActivatingKey)
     defaults.removeObject(forKey: PanelPreferences.carouselBrowsingKey)
     PanelPreferences.setLibraryPreviewsOnHover(nil, in: defaults)
+    PanelPreferences.setCarouselAnimatedPreviews(nil, in: defaults)
     // The question is asked again after the next use of the carousel; the stills made stay.
     stillRendering?.reset()
     MenuBarIconVisibility.save(true, in: defaults)

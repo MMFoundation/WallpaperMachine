@@ -25,6 +25,7 @@ final class PanelSettingsResetTests: PanelTestCase {
       let controller = panel.controller
       try await controller.setHidesAfterActivating(true)
       try await controller.setLibraryPreviewsOnHover(true)
+      try await controller.setCarouselAnimatedPreviews(false)
       try controller.setThemeAccent("#ff0000")
       try await controller.setHotKey(.togglePlayback, keyCode: 35, modifierFlags: [.command, .option])
       try await controller.setDesktopCoveredAction(.keepRunning)
@@ -55,6 +56,10 @@ final class PanelSettingsResetTests: PanelTestCase {
       XCTAssertFalse(controller.generalSettings.hidesAfterActivating)
       XCTAssertFalse(controller.generalSettings.playsLibraryPreviewsOnHover)
       XCTAssertFalse(controller.library.playsPreviewsOnHover, "the grid plays every tile again at once")
+      XCTAssertTrue(controller.generalSettings.playsCarouselAnimatedPreviews)
+      XCTAssertNil(
+        panel.defaults.object(forKey: PanelPreferences.carouselAnimatedPreviewsKey),
+        "the default keeps no explicit choice in backups")
       XCTAssertEqual(controller.themePreferences, AppThemePreferences())
       XCTAssertNil(controller.hotKeys.bindings[.togglePlayback])
       XCTAssertEqual(controller.playback.desktopCoveredAction, .pause)

@@ -21,6 +21,26 @@ final class PanelGeneralSettingsTests: PanelTestCase {
     }
   }
 
+  func testCarouselAnimatedPreviewsAreOnUntilTurnedOffAndPersist() async throws {
+    try await withRecordingPanel { panel, _ in
+      XCTAssertTrue(
+        panel.controller.generalSettings.playsCarouselAnimatedPreviews,
+        "The carousel's focused card plays its animated preview unless the user turns it off")
+      XCTAssertTrue(panel.controller.isSwitchOn(.carouselAnimatedPreviews))
+
+      try await panel.controller.setSwitch(.carouselAnimatedPreviews, to: false)
+      XCTAssertFalse(panel.controller.generalSettings.playsCarouselAnimatedPreviews)
+      XCTAssertFalse(panel.controller.isSwitchOn(.carouselAnimatedPreviews))
+      XCTAssertFalse(
+        PanelPreferences.playsCarouselAnimatedPreviews(in: panel.defaults),
+        "The carousel reads the same preference as it opens")
+
+      let reopened = panel.buildController()
+      XCTAssertFalse(reopened.generalSettings.playsCarouselAnimatedPreviews, "The choice must survive a relaunch")
+      reopened.stop()
+    }
+  }
+
   func testInspectingWebWallpapersIsStoredReportedAndSurvivesARelaunch() async throws {
     try await withRecordingPanel { panel, _ in
       let controller = panel.controller

@@ -93,6 +93,13 @@ Reduce Motion on, a single-frame preview, or an animation outside the Library's 
 budget, the card keeps its still. Browsing never starts a wallpaper renderer or plays audio
 to animate a card.
 
+That animation is the preview file itself, usually a small GIF, so it looks blurry at the
+focused card's size even when the card has a sharp still. **Settings → General → Play animated
+previews in the wallpaper carousel** (on by default, stored as
+`WallpaperMachine.carouselAnimatedPreviews`, kept by a [backup](backup-restore.md) and cleared
+by Reset all settings) turns it off: the focused card then loads no animation and keeps the
+best still there is, chosen as below. The carousel reads the switch each time it opens.
+
 A Workshop preview is limited to 1 MB, so most are 256 px GIFs, which the focused card would
 stretch several times over. For a still, each card draws the best picture available:
 
@@ -263,7 +270,9 @@ all three go, with the decoded pictures and the smoother's Core Image context.
 - Where the focused card is drawn larger than that, its best picture is decoded for the card's
   size once the focus has rested on it for 220 ms, so holding an arrow key decodes nothing,
   smooths nothing and reads no video on the way. A picture that cannot be read leaves the cover.
-- No preview animates and the wallpaper renderer is not involved in showing the carousel.
+- Only the focused card animates, from its local preview file, once the focus has rested on
+  it; with **Play animated previews in the wallpaper carousel** off or Reduce Motion on, none
+  does. The wallpaper renderer is not involved in showing the carousel.
 - A still is at most 1600 px and a few hundred kilobytes, one per wallpaper.
 - Background rendering draws one wallpaper at a time (one private renderer, or one web page)
   and only with the user's go-ahead; it is the one part of this that costs GPU time, which is
@@ -283,7 +292,12 @@ for the wallpaper already shown, nothing acts before `start()` or after `stop()`
 following the stores only while open, closing when the display cannot be switched, cover
 stamps and the focused card's full picture (a still preferred as cover and full picture, a
 small preview smoothed, a video's still asked for once after the focus rests and taken when it
-arrives). `WallpaperStillStoreTests` covers the stills (scaled down, one per wallpaper, an
+arrives), and its animation (played only once the focus settles, released when the focus
+moves, none with Reduce Motion or with the switch off, which keeps the sharp still).
+`PanelPreferencesTests`, `PanelGeneralSettingsTests`, `PanelSettingsResetTests` and
+`WallpaperBackupPreferenceCatalogTests` cover the switch: on until turned off, kept across a
+relaunch, cleared by Reset all settings and carried by a backup.
+`WallpaperStillStoreTests` covers the stills (scaled down, one per wallpaper, an
 unchanged poster not rewritten, kept across stores, forgotten with the wallpaper, a frame made
 aside only filling an empty place, a video file read only from its own folder, a still image
 giving the picture it shows and only from a page the app made),

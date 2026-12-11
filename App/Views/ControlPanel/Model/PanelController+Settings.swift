@@ -73,6 +73,15 @@ extension PanelController {
     }
   }
 
+  /// `carouselAnimatedPreviews`: whether the wallpaper carousel's focused card plays its animated
+  /// preview or keeps the sharpest still there is. The carousel reads it each time it opens.
+  func setCarouselAnimatedPreviews(_ plays: Bool) async throws {
+    try await change {
+      PanelPreferences.setCarouselAnimatedPreviews(plays, in: defaults)
+      refreshSystemReadings()
+    }
+  }
+
   /// Takes the readings nothing notifies the app about again: the battery charge and the preferences
   /// that live outside the stores. Views call it when the panel appears and when the window becomes key,
   /// and the setters that write those preferences call it themselves.

@@ -5,6 +5,8 @@ import Foundation
 /// typed setter: pressing either moves the other.
 enum SettingsSwitchKey: String, CaseIterable, Sendable {
   case launchAtLogin, hideAfterActivating, libraryPreviewsOnHover
+  /// Settings › General: whether the wallpaper carousel's focused card plays its animated preview.
+  case carouselAnimatedPreviews
   /// Settings › General: whether WallpaperMachine keeps an icon in the menu bar.
   case showMenuBarIcon
   /// Settings › General: the menu bar icon carries what the app draws now.
@@ -33,6 +35,7 @@ extension PanelController {
     case .launchAtLogin: generalSettings.launchAtLogin.isOn
     case .hideAfterActivating: generalSettings.hidesAfterActivating
     case .libraryPreviewsOnHover: generalSettings.playsLibraryPreviewsOnHover
+    case .carouselAnimatedPreviews: generalSettings.playsCarouselAnimatedPreviews
     case .showMenuBarIcon: generalSettings.showsMenuBarIcon
     case .menuBarEnergy: generalSettings.showsEnergyInMenuBar
     case .writeDesktopPicture: desktopSettings.writesDesktopPicture
@@ -91,6 +94,7 @@ extension PanelController {
     case .launchAtLogin: try await setLaunchAtLogin(on)
     case .hideAfterActivating: try await setHidesAfterActivating(on)
     case .libraryPreviewsOnHover: try await setLibraryPreviewsOnHover(on)
+    case .carouselAnimatedPreviews: try await setCarouselAnimatedPreviews(on)
     case .showMenuBarIcon: try await setShowsMenuBarIcon(on)
     case .menuBarEnergy: try await setShowsEnergyInMenuBar(on)
     case .writeDesktopPicture: try await setWritesDesktopPicture(on)

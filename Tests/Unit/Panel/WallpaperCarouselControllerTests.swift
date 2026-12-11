@@ -409,6 +409,44 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
     XCTAssertNil(carousel.animationData, "closing cancels an unsettled load")
   }
 
+  func testWithAnimatedPreviewsTurnedOffTheFocusedCardKeepsItsSharpStill() async throws {
+    let images = try library(with: ["w1", "w2"], width: 32, height: 32)
+    var files = images.files
+    let moving = try PanelTestCase.gif(frames: 3, brightness: 0.3)
+    let file = try XCTUnwrap(files["w1"]).deletingPathExtension().appendingPathExtension("gif")
+    try moving.write(to: file)
+    files["w1"] = file
+    var input = Self.input(2, shown: "w1", previews: files)
+    let kept = try still(of: "w1", width: 64, height: 64)
+    input.library[0].still = kept
+    let source = Source(input)
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    func open() -> WallpaperCarouselController {
+      let carousel = WallpaperCarouselController(
+        source: source, display: "primary", images: images.pipeline, center: NotificationCenter(),
+        settle: .milliseconds(15), defaults: defaults)
+      addTeardownBlock { @MainActor in carousel.stop() }
+      carousel.setSharpPixels(600)
+      carousel.setAnimationsEnabled(true)
+      carousel.start()
+      return carousel
+    }
+
+    PanelPreferences.setCarouselAnimatedPreviews(false, in: defaults)
+    let carousel = open()
+    try await waitUntil("the focused card shows its sharp still") { carousel.sharp?.wallpaperID == "w1" }
+    XCTAssertEqual(carousel.sharp?.source, .wallpaperStill(file: kept.file, stamp: kept.stamp))
+    try await Task.sleep(for: .milliseconds(60))
+    XCTAssertNil(carousel.animationData, "no animated preview is read while the switch is off")
+    XCTAssertEqual(carousel.sharp?.wallpaperID, "w1", "nothing covers the sharp still")
+    carousel.stop()
+
+    PanelPreferences.setCarouselAnimatedPreviews(nil, in: defaults)
+    let reopened = open()
+    try await waitUntil("the next opening reads the switch again and animates") { reopened.animationData == moving }
+    XCTAssertNil(reopened.sharp, "the animation plays over the cover in place of the sharp still")
+  }
+
   /// The folder the last `library(with:width:height:)` pipeline reads wallpaper stills from.
   private var stills = URL(fileURLWithPath: "/dev/null")
 

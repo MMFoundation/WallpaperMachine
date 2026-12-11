@@ -267,8 +267,9 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   filters, app rules and **When another app is in front** (its **Pause on battery**
   included) keep to their own rows
   ([performance](performance.md#low-battery-low-power-mode-heat-and-focus)).
-- **General** starts with the [Language](#language) picker, **Clicking the menu bar icon**
-  ([menu bar panel](#menu-bar-panel)) and **Show energy use in the menu bar**
+- **General** starts with the [Language](#language) picker, **Play animated previews in the
+  wallpaper carousel** ([wallpaper carousel](wallpaper-carousel.md#pictures)), **Clicking the
+  menu bar icon** ([menu bar panel](#menu-bar-panel)) and **Show energy use in the menu bar**
   ([below](#energy-use-in-the-menu-bar)) under Interface, then Translation
   (**Translate Workshop searches into English**, see
   [Workshop](workshop-downloads.md#searching-in-another-language)), then Startup

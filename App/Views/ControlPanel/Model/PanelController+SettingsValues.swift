@@ -14,6 +14,7 @@ extension PanelController {
         needsApproval: settings.launchAtLoginNeedsApproval),
       hidesAfterActivating: hidesAfterActivating,
       playsLibraryPreviewsOnHover: PanelPreferences.playsLibraryPreviewsOnHover(in: defaults),
+      playsCarouselAnimatedPreviews: PanelPreferences.playsCarouselAnimatedPreviews(in: defaults),
       showsMenuBarIcon: MenuBarIconVisibility.isShown(in: defaults),
       showsEnergyInMenuBar: MenuBarEnergyPreference.isOn(in: defaults))
   }
