@@ -192,6 +192,34 @@ final class WallpaperCarouselRenderTests: PanelTestCase {
                    "a box too narrow for its lean stays upright")
   }
 
+  func testTheHeartFitsInsideTheSlantedCardAndTheKeysFitASmallDisplay() throws {
+    let small = CGSize(width: 640, height: 400)
+    let insets = WallpaperCarouselView.favoriteInsets
+    for isOn in [false, true] {
+      let heart = NSHostingController(rootView: TileHeart(isOn: isOn, title: "A", isBusy: false) {})
+      let size = heart.sizeThatFits(in: small)
+      XCTAssertNil(heart.view.window)
+      XCTAssertEqual(size.width, LibraryGridGeometry.controlSize, accuracy: 1)
+      XCTAssertEqual(size.height, LibraryGridGeometry.controlSize, accuracy: 1)
+      for screen in [small, Self.screen, CGSize(width: 1080, height: 1920)] {
+        let card = try XCTUnwrap(Model.layout(count: 1, focus: 0, in: screen).first)
+        let outline = WallpaperCarouselSlant(slant: Model.Metrics.slant, cornerRadius: 14)
+          .path(in: CGRect(origin: .zero, size: card.frameSize))
+        let right = card.frameSize.width - insets.trailing
+        for x in [right - size.width, right] {
+          for y in [insets.top, insets.top + size.height] {
+            XCTAssertTrue(outline.contains(CGPoint(x: x, y: y)), "the full hit target fits on \(screen)")
+          }
+        }
+      }
+    }
+    for language in AppLanguage.supported {
+      let text = PanelLocale(language: language).string("← → to browse · F to favorite · Return to apply · Esc to close")
+      let keys = NSHostingController(rootView: Text(verbatim: text).font(.panel(.callout)).padding(.horizontal, 12).fixedSize())
+      XCTAssertLessThanOrEqual(keys.sizeThatFits(in: small).width, small.width, language.tag)
+    }
+  }
+
   // MARK: The panel
 
   private func keyDown(_ key: Int, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {

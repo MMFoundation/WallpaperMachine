@@ -258,13 +258,15 @@ final class WallpaperCarouselController {
 
   // MARK: Actions
 
-  /// Carries out a key press (`Model.action(keyCode:command:option:shift:)`).
+  /// Carries out a key press.
   func perform(_ action: Model.Action) {
     switch action {
     case .move(let steps): move(by: steps)
     case .first: setFocus(0)
     case .last: setFocus(items.count - 1)
     case .scope(let steps): setScope(Model.scope(after: scope, by: steps, in: scopes))
+    case .toggleFavorite:
+      if let id = focusedWallpaper?.id { toggleFavorite(id) }
     case .apply: apply()
     case .dismiss: dismiss()
     }
@@ -288,6 +290,15 @@ final class WallpaperCarouselController {
   /// A click on the card at `index`: the focused one is applied, another takes the focus.
   func select(_ index: Int) {
     if index == focus { apply() } else { setFocus(index) }
+  }
+
+  func toggleFavorite(_ id: String) {
+    guard isStarted, focusedWallpaper?.id == id, let defaults else { return }
+    do {
+      try PanelPreferences.toggleFavorite(id, in: defaults)
+    } catch {
+      AppLog.warn("Could not save favorites: \(error.localizedDescription)")
+    }
   }
 
   /// A scroll over the overlay, as whole cards.

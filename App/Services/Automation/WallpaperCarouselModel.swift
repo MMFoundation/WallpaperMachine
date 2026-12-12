@@ -162,6 +162,7 @@ enum WallpaperCarouselModel {
         case first
         case last
         case scope(Int)
+        case toggleFavorite
         case apply
         case dismiss
     }
@@ -171,8 +172,11 @@ enum WallpaperCarouselModel {
 
     /// Reads a key-down by the key's position (`NSEvent.keyCode`), so the keys stay where they
     /// are whatever the keyboard layout. Nil for a key the carousel has no use for.
-    static func action(keyCode: UInt16, command: Bool = false, option: Bool = false, shift: Bool = false) -> Action? {
+    static func action(
+        keyCode: UInt16, command: Bool = false, option: Bool = false, shift: Bool = false, control: Bool = false
+    ) -> Action? {
         let key = Int(keyCode)
+        if key == kVK_ANSI_F, !command, !option, !shift, !control { return .toggleFavorite }
         if key == kVK_LeftArrow || key == kVK_RightArrow {
             let forward = key == kVK_RightArrow
             if command { return forward ? .last : .first }

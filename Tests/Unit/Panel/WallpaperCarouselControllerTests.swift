@@ -19,6 +19,7 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
   final class Source: WallpaperCarouselSource {
     var input: Model.Input
     @ObservationIgnored var reads = 0
+    @ObservationIgnored var favoriteDefaults: UserDefaults?
     var rows: [LibraryRow]?
     @ObservationIgnored var applied: [String] = []
     /// What happened, in order: the overlay closing and the app being asked to apply.
@@ -30,12 +31,19 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
       reads += 1
       var answer = input
       answer.displayID = display
+      if let favoriteDefaults {
+        let favorites = PanelPreferences.favorites(in: favoriteDefaults)
+        for index in answer.library.indices {
+          answer.library[index].isFavorite = favorites.contains(answer.library[index].id)
+        }
+      }
       return answer
     }
 
     func wallpaperCarouselOrder(display: String, browsing: Model.Browsing, metrics: LibraryMetricsService?) -> [String] {
-      browsing.orderedIDs(in: rows ?? [], favorites: Set(input.library.filter(\.isFavorite).map(\.id)),
-                          lastUsed: [:], usage: [:], locale: .current)
+      let favorites = favoriteDefaults.map { PanelPreferences.favorites(in: $0) }
+        ?? Set(input.library.filter(\.isFavorite).map(\.id))
+      return browsing.orderedIDs(in: rows ?? [], favorites: favorites, lastUsed: [:], usage: [:], locale: .current)
     }
 
     func applyFromWallpaperCarousel(_ wallpaper: String, on display: String) {
@@ -221,6 +229,39 @@ final class WallpaperCarouselControllerTests: PanelTestCase {
   }
 
   // MARK: Scopes
+
+  func testHeartAndKeyEditTheFocusedFavoriteWithoutApplyingOrClosing() throws {
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    let source = Source(Self.input(3, shown: "w1"))
+    source.favoriteDefaults = defaults
+    source.rows = ["w1", "w2", "w3"].map { LibraryRows.row($0, $0) }
+    let carousel = WallpaperCarouselController(
+      source: source, display: "primary", defaults: defaults, dismiss: { source.log.append("dismiss") })
+    carousel.start()
+    defer { carousel.stop() }
+    carousel.setBrowsing(.init(sort: .favorites, descending: true))
+    carousel.move(by: 1)
+    carousel.toggleFavorite("w1")
+    XCTAssertTrue(PanelPreferences.favorites(in: defaults).isEmpty, "a heart that has lost focus does nothing")
+    carousel.toggleFavorite("w2")
+    XCTAssertEqual(PanelPreferences.favorites(in: defaults), ["w2"])
+    XCTAssertEqual(carousel.scopes, [.all, .favorites])
+    XCTAssertEqual(carousel.items.first?.id, "w2", "the sort follows the saved favorites")
+    XCTAssertEqual(carousel.focusedWallpaper?.isFavorite, true)
+    carousel.setScope(.favorites)
+    carousel.perform(.toggleFavorite)
+    XCTAssertTrue(PanelPreferences.favorites(in: defaults).isEmpty)
+    XCTAssertEqual(carousel.scope, .all)
+    XCTAssertEqual(carousel.focusedWallpaper?.id, "w2")
+    XCTAssertEqual(carousel.focusedWallpaper?.isFavorite, false)
+    carousel.setBrowsing(.init(filter: .init(requiredTags: [LibraryFilterCatalog.favoriteTag])))
+    XCTAssertNil(carousel.focus)
+    carousel.perform(.toggleFavorite)
+    carousel.stop()
+    carousel.toggleFavorite("w2")
+    XCTAssertTrue(PanelPreferences.favorites(in: defaults).isEmpty)
+    XCTAssertTrue(source.log.isEmpty)
+  }
 
   func testAScopeNarrowsTheRowAndStartsOnWhatTheDisplayShows() {
     let nature = Model.Collection(id: "nature", name: "Nature", wallpaperIDs: ["w3", "w8", "w9"])

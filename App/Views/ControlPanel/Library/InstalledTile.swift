@@ -285,7 +285,7 @@ private struct TileCheck: View {
 
 /// The heart that makes a wallpaper a favorite. It rests as a filled heart on a favorite and shows
 /// itself, outlined, only for a tile that is hovered or focused.
-private struct TileHeart: View {
+struct TileHeart: View {
   let isOn: Bool
   let title: String
   let isBusy: Bool

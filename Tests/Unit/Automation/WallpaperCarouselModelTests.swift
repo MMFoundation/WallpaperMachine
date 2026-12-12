@@ -128,6 +128,11 @@ final class WallpaperCarouselModelTests: XCTestCase {
         XCTAssertEqual(action(kVK_DownArrow), .scope(1))
         XCTAssertEqual(action(kVK_Tab), .scope(1))
         XCTAssertEqual(action(kVK_Tab, shift: true), .scope(-1))
+        XCTAssertEqual(action(kVK_ANSI_F), .toggleFavorite)
+        XCTAssertNil(action(kVK_ANSI_F, command: true))
+        XCTAssertNil(action(kVK_ANSI_F, option: true))
+        XCTAssertNil(action(kVK_ANSI_F, shift: true))
+        XCTAssertNil(Model.action(keyCode: UInt16(kVK_ANSI_F), control: true))
         for key in [kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space] { XCTAssertEqual(action(key), .apply) }
         XCTAssertEqual(action(kVK_Escape), .dismiss)
         XCTAssertNil(action(kVK_ANSI_A), "a letter is not the carousel's")

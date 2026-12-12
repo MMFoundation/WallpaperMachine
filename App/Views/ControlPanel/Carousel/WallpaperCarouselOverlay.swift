@@ -142,8 +142,9 @@ final class WallpaperCarouselPanel: NSPanel {
       let flags = event.modifierFlags
       if let action = WallpaperCarouselModel.action(
         keyCode: event.keyCode, command: flags.contains(.command), option: flags.contains(.option),
-        shift: flags.contains(.shift))
+        shift: flags.contains(.shift), control: flags.contains(.control))
       {
+        if action == .toggleFavorite && event.isARepeat { return }
         onAction?(action)
         return
       }

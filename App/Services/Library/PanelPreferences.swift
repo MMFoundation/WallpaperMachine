@@ -92,8 +92,7 @@ enum PanelPreferences {
         ?? [])
   }
 
-  /// Posted after the favorites are saved, so the control panel and the menu bar panel, which
-  /// can each change them, show what the other saved.
+  /// Keeps the library, menu bar panel and carousel in sync when any of them changes favorites.
   static let favoritesDidChangeNotification = Notification.Name("WallpaperMachine.favoritesDidChange")
 
   static func saveFavorites(_ ids: Set<String>, in defaults: UserDefaults) throws {

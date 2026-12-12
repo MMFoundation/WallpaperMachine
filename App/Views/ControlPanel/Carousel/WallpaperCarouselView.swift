@@ -32,6 +32,7 @@ struct WallpaperCarouselView: View {
   private static let chromeSpacing: CGFloat = 36
   /// The least room kept under the keys and what stands below them.
   private static let bottomMargin: CGFloat = 16
+  static let favoriteInsets = EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 18)
 
   /// A wallpaper and where its card sits, identified by the wallpaper so a card keeps its picture
   /// while the row slides, and across a change of scope.
@@ -78,7 +79,7 @@ struct WallpaperCarouselView: View {
           Spacer(minLength: 0)
             .frame(maxHeight: size.height / 2 + metrics.cardHeight / 2 + Self.chromeSpacing - 13)
           VStack(spacing: 12) {
-            WallpaperCarouselCaption { Text("← → to browse · Return to apply · Esc to close") }
+            WallpaperCarouselCaption { Text("← → to browse · F to favorite · Return to apply · Esc to close") }
               .accessibilityHidden(true)
             if let offer = controller.offer {
               WallpaperCarouselOffer(offer: offer)
@@ -126,6 +127,16 @@ struct WallpaperCarouselView: View {
           controller.select(card.index)
         }
         .frame(width: card.frameSize.width, height: card.frameSize.height)
+        .overlay(alignment: .topTrailing) {
+          if card.isFocused {
+            TileHeart(isOn: item.wallpaper.isFavorite, title: item.wallpaper.title, isBusy: false) {
+              controller.toggleFavorite(item.id)
+            }
+            .focusable(false)
+            .accessibilityIdentifier("wallpaper-carousel-favorite")
+            .padding(Self.favoriteInsets)
+          }
+        }
         .position(card.center)
         .opacity(card.opacity)
         // The focused card over its neighbours, each over the one farther out.
@@ -202,7 +213,8 @@ private struct WallpaperCarouselCard: View {
   /// The marks in the top left corner, clear of the slanted side.
   @ViewBuilder
   private var marks: some View {
-    if isShown || wallpaper.isFavorite {
+    let showsHeart = wallpaper.isFavorite && !card.isFocused
+    if isShown || showsHeart {
       HStack(spacing: 4) {
         if isShown {
           Image(systemName: "checkmark")
@@ -211,7 +223,7 @@ private struct WallpaperCarouselCard: View {
             .frame(width: 20, height: 20)
             .background(theme.accent.primary.color, in: Circle())
         }
-        if wallpaper.isFavorite { TileMarkChip(.favorite) }
+        if showsHeart { TileMarkChip(.favorite) }
       }
       .padding(.top, Self.inset)
       .padding(.leading, card.lean + Self.inset / 2)

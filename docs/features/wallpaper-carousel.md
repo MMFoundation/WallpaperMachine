@@ -45,8 +45,9 @@ By default, the row holds every installed wallpaper that can play, in library or
 Next Wallpaper follows. A wallpaper the app is holding back after a crash is left out, as Random
 Wallpaper leaves it out; one excluded from rotation is shown, since picking it is your own
 choice. It opens on the wallpaper the display shows, which wears a tick; a favorite wears its
-heart. The focused card names its wallpaper. With no wallpaper that can play it says **No
-wallpapers**.
+heart. Click the heart on the focused card or press **F** to add that wallpaper to the
+Library’s favorites or remove it. The carousel stays open and the wallpaper on the display
+doesn’t change. With no wallpaper that can play it says **No wallpapers**.
 
 Above the row, chips narrow it: **All wallpapers**, **Favorites** when any wallpaper that can
 play is one, and each [local collection](control-panel.md#local-collections) that holds one.
@@ -67,10 +68,11 @@ and filters independently of the Library; neither changes rotation order.
 | ⌥← ⌥→, Page Up, Page Down | Five cards at a time. |
 | ⌘← ⌘→, Home, End | The first or last card. |
 | ↑ ↓, Tab, ⇧Tab | The previous or next scope, wrapping around. |
+| F | Adds the focused wallpaper to favorites or removes it. Holding F does not repeat. |
 | Return, Enter, Space | Applies the focused wallpaper and closes the overlay. |
-| Esc | Closes the overlay and changes nothing. |
+| Esc | Closes without applying a wallpaper. Changes to favorites are already saved. |
 | Scrolling | A trackpad swipe moves a card for every 44 points; a wheel notch moves one. |
-| Click | A card beside the focus takes it; the focused card is applied; a scope chip is chosen; anywhere else closes the overlay. |
+| Click | A side card takes the focus. The focused card’s heart toggles its favorite status; clicking its picture applies it. Clicking the background closes the overlay. |
 
 The keys are read by position (`NSEvent.keyCode`), so they stay put whatever the keyboard
 layout, and by the panel before anything inside it, so they work wherever the keyboard focus
@@ -288,7 +290,8 @@ whole cards, the display it opens over and the layout (the focused card centred,
 between parallel sides, cards smaller and fainter outwards, one card beyond each edge, the row
 stopping at its ends, every display size). `WallpaperCarouselControllerTests` covers moving
 and applying over a fixture source (the overlay closes before the apply, nothing is applied
-for the wallpaper already shown, nothing acts before `start()` or after `stop()`), scopes,
+for the wallpaper already shown, nothing acts before `start()` or after `stop()`), editing
+favorites and following their sort and scope,
 following the stores only while open, closing when the display cannot be switched, cover
 stamps and the focused card's full picture (a still preferred as cover and full picture, a
 small preview smoothed, a video's still asked for once after the focus rests and taken when it
