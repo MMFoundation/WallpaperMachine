@@ -568,7 +568,7 @@ final class PixivStore {
         loadTask = Task { [weak self] in
             guard let self, self.generation == requestID, !Task.isCancelled else { return }
             do {
-                var result = cached
+                var result = self.filteredResults(for: query, continuing: cached)
                 var shouldBypassCache = refresh
                 while !result.complete && (!listing.isOnDemandPaginated || result.works.count <= number * result.pageSize) {
                     _ = try await self.fetch(
