@@ -99,14 +99,14 @@ namespace
 {
 // TEXV0004, the fixed header with no colour, then one picture's level table as TEXB0001 lays it
 // out: a level count and, per level, width, height, stored size and the raw bytes.
-Blob stamplessContainer(int texv, int format, uint32_t flags, int side, const Blob& level) {
+Blob stamplessContainer(int texv, int format, uint32_t flags, const LevelSpec& level) {
     wallpaper::test::Bytes b;
     b.stamp("TEXV", texv);
     b.i32(format).u32(flags);
-    b.i32(side).i32(side).i32(side).i32(side);
+    b.i32(level.width).i32(level.height).i32(level.width).i32(level.height);
     b.i32(1);
-    b.i32(side).i32(side).i32(static_cast<int>(level.size()));
-    b.raw(level);
+    b.i32(level.width).i32(level.height).i32(static_cast<int>(level.bytes.size()));
+    b.raw(level.bytes);
     return b.data();
 }
 } // namespace
@@ -114,14 +114,16 @@ Blob stamplessContainer(int texv, int format, uint32_t flags, int side, const Bl
 TEST(TexContainer, AStamplessTexv4ContainerReadsAsOnePictureOfRawLevels) {
     // One DXT5 block: 4x4 pixels in 16 bytes.
     const Blob block(16, 0x5A);
-    auto rig = rigForTex(stamplessContainer(4, 4, kClamp, 4, block));
+    auto rig = rigForTex(stamplessContainer(4, 4, kClamp, levelOf(4, 4, block)));
     const auto h = headerOf(rig);
     EXPECT_EQ(h.extraHeader.at("texv").val, 4);
     EXPECT_EQ(h.extraHeader.at("texi").val, 0);
+    EXPECT_EQ(h.extraHeader.at("texb").val, 1);
     EXPECT_EQ(h.count, 1);
     EXPECT_EQ(h.width, 4);
     EXPECT_EQ(h.height, 4);
     EXPECT_EQ(h.formatCode, 4);
+    EXPECT_EQ(h.format, TextureFormat::BC3);
     EXPECT_EQ(h.sample.wrapS, TextureWrap::CLAMP_TO_EDGE);
 
     const auto image = rig->Parse("sample");
@@ -134,8 +136,19 @@ TEST(TexContainer, AStamplessTexv4ContainerReadsAsOnePictureOfRawLevels) {
 }
 
 TEST(TexContainer, ACurrentContainerWithoutTexiIsStillRefused) {
-    auto rig = rigForTex(stamplessContainer(5, 0, 0, 1, Blob(4, 0xFF)));
+    auto rig = rigForTex(stamplessContainer(5, 0, 0, rawLevel(1, 1, 0xFF)));
     EXPECT_EQ(rig->Parse("sample"), nullptr);
+}
+
+TEST(TexContainer, AStamplessContainerStillChecksItsFormatAndLevelSize) {
+    const auto level = rawLevel(4, 2, 0xFF);
+    auto unknown = rigForTex(stamplessContainer(4, 999, 0, level));
+    EXPECT_EQ(unknown->Parse("sample"), nullptr);
+
+    auto bytes = stamplessContainer(4, 0, 0, level);
+    bytes.pop_back();
+    auto truncated = rigForTex(bytes);
+    EXPECT_EQ(truncated->Parse("sample"), nullptr);
 }
 
 // ---- volumes (`.tex` flag 0x40, `sub_14015C760` / `sub_14015C8D0`) ----------------------------
