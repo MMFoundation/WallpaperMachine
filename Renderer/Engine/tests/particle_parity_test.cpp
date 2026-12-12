@@ -5342,6 +5342,24 @@ TEST(ParticleStep, AFrameRateOfTwentyOrLessRunsTheOperatorsInTwoHalfSteps) {
     EXPECT_NEAR(live[0].position.y(), -1.0 / 30.0, 1e-6);
 }
 
+TEST(ParticleStep, LongLivedParticlesOscillateInsteadOfDriftingWithEachFrame) {
+    const auto file = ParticleFile(
+        R"({"name":"sphererandom","rate":0,"instantaneous":1,"distancemax":0})",
+        R"("maxcount":1,"operator":[{"name":"oscillateposition","frequencymax":1,)"
+        R"("phasemax":0,"scalemin":100,"scalemax":100,"mask":"1 0 0"}])",
+        R"({"name":"lifetimerandom","min":604800,"max":604800})");
+    for (const int fps : { 30, 60 }) {
+        SCOPED_TRACE(fps);
+        ParticleScene scene({ { "/particle.json", file } }, OneParticleObject());
+        scene.scene->targetFps = fps;
+        scene.Step(4 * fps, 1.0 / fps);
+        const auto live = LiveParticles(*scene.Sub().Instances().at(0));
+        ASSERT_EQ(live.size(), 1u);
+        EXPECT_NEAR(PM::LifetimePassed(live[0]), 4.0, 1e-6);
+        EXPECT_NEAR(live[0].position.x(), 100 * std::sin(4.0), 1e-3);
+    }
+}
+
 TEST(ParticleStep, AboveTwentyFramesASecondTheOperatorsRunOnce) {
     int passes = 0;
     ForceStepRig rig({}, { 0.0f, 0.0f, 0.0f });
@@ -5622,6 +5640,17 @@ TEST(Remap, TheBlendWindowLerpsTheOldAndTheNewValue) {
     RunOperator(MakeOperator(fields), p, 0.1);
     EXPECT_NEAR(p[0].color.x(), 0.75f, 1e-5f);
     EXPECT_NEAR(p[0].color.y(), 0.5f, 1e-5f);
+}
+
+TEST(Remap, ExtendingTheLifetimePreservesSubframeAgeThroughTheBlend) {
+    std::array<Particle, 1> particles { LivingParticle(1.0f) };
+    PM::ChangeLifetime(particles[0], -1.0 / 60.0);
+    const auto op = MakeOperator({ { "name", "remapvalue" }, { "operation", "remap" },
+                                   { "output", "maxlifetime" }, { "outputrangemin", 604800 },
+                                   { "outputrangemax", 604800 }, { "blendinend", 1.0 / 30.0 } });
+    RunOperator(op, particles, 1.0 / 60.0);
+    EXPECT_NEAR(particles[0].init.lifetime, 302400.5, 1e-5);
+    EXPECT_NEAR(PM::LifetimePassed(particles[0]), 1.0 / 60.0, 1e-7);
 }
 
 TEST(Remap, WorldOriginsAffectAbsoluteCoordinatesButNotDifferencesAtBirthOrAtEachStep) {

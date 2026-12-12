@@ -217,11 +217,11 @@ void Write(const Config& c, Particle& p, const Vec3d& value, const Frame& frame,
     case Quantity::MaxLifetime: {
         const double lifetime = std::max(Combine(op, p.init.lifetime, x), 0.001);
         if (birth) {
-            PM::InitLifetime(p, static_cast<float>(lifetime));
+            PM::InitLifetime(p, lifetime);
         } else {
             const double age = PM::LifetimePassed(p);
-            p.init.lifetime  = static_cast<float>(lifetime);
-            p.lifetime       = static_cast<float>(lifetime - age);
+            p.init.lifetime  = lifetime;
+            p.lifetime       = lifetime - age;
         }
         return;
     }

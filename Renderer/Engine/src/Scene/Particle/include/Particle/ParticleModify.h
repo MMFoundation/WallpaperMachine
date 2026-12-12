@@ -75,19 +75,15 @@ inline void RotatePos(Particle& p, double x, double y, double z) noexcept {
 }
 
 // --- lifetime ---------------------------------------------------------------------
-inline void ChangeLifetime(Particle& p, double l) noexcept {
-    p.lifetime = static_cast<float>(static_cast<double>(p.lifetime) + l);
-}
+inline void ChangeLifetime(Particle& p, double l) noexcept { p.lifetime += l; }
 inline double LifetimePos(const Particle& p) {
     // Expired, or no usable initial lifetime: the end of life.
-    if (p.lifetime < 0.0f || ! (p.init.lifetime > 0.0f)) return 1.0;
-    const double t = 1.0 - static_cast<double>(p.lifetime) / static_cast<double>(p.init.lifetime);
+    if (p.lifetime < 0.0 || ! (p.init.lifetime > 0.0)) return 1.0;
+    const double t = 1.0 - p.lifetime / p.init.lifetime;
     return std::isfinite(t) ? t : 1.0;
 }
-inline double LifetimePassed(const Particle& p) noexcept {
-    return static_cast<double>(p.init.lifetime) - static_cast<double>(p.lifetime);
-}
-inline bool LifetimeOk(const Particle& p) noexcept { return p.lifetime > 0.0f; }
+inline double LifetimePassed(const Particle& p) noexcept { return p.init.lifetime - p.lifetime; }
+inline bool LifetimeOk(const Particle& p) noexcept { return p.lifetime > 0.0; }
 
 // --- additive ---------------------------------------------------------------------
 inline void ChangeColor(Particle& p, const linalg::Vector3d& c) noexcept {
@@ -152,7 +148,7 @@ inline void ChangeAlpha(Particle& p, double a) {
 }
 
 // --- birth ------------------------------------------------------------------------
-inline void InitLifetime(Particle& p, float l) noexcept {
+inline void InitLifetime(Particle& p, double l) noexcept {
     p.lifetime      = l;
     p.init.lifetime = l;
 }
@@ -174,10 +170,7 @@ inline void InitVelocity(Particle& p, const linalg::Vector3d& v) {
 inline void InitVelocity(Particle& p, double x, double y, double z) {
     InitVelocity(p, linalg::Vector3d { x, y, z });
 }
-inline void MutiplyInitLifeTime(Particle& p, double m) {
-    p.lifetime      = static_cast<float>(static_cast<double>(p.lifetime) * m);
-    p.init.lifetime = p.lifetime;
-}
+inline void MutiplyInitLifeTime(Particle& p, double m) { InitLifetime(p, p.lifetime * m); }
 inline void MutiplyInitAlpha(Particle& p, double m) {
     MutiplyAlpha(p, m);
     p.init.alpha = p.alpha;

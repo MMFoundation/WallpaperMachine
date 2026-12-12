@@ -1165,7 +1165,9 @@ The random initializers take their `exponent`, a lifetime is never below a milli
 colour initializers do, so a second `sizerandom` narrows the first one's draw; only the
 lifetime is replaced), and every particle carries one random number of its own that picks
 its oscillation phase and frequency, its turbulence speed and phase, and its
-`randomframe` sprite (which is never cross-faded with a neighbouring frame). `movement` and
+`randomframe` sprite (which is never cross-faded with a neighbouring frame). The initial
+and remaining lifetimes keep double precision, so a frame still advances an oscillator's
+phase even when the particle is set to live for days. `movement` and
 `angularmovement` advance the particle where they stand among the operators, with the
 damping `velocity * (1 - drag * dt')`, and nothing else does: a particle file without
 them keeps its particles where they were placed, whatever velocity they were given. The

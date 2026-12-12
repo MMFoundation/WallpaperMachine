@@ -24,21 +24,19 @@ struct Particle {
         linalg::Vector3f color { 1.0f, 1.0f, 1.0f };
         float           alpha { kParticleStartAlpha };
         float           size { kParticleStartSize };
-        float           lifetime { 1.0f };
         /// Fixed per particle, in [0, 1). Picks a `randomframe` sprite.
         float           frame { 0.0f };
+        double          lifetime { 1.0 };
     };
     linalg::Vector3f position { 0.0f, 0.0f, 0.0f };
     linalg::Vector3f color { 1.0f, 1.0f, 1.0f };
     float           alpha { kParticleStartAlpha };
     float           size { kParticleStartSize };
-    float           lifetime { 1.0f };
+    double          lifetime { 1.0 };
 
     linalg::Vector3f rotation { 0.0f, 0.0f, 0.0f }; // radian  z x y
     linalg::Vector3f velocity { 0.0f, 0.0f, 0.0f };
-    linalg::Vector3f acceleration { 0.0f, 0.0f, 0.0f };
     linalg::Vector3f angularVelocity { 0.0f, 0.0f, 0.0f };
-    linalg::Vector3f angularAcceleration { 0.0f, 0.0f, 0.0f };
 
     /// Fixed per particle, in [0, 1). One draw at spawn that every operator
     /// reading "this particle's random" shares (oscillators, turbulence),

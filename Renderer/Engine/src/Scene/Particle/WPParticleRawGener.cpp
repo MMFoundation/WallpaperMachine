@@ -209,7 +209,7 @@ void GenerateSprites(std::span<const std::unique_ptr<ParticleInstance>> instance
             if (! PM::LifetimeOk(p)) continue;
             ++t.wanted;
             if (t.quads >= t.capacity) continue;
-            float animation = p.lifetime;
+            float animation = static_cast<float>(p.lifetime);
             if (spec) spec(p, ParticleRawGenSpec { &animation });
             write(p, anchor, animation);
         }

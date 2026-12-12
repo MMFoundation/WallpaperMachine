@@ -498,8 +498,8 @@ void BlendInto(Particle& p, const Particle& before, double w) {
     p.angularVelocity = mix3(before.angularVelocity, p.angularVelocity);
     p.alpha           = mix(before.alpha, p.alpha);
     p.size            = mix(before.size, p.size);
-    p.lifetime        = mix(before.lifetime, p.lifetime);
-    p.init.lifetime   = mix(before.init.lifetime, p.init.lifetime);
+    p.lifetime        = Lerp(before.lifetime, p.lifetime, w);
+    p.init.lifetime   = Lerp(before.init.lifetime, p.init.lifetime, w);
 }
 
 /// The layer matrix the spawning emitter's control point carries, if any.
@@ -532,7 +532,7 @@ ParticleInitOp MakeInitLifetimerandom(const Json& wpj, const InitRecord& record)
     return [=](Particle& p, double) mutable {
         const double scale = (over && over->enabled) ? last(over->lifetime) : 1.0;
         const double life  = std::max(scale * Lerp(lo, hi, DrawShaped(exponent)), 0.001);
-        PM::InitLifetime(p, static_cast<float>(life));
+        PM::InitLifetime(p, life);
     };
 }
 
