@@ -14,7 +14,10 @@ unpatched crate; cargo reads only `Cargo.toml`.
 Upstream makes `codespan-reporting` (Apache-2.0) a non-optional dependency, only to format
 diagnostics as text. The renderer renders its own diagnostics (`crates/shader/src/error/report.rs`)
 from naga's public span and label API, so the dependency is optional here and the shader crate
-does not enable it. The only change is that the text helpers sit behind a new feature.
+does not enable it. The text helpers sit behind a new feature.
+
+Metal cannot bind a non-const reference to a vector component. GLSL allows a component
+as an `out` or `inout` argument, including a component of a local struct's vector field.
 
 ## What differs
 
@@ -38,6 +41,9 @@ unchanged.
    `cfg(feature = "codespan")` (`emit_to_stderr*` already needed `stderr`, which implies it).
 4. `src/front/glsl/error.rs`: the codespan imports, `ParseErrors::emit_to_string`,
    `emit_to_string_with_path` and `make_diagnostic` are `cfg(feature = "codespan")`.
+5. `src/front/glsl/functions.rs`: use the existing output-argument temporary and write-back
+   for scalar `ValuePointer` arguments even in function space. A vector component is passed
+   through a local scalar; an `inout` parameter also receives the original value.
 
 `src/front/wgsl/` and `src/front/spv/` are untouched: both front ends need `codespan`, which their
 features now enable.
@@ -49,10 +55,11 @@ shader crate formats the information itself: `WithSpan::spans`, `WithSpan::as_in
 ## Re-applying on an upgrade
 
 1. Copy the new published crate over this directory, keeping this file.
-2. Redo the four changes above; each is a `cfg` on the items listed, plus the manifest lines.
+2. Reapply the feature gates and check whether the scalar write-back is still needed with
+   `MetalSceneDraw.ShaderOutputArgumentsWriteBackToIndividualVectorComponents`.
 3. Check that every feature combination builds: none, `glsl-in`, `codespan`, `stderr`, and the
    renderer's `glsl-in,spv-out,msl-out`; and that
    `cargo tree -e normal,no-proc-macro --target aarch64-apple-darwin` for the workspace lists no
    `codespan-reporting`.
-4. Update `ThirdParty/provenance.json` and `LICENSING.md`. Drop this patch if upstream makes the
+4. Update `ThirdParty/provenance.json` and `LICENSING.md`. Drop the feature gates if upstream makes the
    dependency optional.

@@ -54,6 +54,13 @@ Engine draws one that does not compile. A scene is held instead of drawn when a 
 texture is an animated sprite sheet or names no media, a puppet shader is bound to a
 mesh without bone weights, or its render graph has a step the native renderer does not
 recognise.
+
+A shader can pass one vector component to an `out` or `inout` parameter, as trail
+particles do for their near-camera fade. Metal cannot bind a writable reference to
+that component, so the compiler passes a local scalar and writes it back after the
+call. An unused sampler's default render target need not exist: a missing target
+is reported when the shader actually samples it.
+
 A scene with `camerashake` on shakes its camera as Wallpaper Engine does: the eye and
 what it looks at move together by `(cos t, sin 1.333t, sin t)` at
 `t = camerashakespeed² × time`, its length raised to `camerashakeroughness³`, scaled

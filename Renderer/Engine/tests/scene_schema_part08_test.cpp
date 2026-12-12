@@ -141,6 +141,26 @@ Json ImageObject(int id, const std::string& name, const Json& more = Json::objec
     return image;
 }
 
+TEST(ShaderTextureDefaults, OnlyAnActiveSamplerNeedsItsDefaultRenderTarget)
+{
+    for (const bool active : { false, true }) {
+        SCOPED_TRACE(active);
+        auto files = BasicAssets();
+        files["/shaders/genericimage.frag"] = std::string(active ? "#define SOFT 1\n" : "#define SOFT 0\n") + R"(
+#if SOFT
+uniform sampler2D g_Texture2; // {"default":"_rt_MissingDepth"}
+void main() { gl_FragColor = texSample2D(g_Texture2, vec2(0.5, 0.5)); }
+#else
+void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }
+#endif
+)";
+        ErrorLog log;
+        Played run(Json::array({ ImageObject(1, "card") }), std::move(files));
+        ASSERT_TRUE(run.ok());
+        EXPECT_EQ(ErrorLog::Count("_rt_MissingDepth") > 0, active);
+    }
+}
+
 // ---- createLayer on a model that cannot be copied -------------------------------------------
 
 const std::string kCreateFromModel = std::string(R"JS(

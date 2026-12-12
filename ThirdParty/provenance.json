@@ -27,7 +27,7 @@
     "license": "MIT OR Apache-2.0, used under MIT",
     "directory": "ThirdParty/naga",
     "modified": true,
-    "note": "The published naga 29.0.3 crate (path_in_vcs naga), vendored so codespan-reporting (Apache-2.0) can be an optional dependency; Renderer/Cargo.toml points the workspace at it as a path dependency ([workspace.dependencies]). The only differences from the published crate are listed in ThirdParty/naga/PATCHES.md (a non-default `codespan` feature gates the codespan-reporting text helpers); the shader crate does not enable it. LICENSE.MIT and LICENSE.APACHE are the crate's own; the project uses naga under the MIT option."
+    "note": "The published naga 29.0.3 crate (path_in_vcs naga); Renderer/Cargo.toml points the workspace at it as a path dependency ([workspace.dependencies]). ThirdParty/naga/PATCHES.md lists the local changes: a non-default `codespan` feature gates the codespan-reporting (Apache-2.0) text helpers, and the GLSL front end passes vector component output arguments through temporaries for Metal. The shader crate does not enable `codespan`. LICENSE.MIT and LICENSE.APACHE are the crate's own; the project uses naga under the MIT option."
   },
   "stb_vorbis": {
     "repository": "https://github.com/nothings/stb",

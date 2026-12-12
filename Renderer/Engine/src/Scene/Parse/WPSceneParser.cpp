@@ -1591,7 +1591,8 @@ struct ClassifiedTexture {
 };
 
 ClassifiedTexture ClassifyTexture(ParseContext& context, const std::string& authored,
-                                  std::string_view shader, bool has_blend_combo) {
+                                  std::string_view shader, bool has_blend_combo,
+                                  bool report_missing_target = true) {
     ClassifiedTexture result;
     if (authored.empty()) return result;
     auto& scene = *context.scene;
@@ -1634,7 +1635,7 @@ ClassifiedTexture ClassifyTexture(ParseContext& context, const std::string& auth
     if (authored == kReflectionTarget)
         EnsureSceneReflectionTarget(scene,context.ortho_w,context.ortho_h);
     if (! scene.HasRenderTarget(authored)) {
-        if (authored == kShadowAtlas) return result; // optional while no light/caster is active
+        if (!report_missing_target || authored == kShadowAtlas) return result;
         LOG_ERROR("render target '%s' is not registered, leaving the texture slot unbound",
                   authored.c_str());
         return result;
@@ -1900,7 +1901,10 @@ bool LoadMaterial(ParseContext& context, const wpscene::WPMaterial& wpmat, Scene
                 author_supplied.resize(index + 1, false);
             }
             if (! slots[index].empty()) continue;
-            const auto result = ClassifyTexture(context, name, wpmat.shader, has_blend_combo);
+            const bool sampled = std::ranges::any_of(units, [slot](const auto& unit) {
+                return unit.preprocess_info.active_tex_slots.contains(static_cast<uint>(slot));
+            });
+            const auto result = ClassifyTexture(context, name, wpmat.shader, has_blend_combo, sampled);
             if (result.name.empty()) continue;
             slots[index]      = result.name;
             classified[index] = result;

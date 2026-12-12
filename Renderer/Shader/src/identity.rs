@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 /// reset or reused would make a later build return a string an earlier build returned, so a stored
 /// program of different output would hit. The table of shipped identities and the digest of their Metal
 /// text is `SHIPPED` in `pipeline/tests/golden.rs`; a change of output appends a row there.
-pub const PIPELINE_REVISION: u32 = 16;
+pub const PIPELINE_REVISION: u32 = 18;
 
 /// Version of the vendored compiler library, checked against its manifest by a test.
 pub const NAGA_VERSION: &str = "29.0.3";
@@ -126,7 +126,7 @@ mod tests {
         }
         assert_eq!(
             (PIPELINE_REVISION, hash),
-            (16, 0x062c_bf1d_8e69_e42a),
+            (18, 0x062c_bf1d_8e69_e42a),
             "dialect built-in vocabulary changed: bump PIPELINE_REVISION in identity.rs, append to the golden tables in cache_key.rs and pipeline/tests/golden.rs, and update this pinned pair (current hash: 0x{hash:016x})"
         );
     }

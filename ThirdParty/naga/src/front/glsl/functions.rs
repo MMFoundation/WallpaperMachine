@@ -904,7 +904,7 @@ impl Frontend {
                 size,
                 scalar,
                 space,
-            } if space != AddressSpace::Function => {
+            } if space != AddressSpace::Function || size.is_none() => {
                 let inner = match size {
                     Some(size) => TypeInner::Vector { size, scalar },
                     None => TypeInner::Scalar(scalar),

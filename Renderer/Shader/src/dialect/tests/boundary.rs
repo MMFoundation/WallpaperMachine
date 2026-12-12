@@ -235,6 +235,7 @@ fn converted_output_is_pinned_per_pipeline_revision() {
         (14, "40f2dbbad70e204ef9588f929b360067f132b1964e51fc9e20bd0d0a0d587a3a"),
         (15, "40f2dbbad70e204ef9588f929b360067f132b1964e51fc9e20bd0d0a0d587a3a"),
         (16, "40f2dbbad70e204ef9588f929b360067f132b1964e51fc9e20bd0d0a0d587a3a"),
+        (18, "40f2dbbad70e204ef9588f929b360067f132b1964e51fc9e20bd0d0a0d587a3a"),
     ];
     let row = PINNED.iter().find(|(r, _)| *r == PIPELINE_REVISION);
     match row {

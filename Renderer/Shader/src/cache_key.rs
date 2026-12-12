@@ -478,6 +478,7 @@ mod tests {
         ("14:naga-29.0.3-msl2.0-untransformed", "ecbf6db8f62284cd6c5ac2e64b9a6d2e"),
         ("15:naga-29.0.3-msl2.0-untransformed", "c2f7f96ce968832cc2af6b061baf27d9"),
         ("16:naga-29.0.3-msl2.0-untransformed", "2f6970b6b183cdc62054f5e49b620f61"),
+        ("18:naga-29.0.3-msl2.0-untransformed", "9e477d7cc671c8b99c18bf5bd82b3250"),
     ];
 
     fn golden_case() -> Case {

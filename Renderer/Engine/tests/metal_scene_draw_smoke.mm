@@ -18898,6 +18898,37 @@ TEST_F(MetalSceneDraw, AStageThatCannotBeTranslatedIsReplacedByTheFallbackStage)
     }
 }
 
+TEST_F(MetalSceneDraw, ShaderOutputArgumentsWriteBackToIndividualVectorComponents)
+{
+    const auto directory = root_ / "component-outputs";
+    const auto project   = WriteFixture(directory);
+    std::ofstream(directory / "shaders/metal_probe.frag") << R"(
+        varying vec2 v_TexCoord;
+        struct SampleData { vec3 color; };
+        float shade(out float blue, inout float green) {
+            blue = 0.75;
+            green += 0.25;
+            return 0.125;
+        }
+        void main() {
+            SampleData sampleData;
+            sampleData.color = vec3(0.0, 0.25, 0.0);
+            sampleData.color.x = shade(sampleData.color.z, sampleData.color.y);
+            gl_FragColor = vec4(sampleData.color, 1.0);
+        }
+    )";
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, root_ / "component-outputs-cache", loaded, error)) << error;
+    const auto picture = DrawWithRenderer(*loaded.scene, 384, 256, 1, 1.0 / 60.0);
+    ASSERT_TRUE(picture.error.empty()) << picture.error;
+    ASSERT_EQ(picture.rgb.size(), 384u * 256u * 3u);
+    const auto centre = PixelAt(picture, 192, 128);
+    EXPECT_NEAR(centre[0], 32, 2);
+    EXPECT_NEAR(centre[1], 128, 2);
+    EXPECT_NEAR(centre[2], 191, 2);
+}
+
 // A translated program the Metal compiler itself refuses is drawn with the fallback shader too,
 // instead of failing the graph.
 TEST_F(MetalSceneDraw, AProgramMetalCannotCompileIsDrawnWithTheFallbackShader)
