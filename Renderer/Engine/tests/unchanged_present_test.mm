@@ -344,15 +344,12 @@ std::filesystem::path WriteParallaxScene(const std::filesystem::path& root, floa
 class RunningWallpaper {
 public:
     RunningWallpaper(const std::filesystem::path& project, const std::filesystem::path& scratch,
-                     uint16_t width = kWidth, uint16_t height = kHeight, double scale = 1.0)
+                     uint16_t width = kWidth, uint16_t height = kHeight, double scale = 1.0,
+                     bool paused = false)
     {
-        m_layer                 = [CAMetalLayer layer];
-        m_layer.device          = MTLCreateSystemDefaultDevice();
-        m_layer.pixelFormat     = MTLPixelFormatBGRA8Unorm;
-        m_layer.contentsScale   = scale;
-        m_layer.frame           = CGRectMake(0, 0, width / scale, height / scale);
-        m_layer.drawableSize    = CGSizeMake(width, height);
+        InstallLayer(width, height, scale);
 
+        SceneWallpaperInputTestAccess::UseNullSoundOutput(m_wallpaper);
         EXPECT_TRUE(m_wallpaper.init());
         m_wallpaper.setPropertyObject(PROPERTY_FIRST_FRAME_CALLBACK,
                                       std::make_shared<FirstFrameCallback>([this] {
@@ -368,7 +365,7 @@ public:
         config.assets     = (scratch / "assets").string();
         config.cache_path = (scratch / "cache").string();
         config.fps        = 60;
-        config.paused     = false;
+        config.paused     = paused;
         m_wallpaper.applyConfig(config);
     }
 
@@ -407,9 +404,26 @@ public:
         return m_wallpaper.finishSurfaceReconfigure(MakeSurface(width, height, scale));
     }
 
+    bool Reconnect(uint16_t width, uint16_t height, double scale)
+    {
+        if (! m_wallpaper.beginSurfaceReconfigure()) return false;
+        InstallLayer(width, height, scale);
+        return m_wallpaper.finishSurfaceReconfigure(MakeSurface(width, height, scale));
+    }
+
 private:
     static constexpr uint16_t kWidth  = 1280;
     static constexpr uint16_t kHeight = 720;
+
+    void InstallLayer(uint16_t width, uint16_t height, double scale)
+    {
+        m_layer               = [CAMetalLayer layer];
+        m_layer.device        = MTLCreateSystemDefaultDevice();
+        m_layer.pixelFormat   = MTLPixelFormatBGRA8Unorm;
+        m_layer.contentsScale = scale;
+        m_layer.frame         = CGRectMake(0, 0, width / scale, height / scale);
+        m_layer.drawableSize  = CGSizeMake(width, height);
+    }
 
     RenderInitInfo MakeSurface(uint16_t width = kWidth, uint16_t height = kHeight,
                                double scale = 1.0)
@@ -811,6 +825,36 @@ TEST_F(UnchangedPresent, ADrawFailureBeforeTheFirstFrameIsCountedButNotReported)
         << "the injected failure never ran";
     std::this_thread::sleep_for(400ms);
     EXPECT_EQ(probe.Reports(), 0) << "a scene that never presented called the host back";
+}
+
+TEST_F(UnchangedPresent, APausedScenePresentsOnceOnEachReplacementDisplayLayer)
+{
+    RunningWallpaper running(WriteFullCanvasScene(root_ / "scene"), root_ / "run", 640, 400, 2.0, true);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    ASSERT_EQ(running.Read()[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
+    const auto ticks = running.Read()[OWE_RC_SIMULATION_TICKS];
+
+    for (int connection = 1; connection <= 3; ++connection) {
+        const bool external = connection % 2 != 0;
+        const uint16_t height = external ? 360 : 400;
+        const auto before = running.wallpaper().surfaceHealth();
+        running.poster().Request();
+        ASSERT_TRUE(running.Reconnect(640, height, external ? 1.0 : 2.0));
+        const auto after = running.wallpaper().surfaceHealth();
+        EXPECT_EQ(after.frames_presented, before.frames_presented + 1);
+        EXPECT_EQ(running.Read()[OWE_RC_SIMULATION_TICKS], ticks);
+        EXPECT_EQ(running.Read()[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
+        ASSERT_TRUE(running.poster().WaitDelivered(connection)) << "no picture reached the new layer";
+        std::scoped_lock lock(running.poster().mutex);
+        const auto& pixels = running.poster().pixels;
+        ASSERT_EQ(pixels.size(), 640u * height * 4u);
+        const auto* centre = pixels.data() + ((height / 2u) * 640u + 320u) * 4u;
+        EXPECT_GT(std::max(centre[0], centre[2]), 200) << "the red card must not be black";
+    }
+
+    running.poster().Request();
+    running.wallpaper().play();
+    EXPECT_TRUE(running.poster().WaitDelivered(4)) << "normal playback must still resume";
 }
 
 // A scene moved to a display of another shape and scale (an external 16:9

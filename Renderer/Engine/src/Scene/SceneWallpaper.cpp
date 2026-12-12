@@ -1120,7 +1120,11 @@ private:
         }
         // Visibility is final only after the runtime tick, so a skipped rebuild is made up now.
         if (scene.paritileSys != nullptr) scene.paritileSys->RebuildVisibleMeshes();
+        drawScene(scene, step);
+    }
 
+    void drawScene(Scene& scene, std::optional<double> step) {
+        auto* const updater = step ? scene.shaderValueUpdater.get() : nullptr;
         // Follows the ceiling and the display, which change between frames on other threads.
         m_render->SetPresentHold(frame_timer.PresentHold());
         bool presented = false;
@@ -1132,8 +1136,10 @@ private:
             return;
         }
         m_video_path.store(static_cast<uint8_t>(m_render->VideoPath()), std::memory_order_relaxed);
-        scene.PassFrameTime(step);
-        counters.Add(OWE_RC_SIMULATION_TICKS);
+        if (step) {
+            scene.PassFrameTime(*step);
+            counters.Add(OWE_RC_SIMULATION_TICKS);
+        }
         m_health.NoteFrameCompleted();
         if (updater != nullptr) updater->FrameEnd();
         if (! presented) return;
@@ -1571,6 +1577,15 @@ private:
         }
         ticket.succeed(true);
     }
+    void paintPausedSurface() {
+        if (m_clock_requested || m_render_blocked || ! m_scene || ! m_rg || ! renderInited()) return;
+        if (! m_scene->first_frame_ok) {
+            handle_DRAW({});
+        } else if (! m_layer_has_picture) {
+            counters.Add(OWE_RC_DRAWS_EXECUTED);
+            drawScene(*m_scene, std::nullopt);
+        }
+    }
     MHANDLER_CMD(FINISH_SURFACE_RECONFIGURE) {
         TicketGuard ticket(msg);
         std::shared_ptr<RenderInitInfo> info;
@@ -1599,6 +1614,7 @@ private:
                         publishPauseReasons();
                         return;
                     }
+                    paintPausedSurface();
                 }
             }
             publishPauseReasons();
@@ -1627,6 +1643,7 @@ private:
         }
         syncFrameClock();
         m_render->SetVideoPlaybackPaused(! frame_timer.Running() || m_render_blocked);
+        paintPausedSurface();
         refreshFrameDemand();
         publishPauseReasons();
         ticket.succeed(true);

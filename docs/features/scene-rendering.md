@@ -2622,6 +2622,10 @@ layer is still retained. Stopping the frame loop alone does not finish Metal's q
 `presentDrawable` calls, whose Metal HUD tracking can still access that layer. The
 wait happens only at teardown or reconfiguration; steady frames do not wait.
 
+When a reconnect replaces the Metal layer of a paused scene, the new layer has
+no picture. The renderer draws the scene once on it without advancing the
+simulation or restarting playback. Keeping the same layer keeps its picture.
+
 A failure before the first frame is not retried: the app is still inside its first-frame
 wait, which has its own timeout and rollback, and a retry of its own would race it. The
 failure is still counted in the health reading.
