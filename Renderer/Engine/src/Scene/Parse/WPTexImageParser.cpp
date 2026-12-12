@@ -308,26 +308,28 @@ bool ReadPictureHeader(fs::IBinaryStream& file, Container& c, const IImageParser
 bool ReadContainer(fs::IBinaryStream& file, Container& c, const IImageParser::VariantCondition& holds)
 {
     c.texv = ReadStamp(file, 'V', false);
+    if (c.texv < 0) {
+        LOG_ERROR("texture: no TEXV stamp at the start");
+        return false;
+    }
     const auto after_texv = file.Tell();
     c.texi = ReadStamp(file, 'I', false);
-    if (c.texv < 0 || (c.texi < 0 && c.texv >= 5)) {
-        LOG_ERROR("texture: the stamps are not TEXV and TEXI");
+    if (c.texi >= 0) return ReadImageHeader(file, c) && ReadPictureHeader(file, c, holds);
+    if (c.texv >= 5) {
+        LOG_ERROR("texture: no TEXI stamp where one belongs");
         return false;
     }
     // A container from before TEXV0005 has no TEXI and no TEXB stamp: the fixed header follows
     // TEXV directly, without the packed colour, and one picture's level table follows it, laid
     // out as TEXB0001's.
-    if (c.texi < 0) {
-        if (! file.SeekSet(after_texv)) {
-            LOG_ERROR("texture: the header is cut short");
-            return false;
-        }
-        c.texi     = 0;
-        c.texb     = 1;
-        c.pictures = 1;
-        return ReadImageHeader(file, c);
+    if (! file.SeekSet(after_texv)) {
+        LOG_ERROR("texture: the header is cut short");
+        return false;
     }
-    return ReadImageHeader(file, c) && ReadPictureHeader(file, c, holds);
+    c.texi     = 0;
+    c.texb     = 1;
+    c.pictures = 1;
+    return ReadImageHeader(file, c);
 }
 
 ImageType DeclaredType(const Container& c)
