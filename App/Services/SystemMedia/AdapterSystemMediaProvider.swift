@@ -37,7 +37,7 @@ final class BundledSystemMediaStream: SystemMediaStreaming {
         let pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
         task.arguments = [script.path, frameworks.appendingPathComponent("MediaRemoteAdapter.framework").path,
-                          "stream", "--no-diff", "--debounce=100"]
+                          "stream", "--no-diff", "--debounce=100", "--micros"]
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         pipe.fileHandleForReading.readabilityHandler = { [weak self, weak task] handle in
@@ -92,7 +92,7 @@ final class BundledSystemMediaStream: SystemMediaStreaming {
         }
         do {
             return try await snapshotReader.read(executable: URL(fileURLWithPath: "/usr/bin/perl"),
-                arguments: [script.path, frameworks.appendingPathComponent("MediaRemoteAdapter.framework").path, "get"])
+                arguments: [script.path, frameworks.appendingPathComponent("MediaRemoteAdapter.framework").path, "get", "--micros"])
         } catch is CancellationError {
             return nil
         } catch {
@@ -290,11 +290,18 @@ final class AdapterSystemMediaProvider: SystemMediaProvider {
         let nextPlayback: SystemMediaPlaybackState = payload.isEmpty ? .stopped :
             (payload["playing"] as? Bool == true ? .playing : .paused)
         if playback != nextPlayback { playback = nextPlayback; onPlaybackChanged?(playback) }
-        if let duration = payload["duration"] as? Double, duration.isFinite, duration > 0,
-           let elapsed = payload["elapsedTime"] as? Double, elapsed.isFinite {
+        // `--micros` reports times in microseconds. Its timestamp keeps the sub-second part the
+        // ISO 8601 `timestamp` string drops: extrapolating from a whole-second stamp puts the
+        // position up to a second ahead of the player.
+        let seconds = { (key: String) -> Double? in
+            (payload[key] as? Double).flatMap { $0.isFinite ? $0 / 1_000_000 : nil }
+        }
+        if let duration = seconds("durationMicros") ?? payload["duration"] as? Double,
+           duration.isFinite, duration > 0,
+           let elapsed = seconds("elapsedTimeMicros") ?? payload["elapsedTime"] as? Double, elapsed.isFinite {
             timeline = SystemMediaTimeline(position: max(0, elapsed), duration: duration)
         } else { timeline = nil }
-        let reportedTimestamp = payload["timestamp"] as? Double
+        let reportedTimestamp = seconds("timestampEpochMicros") ?? payload["timestamp"] as? Double
         timestamp = reportedTimestamp.flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil }
             ?? (payload["timestamp"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } ?? now()
         let reportedRate = payload["playbackRate"] as? Double ?? 1
