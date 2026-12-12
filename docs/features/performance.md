@@ -1144,7 +1144,11 @@ playable and has a video track, reads the container from the file's first bytes 
 WebM, Matroska, AVI, Ogg, WMV, FLV, MPEG; the file extension only names a file whose bytes
 show none), and refuses AV1 on a Mac with no hardware AV1 decoder, with its own message,
 because software AV1 decoding of a wallpaper that runs all day is a cost the app does not
-take on. Matroska and WebM, which AVFoundation never opens, are opened with the app's own
+take on. For VP9 in MP4, the app registers the system's supplemental VP9 decoder before
+asking AVFoundation about the file. On Macs with hardware VP9 decoding, 8-bit profile 0
+and 10-bit profile 2 video in 4:2:0 can play directly. The app checks the track's `vpcC`
+record because AVFoundation may also mark unsupported profiles as playable.
+Matroska and WebM, which AVFoundation never opens, are opened with the app's own
 reader and played by the WebM player (below) when it plays them (H.264, HEVC and VP9 in them,
 and AV1 on a Mac with hardware AV1 decoding); every other codec in them (VP8, an encrypted
 track, 4:2:2 or 4:4:4 pictures) and a damaged file are refused with the container and codec

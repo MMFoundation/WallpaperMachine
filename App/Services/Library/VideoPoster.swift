@@ -31,7 +31,7 @@ enum VideoPoster {
     }
 
     private static func frame(of video: URL, maxPixelSize: Int) async throws -> Data {
-        let asset = AVURLAsset(url: video)
+        let asset = NativeVideoAsset.open(video)
         let duration = (try? await asset.load(.duration)) ?? .invalid
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

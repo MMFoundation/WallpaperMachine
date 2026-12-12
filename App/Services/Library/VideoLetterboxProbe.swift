@@ -112,7 +112,7 @@ actor VideoLetterboxProbe {
   }
 
   private static func sampledFrames(of url: URL) async throws -> Frames {
-    let asset = AVURLAsset(url: url)
+    let asset = NativeVideoAsset.open(url)
     do {
       guard try await asset.load(.isPlayable) else { throw Failure.unreadable("not playable") }
       guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw Failure.noVideoTrack }

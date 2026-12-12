@@ -11,8 +11,9 @@ import VideoToolbox
 /// with a message that names the format; a file already assigned keeps the picture the display
 /// had and the panel shows the same message.
 ///
-/// The rule is AVFoundation's own answer (`isPlayable` and the first video track), plus two facts
-/// it cannot give: the container, read from the file's first bytes so a message can say "AVI"
+/// The rule starts with AVFoundation's own answer (`isPlayable` and the first video track).
+/// `NativeVideoAsset` opts in to the supplemental VP9 decoder and checks its profile limits.
+/// Two other facts matter: the container, read from the file's first bytes so a message can say "AVI"
 /// instead of a file extension that may lie, and whether the Mac can decode AV1 in hardware,
 /// because software AV1 decoding of a wallpaper that runs all day is a cost this app does not
 /// take on. Matroska and WebM files, which AVFoundation never opens, are opened with the app's own
@@ -60,7 +61,7 @@ enum VideoFormatSupport {
         var family: Family
     }
 
-    /// What AVFoundation reported about the file.
+    /// What AVFoundation reported about the file, including the decoder's VP9 limits.
     struct TrackReport: Equatable, Sendable {
         var isPlayable: Bool
         var hasVideoTrack: Bool
@@ -334,18 +335,18 @@ enum VideoFormatSupport {
 
     @Sendable
     private static func readTracks(_ url: URL) async -> Result<TrackReport, ReadFailure> {
-        let asset = AVURLAsset(url: url)
+        let asset = NativeVideoAsset.open(url)
         do {
-            let playable = try await asset.load(.isPlayable)
+            var playable = try await asset.load(.isPlayable)
             let tracks: Result<TrackLoad, ReadFailure>
             do {
                 let video = try await asset.loadTracks(withMediaType: .video)
                 var codec: FourCharCode?
                 // A file AVFoundation cannot open may still name its codec.
-                if let track = video.first, let formats = try? await track.load(.formatDescriptions),
-                    let first = formats.first
-                {
-                    codec = CMFormatDescriptionGetMediaSubType(first)
+                if let track = video.first {
+                    let formats = try await track.load(.formatDescriptions)
+                    codec = formats.first.map(CMFormatDescriptionGetMediaSubType)
+                    playable = playable && formats.allSatisfy(NativeVideoAsset.supports)
                 }
                 tracks = .success(TrackLoad(count: video.count, codec: codec))
             } catch {

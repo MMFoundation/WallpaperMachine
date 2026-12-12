@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import VideoToolbox
 import XCTest
 
 @testable import WallpaperMachine
@@ -230,6 +231,49 @@ final class VideoFormatSupportTests: XCTestCase {
         XCTAssertEqual(verdict, .supported)
         let refusal = await VideoFormatSupport.refusal(url: url)
         XCTAssertNil(refusal)
+    }
+
+    func testVP9InMP4PlaysNativelyWhenTheSupplementalDecoderIsAvailable() async throws {
+        let url = directory.appendingPathComponent("vp9.mp4")
+        try SyntheticVideoFixture.vp9MP4.write(to: url)
+        let verdict = await VideoFormatSupport.inspect(url: url)
+        let refusal = await VideoFormatSupport.refusal(url: url)
+        let preview = await NativeVideoAdmission.evaluate(url: url)
+
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
+        if VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) {
+            XCTAssertEqual(verdict, .supported)
+            XCTAssertNil(refusal)
+            XCTAssertNil(preview)
+        } else {
+            XCTAssertEqual(verdict, .unsupported(Format(container: "MP4", codec: "VP9"), .notPlayable))
+            XCTAssertNotNil(refusal)
+            XCTAssertNotNil(preview)
+        }
+    }
+
+    func testVP9InMP4WithUnsupportedDepthOrChromaIsStillRefused() async throws {
+        var clip = SyntheticVideoFixture.vp9MP4
+        let record = try XCTUnwrap(clip.range(of: Data("vpcC".utf8))).upperBound
+        for (profile, depth, chroma): (UInt8, UInt8, UInt8) in [(1, 8, 2), (1, 8, 3), (2, 12, 1)] {
+            clip[record + 4] = profile
+            clip[record + 6] = depth << 4 | chroma << 1
+            let url = directory.appendingPathComponent("vp9-\(depth)-\(chroma).mp4")
+            try clip.write(to: url)
+            let verdict = await VideoFormatSupport.inspect(url: url)
+            XCTAssertEqual(verdict, .unsupported(Format(container: "MP4", codec: "VP9"), .notPlayable))
+            let preview = await NativeVideoAdmission.evaluate(url: url)
+            XCTAssertNotNil(preview)
+        }
+    }
+
+    func testVP9InMP4DecodesFramesWithoutAPlayer() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_MEDIA_TESTS"] == "1")
+        let url = directory.appendingPathComponent("vp9.mp4")
+        try SyntheticVideoFixture.vp9MP4.write(to: url)
+        let frames = try await VideoLetterboxProbe.generatedFrames(url)
+        XCTAssertEqual(Set(frames.map(\.time.seconds)).count, 3)
+        XCTAssertTrue(frames.allSatisfy { $0.image.width == 128 && $0.image.height == 96 })
     }
 
     func testAFileThatIsNotAMovieIsRefusedAndNamedByItsExtension() async throws {

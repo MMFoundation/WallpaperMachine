@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import VideoToolbox
 
 /// Why the native player cannot take a wallpaper.
 ///
@@ -92,6 +93,29 @@ enum NativeVideoProbeOutcome: Equatable {
     case refused(NativeVideoRefusal)
 }
 
+/// AVFoundation needs the process to opt in to VP9 before it judges or decodes an asset.
+enum NativeVideoAsset {
+    private static let registerVP9: Void = VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
+
+    static func open(_ url: URL) -> AVURLAsset {
+        _ = registerVP9
+        return AVURLAsset(url: url)
+    }
+
+    /// After registration, even VP9 profiles the decoder rejects report `isPlayable`.
+    /// The vpcC record must describe 4:2:0 at 8 bits (profile 0) or 10 bits (profile 2).
+    static func supports(_ format: CMFormatDescription) -> Bool {
+        guard CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_VP9 else { return true }
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9),
+            let atoms = CMFormatDescriptionGetExtension(
+                format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any],
+            let record = atoms["vpcC"] as? Data, record.count >= 12, record[0] == 1
+        else { return false }
+        let profile = record[4], depth = record[6] >> 4, chroma = (record[6] >> 1) & 7
+        return chroma <= 1 && ((profile == 0 && depth == 8) || (profile == 2 && depth == 10))
+    }
+}
+
 /// Decides whether the native backend may take a wallpaper.
 ///
 /// The decision is split in two on purpose: `probe` is the only part that
@@ -114,14 +138,18 @@ enum NativeVideoAdmission {
     /// decodes the media or walks the file: these are the asynchronous
     /// property loads AVFoundation offers for exactly this purpose.
     static func probe(url: URL) async -> NativeVideoProbeOutcome {
-        let asset = AVURLAsset(url: url)
+        let asset = NativeVideoAsset.open(url)
         do {
             guard try await asset.load(.isPlayable) else {
                 return .refused(.notPlayable("asset reports itself unplayable"))
             }
             let tracks = try await asset.loadTracks(withMediaType: .video)
-            guard !tracks.isEmpty else {
+            guard let track = tracks.first else {
                 return .refused(.notPlayable("no video track"))
+            }
+            let formats = try await track.load(.formatDescriptions)
+            guard formats.allSatisfy(NativeVideoAsset.supports) else {
+                return .refused(.notPlayable("unsupported VP9 format"))
             }
             return .probed(NativeVideoTrackProbe(isPlayable: true, hasVideoTrack: true))
         } catch {
