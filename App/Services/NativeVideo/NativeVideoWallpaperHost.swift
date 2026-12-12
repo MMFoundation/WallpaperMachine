@@ -354,6 +354,14 @@ final class NativeVideoWallpaperHost {
         surfaces[displayID]?.isPlaying
     }
 
+    func frameCount(displayID: UInt32, wallpaperID: String) async -> WallpaperFrameCount? {
+        guard !presentationHidden, descriptors[displayID]?.wallpaperId == wallpaperID,
+              let surface = surfaces[displayID] as? WebMVideoWallpaperWindow else { return nil }
+        let count = await surface.frameCount()
+        guard !presentationHidden, surfaces[displayID] === surface else { return nil }
+        return count
+    }
+
     // MARK: Clip end
 
     /// Calls `ended` once, later, when the clip `wallpaperID` on `displayID` reaches the end of

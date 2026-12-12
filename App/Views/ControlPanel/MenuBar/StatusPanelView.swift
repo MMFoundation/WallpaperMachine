@@ -826,9 +826,26 @@ private struct StatusPanelRecentRow: View {
 /// open. Its own view, so a reading every two seconds redraws only this row.
 private struct StatusPanelEnergy: View {
   @Environment(StatusPanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
 
   var body: some View {
-    if let energy = controller.energy { StatusPanelEnergyReading(reading: energy) }
+    VStack(alignment: .leading, spacing: 4) {
+      if let energy = controller.energy { StatusPanelEnergyReading(reading: energy) }
+      if let rate = controller.frameRate {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text("Wallpaper frame rate")
+          switch rate {
+          case .unavailable: Text("Unavailable")
+          case .measuring: Text("Measuring…")
+          case .measured(let fps): Text("\(fps) fps").monospacedDigit().foregroundStyle(theme.surface.text.color)
+          }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(theme.surface.onGlass.color)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("status-panel-frame-rate")
+      }
+    }
   }
 }
 

@@ -40,7 +40,7 @@ pub use api::{
     BridgeQualityThrottleCause,
     BridgeScalingMode,
     BridgeMsaa, BridgePostProcessing, BridgeQualityLevel, BridgeSceneBackendReport, BridgeSceneCapability,
-    BridgeSceneMissingFile, BridgeSceneQuality,
+    BridgeSceneFrameCount, BridgeSceneMissingFile, BridgeSceneQuality,
     BridgeSceneUpdateModeReport, BridgeSceneWindow, BridgeSettingsSnapshot,
     BridgeSliderMetadata, BridgeSnapshotBundle, BridgeStorageStatus, BridgeSurfaceCheck,
     BridgeVideoBackendReport, BridgeWallpaperEntry, BridgeWallpaperKind,

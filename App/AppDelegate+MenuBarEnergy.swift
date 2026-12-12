@@ -11,7 +11,18 @@ extension AppDelegate {
         monitor.nativeVideoPlaying = { [weak self] in
             self?.store?.settingsSnapshot.videoBackends.contains { $0.backend == "native" } ?? false
         }
-        return MenuBarEnergyMeter(monitor: monitor, showsInMenuBar: MenuBarEnergyPreference.showsOnIcon())
+        return MenuBarEnergyMeter(
+            monitor: monitor, showsInMenuBar: MenuBarEnergyPreference.showsOnIcon(),
+            readFrames: { [weak self] wallpaper in
+                let display = wallpaper.displayID
+                let id = wallpaper.wallpaperID
+                if wallpaper.kind == .video {
+                    return await self?.nativeVideoHost?.frameCount(displayID: display, wallpaperID: id)
+                }
+                return self?.store?.bridge.sceneFrameCount(displayId: display, wallpaperId: id).map {
+                    WallpaperFrameCount(generation: $0.loadId, frames: $0.framesPresented)
+                }
+            })
     }
 
     /// Observes the energy-use preference and redraws the status item as readings arrive.

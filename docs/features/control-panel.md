@@ -914,6 +914,12 @@ target display, else the main one. Below the picker:
   GPU and the caveat's note are in its tooltip and what VoiceOver reads; there is no before-and-after
   comparison. It reads **Measuring…** for the first few seconds unless the menu bar figure was
   already measuring, and **Unavailable on this Mac** where the kernel's counters cannot be read.
+  **Wallpaper frame rate** below it updates every two seconds for the selected display’s playing
+  wallpaper. For scenes it counts frames the renderer presents to the surface, not the configured
+  limit or the display’s refresh rate. A still scene can read **0 fps**. For WebM and Matroska
+  it uses the video renderer’s total frames minus drops. The rate starts measuring again when
+  you switch displays or wallpapers. Other videos, web wallpapers and sources without a
+  readable counter show **Unavailable** instead of an estimate.
 - An **update row** when a newer app version is waiting. It dismisses the popover and
   opens Sparkle’s offer. It uses the same discovery state as About, without extra polling.
 - **Control Panel**, which opens the window with this display as its target, **Settings** and
@@ -963,6 +969,9 @@ samples every 5 s for the figure and every 2 s while the panel is open; a change
 samples it holds, so opening the panel with the figure on shows a reading at once. With the figure
 off and the panel closed no timer exists. While nobody is at the Mac (displays asleep, session
 locked; `WallpaperPresentationPolicy.onAttendanceChanged`) the figure is dropped and nothing samples.
+Only the open panel reads the existing `SurfaceHealth.frames_presented` or sample-buffer
+video counters. It compares successive counts from the same load over the actual elapsed
+time; it never enables renderer diagnostics or asks for work on each frame.
 `AppDelegate+MenuBarEnergy` draws it. Tests: `MenuBarEnergyMeterTests`, `EnergyReadoutTests` and
 the status panel's tests.
 

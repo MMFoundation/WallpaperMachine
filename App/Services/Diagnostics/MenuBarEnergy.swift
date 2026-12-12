@@ -30,6 +30,16 @@ enum MenuBarEnergyPreference {
   }
 }
 
+struct WallpaperFrameCount {
+  let generation: UInt64
+  let frames: UInt64
+
+  static func video(generation: UInt64, total: Int, dropped: Int) -> Self? {
+    guard total > 0, dropped >= 0, dropped <= total else { return nil }
+    return Self(generation: generation, frames: UInt64(total - dropped))
+  }
+}
+
 /// What this app draws now, for the menu bar: the figure beside the icon when Settings asks for
 /// it, and the Energy use row of the menu bar panel while that is open. One `EnergyUsageMonitor`
 /// serves both, so opening the panel with the figure on shows a reading at once.
@@ -41,11 +51,22 @@ enum MenuBarEnergyPreference {
 @MainActor
 @Observable
 final class MenuBarEnergyMeter {
+  struct Wallpaper: Equatable {
+    let displayID: UInt32
+    let wallpaperID: String
+    let kind: LibraryRow.Kind
+  }
+
+  enum FrameRate: Equatable {
+    case unavailable, measuring, measured(Int)
+  }
+
   static let panelInterval = EnergyUsageMonitor.defaultInterval
   static let menuBarInterval: Duration = .seconds(5)
 
   /// The monitor's latest reading. Stale while not measuring; `isMeasuring` says which.
   private(set) var reading = EnergyUsageReading.measuring
+  private(set) var frameRate = FrameRate.unavailable
   /// The battery's full charge in watt-hours, nil on a Mac without one.
   private(set) var batteryCapacity: Double?
   /// The Settings choice: the icon carries the figure.
@@ -59,10 +80,21 @@ final class MenuBarEnergyMeter {
   /// Called whenever what the icon shows may have changed: a reading, the choice, attendance.
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
   @ObservationIgnored private let monitor: EnergyUsageMonitor
+  @ObservationIgnored private let uptime: () -> TimeInterval
+  @ObservationIgnored private let readFrames: @MainActor (Wallpaper) async -> WallpaperFrameCount?
+  @ObservationIgnored private var panelWallpaper: Wallpaper?
+  @ObservationIgnored private var previousFrames: (count: WallpaperFrameCount, time: TimeInterval)?
+  @ObservationIgnored private(set) var frameRead: Task<Void, Never>?
 
-  init(monitor: EnergyUsageMonitor, showsInMenuBar: Bool) {
+  init(
+    monitor: EnergyUsageMonitor, showsInMenuBar: Bool,
+    uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    readFrames: @escaping @MainActor (Wallpaper) async -> WallpaperFrameCount? = { _ in nil }
+  ) {
     self.monitor = monitor
     self.showsInMenuBar = showsInMenuBar
+    self.uptime = uptime
+    self.readFrames = readFrames
     monitor.onChange = { [weak self] in self?.monitorChanged() }
     update()
   }
@@ -84,10 +116,11 @@ final class MenuBarEnergyMeter {
     update()
   }
 
-  /// The menu bar panel opened or closed.
-  func setPanelOpen(_ open: Bool) {
-    guard open != isPanelOpen else { return }
+  /// The menu bar panel opened, changed its playing wallpaper or closed.
+  func setPanelOpen(_ open: Bool, wallpaper: Wallpaper? = nil) {
+    guard open != isPanelOpen || wallpaper != panelWallpaper else { return }
     isPanelOpen = open
+    panelWallpaper = open ? wallpaper : nil
     update()
   }
 
@@ -100,9 +133,51 @@ final class MenuBarEnergyMeter {
   /// The interval goes first, so a loop that starts now starts at the right pace.
   private func update() {
     let wanted = !isStopped && (isPanelOpen || showsTitle)
+    frameRead?.cancel()
+    frameRead = nil
+    previousFrames = nil
+    if let panelWallpaper, !isStopped, !isUnattended {
+      frameRate = .measuring
+      monitor.onSample = { [weak self] in self?.sampleFrames(of: panelWallpaper) }
+      sampleFrames(of: panelWallpaper)
+    } else {
+      monitor.onSample = nil
+      frameRate = .unavailable
+    }
     monitor.setInterval(isPanelOpen ? Self.panelInterval : Self.menuBarInterval)
     monitor.setActive(wanted)
     monitorChanged()
+  }
+
+  private func sampleFrames(of wallpaper: Wallpaper) {
+    guard frameRead == nil else { return }
+    if let previousFrames, uptime() - previousFrames.time < 1 { return }
+    frameRead = Task { [weak self, readFrames] in
+      guard !Task.isCancelled else { return }
+      let count = await readFrames(wallpaper)
+      guard let self, !Task.isCancelled else { return }
+      self.frameRead = nil
+      self.recordFrames(count)
+    }
+  }
+
+  private func recordFrames(_ count: WallpaperFrameCount?) {
+    guard let count else {
+      previousFrames = nil
+      frameRate = .unavailable
+      return
+    }
+    let now = uptime()
+    let previous = previousFrames
+    previousFrames = (count, now)
+    guard let previous, previous.count.generation == count.generation, count.frames >= previous.count.frames,
+      now > previous.time
+    else {
+      frameRate = .measuring
+      return
+    }
+    let fps = Double(count.frames - previous.count.frames) / (now - previous.time)
+    frameRate = Int(exactly: fps.rounded()).map(FrameRate.measured) ?? .unavailable
   }
 
   private func monitorChanged() {

@@ -143,6 +143,8 @@ final class EnergyUsageMonitor {
 
   /// Called on the main actor whenever `reading` or `comparison` changes.
   var onChange: (@MainActor () -> Void)?
+  /// A second measurement can share this cadence, even when power is unchanged or unavailable.
+  var onSample: (@MainActor () -> Void)?
   /// Whether a video is playing through macOS's native player now. Asked once per
   /// sample; a reading whose window holds such a sample is flagged `nativeVideo`.
   var nativeVideoPlaying: @MainActor () -> Bool = { false }
@@ -197,22 +199,19 @@ final class EnergyUsageMonitor {
   }
 
   func setActive(_ active: Bool) {
-    if !active {
+    if !active || (source == nil && onSample == nil) {
       task?.cancel()
       task = nil
       samples.removeAll()
       comparison = nil
+      if active { publish(.unavailable) }
       return
     }
     guard task == nil else { return }
     samples.removeAll()
     comparison = nil
-    guard let source else {
-      publish(.unavailable)
-      return
-    }
-    batteryCapacity = batteryWattHours()
-    publish(.measuring)
+    if source != nil { batteryCapacity = batteryWattHours() }
+    publish(source == nil ? .unavailable : .measuring)
     run(source)
   }
 
@@ -223,7 +222,7 @@ final class EnergyUsageMonitor {
   func setInterval(_ interval: Duration, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
     guard interval != self.interval else { return }
     self.interval = interval
-    guard task != nil, let source else { return }
+    guard task != nil else { return }
     task?.cancel()
     var delay = Duration.zero
     if let last = samples.last?.sample.uptimeNanoseconds, now > last {
@@ -234,12 +233,17 @@ final class EnergyUsageMonitor {
     run(source, after: delay)
   }
 
-  private func run(_ source: EnergyUsageSource, after delay: Duration = .zero) {
+  private func run(_ source: EnergyUsageSource?, after delay: Duration = .zero) {
     let interval = interval
     task = Task { @MainActor [weak self] in
       if delay > .zero { try? await Task.sleep(for: delay) }
       while !Task.isCancelled {
-        let sample = await Task.detached(priority: .utility) { source.sample() }.value
+        let sample: EnergyUsageSample?
+        if let source {
+          sample = await Task.detached(priority: .utility) { source.sample() }.value
+        } else {
+          sample = nil
+        }
         guard !Task.isCancelled, let self else { return }
         self.record(sample)
         try? await Task.sleep(for: interval)
@@ -264,6 +268,7 @@ final class EnergyUsageMonitor {
 
   /// Adds one sample and recomputes the reading; nil means the counters became unreadable.
   func record(_ sample: EnergyUsageSample?) {
+    onSample?()
     guard let sample else {
       samples.removeAll()
       comparison = nil

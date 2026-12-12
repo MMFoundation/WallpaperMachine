@@ -5219,6 +5219,9 @@
     "Energy use" : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Consumo de energia"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "에너지 사용량"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "エネルギー使用量"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "能耗"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "能源用量"}}}
     },
+    "Wallpaper frame rate" : {
+      "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Taxa de quadros do papel de parede"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "배경화면 프레임률"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "壁紙のフレームレート"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "壁纸帧率"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "桌布影格率"}}}
+    },
     "This app, last few seconds" : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Este app, últimos segundos"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "이 앱, 최근 몇 초간"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "このApp、直近数秒間"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "本应用，最近几秒"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "此 App，最近幾秒"}}}
     },

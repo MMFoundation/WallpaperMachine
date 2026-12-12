@@ -1053,6 +1053,12 @@ public protocol WallpaperBridgeProtocol : AnyObject {
     func sceneCapability(wallpaperId: String) async throws  -> BridgeSceneCapability
 
     /**
+     * Reads the live scene's existing surface health, without enabling diagnostic counters.
+     * This measures renderer output, not the display's refresh rate or drawable feedback.
+     */
+    func sceneFrameCount(displayId: UInt32, wallpaperId: String)  -> BridgeSceneFrameCount?
+
+    /**
      * Running scene wallpapers whose users enabled music information.
      */
     func sceneMediaWallpaperIds() async throws  -> [String]
@@ -2876,6 +2882,19 @@ open func sceneCapability(wallpaperId: String)async throws  -> BridgeSceneCapabi
             liftFunc: FfiConverterTypeBridgeSceneCapability.lift,
             errorHandler: FfiConverterTypeBridgeError.lift
         )
+}
+
+    /**
+     * Reads the live scene's existing surface health, without enabling diagnostic counters.
+     * This measures renderer output, not the display's refresh rate or drawable feedback.
+     */
+open func sceneFrameCount(displayId: UInt32, wallpaperId: String) -> BridgeSceneFrameCount? {
+    return try!  FfiConverterOptionTypeBridgeSceneFrameCount.lift(try! rustCall() {
+    uniffi_wallpaper_bridge_fn_method_wallpaperbridge_scene_frame_count(self.uniffiClonePointer(),
+        FfiConverterUInt32.lower(displayId),
+        FfiConverterString.lower(wallpaperId),$0
+    )
+})
 }
 
     /**
@@ -8536,6 +8555,76 @@ public func FfiConverterTypeBridgeSceneCapability_lower(_ value: BridgeSceneCapa
 
 
 /**
+ * Cumulative frames the renderer presented to a live scene's surface, excluding unchanged draws.
+ * A new load starts a new count, even when the scene keeps its handle.
+ */
+public struct BridgeSceneFrameCount {
+    public var loadId: UInt64
+    public var framesPresented: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(loadId: UInt64, framesPresented: UInt64) {
+        self.loadId = loadId
+        self.framesPresented = framesPresented
+    }
+}
+
+
+
+extension BridgeSceneFrameCount: Equatable, Hashable {
+    public static func ==(lhs: BridgeSceneFrameCount, rhs: BridgeSceneFrameCount) -> Bool {
+        if lhs.loadId != rhs.loadId {
+            return false
+        }
+        if lhs.framesPresented != rhs.framesPresented {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(loadId)
+        hasher.combine(framesPresented)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBridgeSceneFrameCount: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BridgeSceneFrameCount {
+        return
+            try BridgeSceneFrameCount(
+                loadId: FfiConverterUInt64.read(from: &buf),
+                framesPresented: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BridgeSceneFrameCount, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.loadId, into: &buf)
+        FfiConverterUInt64.write(value.framesPresented, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBridgeSceneFrameCount_lift(_ buf: RustBuffer) throws -> BridgeSceneFrameCount {
+    return try FfiConverterTypeBridgeSceneFrameCount.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBridgeSceneFrameCount_lower(_ value: BridgeSceneFrameCount) -> RustBuffer {
+    return FfiConverterTypeBridgeSceneFrameCount.lower(value)
+}
+
+
+/**
  * A file an installed scene names that none of its file systems holds.
  */
 public struct BridgeSceneMissingFile {
@@ -12751,6 +12840,30 @@ fileprivate struct FfiConverterOptionTypeBridgeRgb: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeBridgeSceneFrameCount: FfiConverterRustBuffer {
+    typealias SwiftType = BridgeSceneFrameCount?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBridgeSceneFrameCount.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBridgeSceneFrameCount.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeBridgeSceneQuality: FfiConverterRustBuffer {
     typealias SwiftType = BridgeSceneQuality?
 
@@ -13738,6 +13851,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_scene_capability() != 18649) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_scene_frame_count() != 1561) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_scene_media_wallpaper_ids() != 29687) {

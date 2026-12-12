@@ -169,6 +169,60 @@ fn display_with_scene(display_id: u32, handle: u64) -> DisplaySnapshotEntry {
 }
 
 #[tokio::test]
+async fn scene_frame_count_reads_only_the_live_wallpapers_presents_without_enabling_diagnostics() {
+    let engine = FakeEngineFacade::default();
+    let bridge = bridge(&engine);
+    let mut display = display_with_scene(7, 2);
+    let window = wallpaper_core::SceneWindowEntry {
+        display_id: 7,
+        handle: SceneHandle::new(2),
+        load_id: 42,
+        desc: wallpaper_core::project::SceneDesc::new(
+            display.desc.clone(), "/library/live/project.json", "/assets", 30, false,
+        ),
+        window_number: Some(123),
+        parked: false,
+        ready: true,
+    };
+    engine.set_snapshot(vec![display.clone()]);
+    engine.set_scene_windows(vec![window.clone()]);
+    engine.set_scene_runtime_reports(vec![
+        SceneRuntimeReport { surface: Some(healthy_surface()), ..report(7, 1) },
+        SceneRuntimeReport {
+            surface: Some(SurfaceHealth::from_raw(600, 287, 0, 16, 0)),
+            ..report(7, 2)
+        },
+    ]);
+
+    let count = || bridge.scene_frame_count(7, "live".into());
+    let reading = count().unwrap();
+    assert_eq!((reading.load_id, reading.frames_presented), (42, 287));
+    assert!(!engine.renderer_counters_enabled());
+    assert!(bridge.scene_frame_count(7, "old".into()).is_none());
+    assert!(bridge.scene_frame_count(9, "live".into()).is_none());
+    display.paused = true;
+    engine.set_snapshot(vec![display.clone()]);
+    assert!(count().is_none());
+    display.paused = false;
+    engine.set_snapshot(vec![display]);
+    engine.set_scene_windows(vec![wallpaper_core::SceneWindowEntry { parked: true, ..window.clone() }]);
+    assert!(count().is_none());
+    engine.set_scene_windows(vec![window]);
+    engine.set_scene_runtime_reports(vec![report(7, 2)]);
+    assert!(count().is_none());
+    engine.set_scene_runtime_reports(vec![SceneRuntimeReport {
+        surface: Some(SurfaceHealth::from_raw(5, 0, 0, u64::MAX, 0)),
+        ..report(7, 2)
+    }]);
+    assert!(count().is_none(), "nothing has reached this surface yet");
+    engine.set_scene_runtime_reports(vec![SceneRuntimeReport {
+        surface: Some(stopped_surface(SurfaceStopReason::GraphFailed)),
+        ..report(7, 2)
+    }]);
+    assert!(count().is_none());
+}
+
+#[tokio::test]
 async fn scene_resolution_defaults_to_the_display_and_reaches_both_facade_halves() {
     let temp = tempfile::tempdir().unwrap();
     let store = ConfigStore::open(temp.path().to_path_buf());

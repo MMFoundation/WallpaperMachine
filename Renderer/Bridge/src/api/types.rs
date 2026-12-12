@@ -162,6 +162,14 @@ pub struct BridgeSceneWindow {
     pub ready: bool,
 }
 
+/// Cumulative frames the renderer presented to a live scene's surface, excluding unchanged draws.
+/// A new load starts a new count, even when the scene keeps its handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BridgeSceneFrameCount {
+    pub load_id: u64,
+    pub frames_presented: u64,
+}
+
 /// Host-rendered content to prepare for an unvisited desktop; scenes are prepared by the engine.
 #[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct BridgeDesktopPreload {

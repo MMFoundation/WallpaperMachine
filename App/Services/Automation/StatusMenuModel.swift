@@ -85,6 +85,7 @@ enum StatusMenuModel {
     struct Display: Equatable {
         var id: String
         var title: String
+        var physicalID: UInt32? = nil
         /// What the display shows of its own; nil when it is empty.
         var wallpaperID: String?
         var canPrevious: Bool

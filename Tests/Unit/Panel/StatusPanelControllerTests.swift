@@ -861,6 +861,56 @@ final class StatusPanelControllerTests: PanelTestCase {
 
   // MARK: Energy use
 
+  func testFrameRateFollowsTheSelectedPlayingSceneAndResetsOnSwitchesAndPauses() async {
+    let source = Source(input(displays: [display("primary", shows: "w1"), display("8", shows: "w2")]))
+    source.input.menu.displays[0].physicalID = 7
+    source.input.menu.displays[1].physicalID = 8
+    source.input.library[0].kind = .scene
+    source.input.library[1].kind = .scene
+    let monitor = EnergyUsageMonitor(source: nil)
+    var reads: [MenuBarEnergyMeter.Wallpaper] = []
+    source.energy = MenuBarEnergyMeter(
+      monitor: monitor, showsInMenuBar: false,
+      readFrames: { wallpaper in
+        reads.append(wallpaper)
+        return wallpaper.kind == .scene ? .init(generation: 1, frames: 100) : nil
+      })
+    let center = NotificationCenter()
+    let controller = makeController(source, center: center)
+    controller.start()
+    await source.energy?.frameRead?.value
+    XCTAssertEqual(reads, [.init(displayID: 7, wallpaperID: "w1", kind: .scene)])
+    controller.chooseDisplay("8")
+    await source.energy?.frameRead?.value
+    XCTAssertEqual(reads.last, .init(displayID: 8, wallpaperID: "w2", kind: .scene))
+    XCTAssertEqual(controller.frameRate, .measuring)
+
+    func refresh() { center.post(name: PlaybackPreferences.didChangeNotification, object: nil) }
+    source.input.menu.paused = true
+    refresh()
+    XCTAssertNil(controller.frameRate)
+    source.input.menu.paused = false
+    source.input.switching.insert("8")
+    refresh()
+    XCTAssertNil(controller.frameRate)
+    source.input.menu.displays[1].wallpaperID = "w3"
+    source.input.switching.remove("8")
+    refresh()
+    await source.energy?.frameRead?.value
+    XCTAssertEqual(controller.frameRate, .unavailable, "a video without metrics has no rate")
+    XCTAssertEqual(reads.last, .init(displayID: 8, wallpaperID: "w3", kind: .video))
+    source.input.library[2].kind = .web
+    refresh()
+    XCTAssertEqual(controller.frameRate, .unavailable)
+    XCTAssertNil(source.energy?.frameRead, "a web wallpaper has no counter to read")
+    source.input.menu.displays[1].wallpaperID = "w1"
+    refresh()
+    await source.energy?.frameRead?.value
+    XCTAssertEqual(reads.last, .init(displayID: 8, wallpaperID: "w1", kind: .scene))
+    controller.stop()
+    XCTAssertNil(controller.frameRate)
+  }
+
   /// The panel's Energy use row measures from opening to closing at the panel's pace, and a panel
   /// without a meter has no row.
   func testTheEnergyRowMeasuresOnlyWhileThePanelIsOpen() {

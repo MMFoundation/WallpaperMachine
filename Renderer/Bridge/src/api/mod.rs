@@ -40,7 +40,7 @@ pub use types::{
     BridgePropertyEdit, BridgePropertyKind, BridgePropertyValue, BridgeQualityThrottleCause,
     BridgeRendererCountersReport,
     BridgeMsaa, BridgePostProcessing, BridgeQualityLevel, BridgeRendererSurfaceCounters, BridgeScalingMode,
-    BridgeSceneBackendReport, BridgeSceneCapability, BridgeSceneMissingFile, BridgeSceneQuality,
+    BridgeSceneBackendReport, BridgeSceneCapability, BridgeSceneFrameCount, BridgeSceneMissingFile, BridgeSceneQuality,
     BridgeSceneUpdateModeReport, BridgeSettingsSnapshot, BridgeUserShortcut,
     BridgeSliderMetadata, BridgeSnapshotBundle, BridgeStorageStatus, BridgeSurfaceCheck,
     BridgeVideoBackendReport, BridgeWallpaperEntry,
@@ -137,6 +137,10 @@ pub fn validate_backup_renderer_configuration(
         })?;
     }
     Ok(())
+}
+
+fn scene_wallpaper_id(scene_path: &str) -> Option<&str> {
+    std::path::Path::new(scene_path).parent()?.file_name()?.to_str()
 }
 
 pub(crate) fn bridge_log_status(status: crate::logging::LogStatus) -> BridgeLogStatus {
@@ -1963,20 +1967,35 @@ impl WallpaperBridge {
             .scene_windows()
             .into_iter()
             .filter_map(|window| {
-                let wallpaper_id = std::path::Path::new(&window.desc.scene_path)
-                    .parent()?
-                    .file_name()?
-                    .to_string_lossy()
-                    .into_owned();
                 Some(BridgeSceneWindow {
                     display_id: window.display_id,
-                    wallpaper_id,
+                    wallpaper_id: scene_wallpaper_id(&window.desc.scene_path)?.to_owned(),
                     window_number: i64::try_from(window.window_number?).ok()?,
                     parked: window.parked,
                     ready: window.ready,
                 })
             })
             .collect()
+    }
+
+    /// Reads the live scene's existing surface health, without enabling diagnostic counters.
+    /// This measures renderer output, not the display's refresh rate or drawable feedback.
+    #[must_use]
+    pub fn scene_frame_count(&self, display_id: u32, wallpaper_id: String) -> Option<BridgeSceneFrameCount> {
+        let handle = self.engine.display_snapshot().into_iter()
+            .find(|entry| entry.desc.display_id == display_id && entry.window_active && !entry.paused)?
+            .handle?;
+        let window = self.engine.scene_windows().into_iter().find(|window| {
+            window.display_id == display_id && window.handle == handle && !window.parked
+                && scene_wallpaper_id(&window.desc.scene_path) == Some(&wallpaper_id)
+        })?;
+        let surface = self.engine.scene_runtime_reports().into_iter()
+            .find(|report| report.display_id == display_id && report.handle == handle.raw())?
+            .surface?;
+        (surface.stop.is_none() && surface.frames_presented > 0).then_some(BridgeSceneFrameCount {
+            load_id: window.load_id,
+            frames_presented: surface.frames_presented,
+        })
     }
 
     /// Turns renderer work counting on or off for the whole process.

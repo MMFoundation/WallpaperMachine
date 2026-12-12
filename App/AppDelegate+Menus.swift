@@ -354,7 +354,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
             displays = StatusMenuModel.orderedDisplays(candidates, mainDisplay: screens.first?.id).map { candidate in
                 let shown = store.shownWallpaperID(on: candidate.id)
                 return StatusMenuModel.Display(
-                    id: candidate.id, title: candidate.title, wallpaperID: shown,
+                    id: candidate.id, title: candidate.title, physicalID: candidate.physicalID, wallpaperID: shown,
                     canPrevious: store.previousWallpaperID(displayId: candidate.id) != nil,
                     canNext: canActivateNextWallpaper(store: store, displayId: candidate.id),
                     canRandom: randomPool.contains { $0 != shown },

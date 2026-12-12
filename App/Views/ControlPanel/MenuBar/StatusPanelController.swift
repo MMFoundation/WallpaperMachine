@@ -133,7 +133,6 @@ final class StatusPanelController {
     isStarted = true
     covers.onChange = { [weak self] in self?.coversChanged() }
     energyMeter = source?.statusPanelEnergy
-    energyMeter?.setPanelOpen(true)
     for name in Self.notifications {
       observers.append(
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -176,6 +175,18 @@ final class StatusPanelController {
       reading: energyMeter.reading, comparison: nil, batteryCapacityWattHours: energyMeter.batteryCapacity)
   }
 
+  var frameRate: MenuBarEnergyMeter.FrameRate? {
+    guard panel.state == .playing, panel.wallpaper != nil else { return nil }
+    return energyMeter?.frameRate
+  }
+
+  private var playingWallpaper: MenuBarEnergyMeter.Wallpaper? {
+    guard panel.state == .playing, let wallpaper = panel.wallpaper, wallpaper.kind == .scene || wallpaper.kind == .video,
+      let physical = input?.menu.displays.first(where: { $0.id == panel.displayID })?.physicalID
+    else { return nil }
+    return .init(displayID: physical, wallpaperID: wallpaper.id, kind: wallpaper.kind)
+  }
+
   /// Reads the input again and observes what it read, so the next change of it refreshes again.
   private func refresh() {
     guard isStarted, let source else { return }
@@ -207,6 +218,7 @@ final class StatusPanelController {
     guard let input else { return }
     let next = StatusPanelModel.make(input, display: displayID, strip: stripIDs, drawnFrom: stripSource)
     if next != panel { panel = next }
+    energyMeter?.setPanelOpen(true, wallpaper: playingWallpaper)
     readCovers(revision: input.libraryRevision)
     readOptions(revision: input.snapshotRevision)
   }

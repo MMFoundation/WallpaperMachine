@@ -222,6 +222,13 @@ extension WebMVideoWallpaperWindow: NativeVideoSurface {
     var isPlaying: Bool { player?.isPlaying ?? false }
     var isReadyForDisplay: Bool { player?.isReadyForDisplay ?? false }
 
+    func frameCount() async -> WallpaperFrameCount? {
+        guard let player, player.isPlaying, player.isReadyForDisplay,
+              let metrics = await player.layer.sampleBufferRenderer.videoPerformanceMetrics, player.isPlaying
+        else { return nil }
+        return .video(generation: surface.generation, total: metrics.totalNumberOfFrames, dropped: metrics.numberOfDroppedFrames)
+    }
+
     var onReadyForDisplay: (@MainActor () -> Void)? {
         get { readyHandler }
         set {
