@@ -68,7 +68,10 @@ snapshots are decoded with an 8 MiB pending-input bound, artwork is downscaled t
 256 pixels, track changes clear stale covers, canceled subscriptions ignore late
 messages, and a failed helper stops without an automatic restart loop (toggle
 integration off and on to retry). A playing timeline is interpolated from the
-reported position, timestamp and playback rate, bounded by duration. The adapter
+reported position, timestamp and playback rate, bounded by duration. The adapter runs
+with `--micros`, so the timestamp keeps its sub-second part (`timestampEpochMicros`);
+the ISO 8601 `timestamp` it prints otherwise is whole seconds, and interpolating from
+it put the position up to a second ahead of the player. The adapter
 provider skips base64 decoding and the `MediaArtwork` lookup for a repeated
 `artworkData` string, but every complete message still updates properties, playback
 and timeline; failed input is never cached, and the cache is released when the last

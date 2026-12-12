@@ -169,6 +169,29 @@ final class AdapterSystemMediaProviderTests: XCTestCase {
     }
 
     @MainActor
+    func testMicrosecondTimesKeepTheSubSecondTimestamp() throws {
+        let stream = TestMediaStream()
+        let timer = ManualMediaTimerScheduler()
+        var now = Date(timeIntervalSince1970: 100.9)
+        let provider = AdapterSystemMediaProvider(stream: stream, scheduler: timer, now: { now })
+        var timeline: SystemMediaTimeline?
+        provider.onTimelineChanged = { timeline = $0 }
+        provider.addConsumer()
+        defer { provider.removeConsumer() }
+
+        // Set 0.1 s ago: a whole-second stamp (100) would put the position 0.9 s ahead.
+        try stream.send(["title": "One", "playing": true, "playbackRate": 1,
+                         "durationMicros": 180_000_000, "elapsedTimeMicros": 30_000_000,
+                         "timestampEpochMicros": 100_800_000])
+        let position = try XCTUnwrap(timeline?.position)
+        XCTAssertEqual(position, 30.1, accuracy: 0.001)
+        XCTAssertEqual(timeline?.duration, 180)
+        now.addTimeInterval(1)
+        timer.fireRepeating()
+        XCTAssertEqual(try XCTUnwrap(timeline?.position), 31.1, accuracy: 0.001)
+    }
+
+    @MainActor
     func testArtworkReturnsAfterClearWithoutCrossingStreamGeneration() throws {
         let stream = TestMediaStream()
         let provider = AdapterSystemMediaProvider(stream: stream, scheduler: ManualMediaTimerScheduler())
