@@ -2690,6 +2690,17 @@ the store against a stand-in engine; the button's placement, a reload of a genui
 stopped scene on a real display, and whether reloading a display's source opens a new
 scene on its mirror have not been checked on a desktop.
 
+### Texture containers before TEXV0005
+
+Early Workshop scenes ship `.tex` files stamped `TEXV0004` with no `TEXI` or `TEXB`
+stamp: the format code, flags and four sizes follow `TEXV` directly, without the packed
+colour, and one picture's level table follows them in TEXB0001's layout (a level count,
+then width, height, stored size and the raw bytes of each level). `WPTexImageParser`
+reads such a container as one picture of uncompressed levels and hands it to the same
+level, format and upload path as a current one, so a DXT5 layer uploads as BC3. Only a
+`TEXV` version below 5 is read this way; a current container without its `TEXI` stamp
+is still refused.
+
 ## Renderer memory
 
 On Apple platforms, the Compatibility renderer grows its Vulkan allocator in 8 MiB

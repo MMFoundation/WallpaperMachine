@@ -235,8 +235,23 @@ void ChooseVariants(Container& c, const IImageParser::VariantCondition& holds)
 bool ReadContainer(fs::IBinaryStream& file, Container& c, const IImageParser::VariantCondition& holds)
 {
     c.texv = ReadStamp(file, 'V', false);
+    if (c.texv < 0) {
+        LOG_ERROR("texture: the stamps are not TEXV and TEXI");
+        return false;
+    }
+    const auto after_texv = file.Tell();
     c.texi = ReadStamp(file, 'I', false);
-    if (c.texv < 0 || c.texi < 0) {
+    // A container from before TEXV0005 has no TEXI and no TEXB stamp: the fixed header follows
+    // TEXV directly, without the packed colour, and one picture's level table follows it, laid
+    // out as TEXB0001's.
+    const bool stampless = c.texi < 0 && c.texv < 5;
+    if (stampless) {
+        if (! file.SeekSet(after_texv)) {
+            LOG_ERROR("texture: the header is cut short");
+            return false;
+        }
+        c.texi = 0;
+    } else if (c.texi < 0) {
         LOG_ERROR("texture: the stamps are not TEXV and TEXI");
         return false;
     }
@@ -252,7 +267,7 @@ bool ReadContainer(fs::IBinaryStream& file, Container& c, const IImageParser::Va
     c.textureHeight = file.ReadInt32();
     c.imageWidth    = file.ReadInt32();
     c.imageHeight   = file.ReadInt32();
-    if (BytesLeft(file) < (c.volume() ? 4 : 0) + (c.texi >= 1 ? 4 : 0) + 9) {
+    if (BytesLeft(file) < (c.volume() ? 4 : 0) + (c.texi >= 1 ? 4 : 0) + (stampless ? 0 : 9)) {
         LOG_ERROR("texture: the header is cut short");
         return false;
     }
@@ -261,6 +276,17 @@ bool ReadContainer(fs::IBinaryStream& file, Container& c, const IImageParser::Va
     if (c.depth < 1 || c.depth > kMaxDepth) {
         LOG_ERROR("texture: the slice count %d is not usable", c.depth);
         return false;
+    }
+    if (stampless) {
+        c.texb     = 1;
+        c.pictures = 1;
+        c.row      = WeFormatOfCode(c.formatCode);
+        if (c.row == nullptr) {
+            LOG_ERROR("texture: unknown pixel format code %d", c.formatCode);
+            return false;
+        }
+        c.format = c.row->upload;
+        return true;
     }
     c.texb = ReadStamp(file, 'B', true);
     if (c.texb < 1) {

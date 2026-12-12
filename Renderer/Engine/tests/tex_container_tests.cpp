@@ -93,6 +93,51 @@ TEST(TexContainer, HeaderLayoutForEveryContainerVersion) {
     }
 }
 
+// ---- containers from before TEXV0005: no TEXI, no TEXB --------------------------------------
+
+namespace
+{
+// TEXV0004, the fixed header with no colour, then one picture's level table as TEXB0001 lays it
+// out: a level count and, per level, width, height, stored size and the raw bytes.
+Blob stamplessContainer(int texv, int format, uint32_t flags, int side, const Blob& level) {
+    wallpaper::test::Bytes b;
+    b.stamp("TEXV", texv);
+    b.i32(format).u32(flags);
+    b.i32(side).i32(side).i32(side).i32(side);
+    b.i32(1);
+    b.i32(side).i32(side).i32(static_cast<int>(level.size()));
+    b.raw(level);
+    return b.data();
+}
+} // namespace
+
+TEST(TexContainer, AStamplessTexv4ContainerReadsAsOnePictureOfRawLevels) {
+    // One DXT5 block: 4x4 pixels in 16 bytes.
+    const Blob block(16, 0x5A);
+    auto rig = rigForTex(stamplessContainer(4, 4, kClamp, 4, block));
+    const auto h = headerOf(rig);
+    EXPECT_EQ(h.extraHeader.at("texv").val, 4);
+    EXPECT_EQ(h.extraHeader.at("texi").val, 0);
+    EXPECT_EQ(h.count, 1);
+    EXPECT_EQ(h.width, 4);
+    EXPECT_EQ(h.height, 4);
+    EXPECT_EQ(h.formatCode, 4);
+    EXPECT_EQ(h.sample.wrapS, TextureWrap::CLAMP_TO_EDGE);
+
+    const auto image = rig->Parse("sample");
+    ASSERT_NE(image, nullptr);
+    ASSERT_EQ(image->slots.size(), 1u);
+    ASSERT_EQ(image->slots[0].mipmaps.size(), 1u);
+    EXPECT_EQ(image->slots[0].width, 4);
+    EXPECT_EQ(image->slots[0].mipmaps[0].size, 16);
+    EXPECT_EQ(image->slots[0].mipmaps[0].data.get()[0], 0x5A);
+}
+
+TEST(TexContainer, ACurrentContainerWithoutTexiIsStillRefused) {
+    auto rig = rigForTex(stamplessContainer(5, 0, 0, 1, Blob(4, 0xFF)));
+    EXPECT_EQ(rig->Parse("sample"), nullptr);
+}
+
 // ---- volumes (`.tex` flag 0x40, `sub_14015C760` / `sub_14015C8D0`) ----------------------------
 
 TEST(TexContainer, AVolumeHeaderReadsItsDepthBeforeTheColour) {
