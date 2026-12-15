@@ -2994,6 +2994,15 @@ struct MetalRender::Impl
     void                            resumeSuspendedTargets(const Scene& scene,
                                                            std::unordered_set<const void*>* purged_out);
     void                            resumeSuspendedImageSlots();
+    struct ReuploadSlotFormat
+    {
+        MTLPixelFormat fmt {};
+        uint32_t       bpp { 0 };
+        uint32_t       block_bytes { 0 };
+    };
+    bool                            reuploadSingleSlot(id<MTLTexture> texture,
+                                                       const Image::Slot& source,
+                                                       const ReuploadSlotFormat& format);
     bool                            reuploadImageSlots(const Scene& scene, const std::string& key,
                                                        const std::vector<id<MTLTexture>>& slots,
                                                        std::vector<std::size_t>& pending_slots);
@@ -5545,6 +5554,14 @@ void MetalRender::Impl::resumeSuspendedImageSlots()
     }
 }
 
+bool MetalRender::Impl::reuploadSingleSlot(id<MTLTexture> texture, const Image::Slot& source,
+                                           const ReuploadSlotFormat& format)
+{
+    if (texture == nil || texture.pixelFormat != format.fmt) return false;
+    return SharedImageCache::shared().reuploadPurged(texture, source, format.bpp,
+                                                     format.block_bytes, queue);
+}
+
 bool MetalRender::Impl::reuploadImageSlots(const Scene& scene, const std::string& key,
                                            const std::vector<id<MTLTexture>>& slots,
                                            std::vector<std::size_t>& pending_slots)
@@ -5559,13 +5576,11 @@ bool MetalRender::Impl::reuploadImageSlots(const Scene& scene, const std::string
                              block_bytes)) {
         return false;
     }
+    const ReuploadSlotFormat format { fmt, bpp, block_bytes };
     std::vector<std::size_t> remaining;
     for (const std::size_t s : pending_slots) {
-        bool ok = s < slots.size() && s < parsed->slots.size();
-        if (ok) {
-            ok = SharedImageCache::shared().reuploadPurged(slots[s], parsed->slots[s], bpp,
-                                                           block_bytes, queue);
-        }
+        const bool ok = s < slots.size() && s < parsed->slots.size() &&
+                        reuploadSingleSlot(slots[s], parsed->slots[s], format);
         if (! ok) remaining.push_back(s);
     }
     pending_slots = std::move(remaining);
