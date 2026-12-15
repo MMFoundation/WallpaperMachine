@@ -219,8 +219,8 @@ bool SlotMatchesTexture(id<MTLTexture> texture, const Image::Slot& slot)
         const NSUInteger exp_w = std::max<NSUInteger>(1, texture.width >> lvl);
         const NSUInteger exp_h = std::max<NSUInteger>(1, texture.height >> lvl);
         if (mip.data == nullptr || mip.size == 0) return false;
-        if (static_cast<NSUInteger>(mip.width) != exp_w) return false;
-        if (static_cast<NSUInteger>(mip.height) != exp_h) return false;
+        if (static_cast<NSUInteger>(mip.width) < exp_w) return false;
+        if (static_cast<NSUInteger>(mip.height) < exp_h) return false;
     }
     return true;
 }

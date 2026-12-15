@@ -1025,7 +1025,7 @@ private:
         ++m_suspend_trim_generation;
         clearRenderBlock();
         m_render->SetVideoPlaybackPaused(! frame_timer.Running() || m_render_blocked);
-        if (! m_clock_requested) scheduleSuspendTrim();
+        scheduleSuspendTrimIfPaused();
 #ifdef __APPLE__
         malloc_zone_pressure_relief(nullptr, 0);
 #endif
@@ -1035,6 +1035,10 @@ private:
     /// Records `json` as the latest event of its type, keeping the order the
     /// types first arrived so a replay reaches a script in the same sequence a
     /// live session would.
+    void scheduleSuspendTrimIfPaused() {
+        if (! m_clock_requested) scheduleSuspendTrim();
+    }
+
     void retainMediaEvent(const std::string& json) {
         const auto parsed = nlohmann::json::parse(json, nullptr, false);
         if (parsed.is_discarded() || ! parsed.is_object()) return;

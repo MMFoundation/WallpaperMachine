@@ -385,3 +385,40 @@ TEST_F(MetalImageLevels, DisplacedCacheTextureKeepsReaderResidencyTracking)
     SharedImageCache::shared().releaseReader(tex_b, true);
     SharedImageCache::shared().releaseReader(tex_c, false);
 }
+
+TEST_F(MetalImageLevels, OversizedLowerMipRecoversAfterForcedPurge)
+{
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    // 256x256 base + oversized 256x256 level 1 (clipped to 128x128 on GPU upload/reupload).
+    const Image::Slot slot = SlotOf(Level(256, 256, 33), Level(256, 256, 88));
+    SharedImageRequest request;
+    request.device          = device;
+    request.name            = "metal-image-levels/oversized-mip-purge";
+    request.format          = MTLPixelFormatRGBA8Unorm;
+    request.slot            = &slot;
+    request.bytes_per_pixel = 4;
+    request.block_bytes     = 0;
+    request.queue           = queue;
+    id<MTLTexture> tex = SharedImageCache::shared().import(request, [&] {
+        return MakeImageTexture(device, MTLPixelFormatRGBA8Unorm, slot, 4, 0);
+    });
+    ASSERT_NE(tex, nil);
+    ASSERT_EQ(tex.mipmapLevelCount, 2u);
+    Drain(queue);
+
+    SharedImageCache::shared().setReaderSuspended(tex, true);
+    ASSERT_EQ([tex setPurgeableState:MTLPurgeableStateEmpty], MTLPurgeableStateVolatile);
+
+    bool purged = false;
+    SharedImageCache::shared().setReaderSuspended(tex, false, &purged);
+    EXPECT_TRUE(purged);
+    EXPECT_TRUE(SharedImageCache::shared().reuploadPurged(tex, slot, 4, 0, queue));
+    Drain(queue);
+
+    EXPECT_TRUE(AllEqual(Pixels(tex, 0), 33));
+    const auto level1 = Pixels(tex, 1);
+    EXPECT_EQ(level1.size(), 128u * 128u * 4u);
+    EXPECT_TRUE(AllEqual(level1, 88));
+
+    SharedImageCache::shared().releaseReader(tex, false);
+}
