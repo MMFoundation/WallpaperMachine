@@ -64,16 +64,22 @@ void AddSourceConsumer(ConsumerScanState& state, i32 source_id,
     state.consumers[source_id].push_back(consumer);
 }
 
+void RecordSingleTexRef(ConsumerScanState& state, std::string_view tex,
+                        const std::shared_ptr<SceneNode>& consumer)
+{
+    i32 source_id = 0;
+    if (! ParseLayerSourceRef(tex, source_id)) return;
+    if (state.scene.layer_texture_sources.contains(source_id)) {
+        AddSourceConsumer(state, source_id, consumer);
+    }
+}
+
 void RecordMaterialLayerRefs(ConsumerScanState& state, const SceneMaterial* material,
                              const std::shared_ptr<SceneNode>& consumer)
 {
     if (material == nullptr) return;
     for (const auto& tex : material->textures) {
-        i32 source_id = 0;
-        if (! ParseLayerSourceRef(tex, source_id)) continue;
-        if (state.scene.layer_texture_sources.contains(source_id)) {
-            AddSourceConsumer(state, source_id, consumer);
-        }
+        RecordSingleTexRef(state, tex, consumer);
     }
 }
 
@@ -185,17 +191,21 @@ bool SourceHasActiveConsumer(const std::vector<std::shared_ptr<SceneNode>>& entr
     return false;
 }
 
+bool TryPropagateSource(ConsumerScanState& state, i32 source_id)
+{
+    if (state.out_live.contains(source_id)) return false;
+    const auto found = state.consumers.find(source_id);
+    if (found == state.consumers.end()) return false;
+    if (! SourceHasActiveConsumer(found->second, state.out_live)) return false;
+    state.out_live.insert(source_id);
+    return true;
+}
+
 bool PropagateLivePass(ConsumerScanState& state)
 {
     bool changed = false;
     for (const i32 source_id : state.scene.layer_texture_sources) {
-        if (state.out_live.contains(source_id)) continue;
-        const auto found = state.consumers.find(source_id);
-        if (found == state.consumers.end()) continue;
-        if (SourceHasActiveConsumer(found->second, state.out_live)) {
-            state.out_live.insert(source_id);
-            changed = true;
-        }
+        if (TryPropagateSource(state, source_id)) changed = true;
     }
     return changed;
 }
@@ -209,13 +219,18 @@ ExcludedSet CollectExistingExcludedNodes(const Scene& scene)
     return seen;
 }
 
+void TryInsertExcludedNode(Scene& scene, const std::shared_ptr<SceneNode>& consumer,
+                           ExcludedSet& seen)
+{
+    if (consumer == nullptr) return;
+    if (seen.insert(consumer.get()).second) scene.render_excluded_nodes.push_back(consumer);
+}
+
 void AppendSourceExcludedConsumers(Scene& scene, const std::vector<std::shared_ptr<SceneNode>>& list,
                                    ExcludedSet& seen)
 {
     for (const auto& consumer : list) {
-        if (consumer == nullptr) continue;
-        if (! seen.insert(consumer.get()).second) continue;
-        scene.render_excluded_nodes.push_back(consumer);
+        TryInsertExcludedNode(scene, consumer, seen);
     }
 }
 
@@ -265,22 +280,36 @@ bool DrawPassWritesDefault(const rg::Pass* pass, rg::NodeID pid,
     return true;
 }
 
+bool ClearPassWritesDefault(const rg::Pass* pass)
+{
+    const auto* clear = dynamic_cast<const ClearPass*>(pass);
+    return clear != nullptr && clear->desc().result == SpecTex_Default;
+}
+
+bool CopyPassWritesDefault(const rg::Pass* pass)
+{
+    const auto* copy = dynamic_cast<const CopyPass*>(pass);
+    return copy != nullptr && copy->desc().dst == SpecTex_Default;
+}
+
 bool PassWritesDefault(const rg::Pass* pass, rg::NodeID pid, std::optional<rg::NodeID>& final_draw)
 {
     if (DrawPassWritesDefault(pass, pid, final_draw)) return true;
-    if (const auto* clear = dynamic_cast<const ClearPass*>(pass)) {
-        return clear->desc().result == SpecTex_Default;
-    }
-    const auto* copy = dynamic_cast<const CopyPass*>(pass);
-    return copy != nullptr && copy->desc().dst == SpecTex_Default;
+    if (ClearPassWritesDefault(pass)) return true;
+    return CopyPassWritesDefault(pass);
+}
+
+bool ShouldOrderPassAfter(const LargeEffectSerializeArgs& args, rg::NodeID pid)
+{
+    if (! args.prev_final_draw.has_value() || pid == *args.prev_final_draw) return false;
+    return ! args.graph.mustPrecede(pid, *args.prev_final_draw);
 }
 
 void OrderEffectPassAfterPrevious(const LargeEffectSerializeArgs& args, rg::NodeID pid,
                                   std::optional<rg::NodeID>& final_default_draw)
 {
     if (PassWritesDefault(args.graph.getPass(pid), pid, final_default_draw)) return;
-    if (! args.prev_final_draw.has_value() || pid == *args.prev_final_draw) return;
-    if (! args.graph.mustPrecede(pid, *args.prev_final_draw)) {
+    if (ShouldOrderPassAfter(args, pid)) {
         args.graph.orderBefore(*args.prev_final_draw, pid);
     }
 }
