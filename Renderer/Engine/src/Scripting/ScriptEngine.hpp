@@ -50,6 +50,8 @@ struct ScriptLimits {
     double      creation_budget_ms { 250.0 };
     // A program interrupted on this many consecutive calls is disabled for good.
     int         max_consecutive_interrupts { 3 };
+    // A program whose `update` throws on this many consecutive ticks is disabled.
+    int         max_consecutive_errors { 16 };
     std::size_t memory_limit_bytes { 64u * 1024u * 1024u };
     // At 1 MiB a function with a dozen locals only nests ~900 calls deep (R99 asks for
     // 1,000); a thread with less stack than this is given what it has (see the engine).

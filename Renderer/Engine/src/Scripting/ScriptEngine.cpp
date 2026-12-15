@@ -1161,6 +1161,7 @@ bool ProjectPropertiesEqual(const ProjectProperties& a, const ProjectProperties&
 // being called: its consecutive interruptions, and whether it was switched off.
 struct ScriptGuard {
     int         interrupts { 0 };
+    int         consecutive_errors { 0 };
     bool        disabled { false };
     std::string name;
 };
@@ -1189,6 +1190,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     // How many call scopes are open on this context; the outermost one is the host's entry.
     int                                       call_depth { 0 };
     LibFn                                     active_call { kLibFnCount };
+    bool                                      call_error_reported { false };
     // What the library reports through `n.waiting`: the scene time at which its earliest live
     // timer is due (infinite with none) and whether any audio buffer is registered. With no
     // timer due and no buffer, the per-frame call of a value program without `update` would
@@ -1555,14 +1557,23 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
     // The call consumes its arguments whatever happens.
     JSValue answer = JS_UNDEFINED;
     bool    expired = false;
+    bool    reported_error = false;
     {
         CallScope scope(*this, nullptr, budget_ms);
         const auto previous_call = std::exchange(active_call, fn);
+        const bool previous_err  = std::exchange(call_error_reported, false);
         struct RestoreCall {
             LibFn& current;
             LibFn previous;
-            ~RestoreCall() { current = previous; }
-        } restore_call {active_call, previous_call};
+            bool& err_flag;
+            bool previous_err;
+            bool& out_err;
+            ~RestoreCall() {
+                out_err  = err_flag;
+                err_flag = previous_err || err_flag;
+                current  = previous;
+            }
+        } restore_call {active_call, previous_call, call_error_reported, previous_err, reported_error};
         ++g_call_counts.library_calls;
         answer = JS_Call(ctx, lib[fn], JS_UNDEFINED, argc, argv);
         if (! JS_IsException(answer) && previous_call == kLibFnCount && PumpJobs()) {
@@ -1574,6 +1585,7 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
         expired = interrupted;
     }
     for (int i = 0; i < argc; ++i) JS_FreeValue(ctx, argv[i]);
+    const bool is_update = std::string_view(entry) == "update";
     if (JS_IsException(answer)) {
         if (expired) {
             // The interrupt's exception, if still pending, is of no interest.
@@ -1583,10 +1595,34 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
             std::string stack;
             const auto  message = TakeException(&stack);
             ReportError(entry, message, stack);
+            if (guard != nullptr && is_update &&
+                ++guard->consecutive_errors >= limits.max_consecutive_errors && ! guard->disabled) {
+                guard->disabled = true;
+                ReportError("disabled",
+                            "script " + guard->name + " failed on " +
+                                std::to_string(guard->consecutive_errors) + " consecutive updates",
+                            "");
+            }
         }
         return false;
     }
-    if (guard != nullptr) guard->interrupts = 0;
+    if (guard != nullptr) {
+        guard->interrupts = 0;
+        if (is_update) {
+            if (reported_error) {
+                if (++guard->consecutive_errors >= limits.max_consecutive_errors && ! guard->disabled) {
+                    guard->disabled = true;
+                    ReportError("disabled",
+                                "script " + guard->name + " failed on " +
+                                    std::to_string(guard->consecutive_errors) +
+                                    " consecutive updates",
+                                "");
+                }
+            } else {
+                guard->consecutive_errors = 0;
+            }
+        }
+    }
     if (result != nullptr) {
         *result = answer;
     } else {
@@ -1877,7 +1913,12 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     const auto node_known = [&] { return rt_ != nullptr && argc > 0 && rt_->HasNodeNamed(str(0)); };
 
     switch (id) {
-    case kNative_error: ReportError(str(0), str(1), str(2)); return JS_UNDEFINED;
+    case kNative_error: {
+        const auto err_entry = str(0);
+        if (err_entry == "update") call_error_reported = true;
+        ReportError(err_entry, str(1), str(2));
+        return JS_UNDEFINED;
+    }
     case kNative_waiting:
         // A missing or unreadable time is "due now": the host then keeps calling.
         timer_due     = has(0) ? num(0) : -std::numeric_limits<double>::infinity();

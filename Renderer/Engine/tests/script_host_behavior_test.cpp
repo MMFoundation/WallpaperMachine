@@ -411,5 +411,55 @@ TEST(ScriptHost, SortLayerThroughTheRuntimeReportsWhetherAnythingMoved)
     EXPECT_EQ(unknown.Index("third"), 2);
 }
 
+TEST(ScriptHost, BrokenUpdateScriptIsDisabledAfterConsecutiveErrorsAndResetOnSuccess)
+{
+    auto rt = MakeRuntime();
+    ScriptLimits limits = rt->scriptEngine().Limits();
+    limits.max_consecutive_errors = 4;
+    rt->scriptEngine().SetLimits(limits);
+
+    auto broken = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function update(value) {
+            let undef = undefined;
+            undef.visible = false;
+            return value;
+        }
+    )js", "broken");
+    ASSERT_NE(broken, nullptr);
+    for (int i = 0; i < 4; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        EXPECT_TRUE(broken->Valid());
+        (void)broken->Evaluate(host, DynamicValue(0.0f));
+    }
+    EXPECT_FALSE(broken->Valid());
+    const auto errors_when_disabled = rt->scriptErrorCount();
+    EXPECT_EQ(errors_when_disabled, 5u); // 4 update errors + 1 disabled notice
+    for (int i = 4; i < 12; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        EXPECT_EQ(broken->Evaluate(host, DynamicValue(0.0f)), nullptr);
+    }
+    EXPECT_EQ(rt->scriptErrorCount(), errors_when_disabled);
+
+    auto transient = Start(rt->scriptEngine(), rt.get(), R"js(
+        var n = 0;
+        export function update(value) {
+            ++n;
+            if (n === 1 || n === 2 || n === 3 || n === 5 || n === 6) {
+                throw new Error("transient");
+            }
+            return n;
+        }
+    )js", "transient");
+    ASSERT_NE(transient, nullptr);
+    for (int i = 0; i < 6; ++i) {
+        EXPECT_TRUE(transient->Valid());
+        (void)Frame(*transient, i * kFrame);
+    }
+    EXPECT_TRUE(transient->Valid());
+    EXPECT_FLOAT_EQ(Frame(*transient, 6 * kFrame), 7.0f);
+}
+
 } // namespace
 } // namespace wallpaper
