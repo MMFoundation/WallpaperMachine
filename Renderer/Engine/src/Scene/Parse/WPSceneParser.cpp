@@ -346,6 +346,42 @@ void CaptureVideoPlaneInputs(Scene& scene, PendingMetalTranslation& request,
     program.video_plane_inputs = std::move(inputs);
 }
 
+bool MetalProgramsEqual(const SceneMetalProgram& a, const SceneMetalProgram& b) {
+    if (a.reflection_json != b.reflection_json || a.stages.size() != b.stages.size()) return false;
+    for (std::size_t i = 0; i < a.stages.size(); ++i) {
+        const auto& sa = a.stages[i];
+        const auto& sb = b.stages[i];
+        if (sa.kind != sb.kind || sa.entry_point != sb.entry_point ||
+            sa.language_version != sb.language_version || sa.source != sb.source ||
+            sa.bindings.size() != sb.bindings.size()) {
+            return false;
+        }
+        for (std::size_t j = 0; j < sa.bindings.size(); ++j) {
+            const auto& ba = sa.bindings[j];
+            const auto& bb = sb.bindings[j];
+            if (ba.name != bb.name || ba.set != bb.set || ba.binding != bb.binding ||
+                ba.slot_kind != bb.slot_kind || ba.slot != bb.slot) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::size_t HashMetalProgram(const SceneMetalProgram& p) {
+    std::size_t h = std::hash<std::string_view> {}(p.reflection_json);
+    const auto fold = [&h](std::size_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    };
+    for (const auto& s : p.stages) {
+        fold(static_cast<std::size_t>(s.kind));
+        fold(std::hash<std::string_view> {}(s.entry_point));
+        fold(std::hash<std::string_view> {}(s.source));
+        fold(s.bindings.size());
+    }
+    return h;
+}
+
 /// Attaches the queued programs to their shaders, if the scene is still a
 /// candidate for this backend.
 ///
@@ -359,6 +395,7 @@ void FlushPendingMetalTranslations(Scene& scene) {
     if (pending.empty()) return;
     if (! metal::SceneMetalStructuralRejection(scene).empty()) return;
 
+    std::unordered_map<std::size_t, std::vector<std::shared_ptr<const SceneMetalProgram>>> dedup;
     for (auto& request : pending) {
         if (request.shader == nullptr) continue;
         auto program = std::make_shared<SceneMetalProgram>();
@@ -379,7 +416,26 @@ void FlushPendingMetalTranslations(Scene& scene) {
         // Stored either way: a recorded failure is what distinguishes "tried
         // and could not" from "never tried", and only the first is a fault in
         // the shader.
-        request.shader->metal_program = std::move(program);
+        if (program->error.empty() && ! program->hasVideoPlaneCandidate()) {
+            const std::size_t                        h = HashMetalProgram(*program);
+            auto&                                    bucket = dedup[h];
+            std::shared_ptr<const SceneMetalProgram> shared_match;
+            for (const auto& existing : bucket) {
+                if (MetalProgramsEqual(*existing, *program)) {
+                    shared_match = existing;
+                    break;
+                }
+            }
+            if (shared_match) {
+                request.shader->metal_program = std::move(shared_match);
+            } else {
+                bucket.push_back(program);
+                request.shader->metal_program = std::move(program);
+            }
+        } else {
+            request.shader->metal_program = std::move(program);
+        }
+        request.shader->rust_reflection_json.reset();
     }
 }
 
@@ -5876,9 +5932,16 @@ bool SpritePaddingUnused(const SceneMaterial& material, bool thick) {
     // A shadow variant may later replace this program with a different vertex interface.
     if (material.shadow_variants) return false;
     const auto& shader = material.customShader.shader;
-    if (!shader || !shader->rust_reflection_json) return false;
+    if (!shader) return false;
+    const std::string* reflection_json =
+        shader->rust_reflection_json
+            ? &*shader->rust_reflection_json
+            : (shader->metal_program && !shader->metal_program->reflection_json.empty()
+                   ? &shader->metal_program->reflection_json
+                   : nullptr);
+    if (reflection_json == nullptr) return false;
     metal::MetalShaderReflection reflection;
-    if (!metal::ParseMetalShaderReflection(*shader->rust_reflection_json, reflection, nullptr)) return false;
+    if (!metal::ParseMetalShaderReflection(*reflection_json, reflection, nullptr)) return false;
     return std::all_of(reflection.inputs.begin(), reflection.inputs.end(),
                        [&](const auto& input) { return SpriteAttributeFitsCompactLayout(input, thick); });
 }
@@ -8678,12 +8741,25 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
         });
         if (wanted) {
             scene->runtime->RequestInitialLayerConfig();
-            auto kept = std::make_shared<nlohmann::json>(objects);
+            struct FlatInitialConfigs {
+                std::string                                                     blob;
+                std::unordered_map<int32_t, std::pair<std::size_t, std::size_t>> spans;
+            };
+            auto kept = std::make_shared<FlatInitialConfigs>();
+            for (const auto& entry : objects) {
+                if (! entry.is_object()) continue;
+                const int32_t id = EntryId(entry);
+                if (kept->spans.contains(id)) continue;
+                const std::string dumped = entry.dump();
+                const std::size_t offset = kept->blob.size();
+                kept->blob.append(dumped);
+                kept->spans.emplace(id, std::pair<std::size_t, std::size_t> { offset, dumped.size() });
+            }
+            kept->blob.shrink_to_fit();
             scene->runtime->SetInitialLayerConfigProvider([kept](int32_t id) -> std::string {
-                for (const auto& entry : *kept) {
-                    if (entry.is_object() && EntryId(entry) == id) return entry.dump();
-                }
-                return {};
+                const auto it = kept->spans.find(id);
+                if (it == kept->spans.end()) return {};
+                return kept->blob.substr(it->second.first, it->second.second);
             });
         }
     }

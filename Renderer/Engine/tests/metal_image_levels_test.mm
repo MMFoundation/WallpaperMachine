@@ -293,3 +293,48 @@ TEST_F(MetalImageLevels, OnlyAPlainPictureUploadedWithAQueueAndTheSwitchOnIsOpti
     EXPECT_EQ(SharedImageCache::shared().optimized(), before + 1);
     Drain(queue);
 }
+
+TEST_F(MetalImageLevels, SharedPictureSuspendsVolatileOnlyWhenAllReadersSuspendAndReuploadsWhenPurged)
+{
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    // Must span at least one VM page (16 KiB on Apple Silicon) for Metal to track volatile state.
+    const Image::Slot slot  = SlotOf(Level(256, 256, 19));
+    const auto          import_one = [&](const std::string& name) {
+        SharedImageRequest request;
+        request.device          = device;
+        request.name            = name;
+        request.format          = MTLPixelFormatRGBA8Unorm;
+        request.slot            = &slot;
+        request.bytes_per_pixel = 4;
+        request.block_bytes     = 0;
+        request.queue           = queue;
+        return SharedImageCache::shared().import(request, [&] {
+            return MakeImageTexture(device, MTLPixelFormatRGBA8Unorm, slot, 4, 0);
+        });
+    };
+
+    id<MTLTexture> tex_a = import_one("metal-image-levels/shared-purgeable");
+    id<MTLTexture> tex_b = import_one("metal-image-levels/shared-purgeable");
+    ASSERT_NE(tex_a, nil);
+    ASSERT_EQ(tex_a, tex_b);
+    Drain(queue);
+
+    // Suspending the first reader keeps the shared texture non-volatile for the second reader.
+    SharedImageCache::shared().setReaderSuspended(tex_a, true);
+    EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateNonVolatile);
+
+    // Suspending the last active reader marks the texture volatile.
+    SharedImageCache::shared().setReaderSuspended(tex_b, true);
+    EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateVolatile);
+
+    // Resuming one reader restores non-volatile state and reports purge status cleanly.
+    bool purged = false;
+    SharedImageCache::shared().setReaderSuspended(tex_a, false, &purged);
+    EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateNonVolatile);
+
+    EXPECT_TRUE(SharedImageCache::shared().reuploadPurged(tex_a, slot, 4, 0, queue));
+    Drain(queue);
+
+    SharedImageCache::shared().releaseReader(tex_a, false);
+    SharedImageCache::shared().releaseReader(tex_b, true);
+}

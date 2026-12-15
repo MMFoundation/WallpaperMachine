@@ -48,8 +48,13 @@
 
 #include "Utils/Linalg.hpp"
 
+#include <CommonCrypto/CommonDigest.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 #include <bit>
 #include <limits>
 #include <charconv>
@@ -773,15 +778,27 @@ public:
         return m_compiles.load(std::memory_order_relaxed);
     }
 
+    /// Releases cached `MTLLibrary` objects after a scene's graph finishes compiling.
+    /// Already-built `MTLRenderPipelineState` objects remain cached in `pipelines`.
+    void purgeCompiledLibraries(id<MTLDevice> device)
+    {
+        if (device == nil) return;
+        const std::lock_guard lock { m_mutex };
+        if (auto found = m_devices.find(device.registryID); found != m_devices.end()) {
+            found->second.libraries.clear();
+        }
+    }
+
     id<MTLLibrary> libraryFor(id<MTLDevice> device, const SceneMetalStage& stage,
                               std::string* error)
     {
         if (device == nil) return nil;
-        const uint64_t registry = device.registryID;
+        const uint64_t         registry = device.registryID;
+        const LibrarySourceKey key      = LibrarySourceKeyFor(stage.source);
         {
             const std::lock_guard lock { m_mutex };
             auto& entry = m_devices[registry];
-            if (auto found = entry.libraries.find(stage.source); found != entry.libraries.end()) {
+            if (auto found = entry.libraries.find(key); found != entry.libraries.end()) {
                 return found->second;
             }
         }
@@ -811,10 +828,10 @@ public:
         auto& entry = m_devices[registry];
         // Another thread may have compiled the same source meanwhile. Keeping
         // the one already published keeps the mapping single-valued.
-        if (auto found = entry.libraries.find(stage.source); found != entry.libraries.end()) {
+        if (auto found = entry.libraries.find(key); found != entry.libraries.end()) {
             return found->second;
         }
-        if (entry.libraries.size() < kMaxLibraries) entry.libraries.emplace(stage.source, library);
+        if (entry.libraries.size() < kMaxLibraries) entry.libraries.emplace(key, library);
         return library;
     }
 
@@ -978,9 +995,36 @@ public:
 #endif
 
 private:
+    struct LibrarySourceKey
+    {
+        std::array<uint8_t, CC_SHA256_DIGEST_LENGTH> sha256 {};
+        std::size_t                                  length { 0 };
+        friend bool operator==(const LibrarySourceKey&, const LibrarySourceKey&) = default;
+    };
+    struct LibrarySourceKeyHash
+    {
+        std::size_t operator()(const LibrarySourceKey& key) const noexcept
+        {
+            std::size_t h = key.length;
+            std::size_t w0 = 0, w1 = 0;
+            std::memcpy(&w0, key.sha256.data(), sizeof(w0));
+            std::memcpy(&w1, key.sha256.data() + sizeof(w0), sizeof(w1));
+            h ^= w0 + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            h ^= w1 + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+            return h;
+        }
+    };
+    static LibrarySourceKey LibrarySourceKeyFor(std::string_view source)
+    {
+        LibrarySourceKey key;
+        key.length = source.size();
+        CC_SHA256(source.data(), static_cast<CC_LONG>(source.size()), key.sha256.data());
+        return key;
+    }
+
     struct DeviceEntry
     {
-        std::unordered_map<std::string, id<MTLLibrary>> libraries;
+        std::unordered_map<LibrarySourceKey, id<MTLLibrary>, LibrarySourceKeyHash> libraries;
         std::unordered_map<MetalPipelineKey, id<MTLRenderPipelineState>, MetalPipelineKeyHash>
             pipelines;
     };
@@ -1018,7 +1062,9 @@ private:
         uint64_t                               writes { 0 };
 #endif
         std::unordered_set<MetalPipelineKey, MetalPipelineKeyHash> keys;
+#ifdef WESCENE_BUILD_TESTS
         std::vector<MTLRenderPipelineDescriptor*>                  descriptors;
+#endif
     };
 
     /// Caller holds `m_mutex`. Keeps the number of stores one session holds
@@ -1200,6 +1246,7 @@ private:
                 return;
             }
             {
+#ifdef WESCENE_BUILD_TESTS
                 const std::lock_guard lock { m_mutex };
                 // This completion belongs to the store it was captured for. If that
                 // store was let go meanwhile (and perhaps opened again under the same
@@ -1212,6 +1259,7 @@ private:
                 if (entry.descriptors.size() < kMaxArchivedPipelines) {
                     entry.descriptors.push_back(stored);
                 }
+#endif
             }
             scheduleArchiveWrite(archive_id, identity);
         });
@@ -1402,6 +1450,33 @@ std::atomic<bool>& TargetSharingSwitch()
 {
     static std::atomic<bool> enabled { [] {
         const char* value = std::getenv("WALLPAPER_MACHINE_METAL_TARGET_SHARING");
+        return value == nullptr || std::string_view(value) != "0";
+    }() };
+    return enabled;
+}
+
+std::atomic<bool>& HeapAliasingSwitch()
+{
+    static std::atomic<bool> enabled { [] {
+        const char* value = std::getenv("WALLPAPER_MACHINE_HEAP_ALIASING");
+        return value == nullptr || std::string_view(value) != "0";
+    }() };
+    return enabled;
+}
+
+std::atomic<bool>& DormantImagePurgeSwitch()
+{
+    static std::atomic<bool> enabled { [] {
+        const char* value = std::getenv("WALLPAPER_MACHINE_DORMANT_IMAGE_PURGE");
+        return value == nullptr || std::string_view(value) != "0";
+    }() };
+    return enabled;
+}
+
+std::atomic<bool>& DormantTargetPurgeSwitch()
+{
+    static std::atomic<bool> enabled { [] {
+        const char* value = std::getenv("WALLPAPER_MACHINE_DORMANT_TARGET_PURGE");
         return value == nullptr || std::string_view(value) != "0";
     }() };
     return enabled;
@@ -2828,6 +2903,37 @@ struct MetalRender::Impl
     std::unordered_map<std::string, id<MTLTexture>> held_ms_targets;
     /// Textures reused from `held_targets` that already hold the previous frame's pixels.
     std::unordered_set<const void*> preserved_targets;
+    id<MTLHeap>                     transient_target_heap { nil };
+    std::unordered_set<const void*> heap_backed_targets;
+    bool                            suspended_trimmed { false };
+    struct DormantImageEntry
+    {
+        std::string                 key;
+        std::vector<id<MTLTexture>> slots;
+        std::vector<std::size_t>    reader_passes;
+        uint32_t                    unused_frames { 0 };
+        bool                        is_volatile { false };
+    };
+    std::vector<DormantImageEntry>  dormant_images;
+    std::unordered_set<const void*> dormant_volatile_textures;
+    struct DormantTargetEntry
+    {
+        id<MTLTexture>           texture { nil };
+        std::string              canonical_key;
+        std::vector<std::size_t> touching_passes;
+        uint32_t                 unused_frames { 0 };
+        bool                     is_volatile { false };
+    };
+    std::vector<DormantTargetEntry> dormant_targets;
+    std::unordered_set<const void*> dormant_volatile_targets;
+    void                            releaseTransientHeap();
+    void                            packTransientTargetsIntoHeap(Scene& scene);
+    void                            trimForSuspension();
+    bool                            restoreFromSuspension(Scene& scene);
+    void                            buildDormantImageTable();
+    void                            updateDormantImages(Scene& scene);
+    void                            buildDormantTargetTable(const Scene& scene);
+    void                            updateDormantTargets(Scene& scene);
     /// Targets a resize made, to be cleared by the next frame's own command buffer
     /// ahead of every pass in it: nothing waits on the GPU for a resize.
     std::vector<std::pair<id<MTLTexture>, MTLClearColor>> pending_target_clears;
@@ -2962,6 +3068,7 @@ void MetalRender::Impl::releaseGraph()
     preserved_targets.clear();
     targets.clear();
     ms_targets.clear();
+    releaseTransientHeap();
     target_samples.clear();
     // The full-size picture of the output just let go; a graph compiled next makes its own.
     upscaler.release();
@@ -2991,6 +3098,20 @@ void MetalRender::Impl::releaseGraph()
     hidden_copies.clear();
     hidden_stale.clear();
     hidden_stale_at_frame_start.clear();
+    for (const auto& [key, slots] : images) {
+        (void)key;
+        for (id<MTLTexture> texture : slots) {
+            const bool was_volatile =
+                suspended_trimmed ||
+                dormant_volatile_textures.contains((__bridge const void*)texture);
+            SharedImageCache::shared().releaseReader(texture, was_volatile);
+        }
+    }
+    suspended_trimmed = false;
+    dormant_images.clear();
+    dormant_volatile_textures.clear();
+    dormant_targets.clear();
+    dormant_volatile_targets.clear();
     images.clear();
     cookie_sources_ready = cookie_binding_ready = cookie_projection_read = false;
     bound_cookie_light = nullptr;
@@ -3034,10 +3155,14 @@ void MetalRender::Impl::refreshRenderTargetBytesGauge()
     for (const auto* table : { &targets, &depth_targets, &ms_targets, &ms_depth_targets }) {
         for (const auto& [key, texture] : *table) {
             (void)key;
-            if (texture == nil || ! counted.insert((__bridge const void*)texture).second) continue;
+            const void* ptr = (__bridge const void*)texture;
+            if (texture == nil || heap_backed_targets.contains(ptr) || ! counted.insert(ptr).second) {
+                continue;
+            }
             bytes += texture.allocatedSize;
         }
     }
+    if (transient_target_heap != nil) bytes += transient_target_heap.currentAllocatedSize;
     core_target_bytes = bytes;
     aux_target_bytes  = backdrop.allocatedBytes() + upscaler.allocatedBytes();
     publishRenderTargetBytesGauge();
@@ -3978,6 +4103,17 @@ void MetalRender::Impl::holdTargetsForRebuild()
 {
     held_targets.clear();
     held_ms_targets.clear();
+    std::unordered_set<const void*> purged_dormant;
+    for (auto& entry : dormant_targets) {
+        if (! entry.is_volatile || entry.texture == nil) continue;
+        if ([entry.texture setPurgeableState:MTLPurgeableStateNonVolatile] ==
+            MTLPurgeableStateEmpty) {
+            purged_dormant.insert((__bridge const void*)entry.texture);
+            forgetHiddenStale(entry.texture);
+        }
+        entry.is_volatile = false;
+    }
+    dormant_volatile_targets.clear();
     if (! frame_drawn) return;
     held_ms_targets = ms_targets;
     std::unordered_map<const void*, uint32_t> owned_per_texture;
@@ -3990,7 +4126,9 @@ void MetalRender::Impl::holdTargetsForRebuild()
     for (const auto& name : owned_targets) {
         const auto found = targets.find(name);
         if (found == targets.end() || found->second == nil) continue;
-        if (owned_per_texture[(__bridge const void*)found->second] != 1) continue;
+        const void* ptr = (__bridge const void*)found->second;
+        if (heap_backed_targets.contains(ptr) || purged_dormant.contains(ptr)) continue;
+        if (owned_per_texture[ptr] != 1) continue;
         held_targets.emplace(name, found->second);
     }
     // A copy trade's source left stale for the next frame's first pass on it: a graph that
@@ -4551,7 +4689,8 @@ void MetalRender::Impl::planHiddenWork(const Scene& scene)
         if (desc.samples != 1 || desc.generate_mipmaps || desc.scene_depth_attachment) return false;
         if (i < pass_depths.size() && pass_depths[i] != nil) return false;
         id<MTLTexture> target = i < pass_targets.size() ? pass_targets[i] : nil;
-        return target != nil && target.mipmapLevelCount == 1 && target.sampleCount == 1;
+        return target != nil && ! heap_backed_targets.contains((__bridge const void*)target) &&
+               target.mipmapLevelCount == 1 && target.sampleCount == 1;
     };
     const auto produced = [this](std::size_t j) { return j >= prepared.size() || ! prepared[j].unproduced_input; };
     auto plan = PlanUnreadClears(descriptions, execution_order, considered, produced);
@@ -4590,7 +4729,8 @@ void MetalRender::Impl::planHiddenWork(const Scene& scene)
                 if (copy.key == key && copy.index != i) return false;
         }
         id<MTLTexture> target = i < pass_targets.size() ? pass_targets[i] : nil;
-        return target != nil && target.mipmapLevelCount == 1 && target.sampleCount == 1;
+        return target != nil && ! heap_backed_targets.contains((__bridge const void*)target) &&
+               target.mipmapLevelCount == 1 && target.sampleCount == 1;
     };
     auto copies = PlanUnreadCopies(descriptions, execution_order, copy_considered);
     for (std::size_t i = 0; i < copies.size(); ++i) {
@@ -4912,6 +5052,639 @@ void MetalRender::Impl::abandonPooledTrades(Scene& scene)
     for (auto& [slot, texture] : pooled_snapshot) *slot = texture;
     pooled_snapshot.clear();
     if (! pooled_trades.empty()) refreshPassTargets(scene);
+}
+
+void MetalRender::Impl::releaseTransientHeap()
+{
+    heap_backed_targets.clear();
+    transient_target_heap = nil;
+}
+
+void MetalRender::Impl::packTransientTargetsIntoHeap(Scene& scene)
+{
+    releaseTransientHeap();
+    if (! TargetSharingSwitch().load() || ! HeapAliasingSwitch().load() ||
+        ! sorted_draws.empty() || device == nil) {
+        return;
+    }
+
+    std::unordered_map<const void*, std::vector<std::string>> keys_by_ptr;
+    std::unordered_map<const void*, id<MTLTexture>>           tex_by_ptr;
+    for (const auto& [key, texture] : targets) {
+        if (texture == nil) continue;
+        const void* ptr = (__bridge const void*)texture;
+        keys_by_ptr[ptr].push_back(key);
+        tex_by_ptr.try_emplace(ptr, texture);
+    }
+    if (keys_by_ptr.empty()) return;
+
+    std::unordered_set<const void*> excluded_ptrs;
+    const auto                      exclude_tex = [&](id<MTLTexture> tex) {
+        if (tex != nil) excluded_ptrs.insert((__bridge const void*)tex);
+    };
+    const auto exclude_key = [&](const std::string& key) {
+        const auto found = targets.find(key);
+        if (found != targets.end()) exclude_tex(found->second);
+    };
+
+    exclude_tex(scene_output_target);
+    exclude_key(scene_output_key);
+    for (const void* ptr : preserved_targets) excluded_ptrs.insert(ptr);
+    for (const auto& key : pinned_target_keys) exclude_key(key);
+    for (const auto& [key, tex] : depth_targets) {
+        (void)tex;
+        exclude_key(key);
+    }
+    for (const auto& [key, tex] : ms_depth_targets) {
+        (void)tex;
+        exclude_key(key);
+    }
+    for (const auto& [key, tex] : ms_targets) {
+        (void)tex;
+        exclude_key(key);
+    }
+    for (const auto& [key, samples] : target_samples) {
+        (void)samples;
+        exclude_key(key);
+    }
+    for (const auto& swap : feedback_swaps) {
+        if (! swap.valid) continue;
+        exclude_key(swap.source_key);
+        exclude_key(swap.copy_key);
+    }
+    for (const auto& group : pooled_trades) {
+        exclude_key(group.source_key);
+        for (const auto& copy : group.copies) exclude_key(copy.key);
+        for (id<MTLTexture> tex : group.free) exclude_tex(tex);
+    }
+
+    for (const auto& [ptr, keys] : keys_by_ptr) {
+        id<MTLTexture> tex = tex_by_ptr.at(ptr);
+        if (tex.storageMode != MTLStorageModePrivate || tex.sampleCount != 1 ||
+            tex.mipmapLevelCount != 1 || tex.textureType != MTLTextureType2D) {
+            excluded_ptrs.insert(ptr);
+            continue;
+        }
+        for (const auto& key : keys) {
+            if (owned_targets.count(key) == 0 && target_aliases.count(key) == 0) {
+                excluded_ptrs.insert(ptr);
+                break;
+            }
+            const auto* spec = scene.FindRenderTarget(key);
+            if (spec == nullptr || spec->carriesPreviousFrame) {
+                excluded_ptrs.insert(ptr);
+                break;
+            }
+            const std::string_view sv(key);
+            if (sv.starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) {
+                const std::string_view suffix =
+                    sv.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
+                int32_t    layer_id = 0;
+                const auto [end_ptr, ec] =
+                    std::from_chars(suffix.data(), suffix.data() + suffix.size(), layer_id);
+                if (ec != std::errc() || end_ptr != suffix.data() + suffix.size() ||
+                    scene.layer_texture_sources.contains(layer_id)) {
+                    excluded_ptrs.insert(ptr);
+                    break;
+                }
+            }
+        }
+    }
+
+    struct Span
+    {
+        std::size_t first { 0 };
+        std::size_t last { 0 };
+        bool        seen { false };
+        bool        opens_clean { false };
+    };
+    std::unordered_map<const void*, Span> spans;
+    const auto tex_of = [&](const std::string& k) -> id<MTLTexture> {
+        const auto found = targets.find(k);
+        return found != targets.end() ? found->second : nil;
+    };
+    const auto touch = [&spans](id<MTLTexture> t, std::size_t pos, bool clean) {
+        if (t == nil) return;
+        auto& s = spans[(__bridge const void*)t];
+        if (! s.seen) {
+            s.seen        = true;
+            s.first       = pos;
+            s.opens_clean = clean;
+        }
+        s.last = pos;
+    };
+
+    for (std::size_t position = 0; position < descriptions.size(); ++position) {
+        const std::size_t i =
+            execution_order.empty() ? position : execution_order[position];
+        const auto& desc = descriptions[i];
+        if (! desc.enabled) continue;
+        if (desc.conditional_scene_clear) {
+            exclude_tex(tex_of(desc.target_key));
+            continue;
+        }
+        if (i < prepared.size() && prepared[i].fetch_reader.has_value()) {
+            exclude_tex(tex_of(desc.source_key));
+            exclude_tex(tex_of(desc.target_key));
+        }
+        switch (desc.kind) {
+        case MetalPassKind::Copy:
+            if (i < copy_elision.size() && copy_elision[i] != render::CopyElision::None) break;
+            touch(tex_of(desc.source_key), position, false);
+            touch(tex_of(desc.target_key), position, true);
+            break;
+        case MetalPassKind::Clear:
+            touch(tex_of(desc.target_key), position, true);
+            break;
+        case MetalPassKind::CustomShader: {
+            for (const auto& k : desc.texture_keys) touch(tex_of(k), position, false);
+            const bool clears = ! desc.depth_only && passClears(i);
+            touch(tex_of(desc.target_key), position, clears);
+            break;
+        }
+        case MetalPassKind::Virtual:
+        case MetalPassKind::Unsupported: break;
+        }
+    }
+
+    struct Candidate
+    {
+        id<MTLTexture>         old_texture { nil };
+        id<MTLTexture>         new_texture { nil };
+        std::vector<std::string> keys;
+        std::string            canonical_key;
+        MTLTextureDescriptor*  desc { nil };
+        Span                   span;
+        NSUInteger             size { 0 };
+        NSUInteger             align { 1 };
+        NSUInteger             offset { 0 };
+        uint64_t               standalone_bytes { 0 };
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& [ptr, span] : spans) {
+        if (! span.seen || ! span.opens_clean || excluded_ptrs.contains(ptr)) continue;
+        id<MTLTexture> tex = tex_by_ptr.at(ptr);
+        MTLTextureDescriptor* desc =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:tex.pixelFormat
+                                                               width:tex.width
+                                                              height:tex.height
+                                                           mipmapped:NO];
+        desc.usage              = tex.usage;
+        desc.storageMode        = MTLStorageModePrivate;
+        desc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+        const MTLSizeAndAlign sa = [device heapTextureSizeAndAlignWithDescriptor:desc];
+        if (sa.size == 0) continue;
+        const auto& keys = keys_by_ptr.at(ptr);
+        Candidate   c;
+        c.old_texture      = tex;
+        c.keys             = keys;
+        c.canonical_key    = *std::min_element(keys.begin(), keys.end());
+        c.desc             = desc;
+        c.span             = span;
+        c.size             = sa.size;
+        c.align            = std::max<NSUInteger>(sa.align, 1);
+        c.standalone_bytes = tex.allocatedSize > 0 ? tex.allocatedSize : sa.size;
+        candidates.push_back(std::move(c));
+    }
+    if (candidates.size() < 2) return;
+
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.size != b.size) return a.size > b.size;
+        if (a.span.first != b.span.first) return a.span.first < b.span.first;
+        return a.canonical_key < b.canonical_key;
+    });
+
+    struct Placed
+    {
+        std::size_t first;
+        std::size_t last;
+        NSUInteger  offset;
+        NSUInteger  size;
+    };
+    struct Range
+    {
+        NSUInteger start;
+        NSUInteger end;
+    };
+    std::vector<Placed> placed;
+    placed.reserve(candidates.size());
+    std::vector<Range> conflicts;
+    NSUInteger         heap_size        = 0;
+    uint64_t           total_standalone = 0;
+    const auto         align_up         = [](NSUInteger value, NSUInteger alignment) -> NSUInteger {
+        const NSUInteger rem = value % alignment;
+        return rem == 0 ? value : value + (alignment - rem);
+    };
+
+    for (auto& c : candidates) {
+        total_standalone += c.standalone_bytes;
+        conflicts.clear();
+        for (const auto& p : placed) {
+            if (! (p.last < c.span.first || c.span.last < p.first)) {
+                conflicts.push_back({ p.offset, p.offset + p.size });
+            }
+        }
+        std::sort(conflicts.begin(), conflicts.end(), [](const Range& a, const Range& b) {
+            return a.start != b.start ? a.start < b.start : a.end < b.end;
+        });
+        NSUInteger off = 0;
+        for (const auto& r : conflicts) {
+            off = align_up(off, c.align);
+            if (off + c.size <= r.start) break;
+            off = std::max(off, r.end);
+        }
+        off       = align_up(off, c.align);
+        c.offset  = off;
+        heap_size = std::max(heap_size, c.offset + c.size);
+        placed.push_back({ c.span.first, c.span.last, c.offset, c.size });
+    }
+
+    if (heap_size == 0 || heap_size >= total_standalone) return;
+
+    MTLHeapDescriptor* heap_desc = [MTLHeapDescriptor new];
+    heap_desc.type               = MTLHeapTypePlacement;
+    heap_desc.storageMode        = MTLStorageModePrivate;
+    heap_desc.cpuCacheMode       = MTLCPUCacheModeDefaultCache;
+    heap_desc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+    heap_desc.size               = heap_size;
+    id<MTLHeap> heap             = [device newHeapWithDescriptor:heap_desc];
+    if (heap == nil) return;
+    heap.label = @"scene transient targets";
+
+    for (auto& c : candidates) {
+        c.new_texture = [heap newTextureWithDescriptor:c.desc offset:c.offset];
+        if (c.new_texture == nil) return;
+        c.new_texture.label = c.old_texture.label;
+    }
+
+    transient_target_heap = heap;
+    for (const auto& c : candidates) {
+        heap_backed_targets.insert((__bridge const void*)c.new_texture);
+        for (const auto& key : c.keys) targets[key] = c.new_texture;
+    }
+}
+
+void MetalRender::Impl::trimForSuspension()
+{
+    if (! inited || ! graph_ready || suspended_trimmed) return;
+    if (queue != nil) {
+        id<MTLCommandBuffer> drain = [queue commandBuffer];
+        if (drain != nil) {
+            [drain commit];
+            [drain waitUntilCompleted];
+        }
+    }
+    if (transient_target_heap != nil) {
+        [transient_target_heap setPurgeableState:MTLPurgeableStateVolatile];
+    }
+    std::unordered_set<const void*> seen;
+    for (const auto* table : { &targets, &ms_targets, &depth_targets, &ms_depth_targets }) {
+        for (const auto& [name, tex] : *table) {
+            (void)name;
+            const void* ptr = (__bridge const void*)tex;
+            if (tex == nil || tex == scene_output_target || heap_backed_targets.contains(ptr) ||
+                dormant_volatile_targets.contains(ptr) || ! seen.insert(ptr).second) {
+                continue;
+            }
+            [tex setPurgeableState:MTLPurgeableStateVolatile];
+        }
+    }
+    for (const auto& [key, slots] : images) {
+        (void)key;
+        for (id<MTLTexture> tex : slots) {
+            if (dormant_volatile_textures.contains((__bridge const void*)tex)) continue;
+            SharedImageCache::shared().setReaderSuspended(tex, true);
+        }
+    }
+    suspended_trimmed = true;
+#ifdef __APPLE__
+    malloc_zone_pressure_relief(nullptr, 0);
+#endif
+}
+
+bool MetalRender::Impl::restoreFromSuspension(Scene& scene)
+{
+    if (! inited || ! graph_ready || ! suspended_trimmed) return true;
+    suspended_trimmed = false;
+    bool any_purged   = false;
+    bool ok           = true;
+    if (transient_target_heap != nil) {
+        if ([transient_target_heap setPurgeableState:MTLPurgeableStateNonVolatile] ==
+            MTLPurgeableStateEmpty) {
+            any_purged = true;
+        }
+    }
+    std::unordered_set<const void*> seen;
+    for (const auto* table : { &targets, &ms_targets }) {
+        for (const auto& [name, tex] : *table) {
+            const void* ptr = (__bridge const void*)tex;
+            if (tex == nil || tex == scene_output_target || heap_backed_targets.contains(ptr) ||
+                dormant_volatile_targets.contains(ptr) || ! seen.insert(ptr).second) {
+                continue;
+            }
+            if ([tex setPurgeableState:MTLPurgeableStateNonVolatile] == MTLPurgeableStateEmpty) {
+                any_purged = true;
+                pending_target_clears.emplace_back(tex, SceneTargetInitialClear(scene, name));
+            }
+        }
+    }
+    for (const auto* table : { &depth_targets, &ms_depth_targets }) {
+        for (const auto& [name, tex] : *table) {
+            (void)name;
+            const void* ptr = (__bridge const void*)tex;
+            if (tex == nil || ! seen.insert(ptr).second) continue;
+            if ([tex setPurgeableState:MTLPurgeableStateNonVolatile] == MTLPurgeableStateEmpty) {
+                any_purged = true;
+            }
+        }
+    }
+    std::vector<std::size_t> purged_slots;
+    for (const auto& [key, slots] : images) {
+        purged_slots.clear();
+        for (std::size_t s = 0; s < slots.size(); ++s) {
+            if (dormant_volatile_textures.contains((__bridge const void*)slots[s])) continue;
+            bool purged = false;
+            SharedImageCache::shared().setReaderSuspended(slots[s], false, &purged);
+            if (purged) purged_slots.push_back(s);
+        }
+        if (purged_slots.empty()) continue;
+        if (scene.imageParser == nullptr) {
+            ok = false;
+            continue;
+        }
+        auto parsed = scene.imageParser->Parse(key);
+        if (parsed == nullptr || parsed->slots.empty()) {
+            ok = false;
+            continue;
+        }
+        MTLPixelFormat fmt {};
+        uint32_t       bpp         = 0;
+        uint32_t       block_bytes = 0;
+        if (! ToMetalImageFormat(parsed->header.format, device.supportsBCTextureCompression, fmt,
+                                 bpp, block_bytes)) {
+            ok = false;
+            continue;
+        }
+        for (const std::size_t s : purged_slots) {
+            if (s < parsed->slots.size()) {
+                if (! SharedImageCache::shared().reuploadPurged(slots[s], parsed->slots[s], bpp,
+                                                                block_bytes, queue)) {
+                    ok = false;
+                }
+                any_purged = true;
+            } else {
+                ok = false;
+            }
+        }
+    }
+    if (any_purged) {
+        static_cache.InvalidateAll();
+        present_gate.Invalidate();
+    }
+    return ok;
+}
+
+void MetalRender::Impl::buildDormantImageTable()
+{
+    dormant_images.clear();
+    dormant_volatile_textures.clear();
+    if (images.empty() || ! DormantImagePurgeSwitch().load(std::memory_order_relaxed)) return;
+
+    std::unordered_set<std::string> excluded(runtime_image_keys.begin(), runtime_image_keys.end());
+    for (const auto& desc : descriptions) {
+        for (const auto& cover : desc.cover_keys) {
+            if (! cover.empty()) excluded.insert(cover);
+        }
+    }
+
+    std::unordered_map<std::string, std::vector<std::size_t>> readers_by_key;
+    for (std::size_t p = 0; p < descriptions.size(); ++p) {
+        const auto& desc = descriptions[p];
+        if (! desc.enabled || desc.kind != MetalPassKind::CustomShader) continue;
+        for (const auto& k : desc.texture_keys) {
+            if (k.empty() || excluded.contains(k) || ! images.contains(k)) continue;
+            auto& passes = readers_by_key[k];
+            if (passes.empty() || passes.back() != p) passes.push_back(p);
+        }
+    }
+
+    for (const auto& [key, slots] : images) {
+        if (slots.empty() || excluded.contains(key)) continue;
+        const auto found = readers_by_key.find(key);
+        if (found == readers_by_key.end() || found->second.empty()) continue;
+        DormantImageEntry entry;
+        entry.key           = key;
+        entry.slots         = slots;
+        entry.reader_passes = std::move(found->second);
+        dormant_images.push_back(std::move(entry));
+    }
+}
+
+void MetalRender::Impl::updateDormantImages(Scene& scene)
+{
+    if (dormant_images.empty() || ! DormantImagePurgeSwitch().load(std::memory_order_relaxed)) {
+        return;
+    }
+    constexpr uint32_t kDormantFrames = 60;
+    std::vector<std::size_t> purged_slots;
+
+    for (auto& entry : dormant_images) {
+        bool needed = false;
+        for (const std::size_t p : entry.reader_passes) {
+            if ((p >= static_skip.size() || static_skip[p] == 0) && passDraws(p)) {
+                needed = true;
+                break;
+            }
+        }
+        if (needed) {
+            entry.unused_frames = 0;
+            if (! entry.is_volatile) continue;
+            purged_slots.clear();
+            for (std::size_t s = 0; s < entry.slots.size(); ++s) {
+                id<MTLTexture> tex = entry.slots[s];
+                bool           purged = false;
+                SharedImageCache::shared().setReaderSuspended(tex, false, &purged);
+                dormant_volatile_textures.erase((__bridge const void*)tex);
+                if (purged) purged_slots.push_back(s);
+            }
+            if (! purged_slots.empty() && scene.imageParser != nullptr) {
+                auto parsed = scene.imageParser->Parse(entry.key);
+                if (parsed != nullptr && ! parsed->slots.empty()) {
+                    MTLPixelFormat fmt {};
+                    uint32_t       bpp         = 0;
+                    uint32_t       block_bytes = 0;
+                    if (ToMetalImageFormat(parsed->header.format,
+                                           device.supportsBCTextureCompression, fmt, bpp,
+                                           block_bytes)) {
+                        for (const std::size_t s : purged_slots) {
+                            if (s < parsed->slots.size()) {
+                                SharedImageCache::shared().reuploadPurged(
+                                    entry.slots[s], parsed->slots[s], bpp, block_bytes, queue);
+                            }
+                        }
+                    }
+                }
+            }
+            entry.is_volatile = false;
+        } else if (! entry.is_volatile && ++entry.unused_frames >= kDormantFrames) {
+            for (id<MTLTexture> tex : entry.slots) {
+                SharedImageCache::shared().setReaderSuspended(tex, true);
+                dormant_volatile_textures.insert((__bridge const void*)tex);
+            }
+            entry.is_volatile = true;
+        }
+    }
+}
+
+void MetalRender::Impl::buildDormantTargetTable(const Scene& scene)
+{
+    dormant_targets.clear();
+    dormant_volatile_targets.clear();
+    if (targets.empty() || ! DormantTargetPurgeSwitch().load(std::memory_order_relaxed)) return;
+
+    std::unordered_set<const void*> excluded;
+    const auto                      exclude_tex = [&](id<MTLTexture> tex) {
+        if (tex != nil) excluded.insert((__bridge const void*)tex);
+    };
+    const auto exclude_key = [&](const std::string& key) {
+        const auto found = targets.find(key);
+        if (found != targets.end()) exclude_tex(found->second);
+    };
+
+    exclude_tex(scene_output_target);
+    for (const void* ptr : heap_backed_targets) excluded.insert(ptr);
+    for (const auto& [k, tex] : ms_targets) { (void)k; exclude_tex(tex); }
+    for (const auto& [k, tex] : depth_targets) { (void)k; exclude_tex(tex); }
+    for (const auto& [k, tex] : ms_depth_targets) { (void)k; exclude_tex(tex); }
+    for (const auto& swap : feedback_swaps) {
+        if (! swap.valid) continue;
+        exclude_key(swap.source_key);
+        exclude_key(swap.copy_key);
+    }
+    for (const auto& group : pooled_trades) {
+        exclude_key(group.source_key);
+        for (const auto& copy : group.copies) exclude_key(copy.key);
+        for (id<MTLTexture> tex : group.images) exclude_tex(tex);
+        for (id<MTLTexture> tex : group.free) exclude_tex(tex);
+    }
+
+    std::unordered_map<const void*, std::string> canonical_by_ptr;
+    std::unordered_map<const void*, id<MTLTexture>> tex_by_ptr;
+    for (const auto& [key, tex] : targets) {
+        if (tex == nil) continue;
+        const void* ptr = (__bridge const void*)tex;
+        const auto* spec = scene.FindRenderTarget(key);
+        if (spec == nullptr || spec->carriesPreviousFrame) {
+            excluded.insert(ptr);
+            continue;
+        }
+        tex_by_ptr.try_emplace(ptr, tex);
+        auto it = canonical_by_ptr.find(ptr);
+        if (it == canonical_by_ptr.end() || key < it->second) canonical_by_ptr[ptr] = key;
+    }
+
+    std::unordered_map<const void*, std::vector<std::size_t>> passes_by_ptr;
+    const auto record_pass = [&](id<MTLTexture> tex, std::size_t p) {
+        if (tex == nil) return;
+        const void* ptr = (__bridge const void*)tex;
+        if (excluded.contains(ptr) || ! tex_by_ptr.contains(ptr)) return;
+        auto& vec = passes_by_ptr[ptr];
+        if (vec.empty() || vec.back() != p) vec.push_back(p);
+    };
+    const auto lookup_tex = [&](const std::string& k) -> id<MTLTexture> {
+        if (k.empty()) return nil;
+        const auto it = targets.find(k);
+        return it != targets.end() ? it->second : nil;
+    };
+
+    for (std::size_t p = 0; p < descriptions.size(); ++p) {
+        const auto& desc = descriptions[p];
+        if (! desc.enabled) continue;
+        if (desc.kind == MetalPassKind::Copy && p < copy_elision.size() &&
+            copy_elision[p] != render::CopyElision::None) {
+            continue;
+        }
+        if (p < pass_targets.size()) record_pass(pass_targets[p], p);
+        record_pass(lookup_tex(desc.target_key), p);
+        record_pass(lookup_tex(desc.source_key), p);
+        for (const auto& tk : desc.texture_keys) record_pass(lookup_tex(tk), p);
+    }
+
+    for (const auto& [ptr, canon] : canonical_by_ptr) {
+        if (excluded.contains(ptr)) continue;
+        const auto pass_it = passes_by_ptr.find(ptr);
+        if (pass_it == passes_by_ptr.end() || pass_it->second.empty()) continue;
+        DormantTargetEntry entry;
+        entry.texture         = tex_by_ptr.at(ptr);
+        entry.canonical_key   = canon;
+        entry.touching_passes = std::move(pass_it->second);
+        dormant_targets.push_back(std::move(entry));
+    }
+}
+
+void MetalRender::Impl::updateDormantTargets(Scene& scene)
+{
+    if (dormant_targets.empty() || ! DormantTargetPurgeSwitch().load(std::memory_order_relaxed)) {
+        return;
+    }
+    const auto pass_active = [&](std::size_t p) -> bool {
+        if (p >= descriptions.size() || ! descriptions[p].enabled) return false;
+        if (p < static_skip.size() && static_skip[p] != 0) return false;
+        switch (descriptions[p].kind) {
+        case MetalPassKind::CustomShader: return passDraws(p);
+        case MetalPassKind::Copy:
+            return (p >= copy_elision.size() || copy_elision[p] == render::CopyElision::None) &&
+                   ! hiddenCopyUnread(p);
+        case MetalPassKind::Clear: return ! hiddenClearUnread(p);
+        default: return false;
+        }
+    };
+
+    for (int iter = 0; iter < 2; ++iter) {
+        bool any_purged = false;
+        for (auto& entry : dormant_targets) {
+            bool needed = false;
+            for (const std::size_t p : entry.touching_passes) {
+                if (pass_active(p)) {
+                    needed = true;
+                    break;
+                }
+            }
+            if (! needed) continue;
+            entry.unused_frames = 0;
+            if (! entry.is_volatile) continue;
+            const MTLPurgeableState prev =
+                [entry.texture setPurgeableState:MTLPurgeableStateNonVolatile];
+            dormant_volatile_targets.erase((__bridge const void*)entry.texture);
+            entry.is_volatile = false;
+            if (prev == MTLPurgeableStateEmpty) {
+                pending_target_clears.emplace_back(
+                    entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
+                forgetHiddenStale(entry.texture);
+                any_purged = true;
+            }
+        }
+        if (! any_purged) break;
+        static_cache.InvalidateAll();
+        std::fill(static_skip.begin(), static_skip.end(), uint8_t { 0 });
+        present_gate.Invalidate();
+    }
+
+    constexpr uint32_t kDormantFrames = 60;
+    for (auto& entry : dormant_targets) {
+        bool needed = false;
+        for (const std::size_t p : entry.touching_passes) {
+            if (pass_active(p)) {
+                needed = true;
+                break;
+            }
+        }
+        if (! needed && ! entry.is_volatile && ++entry.unused_frames >= kDormantFrames) {
+            [entry.texture setPurgeableState:MTLPurgeableStateVolatile];
+            dormant_volatile_targets.insert((__bridge const void*)entry.texture);
+            entry.is_volatile = true;
+        }
+    }
 }
 
 namespace {
@@ -6804,6 +7577,18 @@ bool MetalRender::Impl::applySceneOptimizationSetting(Scene& scene, id<MTLComman
     settleHiddenClears(command);
     releasePooledTrades();
     releaseSceneOptimization();
+    if (! heap_backed_targets.empty()) {
+        for (auto it = targets.begin(); it != targets.end();) {
+            if (it->second != nil &&
+                heap_backed_targets.contains((__bridge const void*)it->second)) {
+                owned_targets.erase(it->first);
+                it = targets.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        releaseTransientHeap();
+    }
     planCopyElision(scene);
 
     // Targets first. A destination the plan has just folded onto its source
@@ -6853,7 +7638,9 @@ bool MetalRender::Impl::applySceneOptimizationSetting(Scene& scene, id<MTLComman
     planFeedbackSwaps(scene);
     planPooledTrades(scene);
     planCopyTrades(scene);
+    packTransientTargetsIntoHeap(scene);
     refreshPassTargets(scene);
+    buildDormantTargetTable(scene);
     optimization_applied = enabled;
     return true;
 }
@@ -7547,16 +8334,29 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     // Last: it reads the prepared passes' sprite maps and the allocated
     // targets, so both have to exist before a target can be called reusable.
     compileStaticCache(scene);
-    shareTargetImages(scene);
-    refreshPassTargets(scene);
+    const bool try_heap_first = TargetSharingSwitch().load() && HeapAliasingSwitch().load() &&
+                                sorted_draws.empty() && device != nil;
+    if (! try_heap_first) {
+        shareTargetImages(scene);
+        refreshPassTargets(scene);
+    }
     planFeedbackSwaps(scene);
     planPooledTrades(scene);
     planCopyTrades(scene);
+    packTransientTargetsIntoHeap(scene);
+    if (try_heap_first && transient_target_heap == nil) {
+        shareTargetImages(scene);
+    }
     refreshPassTargets(scene);
+    buildDormantImageTable();
+    buildDormantTargetTable(scene);
     optimization_applied = render::SceneOptimizationEnabled();
     graph_ready = true;
     framing_scene = &scene;
     last_error.clear();
+#ifndef WESCENE_BUILD_TESTS
+    MetalProgramCache::shared().purgeCompiledLibraries(device);
+#endif
     return true;
 }
 
@@ -7873,18 +8673,28 @@ bool MetalRender::Impl::resizeTargets(Scene& scene)
     refreshPassTargets(scene);
 
     compileStaticCache(scene);
-    shareTargetImages(scene);
-    refreshPassTargets(scene);
+    const bool try_heap_first = TargetSharingSwitch().load() && HeapAliasingSwitch().load() &&
+                                sorted_draws.empty() && device != nil;
+    if (! try_heap_first) {
+        shareTargetImages(scene);
+        refreshPassTargets(scene);
+    }
     planFeedbackSwaps(scene);
     planPooledTrades(scene);
     planCopyTrades(scene);
+    packTransientTargetsIntoHeap(scene);
+    if (try_heap_first && transient_target_heap == nil) {
+        shareTargetImages(scene);
+    }
     refreshPassTargets(scene);
+    buildDormantTargetTable(scene);
 
     // Every image the frame will touch starts from a defined state, as a compile leaves
     // it: cleared in the next frame's command buffer, ahead of its passes.
     std::unordered_set<const void*> seen;
     for (const auto* table : { &targets, &ms_targets }) for (const auto& [name, texture] : *table) {
-        if (texture != nil && seen.insert((__bridge const void*)texture).second) {
+        const void* ptr = (__bridge const void*)texture;
+        if (texture != nil && ! heap_backed_targets.contains(ptr) && seen.insert(ptr).second) {
             pending_target_clears.emplace_back(texture, SceneTargetInitialClear(scene, name));
         }
     }
@@ -8387,6 +9197,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
 {
     if (presented != nullptr) *presented = false;
     if (! pImpl->inited || ! pImpl->graph_ready || pImpl->layer == nil) return false;
+    if (pImpl->suspended_trimmed) RestoreFromSuspension(scene);
     // SDR display framing turned on or off, or MetalFX taking or leaving the upscale, since
     // the window was planned: plan it again, which marks it stale if the targets change.
     pImpl->sdr_window_enabled = SdrRasterWindowEnabled();
@@ -8583,6 +9394,8 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             }
         }
         impl.planStaticSkips(scene, uniform_base);
+        impl.updateDormantTargets(scene);
+        impl.updateDormantImages(scene);
         // A frame that fails after the plan has already recorded this frame's
         // signatures must not leave those signatures behind: the next frame
         // would reuse a target the GPU never wrote.
@@ -9522,6 +10335,7 @@ PosterServiceResult MetalRender::ServicePosterRequest(Scene& scene)
     if (! pImpl->frame_drawn) return PosterServiceResult::NoFrameYet;
     // The window drawn last does not hold the layout the poster would be composed with.
     if (pImpl->raster_window_stale) return PosterServiceResult::NoFrameYet;
+    if (pImpl->suspended_trimmed) RestoreFromSuspension(scene);
 
     @autoreleasepool {
         auto& impl = *pImpl;
@@ -9571,6 +10385,21 @@ PosterServiceResult MetalRender::ServicePosterRequest(Scene& scene)
     }
 }
 
+void MetalRender::TrimForSuspension()
+{
+    if (pImpl == nullptr) return;
+    @autoreleasepool {
+        pImpl->trimForSuspension();
+    }
+}
+
+bool MetalRender::RestoreFromSuspension(Scene& scene)
+{
+    if (pImpl == nullptr) return true;
+    @autoreleasepool {
+        return pImpl->restoreFromSuspension(scene);
+    }
+}
 
 #ifdef WESCENE_BUILD_TESTS
 uint32_t MetalRender::SurfacePixelFormatForTests() const {

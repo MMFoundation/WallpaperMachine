@@ -125,3 +125,33 @@ TEST(MetalVramGauges, TrackCompileResizeAndStayStableAcrossDraws)
 
     render.SetCounters(nullptr);
 }
+
+TEST(MetalVramGauges, TrimForSuspensionAndRestoreKeepRenderingAndVramIntact)
+{
+    WE_SKIP_WITHOUT_METAL();
+    ScenePackage package;
+    MakeSimpleScene(package);
+
+    GpuSceneOptions options;
+    options.width              = kWidth;
+    options.height             = kHeight;
+    options.render_scale       = 1.0;
+    options.scene_optimization = true;
+
+    GpuScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    auto& render = scene.renderer();
+    const uint64_t initial_targets = render.RenderTargetBytes();
+    EXPECT_GT(initial_targets, 0u);
+
+    ASSERT_TRUE(scene.Step(2));
+    const auto before = scene.Picture().rgba;
+    ASSERT_FALSE(before.empty());
+
+    render.TrimForSuspension();
+    ASSERT_TRUE(render.RestoreFromSuspension(scene.scene()));
+    ASSERT_TRUE(scene.Step(3));
+
+    EXPECT_EQ(render.RenderTargetBytes(), initial_targets);
+    EXPECT_EQ(scene.Picture().rgba, before);
+}

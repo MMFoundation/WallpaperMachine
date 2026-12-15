@@ -2880,6 +2880,22 @@ copies keeps two or three images instead of forty-one, with no extra blit. A sce
 that draws over the whole screen many times holds about a quarter of the target
 memory it did. `WALLPAPER_MACHINE_METAL_TARGET_SHARING=0` gives every target its own
 image again, for comparison or to read each target's own pixels after a frame.
+When `WALLPAPER_MACHINE_HEAP_ALIASING` is enabled (the default), eligible transient
+targets whose live pass intervals do not overlap across different shapes are placed on
+a shared `MTLHeap` (`MTLHeapTypePlacement`), even across mismatched dimensions and
+formats. After compilation, compiled `MTLLibrary` objects are released while built
+`MTLRenderPipelineState` objects remain cached, and `CAMetalLayer` uses double
+buffering (`maximumDrawableCount = 2`).
+
+When presentation stays paused for five seconds, Native Metal marks its transient
+targets, non-heap render targets, and ref-counted `SharedImageCache` textures
+`MTLPurgeableStateVolatile`, restoring `MTLPurgeableStateNonVolatile` and re-uploading
+any macOS-reclaimed static textures before resuming. While running, static images and
+retained non-heap render targets unused for 60 consecutive frames transition to
+`MTLPurgeableStateVolatile` (`WALLPAPER_MACHINE_DORMANT_IMAGE_PURGE=0` and
+`WALLPAPER_MACHINE_DORMANT_TARGET_PURGE=0` disable). Large (`>= 256 KiB`) texture
+decode buffers and poster readbacks use anonymous `mmap`/`munmap` allocations on macOS
+so freed buffers return to the kernel without dirtying malloc magazines.
 
 The lock-screen extension keeps its renderer paused while unlocked or asleep to
 avoid a cold reload on wake; see [lock-screen memory tradeoff](lock-screen.md#how-the-surface-behaves).

@@ -182,6 +182,11 @@ public:
     /// whatever it would have presented anyway.
     void InvalidatePresentedFrame();
 
+    /// Marks transient GPU targets and shared textures purgeable when presentation is suspended.
+    void TrimForSuspension();
+    /// Restores purgeable GPU memory before resuming presentation; re-uploads any purged textures.
+    bool RestoreFromSuspension(Scene& scene);
+
     /// Serves a pending poster request outside the frame loop. Render thread
     /// only.
     ///
