@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace wallpaper
@@ -164,6 +165,12 @@ public:
     /// render-target pool may hand its image to another key.
     void SetTargetPinned(std::size_t index, bool pinned, uint64_t bytes);
 
+    /// When enabled, an unpinned cacheable target that is not an external output and not
+    /// read from a previous frame is also skipped on frames where every pass that reads it
+    /// is already skipped (e.g., because a downstream frontier target was reused).
+    void SetSkipUnreadCacheableTargets(bool enabled,
+                                       std::unordered_set<std::string> external_outputs = {});
+
     /// Decides which passes may be skipped this frame. `out_skip` must have one
     /// byte per pass, 1 meaning skip; entries are overwritten, never
     /// accumulated. A byte rather than `bool` because `std::vector<bool>`
@@ -189,6 +196,7 @@ private:
     {
         std::string key;
         std::vector<std::size_t> writers;
+        std::vector<std::size_t> readers;
         struct Input
         {
             std::size_t target;
@@ -264,6 +272,8 @@ private:
     bool m_pending_delayed_inputs { false };
     bool m_has_delayed_inputs { false };
     bool m_has_feedback_cycles { false };
+    bool m_skip_unread_cacheable { false };
+    std::unordered_set<std::string> m_external_outputs;
 
     static constexpr std::size_t kNoTarget = static_cast<std::size_t>(-1);
 };

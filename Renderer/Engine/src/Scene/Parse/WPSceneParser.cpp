@@ -8655,7 +8655,10 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
 
     // Layers that read other layers' pictures, and whether that is legal: the references
     // found before any layer was built (the files they came from do not change).
-    for (const auto& ref : early_refs) scene->layer_texture_sources.insert(ref.source_id);
+    for (const auto& ref : early_refs) {
+        scene->layer_texture_sources.insert(ref.source_id);
+        scene->layer_texture_consumers[ref.source_id].push_back(ref.consumer_id);
+    }
     scene->layer_texture_error = ClassifyLayerTextureReferences(early_refs, index);
 
     FlushPendingMetalTranslations(*scene);

@@ -67,6 +67,8 @@ void StaticSubgraphCache::Reset()
     m_pending_delayed_inputs = false;
     m_has_delayed_inputs = false;
     m_has_feedback_cycles = false;
+    m_skip_unread_cacheable = false;
+    m_external_outputs.clear();
 }
 
 std::size_t StaticSubgraphCache::targetIndex(const std::string& key) const
@@ -100,11 +102,13 @@ void StaticSubgraphCache::Compile(std::span<const StaticPassDesc> passes)
 
     for (std::size_t pass = 0; pass < passes.size(); ++pass) {
         const auto target = m_pass_target[pass];
-        if (target == kNoTarget) continue;
         const auto add_input = [&](const std::string& key, bool previous) {
             const auto source = targetIndex(key);
             // Imported images have no writer and remain immutable.
             if (source == kNoTarget) return;
+            auto& readers = m_targets[source].readers;
+            if (readers.empty() || readers.back() != pass) readers.push_back(pass);
+            if (target == kNoTarget) return;
             auto& inputs = m_targets[target].inputs;
             auto found = std::find_if(inputs.begin(), inputs.end(),
                                      [source](const auto& input) { return input.target == source; });
@@ -427,6 +431,13 @@ bool StaticSubgraphCache::reusable(const Target& target)
            target.frame_signature == target.last_signature;
 }
 
+void StaticSubgraphCache::SetSkipUnreadCacheableTargets(
+    bool enabled, std::unordered_set<std::string> external_outputs)
+{
+    m_skip_unread_cacheable = enabled;
+    m_external_outputs      = std::move(external_outputs);
+}
+
 void StaticSubgraphCache::decideSkips(std::span<uint8_t> out_skip)
 {
     uint64_t skipped = 0;
@@ -443,6 +454,28 @@ void StaticSubgraphCache::decideSkips(std::span<uint8_t> out_skip)
             ++skipped;
         else
             ++executed;
+    }
+    if (m_skip_unread_cacheable) {
+        for (auto it = m_plan_order.rbegin(); it != m_plan_order.rend(); ++it) {
+            for (const auto index : m_signature_groups[*it].targets) {
+                const auto& target = m_targets[index];
+                if (! target.cacheable || target.pinned || target.previous_input ||
+                    target.readers.empty() || m_external_outputs.contains(target.key)) {
+                    continue;
+                }
+                const bool all_readers_skipped =
+                    std::all_of(target.readers.begin(), target.readers.end(),
+                                [&](std::size_t r) { return r < out_skip.size() && out_skip[r] != 0; });
+                if (! all_readers_skipped) continue;
+                for (const auto w : target.writers) {
+                    if (w < out_skip.size() && out_skip[w] == 0) {
+                        out_skip[w] = 1;
+                        ++skipped;
+                        if (executed > 0) --executed;
+                    }
+                }
+            }
+        }
     }
     m_stats.skipped_passes += skipped;
     m_stats.executed_passes += executed;

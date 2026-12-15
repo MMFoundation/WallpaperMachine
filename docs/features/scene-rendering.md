@@ -2846,7 +2846,12 @@ showing it afterwards asks for one more graph. The graph can therefore hold the
 layers a preview showed since it was last built, never more than the wallpaper
 ships, and is back to what a fresh load with the current values holds the next
 time one is built. A hidden layer another layer samples keeps drawing into its
-composite.
+composite, unless every layer sampling it is itself hidden for good: unreachable
+layer-texture sources are pruned before building the graph, so Native Metal keeps
+tile-read scheduling when all layer-texture references belong to hidden themes or
+options. Under pass merging, large (`>= 2,000,000`-pixel) non-compose effect chains
+are also serialized across the main render target (`WALLPAPER_MACHINE_LARGE_EFFECT_SERIALIZE=0`
+disables) to limit peak concurrent intermediate targets.
 
 A layer the scene file hides outright (`"visible": false`, no property or script
 deciding it) is built, hidden, only when something can need it: another layer
@@ -2863,7 +2868,10 @@ them, plus the final output. Parser-provided shadow, mipmapped-frame and bloom
 buffers are metadata until a pass needs them. References from hidden passes left in
 the graph (a script decides their visibility) and elided copies still count, so
 animation and live optimization toggles retain the targets they can use, and the
-same filter applies when a toggle reallocates targets.
+same filter applies when a toggle reallocates targets. For static subgraph caching,
+the pin budget prioritizes frontier targets read by downstream dynamic passes or
+external outputs ahead of interior targets, and skips unread unpinned cacheable
+interiors whenever every consumer pass is already skipped.
 This applies to scenes drawn with **Native Metal preferred**; the Compatibility
 backend already requests its targets from the cache as passes prepare them.
 

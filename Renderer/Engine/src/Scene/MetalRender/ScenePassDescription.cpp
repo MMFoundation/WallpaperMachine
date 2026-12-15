@@ -739,7 +739,7 @@ bool TileReadSchedulingApplies(const Scene& scene, bool tile_reads)
 {
     if (! tile_reads || ! ScenePassMergeEnabled()) return false;
     if (scene.transparent_sorting || scene.reflection.requested) return false;
-    return scene.layer_texture_sources.empty();
+    return scene.ActiveLayerTextureSources().empty();
 }
 
 // Only the scheduler's target preference changes. The ordinary graph order continues

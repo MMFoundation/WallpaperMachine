@@ -4,6 +4,7 @@
 #include "graph_contract_support.hpp"
 
 #include "MetalRender/ScenePassDescription.hpp"
+#include "Scene/SceneShader.h"
 #include "Scene/SceneShadows.hpp"
 
 #include <gtest/gtest.h>
@@ -623,6 +624,49 @@ TEST(ScenePassDescriptions, AStepThatCannotBeDescribedRefusesTheGraphWithItsReas
         rg::RenderGraph graph;
         row.step(graph);
         EXPECT_EQ(Described(scene, graph), std::string("refused: ") + row.reason);
+    }
+}
+
+TEST(ScenePassDescription, TileReadSchedulingAppliesWhenAllLayerTextureSourcesArePruned) {
+    const MergeSwitch merge(true);
+    const auto run_with = [](bool with_pruned_source) {
+        Scene scene;
+        Prepare(scene);
+        CopiesAndASnapshot(scene);
+        for (const auto& child : scene.sceneGraph->GetChildren()) {
+            if (child->Name() == "screen_blend") {
+                auto shader = std::make_shared<SceneShader>();
+                shader->rust_reflection_json =
+                    R"({"descriptors":[],"vertex_position":{"input":"a_Position"},"framebuffer_fetch":{"slot":0,"msl":"void main() {}"}})";
+                child->Mesh()->MaterialSlots()[0]->customShader.shader = std::move(shader);
+            }
+        }
+        if (with_pruned_source) {
+            auto consumer = Drawn(append(scene, "hidden_consumer", { "contract_picture" }));
+            consumer->ID() = 100;
+            consumer->SetVisible(false);
+            consumer->SetVisibilitySettled(true);
+            scene.layer_texture_sources.insert(99);
+            scene.layer_texture_consumers[99].push_back(100);
+        }
+
+        const Observation graph(scene);
+        EXPECT_TRUE(scene.ActiveLayerTextureSources().empty());
+        std::vector<ScenePassDescription> out;
+        std::string error;
+        REQUIRE(metal::BuildScenePassDescriptions(scene, *graph.graph, out,
+                                                  metal::ScenePassBuildOptions { .error = &error,
+                                                                                 .tile_reads = true }));
+        return out;
+    };
+
+    const auto baseline = run_with(false);
+    const auto pruned   = run_with(true);
+    ASSERT_EQ(baseline.size(), pruned.size());
+    for (std::size_t i = 0; i < baseline.size(); ++i) {
+        EXPECT_EQ(pruned[i].kind, baseline[i].kind);
+        EXPECT_EQ(pruned[i].target_key, baseline[i].target_key);
+        EXPECT_EQ(pruned[i].name, baseline[i].name);
     }
 }
 

@@ -2493,3 +2493,41 @@ TEST(CameraFraming, MovingTheCameraChangesTheStaticSampleOfAPassItDraws) {
     parsed->FrameCanvas(2.0, linalg::Vector2f(8.0f, 4.0f));
     EXPECT_NE(sample(), still) << "the view moved and the pass would still be reused";
 }
+
+TEST(LayerTextureReference, PermanentlyHiddenConsumersPruneUnreachableLayerTextureSources) {
+    const auto make_scene = [](bool consumer_visible) {
+        fs::VFS                 vfs;
+        const ProjectProperties properties {
+            { "theme", RuntimeScalarValue::Bool(consumer_visible) },
+        };
+        std::map<std::string, std::string> extra {
+            { "/linked_mat.json",
+              R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        };
+        const std::string objects = R"([
+            {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+            {"id":20,"name":"consumer","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":true}}
+        ])";
+        return ParseScene(vfs, objects, std::move(extra), &properties);
+    };
+
+    auto pruned = make_scene(false);
+    ASSERT_NE(pruned, nullptr);
+    EXPECT_TRUE(pruned->layer_texture_sources.contains(10));
+    AddScreenTarget(*pruned);
+    auto pruned_graph = sceneToRenderGraph(*pruned);
+    ASSERT_NE(pruned_graph, nullptr);
+    EXPECT_FALSE(pruned->ActiveLayerTextureSources().contains(10));
+    EXPECT_EQ(FindPassByNode(*pruned_graph, "source"), nullptr);
+
+    auto active = make_scene(true);
+    ASSERT_NE(active, nullptr);
+    EXPECT_TRUE(active->layer_texture_sources.contains(10));
+    AddScreenTarget(*active);
+    auto active_graph = sceneToRenderGraph(*active);
+    ASSERT_NE(active_graph, nullptr);
+    EXPECT_TRUE(active->ActiveLayerTextureSources().contains(10));
+    const auto* source_pass = FindPassByNode(*active_graph, "source");
+    ASSERT_NE(source_pass, nullptr);
+    EXPECT_EQ(source_pass->desc().output, LayerCompositeTargetKey(10));
+}
