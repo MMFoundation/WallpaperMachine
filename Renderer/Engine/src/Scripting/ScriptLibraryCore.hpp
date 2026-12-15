@@ -199,6 +199,15 @@ engine.on = addListener;
 // ---- timers ---------------------------------------------------------------
 var timers = [];
 var cancelers = new WeakMap();
+var runningTimers = false;
+function compactTimers() {
+  var kept = [];
+  var k = 0;
+  for (var j = 0; j < timers.length; ++j) {
+    if (!timers[j].dead) kept[k++] = timers[j];
+  }
+  timers = kept;
+}
 // The host leaves out the frame's call of a value program without `update` while no timer is
 // due and no audio buffer is registered, since `evaluate` would only have run those. It is
 // told the earliest due time of the live timers whenever that may have moved earlier, and
@@ -242,10 +251,15 @@ function disableProgram(prog) {
   for (var i = 0; i < timers.length; ++i) {
     if (timers[i].program === prog) {
       timers[i].dead = true;
+      timers[i].fn = null;
+      timers[i].program = null;
       removedTimer = true;
     }
   }
-  if (removedTimer) tellHost();
+  if (removedTimer) {
+    if (!runningTimers) compactTimers();
+    tellHost();
+  }
   for (var ev in listeners) {
     var list = listeners[ev];
     if (list === undefined) continue;
@@ -263,32 +277,33 @@ function runTimers() {
   var now = sceneTime;
   var failed = false, failure, failedProgram = null;
   var anyDead = false, anyRan = false;
-  for (var i = 0; i < count; ++i) {
-    var timer = timers[i];
-    if (timer.dead) { anyDead = true; continue; }
-    if (timer.program && timer.program.disabled) {
-      timer.dead = true;
-      anyDead = true;
-      continue;
+  runningTimers = true;
+  try {
+    for (var i = 0; i < count; ++i) {
+      var timer = timers[i];
+      if (timer.dead) { anyDead = true; continue; }
+      if (timer.program && timer.program.disabled) {
+        timer.dead = true;
+        anyDead = true;
+        continue;
+      }
+      if (timer.due > now) continue;
+      anyRan = true;
+      if (timer.repeat) {
+        var next = timer.due + timer.period;
+        timer.due = next <= now ? now + timer.period : next;
+      } else {
+        timer.dead = true;
+        anyDead = true;
+      }
+      if (typeof timer.fn !== 'function') continue;
+      try { callInProgram(timer.program, timer.fn); }
+      catch (e) { if (!failed) { failed = true; failure = e; failedProgram = timer.program; } }
     }
-    if (timer.due > now) continue;
-    anyRan = true;
-    if (timer.repeat) {
-      var next = timer.due + timer.period;
-      timer.due = next <= now ? now + timer.period : next;
-    } else {
-      timer.dead = true;
-      anyDead = true;
-    }
-    if (typeof timer.fn !== 'function') continue;
-    try { callInProgram(timer.program, timer.fn); }
-    catch (e) { if (!failed) { failed = true; failure = e; failedProgram = timer.program; } }
+  } finally {
+    runningTimers = false;
   }
-  if (anyDead || timers.length !== count) {
-    var kept = [];
-    for (var j = 0; j < timers.length; ++j) if (!timers[j].dead) kept.push(timers[j]);
-    timers = kept;
-  }
+  if (anyDead || timers.length !== count) compactTimers();
   if (anyRan || anyDead || timers.length !== count) tellHost();
   if (failed) reportError('timer pass', failure, failedProgram);
 }

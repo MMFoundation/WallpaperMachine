@@ -551,5 +551,42 @@ TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
     EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 500.0f);
 }
 
+TEST(ScriptHost, FailedScriptLoadPrunesCanceledTimerAndClearsWakeDeadline)
+{
+    auto rt = MakeRuntime();
+    ProjectProperties props;
+    ScriptHostContext init_host {};
+    auto failed = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.failedTimerFired = 0;
+            engine.setTimeout(function () { shared.failedTimerFired += 1; }, 5);
+            throw new Error("top-level load failure");
+        )js", "failed_timer_layer", props, init_host);
+    EXPECT_EQ(failed, nullptr);
+
+    auto idle_value = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function init() {}
+    )js", "idle_value");
+    ASSERT_NE(idle_value, nullptr);
+
+    const float current = 7.0f;
+    ASSERT_NO_FATAL_FAILURE((void)idle_value->Evaluate(init_host, DynamicValue(current)));
+
+    ScriptEngine::ResetCallCounts();
+    ScriptHostContext eval_host {};
+    eval_host.runtime_seconds = 1.0;
+    auto out = idle_value->Evaluate(eval_host, DynamicValue(current));
+    EXPECT_EQ(out, nullptr);
+    const auto counts = ScriptEngine::GetCallCounts();
+    EXPECT_LE(counts.library_calls, 1u);
+    EXPECT_EQ(counts.skipped_evaluations, 1u);
+
+    auto probe = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function update() { return shared.failedTimerFired; }
+    )js", "probe");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 2.0), 0.0f);
+}
+
 } // namespace
 } // namespace wallpaper
