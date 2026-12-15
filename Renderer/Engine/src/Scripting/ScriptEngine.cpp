@@ -2997,8 +2997,7 @@ DynamicValueUniquePtr PropertyScriptProgram::Evaluate(const ScriptHostContext& h
         e.EvaluationWouldBeIdle(host_context)) {
         if (e.Overran(&core.guard, "update", budget)) return nullptr;
         // As the call would have, had it completed.
-        core.guard.interrupts         = 0;
-        core.guard.consecutive_errors = 0;
+        core.guard.interrupts = 0;
         ++g_call_counts.skipped_evaluations;
         return nullptr;
     }
@@ -3008,10 +3007,11 @@ DynamicValueUniquePtr PropertyScriptProgram::Evaluate(const ScriptHostContext& h
         JS_FreeValue(e.ctx, argument);
         return m_capabilities.update ? CopyOf(basis) : nullptr;
     }
-    JSValue    result    = JS_UNDEFINED;
-    const bool completed = e.Call(&core.guard, "update", kLibEvaluate,
-                                  { core.Prog(), argument, JS_NewBool(e.ctx, core.runtime != nullptr) },
-                                  budget, &result);
+    JSValue           result    = JS_UNDEFINED;
+    const char* const entry     = m_capabilities.update ? "update" : "evaluate";
+    const bool        completed = e.Call(
+        &core.guard, entry, kLibEvaluate,
+        { core.Prog(), argument, JS_NewBool(e.ctx, core.runtime != nullptr) }, budget, &result);
     DynamicValueUniquePtr answer;
     if (completed && m_capabilities.update) answer = e.FromJs(result, basis, degrees);
     JS_FreeValue(e.ctx, result);

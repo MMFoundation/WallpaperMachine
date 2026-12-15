@@ -593,5 +593,46 @@ TEST(ScriptHost, FailedScriptLoadPrunesCanceledTimerAndClearsWakeDeadline)
     EXPECT_FLOAT_EQ(Frame(*probe, 2.0), 0.0f);
 }
 
+TEST(ScriptHost, UpdateLessPropertyScriptFailingSharedListenerStillDisables)
+{
+    struct RestoreIdleSkip {
+        bool prev { ScriptEngine::SetIdleEvaluationSkipForTests(true) };
+        ~RestoreIdleSkip() { ScriptEngine::SetIdleEvaluationSkipForTests(prev); }
+    } restore_idle_skip;
+
+    auto rt = MakeRuntime();
+    ScriptLimits limits = rt->scriptEngine().Limits();
+    limits.max_consecutive_errors = 4;
+    rt->scriptEngine().SetLimits(limits);
+
+    auto prop = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function init() {
+            engine.on('update', function () {
+                let missing = undefined;
+                return missing.x;
+            });
+        }
+    )js", "prop_listener_owner");
+    ASSERT_NE(prop, nullptr);
+
+    ProjectProperties props;
+    ScriptHostContext init_host {};
+    auto healthy = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.healthyCount = 0;
+            export function update() { shared.healthyCount += 1; }
+        )js", "healthy_scene_script", props, init_host);
+    ASSERT_NE(healthy, nullptr);
+
+    for (int i = 0; i < 8; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = (i + 1) * kFrame;
+        if (prop->Valid()) (void)prop->Evaluate(host, DynamicValue(0.0f));
+        if (healthy->Valid()) healthy->Tick(host);
+    }
+    EXPECT_FALSE(prop->Valid());
+    EXPECT_TRUE(healthy->Valid());
+}
+
 } // namespace
 } // namespace wallpaper
