@@ -878,11 +878,33 @@ void ResolveDrawLoad(const rg::DrawPass::Desc& src, ScenePassDescription& desc)
                                                     : MetalLoadAction::Load;
 }
 
+struct BorderSlotRef
+{
+    std::string_view key;
+    std::size_t      slot { 0 };
+};
+
 bool IsTargetSnapshotKey(std::string_view key, std::string_view target_key)
 {
     if (target_key.empty() || key.size() <= target_key.size()) return false;
     if (! key.starts_with(target_key)) return false;
     return key.substr(target_key.size()).starts_with("_snapshot_");
+}
+
+bool IsLiveLightCookieSlot(const Scene& scene, const ScenePassDescription& desc, BorderSlotRef ref)
+{
+    if (! scene.shadows.cookie_features || ref.key != kLightCookieAlias) return false;
+    return ! IsTargetSnapshotKey(desc.texture_keys[ref.slot], desc.target_key);
+}
+
+void MarkBorderSlot(const Scene& scene, ScenePassDescription& desc, BorderSlotRef ref)
+{
+    if (! ref.key.starts_with(WE_ALIAS_PREFIX)) return;
+    desc.border_slots.resize(desc.texture_keys.size());
+    desc.border_slots[ref.slot] = true;
+    if (! IsLiveLightCookieSlot(scene, desc, ref)) return;
+    desc.light_cookie_slots |= 1u << ref.slot;
+    desc.texture_keys[ref.slot] = kLightCookieAlias;
 }
 
 /// Marks the slots that name an `_alias_*` texture, and keeps a light cookie's slot on the
@@ -892,13 +914,7 @@ void MarkBorderSlots(const Scene& scene, const SceneMaterial& material, ScenePas
 {
     const auto slots = std::min(material.textures.size(), desc.texture_keys.size());
     for (std::size_t i = 0; i < slots; ++i) {
-        if (! std::string_view(material.textures[i]).starts_with(WE_ALIAS_PREFIX)) continue;
-        desc.border_slots.resize(desc.texture_keys.size());
-        desc.border_slots[i] = true;
-        if (! scene.shadows.cookie_features || material.textures[i] != kLightCookieAlias) continue;
-        if (IsTargetSnapshotKey(desc.texture_keys[i], desc.target_key)) continue;
-        desc.light_cookie_slots |= 1u << i;
-        desc.texture_keys[i] = kLightCookieAlias;
+        MarkBorderSlot(scene, desc, { material.textures[i], i });
     }
 }
 
