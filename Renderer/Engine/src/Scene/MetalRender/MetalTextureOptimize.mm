@@ -1,9 +1,11 @@
 #include "MetalTextureOptimize.hpp"
 
+#include "Runtime/SceneRuntimeContext.hpp"
 #include "Scene/Scene.h"
 #include "Scene/include/Scene/SceneCamera.h"
 #include "Scene/include/Scene/SceneMesh.h"
 #include "Scene/include/Scene/SceneNode.h"
+#include "Scene/include/Scene/SceneUpdateDemand.hpp"
 #include "SpecTexs.hpp"
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -811,10 +813,24 @@ std::optional<std::pair<uint32_t, uint32_t>> ComputeDisplayRescaleTarget(const I
     return std::pair<uint32_t, uint32_t> { target.w, target.h };
 }
 
+bool HasDynamicTransformDemand(const Scene& scene)
+{
+    if (scene.runtime == nullptr) return false;
+    if (scene.runtime->sceneScriptCount() > 0) return true;
+    constexpr uint32_t kDynamicMask =
+        static_cast<uint32_t>(SceneDemandReason::Script) |
+        static_cast<uint32_t>(SceneDemandReason::Animation) |
+        static_cast<uint32_t>(SceneDemandReason::NodeBinding) |
+        static_cast<uint32_t>(SceneDemandReason::UnknownInput);
+    return (scene.runtime->DescribeTimeAdvancingWork() & kDynamicMask) != 0;
+}
+
 std::size_t ComputeDesiredMipLevels(const StaticImagePrepContext& ctx, const Image::Slot& slot)
 {
     const std::size_t current_levels = slot.mipmaps.size();
-    if (! MipTrimmingApplies(ctx, slot)) return current_levels;
+    if (! MipTrimmingApplies(ctx, slot) || HasDynamicTransformDemand(ctx.scene)) {
+        return current_levels;
+    }
     bool   found_any = false;
     double min_ratio = std::numeric_limits<double>::infinity();
     for (const auto& desc : ctx.descriptions) {
@@ -825,6 +841,25 @@ std::size_t ComputeDesiredMipLevels(const StaticImagePrepContext& ctx, const Ima
         found_any = true;
     }
     return found_any ? MipCountForProjectedRatio(min_ratio, current_levels) : current_levels;
+}
+
+Image::Slot BorrowImageSlot(const Image::Slot& src)
+{
+    Image::Slot copy;
+    copy.width  = src.width;
+    copy.height = src.height;
+    copy.depth  = src.depth;
+    copy.mipmaps.reserve(src.mipmaps.size());
+    for (const auto& mip : src.mipmaps) {
+        ImageData copied;
+        copied.width  = mip.width;
+        copied.height = mip.height;
+        copied.depth  = mip.depth;
+        copied.size   = mip.size;
+        copied.data   = ImageDataPtr(mip.data.get(), [](uint8_t*) {});
+        copy.mipmaps.push_back(std::move(copied));
+    }
+    return copy;
 }
 
 void PrepareStaticImageSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,

@@ -65,6 +65,8 @@ std::optional<std::pair<uint32_t, uint32_t>> ComputeDisplayRescaleTarget(const I
 
 std::size_t ComputeDesiredMipLevels(const StaticImagePrepContext& ctx, const Image::Slot& slot);
 
+Image::Slot BorrowImageSlot(const Image::Slot& src);
+
 void PrepareStaticImageSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
                             StaticImagePrepResult& result);
 

@@ -3814,7 +3814,7 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
     std::vector<id<MTLTexture>> slot_textures;
     slot_textures.reserve(wanted);
     for (std::size_t slot_index = 0; slot_index < wanted; ++slot_index) {
-        auto& slot = parsed->slots[slot_index];
+        Image::Slot slot = metal::BorrowImageSlot(parsed->slots[slot_index]);
         if (slot.mipmaps.empty() || slot.width <= 0) break;
         if (slot.height <= 0) break;
         if (slot.depth > 1 && block_bytes > 0) break;
