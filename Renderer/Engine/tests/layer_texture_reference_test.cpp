@@ -14,6 +14,7 @@
 #include "Scene/SceneCamera.h"
 #include "Scene/SceneImageEffectLayer.h"
 #include "Scene/SceneLayerReference.hpp"
+#include "Scene/SceneLight.hpp"
 #include "SpecTexs.hpp"
 #include "WPSceneParser.hpp"
 #include "RenderCommon/ScenePass.hpp"
@@ -2606,4 +2607,42 @@ TEST(LayerTextureReference, RuntimeCreatedConsumerKeepsLayerTextureSourceLive) {
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
     EXPECT_NE(FindPassByNode(*rebuilt, "source"), nullptr);
+}
+
+TEST(LayerTextureReference, LightCookieRetainsTargetLayerTextureAndUpstreamSources) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        { "/cookie_consumer.json", R"({"width":64,"height":32,"material":"cookie_consumer_mat.json"})" },
+        { "/cookie_consumer_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_20"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"upstream_source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"cookie_source","image":"linked.json","origin":[32,16,0],"visible":false},
+        {"id":30,"name":"hidden_consumer","image":"cookie_consumer.json","origin":[32,16,0],"visible":{"user":"theme","value":false}}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+
+    auto initial = sceneToRenderGraph(*scene);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(20));
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+
+    auto light = std::make_unique<SceneLight>(linalg::Vector3f(0.0f, 0.0f, 0.0f), 100.0f, 1.0f);
+    light->setCookie(LayerCompositeTargetKey(20));
+    scene->lights.push_back(std::move(light));
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(20));
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*rebuilt, "cookie_source"), nullptr);
+    EXPECT_NE(FindPassByNode(*rebuilt, "upstream_source"), nullptr);
 }

@@ -3,6 +3,7 @@
 #include "RenderCommon/ScenePass.hpp"
 #include "Scene/Scene.h"
 #include "Scene/SceneImageEffectLayer.h"
+#include "Scene/SceneLight.hpp"
 #include "Scene/SceneReflection.hpp"
 #include "SpecTexs.hpp"
 
@@ -167,6 +168,23 @@ void SeedSingleSourceConsumers(i32 source_id, const std::vector<i32>& consumer_i
             return;
         }
         AddSourceConsumer(state, source_id, node);
+    }
+}
+
+void RecordLightCookieRef(ConsumerScanState& state, const SceneLight* light)
+{
+    if (light == nullptr || light->cookie().empty()) return;
+    i32 source_id = 0;
+    if (! ParseLayerSourceRef(light->cookie(), source_id)) return;
+    if (state.scene.layer_texture_sources.contains(source_id)) {
+        state.out_live.insert(source_id);
+    }
+}
+
+void SeedLightCookieConsumers(ConsumerScanState& state)
+{
+    for (const auto& light : state.scene.lights) {
+        RecordLightCookieRef(state, light.get());
     }
 }
 
@@ -374,6 +392,7 @@ bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
     if (! scene.layer_texture_sources.empty()) {
         CollectSceneNodes(state, scene.sceneGraph);
         SeedAuthoredConsumers(state);
+        SeedLightCookieConsumers(state);
         while (PropagateLivePass(state)) {}
         RecordPrunedConsumers(scene, state.consumers, out_live);
     }
