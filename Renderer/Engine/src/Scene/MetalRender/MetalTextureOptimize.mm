@@ -608,16 +608,74 @@ bool AuthoredSizeExceedsCapThreshold(int32_t base_w, int32_t base_h)
     return static_cast<int64_t>(base_w) * static_cast<int64_t>(base_h) >= 1024LL * 512LL;
 }
 
-bool SlotExceedsExtent(const Image::Slot& slot, uint32_t target_w, uint32_t target_h)
-{
-    if (static_cast<uint32_t>(slot.width) > target_w) return true;
-    return static_cast<uint32_t>(slot.height) > target_h;
-}
-
 bool IsStaticRgba8Image(const StaticImagePrepContext& ctx, const Image::Slot& slot)
 {
     if (ctx.is_sprite || ctx.image.header.isVideo) return false;
     return ctx.image.header.format == TextureFormat::RGBA8 && slot.depth <= 1;
+}
+
+void TryDisplayRescaleSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
+                           StaticImagePrepResult& result);
+
+bool HasPositiveMapExtent(const ImageHeader& hdr)
+{
+    return hdr.mapWidth > 0 && hdr.mapHeight > 0;
+}
+
+bool HasPositiveHeaderExtent(const ImageHeader& hdr)
+{
+    return hdr.width > 0 && hdr.height > 0;
+}
+
+PixelSize AuthoredExtent(const Image& image, const Image::Slot& slot)
+{
+    const auto& hdr = image.header;
+    if (! hdr.mipmap_larger && HasPositiveMapExtent(hdr)) {
+        return PixelSize { static_cast<uint32_t>(hdr.mapWidth),
+                           static_cast<uint32_t>(hdr.mapHeight) };
+    }
+    const int32_t w = hdr.width > 0 ? hdr.width : slot.width;
+    const int32_t h = hdr.height > 0 ? hdr.height : slot.height;
+    return PixelSize { static_cast<uint32_t>(w), static_cast<uint32_t>(h) };
+}
+
+PixelSize ClampTargetToSlot(PixelSize target, const Image::Slot& slot)
+{
+    const uint32_t sw = static_cast<uint32_t>(slot.width);
+    const uint32_t sh = static_cast<uint32_t>(slot.height);
+    return PixelSize { std::min(target.w, sw), std::min(target.h, sh) };
+}
+
+bool SlotShrinksForTarget(const Image::Slot& slot, PixelSize target)
+{
+    if (target.w < static_cast<uint32_t>(slot.width)) return true;
+    return target.h < static_cast<uint32_t>(slot.height);
+}
+
+bool HasPaddedMapExtent(const ImageHeader& hdr)
+{
+    if (! hdr.mipmap_larger || ! HasPositiveHeaderExtent(hdr)) return false;
+    return HasPositiveMapExtent(hdr);
+}
+
+uint32_t ScaleAxis(int32_t map_dim, uint32_t new_dim, int32_t full_dim)
+{
+    const double scaled = static_cast<double>(map_dim) *
+                          (static_cast<double>(new_dim) / static_cast<double>(full_dim));
+    return static_cast<uint32_t>(std::max<long>(1, std::lround(scaled)));
+}
+
+RescaledTextureExtent ComputeRescaledExtent(const ImageHeader& header, PixelSize new_size)
+{
+    if (! HasPaddedMapExtent(header)) {
+        return RescaledTextureExtent { new_size.w, new_size.h, new_size.w, new_size.h };
+    }
+    return RescaledTextureExtent {
+        new_size.w,
+        new_size.h,
+        ScaleAxis(header.mapWidth, new_size.w, header.width),
+        ScaleAxis(header.mapHeight, new_size.h, header.height),
+    };
 }
 
 void TryDisplayRescaleSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
@@ -626,9 +684,8 @@ void TryDisplayRescaleSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
     if (! DisplayCapEnabled()) return;
     const auto target = ComputeDisplayRescaleTarget(ctx.image, slot, ctx.display_cover_scale);
     if (! target) return;
-    if (RescaleRgba8SlotTo(slot, target->first, target->second, slot.mipmaps.size())) {
-        result.rescaled_size = target;
-    }
+    if (! RescaleRgba8SlotTo(slot, target->first, target->second, slot.mipmaps.size())) return;
+    result.rescaled_extent = ComputeRescaledExtent(ctx.image.header, { target->first, target->second });
 }
 
 void TryAstcCompressSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
@@ -725,13 +782,6 @@ bool RescaleRgba8SlotTo(Image::Slot& slot, uint32_t target_w, uint32_t target_h,
 #endif
 }
 
-PixelSize AuthoredExtent(const Image& image, const Image::Slot& slot)
-{
-    const int32_t w = image.header.width > 0 ? image.header.width : slot.width;
-    const int32_t h = image.header.height > 0 ? image.header.height : slot.height;
-    return PixelSize { static_cast<uint32_t>(w), static_cast<uint32_t>(h) };
-}
-
 PixelSize ScaledExtent(PixelSize base, double scale)
 {
     const long rw = std::lround(static_cast<double>(base.w) * scale);
@@ -756,8 +806,8 @@ std::optional<std::pair<uint32_t, uint32_t>> ComputeDisplayRescaleTarget(const I
                                           static_cast<int32_t>(base.h))) {
         return std::nullopt;
     }
-    const PixelSize target = ScaledExtent(base, tex_scale);
-    if (! SlotExceedsExtent(slot, target.w, target.h)) return std::nullopt;
+    const PixelSize target = ClampTargetToSlot(ScaledExtent(base, tex_scale), slot);
+    if (! SlotShrinksForTarget(slot, target)) return std::nullopt;
     return std::pair<uint32_t, uint32_t> { target.w, target.h };
 }
 

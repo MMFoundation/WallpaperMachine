@@ -2907,9 +2907,9 @@ struct MetalRender::Impl
     void           clearImageCaches();
     double         effectiveAuthorDisplayScale(const Scene& scene) const;
     void           refreshTargetMipLevels(Scene& scene) const;
-    std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> rescaled_image_sizes;
+    std::unordered_map<std::string, metal::RescaledTextureExtent> rescaled_image_sizes;
     bool resolveUniformTextureExtent(const ScenePassDescription& desc, std::size_t slot,
-                                     uint32_t& width, uint32_t& height) const;
+                                     std::array<uint32_t, 4>& out) const;
     /// Names the replaceable images this graph binds. Called once per compiled
     /// graph, because the answer cannot change inside one.
     void collectRuntimeImageKeys(Scene& scene);
@@ -3824,8 +3824,8 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
         };
         metal::StaticImagePrepResult prep_res { format, bytes_per_pixel, block_bytes, std::nullopt };
         metal::PrepareStaticImageSlot(prep_ctx, slot, prep_res);
-        if (prep_res.rescaled_size.has_value()) {
-            rescaled_image_sizes.insert_or_assign(key, *prep_res.rescaled_size);
+        if (prep_res.rescaled_extent.has_value()) {
+            rescaled_image_sizes.insert_or_assign(key, *prep_res.rescaled_extent);
         }
         SharedImageRequest request;
         request.device          = device;
@@ -3858,22 +3858,25 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
 }
 
 bool MetalRender::Impl::resolveUniformTextureExtent(const ScenePassDescription& desc,
-                                                    std::size_t slot, uint32_t& width,
-                                                    uint32_t& height) const
+                                                    std::size_t slot,
+                                                    std::array<uint32_t, 4>& out) const
 {
     if ((desc.light_cookie_slots & (1u << slot)) != 0 && light_cookie_texture != nil) {
-        width  = static_cast<uint32_t>(light_cookie_texture.width);
-        height = static_cast<uint32_t>(light_cookie_texture.height);
+        const uint32_t w = static_cast<uint32_t>(light_cookie_texture.width);
+        const uint32_t h = static_cast<uint32_t>(light_cookie_texture.height);
+        out              = { w, h, w, h };
         return true;
     }
     const auto& key = desc.texture_keys[slot];
     if (key.empty()) return false;
     if (const auto it = rescaled_image_sizes.find(key); it != rescaled_image_sizes.end()) {
-        width  = it->second.first;
-        height = it->second.second;
+        out = { it->second.tex_w, it->second.tex_h, it->second.map_w, it->second.map_h };
         return true;
     }
-    return video.owns(key) && video.frameSize(key, &width, &height);
+    uint32_t vw = 0, vh = 0;
+    if (! video.owns(key) || ! video.frameSize(key, &vw, &vh)) return false;
+    out = { vw, vh, vw, vh };
+    return true;
 }
 
 id<MTLRenderPipelineState> MetalRender::Impl::pipelineFor(
@@ -6631,17 +6634,17 @@ void MetalRender::Impl::writeUniforms(Scene& scene, const ScenePassDescription& 
     // ask.
     for (std::size_t i = 0;
          i < desc.texture_keys.size() && i < WE_GLTEX_RESOLUTION_NAMES.size(); ++i) {
-        uint32_t width = 0, height = 0;
-        if (! resolveUniformTextureExtent(desc, i, width, height)) continue;
+        std::array<uint32_t, 4> ext {};
+        if (! resolveUniformTextureExtent(desc, i, ext)) continue;
         const std::array<float, 4> resolution {
-            static_cast<float>(width), static_cast<float>(height),
-            static_cast<float>(width), static_cast<float>(height),
+            static_cast<float>(ext[0]), static_cast<float>(ext[1]),
+            static_cast<float>(ext[2]), static_cast<float>(ext[3]),
         };
         write(WE_GLTEX_RESOLUTION_NAMES[i], resolution);
-        if (width > 0 && height > 0) {
+        if (ext[2] > 0 && ext[3] > 0) {
             const std::array<float, 4> texel {
-                1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height),
-                static_cast<float>(width), static_cast<float>(height),
+                1.0f / static_cast<float>(ext[2]), 1.0f / static_cast<float>(ext[3]),
+                static_cast<float>(ext[2]), static_cast<float>(ext[3]),
             };
             write(WE_GLTEX_TEXEL_NAMES[i], texel);
         }

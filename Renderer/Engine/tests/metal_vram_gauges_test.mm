@@ -282,6 +282,55 @@ TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndUpdatesTexelUnifor
     EXPECT_EQ(target->first, 1920u);
     EXPECT_EQ(target->second, 1080u);
 
+    // Unpadded container whose nominal header (2048x2048) exceeds level-0 (1024x1600):
+    // must scale map extent (768x1200), never enlarge width toward nominal 1536.
+    wallpaper::Image unpadded;
+    unpadded.header.width         = 2048;
+    unpadded.header.height        = 2048;
+    unpadded.header.mapWidth      = 1024;
+    unpadded.header.mapHeight     = 1600;
+    unpadded.header.mipmap_larger = false;
+    wallpaper::Image::Slot unpadded_slot;
+    unpadded_slot.width  = 1024;
+    unpadded_slot.height = 1600;
+    const auto unpadded_target =
+        wallpaper::metal::ComputeDisplayRescaleTarget(unpadded, unpadded_slot, 0.75);
+    ASSERT_TRUE(unpadded_target.has_value());
+    EXPECT_EQ(unpadded_target->first, 768u);
+    EXPECT_EQ(unpadded_target->second, 1200u);
+
+    // Padded texture (1920x1080 packed in 2048x2048 POT): PrepareStaticImageSlot preserves
+    // the scaled map extent (960x540) inside rescaled_extent for shader uniforms.
+    wallpaper::Image padded;
+    padded.header.width         = 2048;
+    padded.header.height        = 2048;
+    padded.header.mapWidth      = 1920;
+    padded.header.mapHeight     = 1080;
+    padded.header.mipmap_larger = true;
+    padded.header.format        = wallpaper::TextureFormat::RGBA8;
+    wallpaper::Image::Slot padded_slot;
+    padded_slot.width  = 2048;
+    padded_slot.height = 2048;
+    wallpaper::ImageData padded_lvl;
+    padded_lvl.width  = 2048;
+    padded_lvl.height = 2048;
+    padded_lvl.size   = 2048 * 2048 * 4;
+    padded_lvl.data   = wallpaper::ImageDataPtr(new uint8_t[padded_lvl.size](),
+                                                [](uint8_t* p) { delete[] p; });
+    padded_slot.mipmaps.push_back(std::move(padded_lvl));
+    wallpaper::Scene                          dummy_scene;
+    std::vector<wallpaper::metal::ScenePassDescription> dummy_descs;
+    wallpaper::metal::StaticImagePrepContext prep_ctx {
+        dummy_scene, "padded_mask", dummy_descs, nil, padded, 0.5, 1920, 1080, false, {},
+    };
+    wallpaper::metal::StaticImagePrepResult prep_res {};
+    wallpaper::metal::PrepareStaticImageSlot(prep_ctx, padded_slot, prep_res);
+    ASSERT_TRUE(prep_res.rescaled_extent.has_value());
+    EXPECT_EQ(prep_res.rescaled_extent->tex_w, 1024u);
+    EXPECT_EQ(prep_res.rescaled_extent->tex_h, 1024u);
+    EXPECT_EQ(prep_res.rescaled_extent->map_w, 960u);
+    EXPECT_EQ(prep_res.rescaled_extent->map_h, 540u);
+
     struct RestoreResolution {
         wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
         ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
