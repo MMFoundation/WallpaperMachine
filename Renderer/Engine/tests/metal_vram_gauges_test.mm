@@ -46,6 +46,45 @@ void MakeSimpleScene(ScenePackage& package)
     package.SetProject();
     package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
 }
+
+struct RestoreDisplayResolution {
+    wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
+    RestoreDisplayResolution() { wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display); }
+    ~RestoreDisplayResolution() { wallpaper::SetSceneResolution(prev); }
+};
+
+uint64_t MeasureMipCardBytes(float card_edge, bool with_script, const std::string& tag)
+{
+    ScenePackage package;
+    Image        img { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 170) };
+    TexOptions   topts;
+    topts.mip_levels      = 4;
+    const std::string tex = package.AddTexture("mip_card_" + tag, img, topts);
+    ImageLayer        layer;
+    layer.model  = package.AddImageModel("quad_" + tag, tex);
+    layer.origin = { 960.0f, 540.0f, 0.0f };
+    layer.size   = { card_edge, card_edge };
+    if (with_script) {
+        layer.extra = Json { { "scale", ScriptedValue("export function update(v) { return v; }", "1 1 1") } };
+    }
+    SceneGeneral general;
+    general.canvas_width  = 1920;
+    general.canvas_height = 1080;
+    package.SetProject();
+    package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+    GpuSceneOptions options;
+    options.width        = 1920;
+    options.height       = 1080;
+    options.render_scale = 1.0;
+
+    const uint64_t before = wallpaper::metal::SharedImageCache::shared().liveBytes();
+    GpuScene       scene(package, options);
+    EXPECT_TRUE(scene.ok()) << scene.error();
+    EXPECT_TRUE(scene.Step(1));
+    const uint64_t after = wallpaper::metal::SharedImageCache::shared().liveBytes();
+    return after > before ? (after - before) : 0u;
+}
 } // namespace
 
 TEST(MetalVramGauges, TrackCompileResizeAndStayStableAcrossDraws)
@@ -385,43 +424,10 @@ TEST(MetalVramGauges, DisplayRescaleUpdatesTexelUniform)
 TEST(MetalVramGauges, ProjectedMipFootprintPreservesMipsForSmallCard)
 {
     WE_SKIP_WITHOUT_METAL();
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
-    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+    const RestoreDisplayResolution restore_resolution;
 
-    const auto measure_card_bytes = [](float card_edge, const std::string& tag) -> uint64_t {
-        ScenePackage package;
-        Image        img { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 170) };
-        TexOptions   topts;
-        topts.mip_levels      = 4;
-        const std::string tex = package.AddTexture("mip_test_" + tag, img, topts);
-        ImageLayer        layer;
-        layer.model  = package.AddImageModel("quad_" + tag, tex);
-        layer.origin = { 960.0f, 540.0f, 0.0f };
-        layer.size   = { card_edge, card_edge };
-        SceneGeneral general;
-        general.canvas_width  = 1920;
-        general.canvas_height = 1080;
-        package.SetProject();
-        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
-
-        GpuSceneOptions options;
-        options.width        = 1920;
-        options.height       = 1080;
-        options.render_scale = 1.0;
-
-        const uint64_t before = wallpaper::metal::SharedImageCache::shared().liveBytes();
-        GpuScene       scene(package, options);
-        EXPECT_TRUE(scene.ok()) << scene.error();
-        EXPECT_TRUE(scene.Step(1));
-        const uint64_t after = wallpaper::metal::SharedImageCache::shared().liveBytes();
-        return after > before ? (after - before) : 0u;
-    };
-
-    const uint64_t native_card_bytes = measure_card_bytes(512.0f, "native512");
-    const uint64_t small_card_bytes  = measure_card_bytes(64.0f, "small64");
+    const uint64_t native_card_bytes = MeasureMipCardBytes(512.0f, false, "native512");
+    const uint64_t small_card_bytes  = MeasureMipCardBytes(64.0f, false, "small64");
     EXPECT_GT(native_card_bytes, 0u);
     EXPECT_GT(small_card_bytes, native_card_bytes);
 }
@@ -430,11 +436,7 @@ TEST(MetalVramGauges, BorrowAndPrepareStaticSlotLeavesParsedSourceUntouched)
 {
     WE_SKIP_WITHOUT_METAL();
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
-    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+    const RestoreDisplayResolution restore_resolution;
 
     wallpaper::Image source_image;
     source_image.header.width         = 2048;
@@ -483,46 +485,10 @@ TEST(MetalVramGauges, BorrowAndPrepareStaticSlotLeavesParsedSourceUntouched)
 TEST(MetalVramGauges, DynamicScriptDemandRetainsFullMipChainForMinification)
 {
     WE_SKIP_WITHOUT_METAL();
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
-    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+    const RestoreDisplayResolution restore_resolution;
 
-    const auto measure_bytes = [](bool with_script, const std::string& tag) -> uint64_t {
-        ScenePackage package;
-        Image        img { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 170) };
-        TexOptions   topts;
-        topts.mip_levels      = 4;
-        const std::string tex = package.AddTexture("dyn_mip_" + tag, img, topts);
-        ImageLayer        layer;
-        layer.model  = package.AddImageModel("quad_" + tag, tex);
-        layer.origin = { 960.0f, 540.0f, 0.0f };
-        layer.size   = { 512.0f, 512.0f };
-        if (with_script) {
-            layer.extra = Json { { "scale", ScriptedValue("export function update(v) { return v; }", "1 1 1") } };
-        }
-        SceneGeneral general;
-        general.canvas_width  = 1920;
-        general.canvas_height = 1080;
-        package.SetProject();
-        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
-
-        GpuSceneOptions options;
-        options.width        = 1920;
-        options.height       = 1080;
-        options.render_scale = 1.0;
-
-        const uint64_t before = wallpaper::metal::SharedImageCache::shared().liveBytes();
-        GpuScene       scene(package, options);
-        EXPECT_TRUE(scene.ok()) << scene.error();
-        EXPECT_TRUE(scene.Step(1));
-        const uint64_t after = wallpaper::metal::SharedImageCache::shared().liveBytes();
-        return after > before ? (after - before) : 0u;
-    };
-
-    const uint64_t static_bytes = measure_bytes(false, "static");
-    const uint64_t script_bytes = measure_bytes(true, "script");
+    const uint64_t static_bytes = MeasureMipCardBytes(512.0f, false, "dyn_static");
+    const uint64_t script_bytes = MeasureMipCardBytes(512.0f, true, "dyn_script");
     EXPECT_GT(static_bytes, 0u);
     EXPECT_GT(script_bytes, static_bytes);
 }
