@@ -2959,6 +2959,14 @@ struct MetalRender::Impl
     std::unordered_set<const void*> dormant_volatile_targets;
     void                            releaseTransientHeap();
     void                            releaseTransientResidencyState();
+    bool                            targetCarriesPreviousFrame(const Scene& scene,
+                                                               const std::string& key) const;
+    void                            markPersistentKey(const std::string& key);
+    void                            markPersistentFeedbackSwaps(const Scene& scene);
+    bool                            pooledGroupCarriesHistory(const Scene& scene,
+                                                              const PooledTrade& group) const;
+    void                            markPersistentPooledTrades(const Scene& scene);
+    void                            markCarriedMultisampleTargets();
     void                            refreshPersistentHistoryTargets(const Scene& scene);
     void                            finalizePostTargetLayout(Scene& scene, bool rebuild_images);
     void                            collectTransientHeapExclusions(std::unordered_set<const void*>& excluded) const;
@@ -3001,9 +3009,7 @@ struct MetalRender::Impl
     bool                            isDormantInputPassActive(std::size_t p) const;
     bool                            dormantTargetNeeded(const DormantTargetEntry& entry) const;
     bool                            wakeVolatileDormantTargets(Scene& scene);
-    void                            restoreVolatileDormantTargets(
-                                        const Scene& scene,
-                                        std::vector<std::pair<id<MTLTexture>, MTLClearColor>>& cleared);
+    void                            restoreVolatileDormantTargets(const Scene& scene);
     void                            updateDormantTargets(Scene& scene);
     bool                            allocateOptimizationTarget(
                                         const Scene& scene, const std::string& name,
@@ -5184,29 +5190,74 @@ void MetalRender::Impl::releaseTransientResidencyState()
     dormant_volatile_targets.clear();
 }
 
+bool MetalRender::Impl::targetCarriesPreviousFrame(const Scene& scene, const std::string& key) const
+{
+    const auto* spec = scene.FindRenderTarget(key);
+    return spec != nullptr && spec->carriesPreviousFrame;
+}
+
+void MetalRender::Impl::markPersistentKey(const std::string& key)
+{
+    const auto found = targets.find(key);
+    if (found != targets.end() && found->second != nil) {
+        persistent_history_targets.insert((__bridge const void*)found->second);
+    }
+}
+
+void MetalRender::Impl::markPersistentFeedbackSwaps(const Scene& scene)
+{
+    for (const auto& swap : feedback_swaps) {
+        if (! swap.valid) continue;
+        const bool deferred_history = swap.deferred && swap.restores;
+        const bool carried          = targetCarriesPreviousFrame(scene, swap.source_key) ||
+                                      targetCarriesPreviousFrame(scene, swap.copy_key);
+        if (! deferred_history && ! carried) continue;
+        markPersistentKey(swap.source_key);
+        markPersistentKey(swap.copy_key);
+    }
+}
+
+bool MetalRender::Impl::pooledGroupCarriesHistory(const Scene& scene, const PooledTrade& group) const
+{
+    if (targetCarriesPreviousFrame(scene, group.source_key)) return true;
+    for (const auto& copy : group.copies) {
+        if (targetCarriesPreviousFrame(scene, copy.key)) return true;
+    }
+    return false;
+}
+
+void MetalRender::Impl::markPersistentPooledTrades(const Scene& scene)
+{
+    for (const auto& group : pooled_trades) {
+        if (! pooledGroupCarriesHistory(scene, group)) continue;
+        markPersistentKey(group.source_key);
+        for (const auto& copy : group.copies) {
+            markPersistentKey(copy.key);
+        }
+    }
+}
+
+void MetalRender::Impl::markCarriedMultisampleTargets()
+{
+    for (const auto& [ptr, use] : multisample_use) {
+        if (use.carried && ptr != nil) persistent_history_targets.insert(ptr);
+    }
+}
+
 void MetalRender::Impl::refreshPersistentHistoryTargets(const Scene& scene)
 {
     persistent_history_targets.clear();
     const auto mark_tex = [&](id<MTLTexture> tex) {
         if (tex != nil) persistent_history_targets.insert((__bridge const void*)tex);
     };
-    const auto mark_key = [&](const std::string& key) {
-        const auto found = targets.find(key);
-        if (found != targets.end()) mark_tex(found->second);
-    };
     mark_tex(scene_output_target);
-    mark_key(scene_output_key);
+    markPersistentKey(scene_output_key);
     for (const void* ptr : preserved_targets) persistent_history_targets.insert(ptr);
-    for (const auto& swap : feedback_swaps) {
-        if (! swap.valid || ! swap.deferred) continue;
-        if (! swap.restores) continue;
-        mark_key(swap.source_key);
-        mark_key(swap.copy_key);
-    }
+    markPersistentFeedbackSwaps(scene);
+    markPersistentPooledTrades(scene);
     for (const auto& [key, tex] : targets) {
         if (tex == nil) continue;
-        const auto* spec = scene.FindRenderTarget(key);
-        if (spec != nullptr && spec->carriesPreviousFrame) {
+        if (targetCarriesPreviousFrame(scene, key)) {
             mark_tex(tex);
             continue;
         }
@@ -5239,6 +5290,7 @@ void MetalRender::Impl::finalizePostTargetLayout(Scene& scene, bool rebuild_imag
         if (transient_target_heap == nil) shareTargetImages(scene);
     }
     refreshPassTargets(scene);
+    markCarriedMultisampleTargets();
     if (rebuild_images) buildDormantImageTable(scene);
     buildDormantTargetTable(scene);
 }
@@ -5815,8 +5867,7 @@ bool MetalRender::Impl::wakeVolatileDormantTargets(Scene& scene)
     return any_purged;
 }
 
-void MetalRender::Impl::restoreVolatileDormantTargets(
-    const Scene& scene, std::vector<std::pair<id<MTLTexture>, MTLClearColor>>& cleared)
+void MetalRender::Impl::restoreVolatileDormantTargets(const Scene& scene)
 {
     for (auto& entry : dormant_targets) {
         if (! entry.is_volatile || entry.texture == nil) continue;
@@ -5825,7 +5876,8 @@ void MetalRender::Impl::restoreVolatileDormantTargets(
         dormant_volatile_targets.erase((__bridge const void*)entry.texture);
         entry.is_volatile = false;
         if (prev == MTLPurgeableStateEmpty) {
-            cleared.emplace_back(entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
+            pending_target_clears.emplace_back(
+                entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
             forgetHiddenStale(entry.texture);
         }
     }
@@ -7870,7 +7922,7 @@ bool MetalRender::Impl::applySceneOptimizationSetting(Scene& scene, id<MTLComman
     releasePooledTrades();
     releaseSceneOptimization();
     std::vector<std::pair<id<MTLTexture>, MTLClearColor>> cleared;
-    restoreVolatileDormantTargets(scene, cleared);
+    restoreVolatileDormantTargets(scene);
     if (! heap_backed_targets.empty()) {
         for (auto it = targets.begin(); it != targets.end();) {
             if (it->second != nil &&
@@ -9642,6 +9694,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             return false;
         }
         if (! impl.updateDormantImages(scene)) {
+            impl.static_cache.InvalidateAll();
             dispatch_semaphore_signal(impl.inflight);
             return impl.fail("dormant images could not be restored");
         }

@@ -145,7 +145,10 @@ TransientHeapPlan BuildTransientHeapPlan(id<MTLDevice>                         d
     id<MTLHeap> heap = CreatePlacementHeap(device, heap_size);
     if (heap == nil || ! AllocateTexturesFromHeap(heap, candidates)) return plan;
     RecordAliasedTextures(candidates, plan.aliased_textures);
-    if (! plan.aliased_textures.empty()) plan.fence = [device newFence];
+    if (! plan.aliased_textures.empty()) {
+        plan.fence = [device newFence];
+        if (plan.fence == nil) return TransientHeapPlan {};
+    }
     plan.heap   = heap;
     plan.placed = std::move(candidates);
     return plan;

@@ -215,12 +215,9 @@ bool SlotMatchesTexture(id<MTLTexture> texture, const Image::Slot& slot)
     if (texture.depth != static_cast<NSUInteger>(std::max(slot.depth, 1))) return false;
     if (slot.mipmaps.size() < texture.mipmapLevelCount) return false;
     for (NSUInteger lvl = 0; lvl < texture.mipmapLevelCount; ++lvl) {
-        const auto&      mip   = slot.mipmaps[lvl];
-        const NSUInteger exp_w = std::max<NSUInteger>(1, texture.width >> lvl);
-        const NSUInteger exp_h = std::max<NSUInteger>(1, texture.height >> lvl);
-        if (mip.data == nullptr || mip.size == 0) return false;
-        if (static_cast<NSUInteger>(mip.width) < exp_w) return false;
-        if (static_cast<NSUInteger>(mip.height) < exp_h) return false;
+        const auto& mip = slot.mipmaps[lvl];
+        if (mip.data == nullptr || mip.size <= 0) return false;
+        if (mip.width <= 0 || mip.height <= 0) return false;
     }
     return true;
 }
@@ -265,8 +262,7 @@ bool AcquireTempReaderLeaseLocked(State& state, Entry& entry, id<MTLTexture> hel
     if (res.active_readers++ > 0) return true;
     if ([held setPurgeableState:MTLPurgeableStateNonVolatile] != MTLPurgeableStateEmpty) return true;
     --res.active_readers;
-    res.texture = nil;
-    state.residency.erase((__bridge const void*)held);
+    res.pending_reupload = true;
     entry.texture = nil;
     return false;
 }
