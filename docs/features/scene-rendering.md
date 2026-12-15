@@ -2764,7 +2764,7 @@ resolution:
 - On Apple Silicon (`MTLGPUFamilyApple2`), plain RGBA8 color textures at least
   `256×256` (`>= 512×512` area, excluding normal/mask/flow/lookup/LUT/height/light/
   bump/roughness/metallic/emissive maps) encode via ImageIO to hardware `ASTC 4×4`
-  (4× VRAM reduction, 4 bpp) and cache encoded levels under `<archive_root>/astc4x4-v1`
+  (4× VRAM reduction, 8 bpp) and cache encoded levels under `<archive_root>/astc4x4-v1`
   (`WALLPAPER_MACHINE_ASTC_TEXTURES=0` disables).
 
 When **Native Metal** draws one scene on several displays, each display reads and

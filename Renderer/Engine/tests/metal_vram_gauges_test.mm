@@ -11,6 +11,7 @@
 #include "Core/RendererCounters.hpp"
 #include "MetalRender/MetalRender.hpp"
 #include "Scene/MetalRender/MetalSharedImages.hpp"
+#include "Scene/MetalRender/MetalTextureOptimize.hpp"
 #include "Scene/Scene.h"
 #include "Scene/SceneResolution.hpp"
 #include "support/gpu_scene.hpp"
@@ -222,4 +223,151 @@ TEST(MetalVramGauges, DisplayModeScalesAuthorRenderTargetsToDisplayCover)
     EXPECT_GT(canvas_rt_bytes, 0u);
     EXPECT_GT(display_rt_bytes, 0u);
     EXPECT_LT(display_rt_bytes * 2u, canvas_rt_bytes);
+}
+
+TEST(MetalVramGauges, AstcKeyExclusionsAndMultiMipCacheDigest)
+{
+    using wallpaper::metal::AstcDiskCachePath;
+    using wallpaper::metal::IsAstcCandidateKey;
+    EXPECT_TRUE(IsAstcCandidateKey("materials/albedo_color"));
+    EXPECT_FALSE(IsAstcCandidateKey("materials/maps/normal"));
+    EXPECT_FALSE(IsAstcCandidateKey("materials/maps/light"));
+    EXPECT_FALSE(IsAstcCandidateKey("materials/maps/emissive"));
+    EXPECT_FALSE(IsAstcCandidateKey("materials/maps/lookup"));
+
+    auto make_two_mip_slot = [](uint8_t mip1_fill) {
+        wallpaper::Image::Slot slot;
+        slot.width  = 512;
+        slot.height = 512;
+        wallpaper::ImageData m0;
+        m0.width  = 512;
+        m0.height = 512;
+        m0.size   = 512 * 512 * 4;
+        auto* p0  = new uint8_t[m0.size];
+        std::memset(p0, 42, m0.size);
+        m0.data = wallpaper::ImageDataPtr(p0, [](uint8_t* p) { delete[] p; });
+        wallpaper::ImageData m1;
+        m1.width  = 256;
+        m1.height = 256;
+        m1.size   = 256 * 256 * 4;
+        auto* p1  = new uint8_t[m1.size];
+        std::memset(p1, mip1_fill, m1.size);
+        m1.data = wallpaper::ImageDataPtr(p1, [](uint8_t* p) { delete[] p; });
+        slot.mipmaps.push_back(std::move(m0));
+        slot.mipmaps.push_back(std::move(m1));
+        return slot;
+    };
+    const auto s1 = make_two_mip_slot(10);
+    const auto s2 = make_two_mip_slot(200);
+    EXPECT_NE(AstcDiskCachePath(s1, "/tmp/astc-cache-test"),
+              AstcDiskCachePath(s2, "/tmp/astc-cache-test"));
+}
+
+TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndUpdatesTexelUniform)
+{
+    WE_SKIP_WITHOUT_METAL();
+    wallpaper::Image authored;
+    authored.header.width  = 3840;
+    authored.header.height = 2160;
+    wallpaper::Image::Slot pre_downscaled;
+    pre_downscaled.width  = 1920;
+    pre_downscaled.height = 1080;
+    EXPECT_FALSE(wallpaper::metal::ComputeDisplayRescaleTarget(authored, pre_downscaled, 0.5)
+                     .has_value());
+    wallpaper::Image::Slot full_slot;
+    full_slot.width  = 3840;
+    full_slot.height = 2160;
+    const auto target = wallpaper::metal::ComputeDisplayRescaleTarget(authored, full_slot, 0.5);
+    ASSERT_TRUE(target.has_value());
+    EXPECT_EQ(target->first, 1920u);
+    EXPECT_EQ(target->second, 1080u);
+
+    struct RestoreResolution {
+        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
+        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
+    } restore_resolution;
+    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+
+    ScenePackage package;
+    package.AddShader("texel_probe", StandardVertexShader(),
+                      "varying vec2 v_TexCoord;\n"
+                      "uniform sampler2D g_Texture0;\n"
+                      "uniform vec4 g_Texture0Texel;\n"
+                      "void main() {\n"
+                      "    vec4 c = texSample2D(g_Texture0, v_TexCoord);\n"
+                      "    gl_FragColor = vec4(g_Texture0Texel.z / 2048.0, c.a * 0.0 + 1.0, 0.0, 1.0);\n"
+                      "}\n");
+    Image             large { 2048, 2048, std::vector<uint8_t>(2048u * 2048u * 4u, 200) };
+    const std::string tex = package.AddTexture("big_static_tex", large);
+    ModelOptions      mopts;
+    mopts.shader   = "texel_probe";
+    mopts.blending = "disabled";
+    ImageLayer layer;
+    layer.model  = package.AddImageModel("probe_quad", tex, mopts);
+    layer.origin = { 1920.0f, 1080.0f, 0.0f };
+    layer.size   = { 3840.0f, 2160.0f };
+    SceneGeneral general;
+    general.canvas_width  = 3840;
+    general.canvas_height = 2160;
+    package.SetProject();
+    package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+    GpuSceneOptions options;
+    options.width        = 1920;
+    options.height       = 1080;
+    options.render_scale = 1.0;
+
+    GpuScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    ASSERT_TRUE(scene.Step(2));
+    const Image pic = scene.Picture();
+    ASSERT_FALSE(pic.empty());
+    // Rescaled from 2048 to 1024: g_Texture0Texel.z / 2048.0 == 0.5 (~128), not 1.0 (255).
+    const uint8_t red = pic.rgba[0];
+    EXPECT_GE(red, 115);
+    EXPECT_LE(red, 140);
+}
+
+TEST(MetalVramGauges, ProjectedMipFootprintPreservesMipsForSmallCard)
+{
+    WE_SKIP_WITHOUT_METAL();
+    struct RestoreResolution {
+        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
+        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
+    } restore_resolution;
+    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+
+    const auto measure_card_bytes = [](float card_edge, const std::string& tag) -> uint64_t {
+        ScenePackage package;
+        Image        img { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 170) };
+        TexOptions   topts;
+        topts.mip_levels      = 4;
+        const std::string tex = package.AddTexture("mip_test_" + tag, img, topts);
+        ImageLayer        layer;
+        layer.model  = package.AddImageModel("quad_" + tag, tex);
+        layer.origin = { 960.0f, 540.0f, 0.0f };
+        layer.size   = { card_edge, card_edge };
+        SceneGeneral general;
+        general.canvas_width  = 1920;
+        general.canvas_height = 1080;
+        package.SetProject();
+        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+        GpuSceneOptions options;
+        options.width        = 1920;
+        options.height       = 1080;
+        options.render_scale = 1.0;
+
+        const uint64_t before = wallpaper::metal::SharedImageCache::shared().liveBytes();
+        GpuScene       scene(package, options);
+        EXPECT_TRUE(scene.ok()) << scene.error();
+        EXPECT_TRUE(scene.Step(1));
+        const uint64_t after = wallpaper::metal::SharedImageCache::shared().liveBytes();
+        return after > before ? (after - before) : 0u;
+    };
+
+    const uint64_t native_card_bytes = measure_card_bytes(512.0f, "native512");
+    const uint64_t small_card_bytes  = measure_card_bytes(64.0f, "small64");
+    EXPECT_GT(native_card_bytes, 0u);
+    EXPECT_GT(small_card_bytes, native_card_bytes);
 }
