@@ -6,9 +6,13 @@
 
 #include <gtest/gtest.h>
 
+#import <Metal/Metal.h>
+
 #include "Core/RendererCounters.hpp"
 #include "MetalRender/MetalRender.hpp"
+#include "Scene/MetalRender/MetalSharedImages.hpp"
 #include "Scene/Scene.h"
+#include "Scene/SceneResolution.hpp"
 #include "support/gpu_scene.hpp"
 #include "support/pixels.hpp"
 #include "support/scene_package.hpp"
@@ -124,4 +128,98 @@ TEST(MetalVramGauges, TrackCompileResizeAndStayStableAcrossDraws)
     EXPECT_EQ(counters.Get(OWE_RC_GEOMETRY_BUFFER_BYTES), 0u);
 
     render.SetCounters(nullptr);
+}
+
+TEST(MetalVramGauges, DisplayModeCompressesStaticRgbaTexturesToAstcAndExcludesNormals)
+{
+    WE_SKIP_WITHOUT_METAL();
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (! [device supportsFamily:MTLGPUFamilyApple2]) {
+        GTEST_SKIP() << "ASTC 4x4 requires Apple2 GPU family";
+    }
+    struct RestoreResolution {
+        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
+        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
+    } restore_resolution;
+    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+
+    const auto run_texture = [](const std::string& tex_name) -> uint64_t {
+        ScenePackage package;
+        Image        image { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 180) };
+        TexOptions   opts;
+        opts.point_sampling = false;
+        const std::string tex = package.AddTexture(tex_name, image, opts);
+        ImageLayer layer;
+        layer.model  = package.AddImageModel(tex_name, tex);
+        layer.origin = { 512.0f, 320.0f, 0.0f };
+        layer.size   = { 1024.0f, 640.0f };
+        SceneGeneral general;
+        general.canvas_width  = 1024;
+        general.canvas_height = 640;
+        package.SetProject();
+        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+        GpuSceneOptions options;
+        options.width        = 1024;
+        options.height       = 640;
+        options.render_scale = 1.0;
+
+        const uint64_t before = wallpaper::metal::SharedImageCache::shared().liveBytes();
+        GpuScene       scene(package, options);
+        EXPECT_TRUE(scene.ok()) << scene.error();
+        EXPECT_TRUE(scene.Step(2));
+        EXPECT_FALSE(scene.Picture().rgba.empty());
+        const uint64_t after = wallpaper::metal::SharedImageCache::shared().liveBytes();
+        return after > before ? (after - before) : 0u;
+    };
+
+    const uint64_t albedo_bytes = run_texture("pr4_astc_albedo_512");
+    const uint64_t normal_bytes = run_texture("pr4_astc_normal_512");
+    // 512x512 RGBA8 = 1,048,576 bytes; ASTC 4x4 = 262,144 bytes (4x reduction).
+    EXPECT_EQ(albedo_bytes, 262144u);
+    EXPECT_EQ(normal_bytes, 1048576u);
+}
+
+TEST(MetalVramGauges, DisplayModeScalesAuthorRenderTargetsToDisplayCover)
+{
+    WE_SKIP_WITHOUT_METAL();
+    struct RestoreResolution {
+        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
+        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
+    } restore_resolution;
+
+    const auto measure_targets = [](wallpaper::SceneResolution res) -> uint64_t {
+        wallpaper::SetSceneResolution(res);
+        ScenePackage package;
+        Image        image { 256, 256, std::vector<uint8_t>(256u * 256u * 4u, 150) };
+        const std::string tex  = package.AddTexture("bg", image);
+        const std::string tint = package.AddTintEffect("tint");
+        ImageLayer        layer;
+        layer.model   = package.AddImageModel("bg", tex);
+        layer.origin  = { 1920.0f, 1080.0f, 0.0f };
+        layer.size    = { 3840.0f, 2160.0f };
+        layer.effects = { EffectUse(tint, { { "tint", "1 0.9 0.8" } }) };
+        SceneGeneral general;
+        general.canvas_width  = 3840;
+        general.canvas_height = 2160;
+        package.SetProject();
+        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+        GpuSceneOptions options;
+        options.width        = 1920;
+        options.height       = 1080;
+        options.render_scale = 1.0;
+
+        GpuScene scene(package, options);
+        EXPECT_TRUE(scene.ok()) << scene.error();
+        EXPECT_TRUE(scene.Step(2));
+        EXPECT_FALSE(scene.Picture().rgba.empty());
+        return scene.renderer().RenderTargetBytes();
+    };
+
+    const uint64_t canvas_rt_bytes  = measure_targets(wallpaper::SceneResolution::Canvas);
+    const uint64_t display_rt_bytes = measure_targets(wallpaper::SceneResolution::Display);
+    EXPECT_GT(canvas_rt_bytes, 0u);
+    EXPECT_GT(display_rt_bytes, 0u);
+    EXPECT_LT(display_rt_bytes * 2u, canvas_rt_bytes);
 }

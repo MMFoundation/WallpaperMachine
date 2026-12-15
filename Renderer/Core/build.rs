@@ -41,7 +41,7 @@ const STATIC_ARCHIVES: [&str; 18] = [
 /// The last four are FreeType's: Homebrew's libpng and Brotli decoder, and macOS's bzip2 and zlib.
 const SHARED_LIBRARIES: [&str; 7] = ["c++", "lz4", "qjs", "png16", "brotlidec", "bz2", "z"];
 
-const FRAMEWORKS: [&str; 13] = [
+const FRAMEWORKS: [&str; 14] = [
     "Accelerate",
     "AppKit",
     "AudioToolbox",
@@ -49,6 +49,7 @@ const FRAMEWORKS: [&str; 13] = [
     "CoreMedia",
     "CoreVideo",
     "Foundation",
+    "ImageIO",
     "IOSurface",
     "Metal",
     "MetalFX",

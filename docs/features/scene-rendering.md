@@ -2750,6 +2750,23 @@ limit, and loose images, videos, sprite atlases, multi-slot images and unknown
 encoded containers keep their original loading behavior. It is a texture-residency
 reduction, not a fixed ceiling on total process memory.
 
+When **Display** resolution mode (`SceneResolution::Display`) runs on Native Metal,
+additional load-time reductions apply without lowering the physical display's output
+resolution:
+- Authored effect/layer render targets sized from a larger canvas than the display
+  downscale by the display cover ratio (`WALLPAPER_MACHINE_DISPLAY_SCALE_AUTHOR_RTS=0`
+  disables), and oversized static RGBA8 textures (`>= 1024` px longest edge) rescale
+  to match display cover via Accelerate (`WALLPAPER_MACHINE_DISPLAY_CAP_TEXTURES=0`
+  disables).
+- Plain 2D orthographic textures whose world-to-pixel scale keeps them near or above
+  native size trim unused lower mip levels (`WALLPAPER_MACHINE_TRIM_2D_MIPMAPS=0`
+  disables).
+- On Apple Silicon (`MTLGPUFamilyApple2`), plain RGBA8 color textures at least
+  `256×256` (`>= 512×512` area, excluding normal/mask/flow/lookup/LUT/height/light/
+  bump/roughness/metallic/emissive maps) encode via ImageIO to hardware `ASTC 4×4`
+  (4× VRAM reduction, 4 bpp) and cache encoded levels under `<archive_root>/astc4x4-v1`
+  (`WALLPAPER_MACHINE_ASTC_TEXTURES=0` disables).
+
 When **Native Metal** draws one scene on several displays, each display reads and
 decodes the scene's pictures itself but uploads none that another display already
 holds: displays keeping the same mip levels of a picture (and the same sheet of a
