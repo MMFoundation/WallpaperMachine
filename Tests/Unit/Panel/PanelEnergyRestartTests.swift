@@ -45,6 +45,7 @@ final class PanelEnergyRestartTests: PanelTestCase {
     case .sceneOnDemand: try await controller.setSceneOnDemand(true)
     case .sceneVideoPlaneSampling: try await controller.setSceneVideoPlaneSampling(true)
     case .sceneDisplayFraming: try await controller.setSceneDisplayFraming(true)
+    case .sceneTextureCompression: try await controller.setSceneTextureCompression(true)
     case .sceneResolution: try await controller.setSceneResolution(.canvas)
     case .sceneMSAA: try await controller.setSceneMSAA(.x4)
     case .sceneShadows: try await controller.setSceneShadows(.ultra)
@@ -58,7 +59,7 @@ final class PanelEnergyRestartTests: PanelTestCase {
   }
 
   func testEveryRenderingSettingRestartsTheComparisonExactlyOnce() async throws {
-    XCTAssertEqual(RenderingSetting.allCases.count, 21)
+    XCTAssertEqual(RenderingSetting.allCases.count, 22)
     try await withRecordingPanel { panel, _ in
       let (controller, restarts) = makeCounting(panel)
       defer { controller.energyUsage.setActive(false) }

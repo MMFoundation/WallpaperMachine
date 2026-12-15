@@ -83,6 +83,7 @@ fn assert_default_app(config: &AppConfig) {
     );
     assert!(!config.experimental.scene_video_plane_sampling);
     assert!(!config.experimental.scene_display_framing);
+    assert!(!config.experimental.scene_texture_compression);
     assert_eq!(config.quality.render_scale, 1.0);
     assert_eq!(config.quality.frame_rate_cap, None);
     assert_eq!(config.quality.legacy_battery_profile_enabled, None);
@@ -272,6 +273,7 @@ fn all_app_fields_and_selector_variants_round_trip_without_normalizing_preferenc
                     experimental: ExperimentalCfg {
                         scene_video_plane_sampling: true,
                         scene_display_framing: true,
+                        scene_texture_compression: true,
                     },
                     quality: QualityCfg {
                         render_scale: 1.75,
@@ -433,6 +435,7 @@ extra = { flag = false }
 [experimental]
 scene_video_plane_sampling = true
 scene_display_framing = true
+scene_texture_compression = true
 native_video_backend = false
 content_pacing = [3]
 shared_video_decode = { anything = "valid" }
@@ -450,6 +453,7 @@ x = 1
     );
     assert!(loaded.config.experimental.scene_video_plane_sampling);
     assert!(loaded.config.experimental.scene_display_framing);
+    assert!(loaded.config.experimental.scene_texture_compression);
     assert_eq!(loaded.config.quality.render_scale, 0.5);
     assert_eq!(loaded.config.power.on_battery, BatteryModeCfg::KeepRunning);
     assert_eq!(fs::read_to_string(app_path(&store)).unwrap(), raw);
@@ -509,10 +513,12 @@ fn an_experimental_section_saved_before_display_framing_existed_loads_it_off() {
     let loaded = store.load().unwrap();
     assert!(loaded.config.experimental.scene_video_plane_sampling);
     assert!(!loaded.config.experimental.scene_display_framing);
+    assert!(!loaded.config.experimental.scene_texture_compression);
     store.save_app_config(&loaded.config).unwrap();
     let output = app_output(&store);
     assert_eq!(output["experimental"]["scene_video_plane_sampling"].as_bool(), Some(true));
     assert_eq!(output["experimental"]["scene_display_framing"].as_bool(), Some(false));
+    assert_eq!(output["experimental"]["scene_texture_compression"].as_bool(), Some(false));
 }
 
 #[test]

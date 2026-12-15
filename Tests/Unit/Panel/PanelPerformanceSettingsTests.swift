@@ -271,6 +271,31 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
     }
   }
 
+  func testTextureCompressionShipsOffAndTheSwitchRoundTrips() async throws {
+    try await withRecordingPanel { panel, bridge in
+      panel.store.settingsSnapshot = BridgeSnapshotFixtures.settings()
+      let controller = panel.controller
+      XCTAssertFalse(
+        controller.performanceSettings.sceneTextureCompression,
+        "Lossy ASTC compression ships off")
+      XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
+
+      try await controller.setSwitch(.sceneTextureCompression, to: true)
+      XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true])
+      XCTAssertTrue(
+        controller.isSwitchOn(.sceneTextureCompression),
+        "The state is the one the engine returned, not the click")
+      XCTAssertTrue(controller.performanceSettings.sceneTextureCompression)
+      XCTAssertFalse(
+        controller.performanceSettings.sceneDisplayFraming,
+        "One experimental switch does not turn another on")
+
+      try await controller.setSwitch(.sceneTextureCompression, to: false)
+      XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true, false])
+      XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
+    }
+  }
+
   // MARK: Playback choices
 
   func testConditionChoicesAreSavedAndSurviveARelaunch() async throws {

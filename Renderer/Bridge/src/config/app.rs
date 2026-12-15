@@ -330,6 +330,10 @@ pub struct ExperimentalCfg {
     /// instead of its whole canvas-cover layout cropped. Off by default: it is not
     /// byte-identical to drawing the whole layout.
     pub scene_display_framing: bool,
+    /// Compress large uncompressed RGBA8 scene textures to Apple GPU ASTC 4x4
+    /// format and cache encoded levels on disk. Off by default: lossy block
+    /// compression may show slight differences on fine lines up close.
+    pub scene_texture_compression: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,7 @@ enum SettingsSwitchKey: String, CaseIterable, Sendable {
   case wallpapersMuted, playOnlyOnActiveDisplay, hideWindowsForScreenTime
   case metalFXUpscaling
   case sceneOptimization, sceneOnDemand, sceneVideoPlaneSampling, sceneDisplayFraming
+  case sceneTextureCompression
   case sceneReflections
   /// Different wallpaper for each desktop, on the display the Library applies wallpapers to: the
   /// same switch as that display's card in Settings › Displays and the toolbar's display menu.
@@ -58,6 +59,7 @@ extension PanelController {
     case .sceneOnDemand: store.settingsSnapshot.sceneOnDemandEnabled
     case .sceneVideoPlaneSampling: store.settingsSnapshot.sceneVideoPlaneSamplingEnabled
     case .sceneDisplayFraming: store.settingsSnapshot.sceneDisplayFramingEnabled
+    case .sceneTextureCompression: store.settingsSnapshot.sceneTextureCompressionEnabled
     case .sceneReflections: store.settingsSnapshot.sceneQuality.reflections
     case .desktopWallpapers: automationState(for: targetDisplayID).usesSpaces
     case .translateWorkshopSearches: searchTranslation.isEnabled
@@ -116,6 +118,7 @@ extension PanelController {
     case .desktopWallpapers: try await setDesktopWallpapers(on, display: targetDisplayID)
     case .sceneVideoPlaneSampling: try await setSceneVideoPlaneSampling(on)
     case .sceneDisplayFraming: try await setSceneDisplayFraming(on)
+    case .sceneTextureCompression: try await setSceneTextureCompression(on)
     case .sceneReflections: try await setSceneReflections(on)
     case .translateWorkshopSearches: try await setTranslatesWorkshopSearches(on)
     }

@@ -1421,6 +1421,13 @@ final class BridgeStore {
         apply(bundle)
     }
 
+    /// ASTC 4x4 GPU compression for large uncompressed scene textures. Off by default and
+    /// experimental. Running scenes refresh static textures on their next draw without recompiling.
+    func setSceneTextureCompressionEnabledAsync(_ enabled: Bool) async throws {
+        let bundle = try await bridge.setSceneTextureCompressionEnabled(enabled: enabled)
+        apply(bundle)
+    }
+
     func setGlobalColorAdjustmentsAsync(_ colors: GlobalColorAdjustments?) async throws {
         guard colors != settingsSnapshot.globalColorAdjustments else { return }
         let wasEnabled = settingsSnapshot.globalColorAdjustments?.colorEnabled == true
@@ -1811,7 +1818,8 @@ final class BridgeStore {
                 logs: BridgeLogStatus(logsRoot: "", activeSession: "", activeFile: "", activeFileSizeBytes: 0)),
             videoBackends: [], sceneOptimizationEnabled: true, sceneOnDemandEnabled: false,
             metalfxUpscalingEnabled: false, sceneVideoPlaneSamplingEnabled: false,
-            sceneDisplayFramingEnabled: false, sceneResolution: "display",
+            sceneDisplayFramingEnabled: false, sceneTextureCompressionEnabled: false,
+            sceneResolution: "display",
             sceneQuality: .wallpaperEngineDefault, sceneUpdateModes: [],
             sceneRenderers: [], userAssetsPath: "", renderScale: 1, preferredRenderScale: 1,
             frameRateCap: nil, batteryRenderScale: 0.75, batteryTargetFps: 30, onBatteryPower: false,

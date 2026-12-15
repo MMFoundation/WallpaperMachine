@@ -1,4 +1,5 @@
 #include "MetalTextureOptimize.hpp"
+#include "MetalRender/MetalTextureCompression.hpp"
 
 #include "Runtime/SceneRuntimeContext.hpp"
 #include "Scene/Scene.h"
@@ -34,17 +35,14 @@ namespace wallpaper::metal
 namespace
 {
 
-struct PixelSize {
+struct PixelSize
+{
     uint32_t w { 0 };
     uint32_t h { 0 };
 };
 
-struct RescaleScratch {
-    ImageDataPtr buf {};
-    std::size_t  cap { 0 };
-};
-
-struct Extent2DFloat {
+struct Extent2DFloat
+{
     double width { 0.0 };
     double height { 0.0 };
 };
@@ -55,25 +53,29 @@ bool EnvEnabled(const char* name)
     return value == nullptr || std::string_view(value) != "0";
 }
 
-bool DisplayCapEnabled()
-{
-    static const bool enabled = EnvEnabled("WALLPAPER_MACHINE_DISPLAY_CAP_TEXTURES");
-    return enabled;
-}
-
 bool Trim2DMipmapsEnabled()
 {
     static const bool enabled = EnvEnabled("WALLPAPER_MACHINE_TRIM_2D_MIPMAPS");
     return enabled;
 }
 
-bool AstcCompressionEnabled()
+std::atomic<bool> g_scene_texture_compression { false };
+
+int EnvTriState(const char* name)
 {
-    static const bool enabled = EnvEnabled("WALLPAPER_MACHINE_ASTC_TEXTURES");
-    return enabled;
+    const char* value = std::getenv(name);
+    if (value == nullptr) return -1;
+    const std::string_view text(value);
+    return text == "1" ? 1 : text == "0" ? 0 : -1;
 }
 
-ImageDataPtr AllocateRescaledImageBytes(std::size_t bytes)
+std::atomic<int>& AstcOverrideSwitch()
+{
+    static std::atomic<int> forced { EnvTriState("WALLPAPER_MACHINE_ASTC_TEXTURES") };
+    return forced;
+}
+
+ImageDataPtr AllocateTextureStagingBytes(std::size_t bytes)
 {
     if (bytes == 0) return {};
 #ifdef __APPLE__
@@ -87,18 +89,6 @@ ImageDataPtr AllocateRescaledImageBytes(std::size_t bytes)
     }
 #endif
     return ImageDataPtr(new (std::nothrow) uint8_t[bytes], [](uint8_t* ptr) { delete[] ptr; });
-}
-
-std::size_t Rgba8MipLevelLimit(uint32_t width, uint32_t height)
-{
-    std::size_t levels = 1;
-    for (uint32_t side = std::max(width, height); side > 1; side >>= 1) ++levels;
-    return levels;
-}
-
-bool HasValidTargetExtent(uint32_t target_w, uint32_t target_h)
-{
-    return target_w > 0 && target_h > 0;
 }
 
 bool HasValidRgba8Base(const Image::Slot& slot)
@@ -119,43 +109,8 @@ vImage_Buffer MakeVImageBuf(void* data, uint32_t w, uint32_t h)
                            static_cast<vImagePixelCount>(w), static_cast<std::size_t>(w) * 4u };
 }
 
-bool EnsureScaleTempBuffer(const vImage_Buffer& src, const vImage_Buffer& dst,
-                           RescaleScratch& scratch)
+struct AstcMmapConsumerBuf
 {
-    const ssize_t needed = vImageScale_ARGB8888(
-        &src, &dst, nullptr, kvImageHighQualityResampling | kvImageGetTempBufferSize);
-    if (needed < 0) return false;
-    const std::size_t bytes = static_cast<std::size_t>(needed);
-    if (bytes <= scratch.cap) return true;
-    scratch.buf = AllocateRescaledImageBytes(bytes);
-    if (! scratch.buf) return false;
-    scratch.cap = bytes;
-    return true;
-}
-
-bool ScaleRgba8Level(const ImageData& src, PixelSize dst_size, ImageData& dst,
-                     RescaleScratch& scratch)
-{
-    const std::size_t dst_bytes = static_cast<std::size_t>(dst_size.w) * dst_size.h * 4u;
-    ImageDataPtr      dst_data  = AllocateRescaledImageBytes(dst_bytes);
-    if (! dst_data) return false;
-    vImage_Buffer src_buf = MakeVImageBuf(src.data.get(), static_cast<uint32_t>(src.width),
-                                          static_cast<uint32_t>(src.height));
-    vImage_Buffer dst_buf = MakeVImageBuf(dst_data.get(), dst_size.w, dst_size.h);
-    if (! EnsureScaleTempBuffer(src_buf, dst_buf, scratch)) return false;
-    if (vImageScale_ARGB8888(&src_buf, &dst_buf, scratch.buf.get(),
-                             kvImageHighQualityResampling) != kvImageNoError) {
-        return false;
-    }
-    dst.width  = static_cast<i32>(dst_size.w);
-    dst.height = static_cast<i32>(dst_size.h);
-    dst.depth  = 1;
-    dst.size   = static_cast<isize>(dst_bytes);
-    dst.data   = std::move(dst_data);
-    return true;
-}
-
-struct AstcMmapConsumerBuf {
     uint8_t*    data { nullptr };
     std::size_t capacity { 0 };
     std::size_t size { 0 };
@@ -183,7 +138,7 @@ bool VerticalFlipRgba8(const ImageData& src, ImageDataPtr& out)
     const std::size_t h         = static_cast<std::size_t>(src.height);
     const std::size_t src_bytes = w * h * 4u;
     if (src.size < static_cast<isize>(src_bytes)) return false;
-    out = AllocateRescaledImageBytes(src_bytes);
+    out = AllocateTextureStagingBytes(src_bytes);
     if (! out) return false;
     vImage_Buffer src_vbuf = MakeVImageBuf(src.data.get(), static_cast<uint32_t>(w),
                                            static_cast<uint32_t>(h));
@@ -212,15 +167,15 @@ bool WriteCGImageAsAstc(CGImageRef cgImg, AstcMmapConsumerBuf& cbuf)
 {
     CGDataConsumerCallbacks callbacks {};
     callbacks.putBytes            = AstcConsumerPutBytes;
-    CGDataConsumerRef    consumer = CGDataConsumerCreate(&cbuf, &callbacks);
-    CGImageDestinationRef dest    = consumer != nullptr
+    CGDataConsumerRef     consumer = CGDataConsumerCreate(&cbuf, &callbacks);
+    CGImageDestinationRef dest     = consumer != nullptr
         ? CGImageDestinationCreateWithDataConsumer(consumer, CFSTR("org.khronos.astc"), 1, nil)
         : nullptr;
     bool ok = false;
     if (dest != nullptr) {
         NSDictionary* opts = @{
             (__bridge NSString*)kCGImagePropertyASTCBlockSize : @(0x44),
-            (__bridge NSString*)kCGImageDestinationLossyCompressionQuality : @(0.75),
+            (__bridge NSString*)kCGImageDestinationLossyCompressionQuality : @(1.0),
         };
         CGImageDestinationAddImage(dest, cgImg, (__bridge CFDictionaryRef)opts);
         ok = CGImageDestinationFinalize(dest);
@@ -261,7 +216,7 @@ bool CopyAstcPayload(const AstcMmapConsumerBuf& cbuf, std::size_t payload_bytes,
 {
     if (cbuf.overflow || cbuf.size != 16u + payload_bytes) return false;
     if (! ValidAstcHeader(cbuf.data)) return false;
-    ImageDataPtr payload = AllocateRescaledImageBytes(payload_bytes);
+    ImageDataPtr payload = AllocateTextureStagingBytes(payload_bytes);
     if (! payload) return false;
     std::memcpy(payload.get(), cbuf.data + 16u, payload_bytes);
     dst.data = std::move(payload);
@@ -275,10 +230,10 @@ bool EncodeLevelToAstc4x4(const ImageData& src_level, ImageData& dst_level)
     ImageDataPtr flipped;
     if (! VerticalFlipRgba8(src_level, flipped)) return false;
 
-    const PixelSize   sz            { static_cast<uint32_t>(src_level.width),
-                                      static_cast<uint32_t>(src_level.height) };
+    const PixelSize   sz { static_cast<uint32_t>(src_level.width),
+                           static_cast<uint32_t>(src_level.height) };
     const std::size_t payload_bytes = ((sz.w + 3u) / 4u) * ((sz.h + 3u) / 4u) * 16u;
-    ImageDataPtr      consumer_mem  = AllocateRescaledImageBytes(16u + payload_bytes + 4096u);
+    ImageDataPtr      consumer_mem  = AllocateTextureStagingBytes(16u + payload_bytes + 4096u);
     if (! consumer_mem) return false;
 
     AstcMmapConsumerBuf cbuf { consumer_mem.get(), 16u + payload_bytes + 4096u, 0, false };
@@ -351,7 +306,7 @@ bool ReadAstcLevel(std::ifstream& in, const ImageData& orig, ImageData& out_leve
         ((static_cast<std::size_t>(lhdr[0]) + 3u) / 4u) *
         ((static_cast<std::size_t>(lhdr[1]) + 3u) / 4u) * 16u;
     if (lhdr[2] != expected_len) return false;
-    ImageDataPtr buf = AllocateRescaledImageBytes(expected_len);
+    ImageDataPtr buf = AllocateTextureStagingBytes(expected_len);
     if (! buf) return false;
     if (! in.read(reinterpret_cast<char*>(buf.get()), static_cast<std::streamsize>(expected_len))) {
         return false;
@@ -579,13 +534,11 @@ bool PassSamplesKey(const ScenePassDescription& desc, std::string_view key)
 
 bool AstcEnvironmentAllows(const StaticImagePrepContext& ctx)
 {
-    if (! AstcCompressionEnabled()) return false;
-    if (ctx.device == nil || ! [ctx.device supportsFamily:MTLGPUFamilyApple2]) return false;
-    if (ctx.scene.resolution != SceneResolution::Display || ctx.scene.display_sized) return false;
-    return ctx.output_width >= 1024 && ctx.output_height >= 640;
+    if (! EffectiveSceneTextureCompressionEnabled()) return false;
+    return ctx.device != nil && [ctx.device supportsFamily:MTLGPUFamilyApple2];
 }
 
-bool AstcFormatAndSizeAllows(const StaticImagePrepContext& ctx, const Image::Slot& slot,
+bool AstcFormatAndSizeAllows(std::string_view key, const Image::Slot& slot,
                              MTLPixelFormat format)
 {
     if (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatRGBA8Unorm_sRGB) {
@@ -593,7 +546,7 @@ bool AstcFormatAndSizeAllows(const StaticImagePrepContext& ctx, const Image::Slo
     }
     if (slot.width < 256 || slot.height < 256) return false;
     const int64_t area = static_cast<int64_t>(slot.width) * static_cast<int64_t>(slot.height);
-    return area >= 512LL * 512LL && IsAstcCandidateKey(ctx.key);
+    return area >= 512LL * 512LL && IsAstcCandidateKey(key);
 }
 
 bool MipTrimmingApplies(const StaticImagePrepContext& ctx, const Image::Slot& slot)
@@ -604,113 +557,37 @@ bool MipTrimmingApplies(const StaticImagePrepContext& ctx, const Image::Slot& sl
     return slot.width > 0 && slot.height > 0;
 }
 
-bool AuthoredSizeExceedsCapThreshold(int32_t base_w, int32_t base_h)
-{
-    if (std::max(base_w, base_h) < 1024) return false;
-    return static_cast<int64_t>(base_w) * static_cast<int64_t>(base_h) >= 1024LL * 512LL;
-}
-
 bool IsStaticRgba8Image(const StaticImagePrepContext& ctx, const Image::Slot& slot)
 {
     if (ctx.is_sprite || ctx.image.header.isVideo) return false;
     return ctx.image.header.format == TextureFormat::RGBA8 && slot.depth <= 1;
 }
 
-void TryDisplayRescaleSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
-                           StaticImagePrepResult& result);
-
-bool HasPositiveMapExtent(const ImageHeader& hdr)
-{
-    return hdr.mapWidth > 0 && hdr.mapHeight > 0;
-}
-
-bool HasPositiveHeaderExtent(const ImageHeader& hdr)
-{
-    return hdr.width > 0 && hdr.height > 0;
-}
-
-PixelSize AuthoredExtent(const Image& image, const Image::Slot& slot)
-{
-    const auto& hdr = image.header;
-    if (! hdr.mipmap_larger && HasPositiveMapExtent(hdr)) {
-        return PixelSize { static_cast<uint32_t>(hdr.mapWidth),
-                           static_cast<uint32_t>(hdr.mapHeight) };
-    }
-    const int32_t w = hdr.width > 0 ? hdr.width : slot.width;
-    const int32_t h = hdr.height > 0 ? hdr.height : slot.height;
-    return PixelSize { static_cast<uint32_t>(w), static_cast<uint32_t>(h) };
-}
-
-PixelSize ClampTargetToSlot(PixelSize target, const Image::Slot& slot)
-{
-    const uint32_t sw = static_cast<uint32_t>(slot.width);
-    const uint32_t sh = static_cast<uint32_t>(slot.height);
-    return PixelSize { std::min(target.w, sw), std::min(target.h, sh) };
-}
-
-bool SlotShrinksForTarget(const Image::Slot& slot, PixelSize target)
-{
-    if (target.w < static_cast<uint32_t>(slot.width)) return true;
-    return target.h < static_cast<uint32_t>(slot.height);
-}
-
-bool HasPaddedMapExtent(const ImageHeader& hdr)
-{
-    if (! hdr.mipmap_larger || ! HasPositiveHeaderExtent(hdr)) return false;
-    return HasPositiveMapExtent(hdr);
-}
-
-uint32_t ScaleAxis(int32_t map_dim, uint32_t new_dim, int32_t full_dim)
-{
-    const double scaled = static_cast<double>(map_dim) *
-                          (static_cast<double>(new_dim) / static_cast<double>(full_dim));
-    return static_cast<uint32_t>(std::max<long>(1, std::lround(scaled)));
-}
-
-RescaledTextureExtent ComputeRescaledExtent(const ImageHeader& header, PixelSize new_size)
-{
-    if (! HasPaddedMapExtent(header)) {
-        return RescaledTextureExtent { new_size.w, new_size.h, new_size.w, new_size.h };
-    }
-    return RescaledTextureExtent {
-        new_size.w,
-        new_size.h,
-        ScaleAxis(header.mapWidth, new_size.w, header.width),
-        ScaleAxis(header.mapHeight, new_size.h, header.height),
-    };
-}
-
-void TryDisplayRescaleSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
-                           StaticImagePrepResult& result)
-{
-    if (! DisplayCapEnabled()) return;
-    const auto target = ComputeDisplayRescaleTarget(ctx.image, slot, ctx.display_cover_scale);
-    if (! target) return;
-    if (! RescaleRgba8SlotTo(slot, target->first, target->second, slot.mipmaps.size())) return;
-    result.rescaled_extent = ComputeRescaledExtent(ctx.image.header, { target->first, target->second });
-}
-
 void TryAstcCompressSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
                          StaticImagePrepResult& result)
 {
-    if (! AstcEnvironmentAllows(ctx) || ! AstcFormatAndSizeAllows(ctx, slot, result.format)) {
-        return;
-    }
-#ifdef __APPLE__
-    if (! CompressRgba8SlotToAstc4x4(slot, ctx.cache_root)) return;
-    result.format = (result.format == MTLPixelFormatRGBA8Unorm_sRGB)
-                        ? MTLPixelFormatASTC_4x4_sRGB
-                        : MTLPixelFormatASTC_4x4_LDR;
-    result.bytes_per_pixel = 0;
-    result.block_bytes     = 16;
-#else
-    (void)ctx;
-    (void)slot;
-    (void)result;
-#endif
+    if (! AstcEnvironmentAllows(ctx)) return;
+    if (! AstcFormatAndSizeAllows(ctx.key, slot, result.format)) return;
+    (void)TryEncodeAstcSlot(ctx.device, slot, result.format, ctx.cache_root, slot, result);
 }
 
 } // namespace
+
+void SetMetalSceneTextureCompressionEnabled(bool enabled)
+{
+    g_scene_texture_compression.store(enabled, std::memory_order_relaxed);
+}
+
+bool MetalSceneTextureCompressionEnabled()
+{
+    return g_scene_texture_compression.load(std::memory_order_relaxed);
+}
+
+bool EffectiveSceneTextureCompressionEnabled()
+{
+    const int forced = AstcOverrideSwitch().load(std::memory_order_relaxed);
+    return forced >= 0 ? forced == 1 : g_scene_texture_compression.load(std::memory_order_relaxed);
+}
 
 bool IsAstcCandidateKey(std::string_view key)
 {
@@ -734,7 +611,7 @@ std::filesystem::path AstcDiskCachePath(const Image::Slot& slot, std::string_vie
     if (slot.mipmaps[0].data == nullptr) return {};
     CC_SHA256_CTX ctx;
     CC_SHA256_Init(&ctx);
-    const char tag[] = "WMA4v1";
+    const char tag[] = "WMA4v2";
     CC_SHA256_Update(&ctx, tag, sizeof(tag) - 1);
     const uint32_t meta[3] = {
         static_cast<uint32_t>(slot.width),
@@ -745,72 +622,12 @@ std::filesystem::path AstcDiskCachePath(const Image::Slot& slot, std::string_vie
     FeedSlotMipsToSha256(ctx, slot);
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Final(digest, &ctx);
-    return std::filesystem::path(cache_root) / "astc4x4-v1" / (HexDigestPrefix(digest) + ".astcbin");
+    return std::filesystem::path(cache_root) / "astc4x4-v2" / (HexDigestPrefix(digest) + ".astcbin");
 #else
     (void)slot;
     (void)cache_root;
     return {};
 #endif
-}
-
-bool RescaleRgba8SlotTo(Image::Slot& slot, uint32_t target_w, uint32_t target_h,
-                        std::size_t target_levels)
-{
-#ifdef __APPLE__
-    if (! HasValidTargetExtent(target_w, target_h) || ! HasValidRgba8Base(slot)) return false;
-    const std::size_t      levels =
-        target_levels > 1 ? std::min(target_levels, Rgba8MipLevelLimit(target_w, target_h)) : 1u;
-    std::vector<ImageData> new_mipmaps(levels);
-    RescaleScratch         scratch {};
-    if (! ScaleRgba8Level(slot.mipmaps[0], { target_w, target_h }, new_mipmaps[0], scratch)) {
-        return false;
-    }
-    for (std::size_t level = 1; level < levels; ++level) {
-        const auto&     prev = new_mipmaps[level - 1];
-        const PixelSize next { std::max<uint32_t>(1u, static_cast<uint32_t>(prev.width) >> 1),
-                               std::max<uint32_t>(1u, static_cast<uint32_t>(prev.height) >> 1) };
-        if (! ScaleRgba8Level(prev, next, new_mipmaps[level], scratch)) return false;
-    }
-    slot.width   = static_cast<i32>(target_w);
-    slot.height  = static_cast<i32>(target_h);
-    slot.mipmaps = std::move(new_mipmaps);
-    return true;
-#else
-    (void)slot;
-    (void)target_w;
-    (void)target_h;
-    (void)target_levels;
-    return false;
-#endif
-}
-
-PixelSize ScaledExtent(PixelSize base, double scale)
-{
-    const long rw = std::lround(static_cast<double>(base.w) * scale);
-    const long rh = std::lround(static_cast<double>(base.h) * scale);
-    return PixelSize { static_cast<uint32_t>(std::max<long>(1, rw)),
-                       static_cast<uint32_t>(std::max<long>(1, rh)) };
-}
-
-bool ValidRescaleInput(const Image::Slot& slot, double tex_scale)
-{
-    if (tex_scale >= 0.99 || slot.depth > 1) return false;
-    return slot.width > 0 && slot.height > 0;
-}
-
-std::optional<std::pair<uint32_t, uint32_t>> ComputeDisplayRescaleTarget(const Image&       image,
-                                                                         const Image::Slot& slot,
-                                                                         double             tex_scale)
-{
-    if (! ValidRescaleInput(slot, tex_scale)) return std::nullopt;
-    const PixelSize base = AuthoredExtent(image, slot);
-    if (! AuthoredSizeExceedsCapThreshold(static_cast<int32_t>(base.w),
-                                          static_cast<int32_t>(base.h))) {
-        return std::nullopt;
-    }
-    const PixelSize target = ClampTargetToSlot(ScaledExtent(base, tex_scale), slot);
-    if (! SlotShrinksForTarget(slot, target)) return std::nullopt;
-    return std::pair<uint32_t, uint32_t> { target.w, target.h };
 }
 
 bool HasDynamicTransformDemand(const Scene& scene)
@@ -862,11 +679,39 @@ Image::Slot BorrowImageSlot(const Image::Slot& src)
     return copy;
 }
 
+bool TryEncodeAstcSlot(id<MTLDevice> device, const Image::Slot& src,
+                       MTLPixelFormat base_format, std::string_view cache_root,
+                       Image::Slot& out_slot, StaticImagePrepResult& out_res)
+{
+#ifdef __APPLE__
+    if (device == nil || ! [device supportsFamily:MTLGPUFamilyApple2]) return false;
+    if (base_format != MTLPixelFormatRGBA8Unorm &&
+        base_format != MTLPixelFormatRGBA8Unorm_sRGB) {
+        return false;
+    }
+    if (&out_slot != &src) out_slot = BorrowImageSlot(src);
+    if (! CompressRgba8SlotToAstc4x4(out_slot, cache_root)) return false;
+    out_res.format          = (base_format == MTLPixelFormatRGBA8Unorm_sRGB)
+                                  ? MTLPixelFormatASTC_4x4_sRGB
+                                  : MTLPixelFormatASTC_4x4_LDR;
+    out_res.bytes_per_pixel = 0;
+    out_res.block_bytes     = 16;
+    return true;
+#else
+    (void)device;
+    (void)src;
+    (void)base_format;
+    (void)cache_root;
+    (void)out_slot;
+    (void)out_res;
+    return false;
+#endif
+}
+
 void PrepareStaticImageSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
                             StaticImagePrepResult& result)
 {
     if (! IsStaticRgba8Image(ctx, slot)) return;
-    TryDisplayRescaleSlot(ctx, slot, result);
     const std::size_t desired_levels = ComputeDesiredMipLevels(ctx, slot);
     if (desired_levels < slot.mipmaps.size()) slot.mipmaps.resize(desired_levels);
     TryAstcCompressSlot(ctx, slot, result);

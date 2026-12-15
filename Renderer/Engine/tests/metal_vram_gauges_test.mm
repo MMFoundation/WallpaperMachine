@@ -10,6 +10,7 @@
 
 #include "Core/RendererCounters.hpp"
 #include "MetalRender/MetalRender.hpp"
+#include "MetalRender/MetalTextureCompression.hpp"
 #include "Scene/MetalRender/MetalSharedImages.hpp"
 #include "Scene/MetalRender/MetalTextureOptimize.hpp"
 #include "Scene/Scene.h"
@@ -171,21 +172,26 @@ TEST(MetalVramGauges, TrackCompileResizeAndStayStableAcrossDraws)
     render.SetCounters(nullptr);
 }
 
-TEST(MetalVramGauges, DisplayModeCompressesStaticRgbaTexturesToAstcAndExcludesNormals)
+struct RestoreTextureCompression {
+    bool prev { wallpaper::metal::MetalSceneTextureCompressionEnabled() };
+    explicit RestoreTextureCompression(bool enabled)
+    {
+        wallpaper::metal::SetMetalSceneTextureCompressionEnabled(enabled);
+    }
+    ~RestoreTextureCompression() { wallpaper::metal::SetMetalSceneTextureCompressionEnabled(prev); }
+};
+
+TEST(MetalVramGauges, SceneTextureCompressionDefaultsOffAndCompressesOptInExcludingNormals)
 {
     WE_SKIP_WITHOUT_METAL();
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (! [device supportsFamily:MTLGPUFamilyApple2]) {
         GTEST_SKIP() << "ASTC 4x4 requires Apple2 GPU family";
     }
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
-    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
+    EXPECT_FALSE(wallpaper::metal::MetalSceneTextureCompressionEnabled());
+    RestoreDisplayResolution restore_resolution;
 
-    const auto run_texture = [](const std::string& tex_name) -> uint64_t {
-        ScenePackage package;
+    const auto populate_package = [](ScenePackage& package, const std::string& tex_name) {
         Image        image { 512, 512, std::vector<uint8_t>(512u * 512u * 4u, 180) };
         TexOptions   opts;
         opts.point_sampling = false;
@@ -199,7 +205,11 @@ TEST(MetalVramGauges, DisplayModeCompressesStaticRgbaTexturesToAstcAndExcludesNo
         general.canvas_height = 640;
         package.SetProject();
         package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+    };
 
+    const auto measure_texture = [&](const std::string& tex_name) -> uint64_t {
+        ScenePackage package;
+        populate_package(package, tex_name);
         GpuSceneOptions options;
         options.width        = 1024;
         options.height       = 640;
@@ -214,55 +224,47 @@ TEST(MetalVramGauges, DisplayModeCompressesStaticRgbaTexturesToAstcAndExcludesNo
         return after > before ? (after - before) : 0u;
     };
 
-    const uint64_t albedo_bytes = run_texture("pr4_astc_albedo_512");
-    const uint64_t normal_bytes = run_texture("pr4_astc_normal_512");
-    // 512x512 RGBA8 = 1,048,576 bytes; ASTC 4x4 = 262,144 bytes (4x reduction).
-    EXPECT_EQ(albedo_bytes, 262144u);
-    EXPECT_EQ(normal_bytes, 1048576u);
-}
+    // Off by default: static RGBA8 textures remain uncompressed (512x512 RGBA8 = 1,048,576 bytes).
+    EXPECT_EQ(measure_texture("pr4_off_albedo_512"), 1048576u);
 
-TEST(MetalVramGauges, DisplayModeScalesAuthorRenderTargetsToDisplayCover)
-{
-    WE_SKIP_WITHOUT_METAL();
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
+    {
+        const RestoreTextureCompression enable_astc(true);
+        const uint64_t albedo_bytes = measure_texture("pr4_astc_albedo_512");
+        const uint64_t normal_bytes = measure_texture("pr4_astc_normal_512");
+        // 512x512 RGBA8 = 1,048,576 bytes; ASTC 4x4 = 262,144 bytes (4x reduction).
+        EXPECT_EQ(albedo_bytes, 262144u);
+        EXPECT_EQ(normal_bytes, 1048576u);
+    }
 
-    const auto measure_targets = [](wallpaper::SceneResolution res) -> uint64_t {
-        wallpaper::SetSceneResolution(res);
-        ScenePackage package;
-        Image        image { 256, 256, std::vector<uint8_t>(256u * 256u * 4u, 150) };
-        const std::string tex  = package.AddTexture("bg", image);
-        const std::string tint = package.AddTintEffect("tint");
-        ImageLayer        layer;
-        layer.model   = package.AddImageModel("bg", tex);
-        layer.origin  = { 1920.0f, 1080.0f, 0.0f };
-        layer.size    = { 3840.0f, 2160.0f };
-        layer.effects = { EffectUse(tint, { { "tint", "1 0.9 0.8" } }) };
-        SceneGeneral general;
-        general.canvas_width  = 3840;
-        general.canvas_height = 2160;
-        package.SetProject();
-        package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+    // Live toggle on a running scene: off -> on -> off swaps textures without recompiling.
+    ScenePackage    live_pkg;
+    populate_package(live_pkg, "pr4_live_toggle_albedo_512");
+    GpuSceneOptions options;
+    options.width        = 1024;
+    options.height       = 640;
+    options.render_scale = 1.0;
 
-        GpuSceneOptions options;
-        options.width        = 1920;
-        options.height       = 1080;
-        options.render_scale = 1.0;
+    const uint64_t base_before = wallpaper::metal::SharedImageCache::shared().liveBytes();
+    GpuScene       live_scene(live_pkg, options);
+    ASSERT_TRUE(live_scene.ok()) << live_scene.error();
+    ASSERT_TRUE(live_scene.Step(2));
+    const auto baseline_pixels = live_scene.Picture().rgba;
+    ASSERT_FALSE(baseline_pixels.empty());
+    const uint64_t off_bytes = wallpaper::metal::SharedImageCache::shared().liveBytes() - base_before;
+    EXPECT_EQ(off_bytes, 1048576u);
 
-        GpuScene scene(package, options);
-        EXPECT_TRUE(scene.ok()) << scene.error();
-        EXPECT_TRUE(scene.Step(2));
-        EXPECT_FALSE(scene.Picture().rgba.empty());
-        return scene.renderer().RenderTargetBytes();
-    };
+    {
+        const RestoreTextureCompression enable_astc(true);
+        ASSERT_TRUE(live_scene.Step(1));
+        EXPECT_FALSE(live_scene.Picture().rgba.empty());
+        const uint64_t on_bytes = wallpaper::metal::SharedImageCache::shared().liveBytes() - base_before;
+        EXPECT_EQ(on_bytes, 262144u);
+    }
 
-    const uint64_t canvas_rt_bytes  = measure_targets(wallpaper::SceneResolution::Canvas);
-    const uint64_t display_rt_bytes = measure_targets(wallpaper::SceneResolution::Display);
-    EXPECT_GT(canvas_rt_bytes, 0u);
-    EXPECT_GT(display_rt_bytes, 0u);
-    EXPECT_LT(display_rt_bytes * 2u, canvas_rt_bytes);
+    ASSERT_TRUE(live_scene.Step(1));
+    const uint64_t restored_bytes = wallpaper::metal::SharedImageCache::shared().liveBytes() - base_before;
+    EXPECT_EQ(restored_bytes, 1048576u);
+    EXPECT_EQ(live_scene.Picture().rgba, baseline_pixels);
 }
 
 TEST(MetalVramGauges, AstcKeyExclusionsAndMultiMipCacheDigest)
@@ -299,126 +301,9 @@ TEST(MetalVramGauges, AstcKeyExclusionsAndMultiMipCacheDigest)
     };
     const auto s1 = make_two_mip_slot(10);
     const auto s2 = make_two_mip_slot(200);
-    EXPECT_NE(AstcDiskCachePath(s1, "/tmp/astc-cache-test"),
-              AstcDiskCachePath(s2, "/tmp/astc-cache-test"));
-}
-
-TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndPreservesPaddedExtent)
-{
-    WE_SKIP_WITHOUT_METAL();
-    wallpaper::Image authored;
-    authored.header.width  = 3840;
-    authored.header.height = 2160;
-    wallpaper::Image::Slot pre_downscaled;
-    pre_downscaled.width  = 1920;
-    pre_downscaled.height = 1080;
-    EXPECT_FALSE(wallpaper::metal::ComputeDisplayRescaleTarget(authored, pre_downscaled, 0.5)
-                     .has_value());
-    wallpaper::Image::Slot full_slot;
-    full_slot.width  = 3840;
-    full_slot.height = 2160;
-    const auto target = wallpaper::metal::ComputeDisplayRescaleTarget(authored, full_slot, 0.5);
-    ASSERT_TRUE(target.has_value());
-    EXPECT_EQ(target->first, 1920u);
-    EXPECT_EQ(target->second, 1080u);
-
-    // Unpadded container whose nominal header (2048x2048) exceeds level-0 (1024x1600):
-    // must scale map extent (768x1200), never enlarge width toward nominal 1536.
-    wallpaper::Image unpadded;
-    unpadded.header.width         = 2048;
-    unpadded.header.height        = 2048;
-    unpadded.header.mapWidth      = 1024;
-    unpadded.header.mapHeight     = 1600;
-    unpadded.header.mipmap_larger = false;
-    wallpaper::Image::Slot unpadded_slot;
-    unpadded_slot.width  = 1024;
-    unpadded_slot.height = 1600;
-    const auto unpadded_target =
-        wallpaper::metal::ComputeDisplayRescaleTarget(unpadded, unpadded_slot, 0.75);
-    ASSERT_TRUE(unpadded_target.has_value());
-    EXPECT_EQ(unpadded_target->first, 768u);
-    EXPECT_EQ(unpadded_target->second, 1200u);
-
-    // Padded texture (1920x1080 packed in 2048x2048 POT): PrepareStaticImageSlot preserves
-    // the scaled map extent (960x540) inside rescaled_extent for shader uniforms.
-    wallpaper::Image padded;
-    padded.header.width         = 2048;
-    padded.header.height        = 2048;
-    padded.header.mapWidth      = 1920;
-    padded.header.mapHeight     = 1080;
-    padded.header.mipmap_larger = true;
-    padded.header.format        = wallpaper::TextureFormat::RGBA8;
-    wallpaper::Image::Slot padded_slot;
-    padded_slot.width  = 2048;
-    padded_slot.height = 2048;
-    wallpaper::ImageData padded_lvl;
-    padded_lvl.width  = 2048;
-    padded_lvl.height = 2048;
-    padded_lvl.size   = 2048 * 2048 * 4;
-    padded_lvl.data   = wallpaper::ImageDataPtr(new uint8_t[padded_lvl.size](),
-                                                [](uint8_t* p) { delete[] p; });
-    padded_slot.mipmaps.push_back(std::move(padded_lvl));
-    wallpaper::Scene                          dummy_scene;
-    std::vector<wallpaper::metal::ScenePassDescription> dummy_descs;
-    wallpaper::metal::StaticImagePrepContext prep_ctx {
-        dummy_scene, "padded_mask", dummy_descs, nil, padded, 0.5, 1920, 1080, false, {},
-    };
-    wallpaper::metal::StaticImagePrepResult prep_res {};
-    wallpaper::metal::PrepareStaticImageSlot(prep_ctx, padded_slot, prep_res);
-    ASSERT_TRUE(prep_res.rescaled_extent.has_value());
-    EXPECT_EQ(prep_res.rescaled_extent->tex_w, 1024u);
-    EXPECT_EQ(prep_res.rescaled_extent->tex_h, 1024u);
-    EXPECT_EQ(prep_res.rescaled_extent->map_w, 960u);
-    EXPECT_EQ(prep_res.rescaled_extent->map_h, 540u);
-}
-
-TEST(MetalVramGauges, DisplayRescaleUpdatesTexelUniform)
-{
-    WE_SKIP_WITHOUT_METAL();
-    struct RestoreResolution {
-        wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
-        ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
-    } restore_resolution;
-    wallpaper::SetSceneResolution(wallpaper::SceneResolution::Display);
-
-    ScenePackage package;
-    package.AddShader("texel_probe", StandardVertexShader(),
-                      "varying vec2 v_TexCoord;\n"
-                      "uniform sampler2D g_Texture0;\n"
-                      "uniform vec4 g_Texture0Texel;\n"
-                      "void main() {\n"
-                      "    vec4 c = texSample2D(g_Texture0, v_TexCoord);\n"
-                      "    gl_FragColor = vec4(g_Texture0Texel.z / 2048.0, c.a * 0.0 + 1.0, 0.0, 1.0);\n"
-                      "}\n");
-    Image             large { 2048, 2048, std::vector<uint8_t>(2048u * 2048u * 4u, 200) };
-    const std::string tex = package.AddTexture("big_static_tex", large);
-    ModelOptions      mopts;
-    mopts.shader   = "texel_probe";
-    mopts.blending = "disabled";
-    ImageLayer layer;
-    layer.model  = package.AddImageModel("probe_quad", tex, mopts);
-    layer.origin = { 1920.0f, 1080.0f, 0.0f };
-    layer.size   = { 3840.0f, 2160.0f };
-    SceneGeneral general;
-    general.canvas_width  = 3840;
-    general.canvas_height = 2160;
-    package.SetProject();
-    package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
-
-    GpuSceneOptions options;
-    options.width        = 1920;
-    options.height       = 1080;
-    options.render_scale = 1.0;
-
-    GpuScene scene(package, options);
-    ASSERT_TRUE(scene.ok()) << scene.error();
-    ASSERT_TRUE(scene.Step(2));
-    const Image pic = scene.Picture();
-    ASSERT_FALSE(pic.empty());
-    // Rescaled from 2048 to 1024: g_Texture0Texel.z / 2048.0 == 0.5 (~128), not 1.0 (255).
-    const uint8_t red = pic.rgba[0];
-    EXPECT_GE(red, 115);
-    EXPECT_LE(red, 140);
+    const auto p1 = AstcDiskCachePath(s1, "/tmp/astc-cache-test");
+    EXPECT_EQ(p1.parent_path().filename(), "astc4x4-v2");
+    EXPECT_NE(p1, AstcDiskCachePath(s2, "/tmp/astc-cache-test"));
 }
 
 TEST(MetalVramGauges, ProjectedMipFootprintPreservesMipsForSmallCard)
@@ -455,18 +340,19 @@ TEST(MetalVramGauges, BorrowAndPrepareStaticSlotLeavesParsedSourceUntouched)
     std::memset(lvl.data.get(), 180, static_cast<std::size_t>(lvl.size));
     source_slot.mipmaps.push_back(std::move(lvl));
 
-    wallpaper::Scene dummy_scene;
+    const RestoreTextureCompression enable_astc(true);
+    wallpaper::Scene                          dummy_scene;
     dummy_scene.resolution = wallpaper::SceneResolution::Display;
     std::vector<wallpaper::metal::ScenePassDescription> dummy_descs;
     wallpaper::metal::StaticImagePrepContext prep_ctx {
-        dummy_scene, "borrowed_albedo", dummy_descs, device, source_image, 0.5, 1920, 1080, false, {},
+        dummy_scene, "borrowed_albedo", dummy_descs, device, source_image, 1920, 1080, false, {},
     };
     wallpaper::metal::StaticImagePrepResult prep_res {};
     wallpaper::Image::Slot                  borrowed = wallpaper::metal::BorrowImageSlot(source_slot);
     wallpaper::metal::PrepareStaticImageSlot(prep_ctx, borrowed, prep_res);
 
-    EXPECT_EQ(borrowed.width, 1024);
-    EXPECT_EQ(borrowed.height, 1024);
+    EXPECT_EQ(borrowed.width, 2048);
+    EXPECT_EQ(borrowed.height, 2048);
     if ([device supportsFamily:MTLGPUFamilyApple2]) {
         EXPECT_EQ(prep_res.format, MTLPixelFormatASTC_4x4_LDR);
         EXPECT_EQ(prep_res.block_bytes, 16u);

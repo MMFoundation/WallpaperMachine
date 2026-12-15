@@ -52,9 +52,6 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <cctype>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <charconv>
 #include <chrono>
@@ -1411,15 +1408,6 @@ std::atomic<bool>& TargetSharingSwitch()
     return enabled;
 }
 
-std::atomic<bool>& DisplayScaleAuthorTargetsSwitch()
-{
-    static std::atomic<bool> enabled { [] {
-        const char* value = std::getenv("WALLPAPER_MACHINE_DISPLAY_SCALE_AUTHOR_RTS");
-        return value == nullptr || std::string_view(value) != "0";
-    }() };
-    return enabled;
-}
-
 /// Whether a pass that samples a scene video may be reused while the video's frame is the
 /// one it drew, and a frame that imported no video frame may skip its present. On by
 /// default; `WALLPAPER_MACHINE_VIDEO_REUSE=0` redraws every such pass and presents every
@@ -2418,6 +2406,8 @@ struct MetalRender::Impl
     /// at a frame boundary, before anything is imported, because the demand is
     /// what decides whether a conversion is encoded at all.
     bool                       video_planes_applied { false };
+    /// The scene texture compression setting the currently imported static images used.
+    bool                       texture_compression_applied { false };
     /// Per prepared pass, whether it draws with its plane variant this frame.
     /// Filled after the frame's import, because it depends on the format the
     /// decoder actually produced.
@@ -2698,7 +2688,6 @@ struct MetalRender::Impl
     /// the reuse table and the texture trades are made again exactly as `compile` makes
     /// them, so the frame after it draws what a full compile would have drawn.
     bool resizeTargets(Scene& scene);
-    double displayCoverScale(const Scene& scene) const;
     void resolveTargetSizes(Scene& scene);
     bool usesDisplayFraming(const Scene& scene) const;
     void refreshRasterFraming(Scene& scene);
@@ -2905,11 +2894,8 @@ struct MetalRender::Impl
     id<MTLTexture> importStaticImage(Scene& scene, const std::string& key,
                                      id<MTLSamplerState>* sampler_out, int image_slot);
     void           clearImageCaches();
-    double         effectiveAuthorDisplayScale(const Scene& scene) const;
+    void           refreshStaticImagesForCompressionChange(Scene& scene, bool enabled);
     void           refreshTargetMipLevels(Scene& scene) const;
-    std::unordered_map<std::string, metal::RescaledTextureExtent> rescaled_image_sizes;
-    bool resolveUniformTextureExtent(const ScenePassDescription& desc, std::size_t slot,
-                                     std::array<uint32_t, 4>& out) const;
     /// Names the replaceable images this graph binds. Called once per compiled
     /// graph, because the answer cannot change inside one.
     void collectRuntimeImageKeys(Scene& scene);
@@ -3786,9 +3772,21 @@ id<MTLTexture> MetalRender::Impl::resolveTexture(Scene& scene, const std::string
 
 void MetalRender::Impl::clearImageCaches()
 {
-    rescaled_image_sizes.clear();
     images.clear();
     samplers.clear();
+}
+
+void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bool enabled)
+{
+    texture_compression_applied = enabled;
+    images.clear();
+    cookie_sources_ready = cookie_binding_ready = false;
+    bound_cookie_light = nullptr;
+    light_cookie_texture = nil;
+    light_cookie_sampler = nil;
+    if (! scene.lights.empty()) prepareLightCookies(scene);
+    static_cache.InvalidateAll();
+    present_gate.Invalidate();
 }
 
 id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::string& key,
@@ -3819,14 +3817,11 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
         if (slot.height <= 0) break;
         if (slot.depth > 1 && block_bytes > 0) break;
         metal::StaticImagePrepContext prep_ctx {
-            scene, key, descriptions, device, *parsed, displayCoverScale(scene),
+            scene, key, descriptions, device, *parsed,
             output_width, output_height, is_sprite, pipeline_archive_root,
         };
-        metal::StaticImagePrepResult prep_res { format, bytes_per_pixel, block_bytes, std::nullopt };
+        metal::StaticImagePrepResult prep_res { format, bytes_per_pixel, block_bytes };
         metal::PrepareStaticImageSlot(prep_ctx, slot, prep_res);
-        if (prep_res.rescaled_extent.has_value()) {
-            rescaled_image_sizes.insert_or_assign(key, *prep_res.rescaled_extent);
-        }
         SharedImageRequest request;
         request.device          = device;
         request.name            = key;
@@ -3857,28 +3852,6 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
     return slots[static_cast<std::size_t>(image_slot)];
 }
 
-bool MetalRender::Impl::resolveUniformTextureExtent(const ScenePassDescription& desc,
-                                                    std::size_t slot,
-                                                    std::array<uint32_t, 4>& out) const
-{
-    if ((desc.light_cookie_slots & (1u << slot)) != 0 && light_cookie_texture != nil) {
-        const uint32_t w = static_cast<uint32_t>(light_cookie_texture.width);
-        const uint32_t h = static_cast<uint32_t>(light_cookie_texture.height);
-        out              = { w, h, w, h };
-        return true;
-    }
-    const auto& key = desc.texture_keys[slot];
-    if (key.empty()) return false;
-    if (const auto it = rescaled_image_sizes.find(key); it != rescaled_image_sizes.end()) {
-        out = { it->second.tex_w, it->second.tex_h, it->second.map_w, it->second.map_h };
-        return true;
-    }
-    uint32_t vw = 0, vh = 0;
-    if (! video.owns(key) || ! video.frameSize(key, &vw, &vh)) return false;
-    out = { vw, vh, vw, vh };
-    return true;
-}
-
 id<MTLRenderPipelineState> MetalRender::Impl::pipelineFor(
     const MetalPipelineKey& key, const std::vector<SceneMetalStage>& stages,
     MTLVertexDescriptor* vertex_descriptor)
@@ -3906,28 +3879,6 @@ void MetalRender::SetPipelineArchivePath(std::string_view path)
 /// half-resolution blur buffer at 50% internal scale is therefore a quarter of
 /// the canvas in each axis, which is what makes the two scales compose instead
 /// of one overwriting the other.
-double MetalRender::Impl::displayCoverScale(const Scene& scene) const
-{
-    if (scene.resolution != SceneResolution::Display || scene.display_sized) return 1.0;
-    if (output_width < 1024 || output_height < 640) return 1.0;
-    const Extent2D fallback { std::max<uint32_t>(1, output_width),
-                              std::max<uint32_t>(1, output_height) };
-    const Extent2D source = render::ResolveSceneSourceExtent(scene, fallback);
-    if (source.width == 0 || source.height == 0) return 1.0;
-    const double cover_scale = std::max(
-        static_cast<double>(fallback.width) / static_cast<double>(source.width),
-        static_cast<double>(fallback.height) / static_cast<double>(source.height));
-    return (std::isfinite(cover_scale) && cover_scale > 0.0 && cover_scale < 0.99)
-               ? cover_scale
-               : 1.0;
-}
-
-double MetalRender::Impl::effectiveAuthorDisplayScale(const Scene& scene) const
-{
-    if (! DisplayScaleAuthorTargetsSwitch().load(std::memory_order_relaxed)) return 1.0;
-    return displayCoverScale(scene);
-}
-
 void MetalRender::Impl::refreshTargetMipLevels(Scene& scene) const
 {
     for (auto& [name, target] : scene.renderTargets) {
@@ -3958,7 +3909,6 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
     if (raster_window.Framed()) surface.window = raster_window.size;
     const auto extents = render::ResolveScreenBoundRenderTargetSizes(scene, fallback, surface);
     const auto render_scale = render::ResolveSceneRenderScale(scene);
-    const double author_display_scale = effectiveAuthorDisplayScale(scene);
     raster_width            = std::max(1u, extents.raster.width);
     raster_height           = std::max(1u, extents.raster.height);
 
@@ -4009,7 +3959,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
         } else {
             target->authored_width = int32_t(resolved.size.width);
             target->authored_height = int32_t(resolved.size.height);
-            render::ResolveRenderScaledSize(*target, render_scale * author_display_scale);
+            render::ResolveRenderScaledSize(*target, render_scale);
         }
         if (surface.max_dimension > 0 &&
             (static_cast<uint32_t>(std::max(1, target->width)) > surface.max_dimension ||
@@ -6634,17 +6584,23 @@ void MetalRender::Impl::writeUniforms(Scene& scene, const ScenePassDescription& 
     // ask.
     for (std::size_t i = 0;
          i < desc.texture_keys.size() && i < WE_GLTEX_RESOLUTION_NAMES.size(); ++i) {
-        std::array<uint32_t, 4> ext {};
-        if (! resolveUniformTextureExtent(desc, i, ext)) continue;
+        const auto& key = desc.texture_keys[i];
+        uint32_t width = 0, height = 0;
+        if ((desc.light_cookie_slots & (1u << i)) != 0 && light_cookie_texture != nil) {
+            width = static_cast<uint32_t>(light_cookie_texture.width);
+            height = static_cast<uint32_t>(light_cookie_texture.height);
+        } else {
+            if (key.empty() || !video.owns(key) || !video.frameSize(key, &width, &height)) continue;
+        }
         const std::array<float, 4> resolution {
-            static_cast<float>(ext[0]), static_cast<float>(ext[1]),
-            static_cast<float>(ext[2]), static_cast<float>(ext[3]),
+            static_cast<float>(width), static_cast<float>(height),
+            static_cast<float>(width), static_cast<float>(height),
         };
         write(WE_GLTEX_RESOLUTION_NAMES[i], resolution);
-        if (ext[2] > 0 && ext[3] > 0) {
+        if (width > 0 && height > 0) {
             const std::array<float, 4> texel {
-                1.0f / static_cast<float>(ext[2]), 1.0f / static_cast<float>(ext[3]),
-                static_cast<float>(ext[2]), static_cast<float>(ext[3]),
+                1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height),
+                static_cast<float>(width), static_cast<float>(height),
             };
             write(WE_GLTEX_TEXEL_NAMES[i], texel);
         }
@@ -7578,6 +7534,7 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     video.setPaused(video_paused);
     video.setRate(video_rate);
 
+    texture_compression_applied = metal::EffectiveSceneTextureCompressionEnabled();
     prepared.resize(descriptions.size());
     uint32_t uniform_cursor = 0;
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
@@ -8478,6 +8435,10 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
     if (pImpl->raster_window_stale && ! pImpl->resizeTargets(scene)) {
         pImpl->raster_window_stale = true;
         return false;
+    }
+    const bool texture_compression = metal::EffectiveSceneTextureCompressionEnabled();
+    if (texture_compression != pImpl->texture_compression_applied) {
+        pImpl->refreshStaticImagesForCompressionChange(scene, texture_compression);
     }
     UpdateSceneReflection(scene);
     // The host calls FrameBegin before scripts tick. Shadow cameras must see the

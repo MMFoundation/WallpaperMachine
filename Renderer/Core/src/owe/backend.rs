@@ -364,6 +364,19 @@ impl OweBackend {
         }
     }
 
+    /// Turns ASTC 4x4 texture compression on or off for large uncompressed scene
+    /// textures, process-wide.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EngineError`] if the call unwinds.
+    pub fn set_scene_texture_compression_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        unsafe {
+            UnwindSafeFFI::new("owe_set_scene_texture_compression_enabled")
+                .call(|| sys::owe_set_scene_texture_compression_enabled(enabled))
+        }
+    }
+
     /// Turns MetalFX upscaling of scenes drawn below full resolution on or
     /// off, process-wide.
     ///
@@ -394,6 +407,9 @@ impl OweBackend {
                 self.set_scene_video_plane_sampling_enabled(enabled)
             }
             RendererSwitch::DisplayFraming => self.set_scene_display_framing_enabled(enabled),
+            RendererSwitch::TextureCompression => {
+                self.set_scene_texture_compression_enabled(enabled)
+            }
             RendererSwitch::MetalFxUpscaling => self.set_metalfx_upscaling_enabled(enabled),
         }
     }

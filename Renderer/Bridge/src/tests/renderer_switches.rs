@@ -43,7 +43,7 @@ struct Switch {
 }
 
 /// Every switch, in the order bootstrap pushes them today.
-fn switches() -> [Switch; 5] {
+fn switches() -> [Switch; 6] {
     [
         Switch {
             call: RendererSwitch::SceneOptimization,
@@ -76,6 +76,14 @@ fn switches() -> [Switch; 5] {
             shown: |settings| settings.scene_display_framing_enabled,
             saved: |config| config.experimental.scene_display_framing,
             pushed: FakeEngineFacade::scene_display_framing_calls,
+        },
+        Switch {
+            call: RendererSwitch::TextureCompression,
+            default: false,
+            set: |bridge, on| bridge.set_scene_texture_compression_enabled(on).boxed(),
+            shown: |settings| settings.scene_texture_compression_enabled,
+            saved: |config| config.experimental.scene_texture_compression,
+            pushed: FakeEngineFacade::scene_texture_compression_calls,
         },
         Switch {
             call: RendererSwitch::MetalFxUpscaling,

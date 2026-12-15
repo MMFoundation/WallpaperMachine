@@ -15,7 +15,7 @@ enum RenderingSetting: String, CaseIterable, Sendable {
   case batteryMode, batteryRenderScale, batteryTargetFps, frameRateCap, qualityPreset, renderScale
   case metalFXUpscaling, globalColorAdjustments
   case sceneOptimization, sceneOnDemand
-  case sceneVideoPlaneSampling, sceneDisplayFraming, sceneResolution
+  case sceneVideoPlaneSampling, sceneDisplayFraming, sceneTextureCompression, sceneResolution
   case sceneMSAA, sceneShadows, sceneVolumetrics, sceneReflections, scenePostProcessing
   case lowPowerModeAction, thermalAction, lowBatteryAction
 }
@@ -450,6 +450,13 @@ extension PanelController {
   func setSceneDisplayFraming(_ enabled: Bool) async throws {
     try await change(.sceneDisplayFraming) {
       try await store.setSceneDisplayFramingEnabledAsync(enabled)
+    }
+  }
+
+  /// `sceneTextureCompression` (experimental): running scenes refresh static textures on next draw.
+  func setSceneTextureCompression(_ enabled: Bool) async throws {
+    try await change(.sceneTextureCompression) {
+      try await store.setSceneTextureCompressionEnabledAsync(enabled)
     }
   }
 

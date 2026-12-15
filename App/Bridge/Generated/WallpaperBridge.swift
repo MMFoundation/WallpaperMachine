@@ -1587,6 +1587,23 @@ public protocol WallpaperBridgeProtocol : AnyObject {
     func setSceneResolution(mode: String) async throws  -> BridgeSnapshotBundle
 
     /**
+     * Compresses eligible large uncompressed RGBA8 scene textures to Apple GPU
+     * ASTC 4x4 format and caches them on disk (`astc4x4-v2`).
+     *
+     * Off by default, experimental: reduces texture memory while introducing
+     * slight lossy block compression that may show faintly on fine lines.
+     * Running scenes refresh static textures at their next draw without
+     * recompiling. `WALLPAPER_MACHINE_ASTC_TEXTURES=1` or `=0` overrides it
+     * in the renderer for a measurement.
+     *
+     * # Errors
+     *
+     * Returns an error when the setting cannot be saved or the renderer
+     * rejects the call.
+     */
+    func setSceneTextureCompressionEnabled(enabled: Bool) async throws  -> BridgeSnapshotBundle
+
+    /**
      * Lets a native Metal scene's materials sample a video's NV12 planes
      * directly instead of one pre-converted colour image.
      *
@@ -4087,6 +4104,38 @@ open func setSceneResolution(mode: String)async throws  -> BridgeSnapshotBundle 
                 uniffi_wallpaper_bridge_fn_method_wallpaperbridge_set_scene_resolution(
                     self.uniffiClonePointer(),
                     FfiConverterString.lower(mode)
+                )
+            },
+            pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBridgeSnapshotBundle.lift,
+            errorHandler: FfiConverterTypeBridgeError.lift
+        )
+}
+
+    /**
+     * Compresses eligible large uncompressed RGBA8 scene textures to Apple GPU
+     * ASTC 4x4 format and caches them on disk (`astc4x4-v2`).
+     *
+     * Off by default, experimental: reduces texture memory while introducing
+     * slight lossy block compression that may show faintly on fine lines.
+     * Running scenes refresh static textures at their next draw without
+     * recompiling. `WALLPAPER_MACHINE_ASTC_TEXTURES=1` or `=0` overrides it
+     * in the renderer for a measurement.
+     *
+     * # Errors
+     *
+     * Returns an error when the setting cannot be saved or the renderer
+     * rejects the call.
+     */
+open func setSceneTextureCompressionEnabled(enabled: Bool)async throws  -> BridgeSnapshotBundle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_wallpaper_bridge_fn_method_wallpaperbridge_set_scene_texture_compression_enabled(
+                    self.uniffiClonePointer(),
+                    FfiConverterBool.lower(enabled)
                 )
             },
             pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
@@ -9109,6 +9158,12 @@ public struct BridgeSettingsSnapshot {
      */
     public var sceneDisplayFramingEnabled: Bool
     /**
+     * The saved preference for ASTC 4x4 GPU texture compression in scene
+     * wallpapers. Off by default, experimental. `WALLPAPER_MACHINE_ASTC_TEXTURES`
+     * can override it for a measurement.
+     */
+    public var sceneTextureCompressionEnabled: Bool
+    /**
      * `"display"` or `"canvas"`: how many pixels a 2D scene is rasterized
      * with before the render scale divides them. The saved preference, which
      * every running 2D scene follows; perspective scenes and plain videos
@@ -9238,6 +9293,11 @@ public struct BridgeSettingsSnapshot {
          * whole layout whatever this says.
          */sceneDisplayFramingEnabled: Bool,
         /**
+         * The saved preference for ASTC 4x4 GPU texture compression in scene
+         * wallpapers. Off by default, experimental. `WALLPAPER_MACHINE_ASTC_TEXTURES`
+         * can override it for a measurement.
+         */sceneTextureCompressionEnabled: Bool,
+        /**
          * `"display"` or `"canvas"`: how many pixels a 2D scene is rasterized
          * with before the render scale divides them. The saved preference, which
          * every running 2D scene follows; perspective scenes and plain videos
@@ -9320,6 +9380,7 @@ public struct BridgeSettingsSnapshot {
         self.metalfxUpscalingEnabled = metalfxUpscalingEnabled
         self.sceneVideoPlaneSamplingEnabled = sceneVideoPlaneSamplingEnabled
         self.sceneDisplayFramingEnabled = sceneDisplayFramingEnabled
+        self.sceneTextureCompressionEnabled = sceneTextureCompressionEnabled
         self.sceneResolution = sceneResolution
         self.sceneQuality = sceneQuality
         self.sceneUpdateModes = sceneUpdateModes
@@ -9396,6 +9457,9 @@ extension BridgeSettingsSnapshot: Equatable, Hashable {
             return false
         }
         if lhs.sceneDisplayFramingEnabled != rhs.sceneDisplayFramingEnabled {
+            return false
+        }
+        if lhs.sceneTextureCompressionEnabled != rhs.sceneTextureCompressionEnabled {
             return false
         }
         if lhs.sceneResolution != rhs.sceneResolution {
@@ -9479,6 +9543,7 @@ extension BridgeSettingsSnapshot: Equatable, Hashable {
         hasher.combine(metalfxUpscalingEnabled)
         hasher.combine(sceneVideoPlaneSamplingEnabled)
         hasher.combine(sceneDisplayFramingEnabled)
+        hasher.combine(sceneTextureCompressionEnabled)
         hasher.combine(sceneResolution)
         hasher.combine(sceneQuality)
         hasher.combine(sceneUpdateModes)
@@ -9527,6 +9592,7 @@ public struct FfiConverterTypeBridgeSettingsSnapshot: FfiConverterRustBuffer {
                 metalfxUpscalingEnabled: FfiConverterBool.read(from: &buf),
                 sceneVideoPlaneSamplingEnabled: FfiConverterBool.read(from: &buf),
                 sceneDisplayFramingEnabled: FfiConverterBool.read(from: &buf),
+                sceneTextureCompressionEnabled: FfiConverterBool.read(from: &buf),
                 sceneResolution: FfiConverterString.read(from: &buf),
                 sceneQuality: FfiConverterTypeBridgeSceneQuality.read(from: &buf),
                 sceneUpdateModes: FfiConverterSequenceTypeBridgeSceneUpdateModeReport.read(from: &buf),
@@ -9568,6 +9634,7 @@ public struct FfiConverterTypeBridgeSettingsSnapshot: FfiConverterRustBuffer {
         FfiConverterBool.write(value.metalfxUpscalingEnabled, into: &buf)
         FfiConverterBool.write(value.sceneVideoPlaneSamplingEnabled, into: &buf)
         FfiConverterBool.write(value.sceneDisplayFramingEnabled, into: &buf)
+        FfiConverterBool.write(value.sceneTextureCompressionEnabled, into: &buf)
         FfiConverterString.write(value.sceneResolution, into: &buf)
         FfiConverterTypeBridgeSceneQuality.write(value.sceneQuality, into: &buf)
         FfiConverterSequenceTypeBridgeSceneUpdateModeReport.write(value.sceneUpdateModes, into: &buf)
@@ -14137,6 +14204,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_scene_resolution() != 15138) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_scene_texture_compression_enabled() != 57116) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_scene_video_plane_sampling_enabled() != 11000) {

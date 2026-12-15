@@ -324,6 +324,7 @@ struct PerformanceSettings: Equatable {
   var sceneOnDemand: Bool
   var sceneVideoPlaneSampling: Bool
   var sceneDisplayFraming: Bool
+  var sceneTextureCompression: Bool
   var sceneUpdates: [SceneUpdateReport]
   var sceneRenderers: [SceneRendererReport]
 

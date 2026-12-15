@@ -23,6 +23,7 @@ extension PanelController {
     static let sceneOnDemand = false
     static let sceneVideoPlaneSampling = false
     static let sceneDisplayFraming = false
+    static let sceneTextureCompression = false
     static let verboseLogging = false
   }
 
@@ -162,6 +163,11 @@ extension PanelController {
     }
     if current().sceneDisplayFramingEnabled != D.sceneDisplayFraming {
       await attempt { try await store.setSceneDisplayFramingEnabledAsync(D.sceneDisplayFraming) }
+    }
+    if current().sceneTextureCompressionEnabled != D.sceneTextureCompression {
+      await attempt {
+        try await store.setSceneTextureCompressionEnabledAsync(D.sceneTextureCompression)
+      }
     }
     if current().audioResponseSensitivity != AudioResponseSettings.defaultSensitivity
       || current().audioResponseNoiseFloorDb != AudioResponseSettings.defaultNoiseFloorDb
