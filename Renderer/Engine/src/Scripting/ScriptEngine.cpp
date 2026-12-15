@@ -1532,6 +1532,7 @@ void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& progr
     if (found == programs_by_id.end()) return;
     JSValue* prog = found->second.prog;
     if (prog == nullptr || JS_IsUndefined(*prog)) return;
+    if (JS_SetPropertyStr(ctx, *prog, "disabled", JS_TRUE) < 0) TakeException(nullptr);
     if (JS_IsUndefined(lib[kLibDisableProgram])) return;
     const int64_t saved_deadline    = deadline_ns;
     const bool    saved_interrupted = interrupted;
@@ -2996,7 +2997,8 @@ DynamicValueUniquePtr PropertyScriptProgram::Evaluate(const ScriptHostContext& h
         e.EvaluationWouldBeIdle(host_context)) {
         if (e.Overran(&core.guard, "update", budget)) return nullptr;
         // As the call would have, had it completed.
-        core.guard.interrupts = 0;
+        core.guard.interrupts         = 0;
+        core.guard.consecutive_errors = 0;
         ++g_call_counts.skipped_evaluations;
         return nullptr;
     }

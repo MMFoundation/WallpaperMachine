@@ -553,6 +553,11 @@ TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 
 TEST(ScriptHost, FailedScriptLoadPrunesCanceledTimerAndClearsWakeDeadline)
 {
+    struct RestoreIdleSkip {
+        bool prev { ScriptEngine::SetIdleEvaluationSkipForTests(true) };
+        ~RestoreIdleSkip() { ScriptEngine::SetIdleEvaluationSkipForTests(prev); }
+    } restore_idle_skip;
+
     auto rt = MakeRuntime();
     ProjectProperties props;
     ScriptHostContext init_host {};
