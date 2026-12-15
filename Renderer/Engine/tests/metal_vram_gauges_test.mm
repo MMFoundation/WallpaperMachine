@@ -263,7 +263,7 @@ TEST(MetalVramGauges, AstcKeyExclusionsAndMultiMipCacheDigest)
               AstcDiskCachePath(s2, "/tmp/astc-cache-test"));
 }
 
-TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndUpdatesTexelUniform)
+TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndPreservesPaddedExtent)
 {
     WE_SKIP_WITHOUT_METAL();
     wallpaper::Image authored;
@@ -330,7 +330,11 @@ TEST(MetalVramGauges, DisplayRescalePreventsDoubleDownscaleAndUpdatesTexelUnifor
     EXPECT_EQ(prep_res.rescaled_extent->tex_h, 1024u);
     EXPECT_EQ(prep_res.rescaled_extent->map_w, 960u);
     EXPECT_EQ(prep_res.rescaled_extent->map_h, 540u);
+}
 
+TEST(MetalVramGauges, DisplayRescaleUpdatesTexelUniform)
+{
+    WE_SKIP_WITHOUT_METAL();
     struct RestoreResolution {
         wallpaper::SceneResolution prev { wallpaper::CurrentSceneResolution() };
         ~RestoreResolution() { wallpaper::SetSceneResolution(prev); }
