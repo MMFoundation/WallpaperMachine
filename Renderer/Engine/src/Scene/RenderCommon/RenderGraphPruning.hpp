@@ -19,6 +19,19 @@ class SceneNode;
 namespace render
 {
 
+struct LargeEffectSerializeArgs
+{
+    const Scene&                     scene;
+    rg::RenderGraph&                 graph;
+    std::string_view                 first_target_key;
+    bool                             scene_pass_merge_enabled { false };
+    bool                             reflection_pass { false };
+    int                              compose_depth { 0 };
+    const std::vector<rg::NodeID>&   passes;
+    std::size_t                      first_idx { 0 };
+    std::optional<rg::NodeID>&       prev_final_draw;
+};
+
 /// True if `node` or an ancestor is hidden with settled visibility.
 bool IsHiddenForGood(const SceneNode* node);
 
@@ -41,12 +54,7 @@ bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
 
 /// Orders a large transient effect chain strictly after the preceding large effect's
 /// default-target draw so their intermediate targets never have overlapping lifetimes.
-void MaybeSerializeLargeEffectPasses(const Scene& scene, rg::RenderGraph& graph,
-                                     std::string_view first_target_key,
-                                     bool scene_pass_merge_enabled, bool reflection_pass,
-                                     int compose_depth, const std::vector<rg::NodeID>& passes,
-                                     std::size_t first_idx,
-                                     std::optional<rg::NodeID>& prev_final_draw);
+void MaybeSerializeLargeEffectPasses(const LargeEffectSerializeArgs& args);
 
 } // namespace render
 } // namespace wallpaper

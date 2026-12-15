@@ -422,10 +422,10 @@ private:
         else
             drawCard(node, layer, false);
         drawChain(node, layer);
-        render::MaybeSerializeLargeEffectPasses(
+        render::MaybeSerializeLargeEffectPasses({
             m_scene, *m_graph, resolve(layer->FirstTarget()), ScenePassMergeEnabled(),
             m_reflection_pass, m_compose_depth, m_emitted_passes, first_idx,
-            m_prev_large_effect_final_draw);
+            m_prev_large_effect_final_draw });
     }
 
     void volumetricPasses() {

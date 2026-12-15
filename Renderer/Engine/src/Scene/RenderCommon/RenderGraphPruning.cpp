@@ -21,112 +21,158 @@ namespace
 using rg::ClearPass;
 using rg::CopyPass;
 using rg::DrawPass;
-using ConsumerMap = std::unordered_map<i32, std::vector<std::shared_ptr<SceneNode>>>;
-using NodeMap     = std::unordered_map<i32, std::shared_ptr<SceneNode>>;
+using ConsumerMap  = std::unordered_map<i32, std::vector<std::shared_ptr<SceneNode>>>;
+using NodeMap      = std::unordered_map<i32, std::shared_ptr<SceneNode>>;
+using ExcludedSet  = std::unordered_set<const SceneNode*>;
 
-bool ParseLayerSourceRef(std::string_view key, i32& out_id)
+struct ConsumerScanState
 {
-    if (IsSpecLinkTex(key)) {
-        const uint32_t id = ParseLinkTex(key);
-        if (id == 0) return false;
-        out_id = static_cast<i32>(id);
-        return true;
-    }
-    if (! StartsWithText(key, WE_IMAGE_LAYER_COMPOSITE_PREFIX)) return false;
-    const std::string_view suffix = key.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
-    if (suffix.empty()) return false;
-    i32        parsed   = 0;
-    const auto [end_ptr, ec] =
-        std::from_chars(suffix.data(), suffix.data() + suffix.size(), parsed);
+    const Scene&             scene;
+    NodeMap                  node_by_id;
+    ConsumerMap              consumers;
+    std::unordered_set<i32>& out_live;
+};
+
+bool ExactParseInt(std::string_view suffix, i32& out)
+{
+    i32        parsed        = 0;
+    const auto [end_ptr, ec] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), parsed);
     if (ec != std::errc() || end_ptr != suffix.data() + suffix.size()) return false;
     if (parsed == 0) return false;
-    out_id = parsed;
+    out = parsed;
     return true;
 }
 
-void RecordMaterialLayerRefs(const Scene& scene, const SceneMaterial* material,
-                             const std::shared_ptr<SceneNode>& consumer,
-                             ConsumerMap&                      consumers)
+bool ParseCompositeLayerRef(std::string_view key, i32& out_id)
+{
+    if (! StartsWithText(key, WE_IMAGE_LAYER_COMPOSITE_PREFIX)) return false;
+    const std::string_view suffix = key.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
+    return ! suffix.empty() && ExactParseInt(suffix, out_id);
+}
+
+bool ParseLayerSourceRef(std::string_view key, i32& out_id)
+{
+    if (! IsSpecLinkTex(key)) return ParseCompositeLayerRef(key, out_id);
+    const uint32_t id = ParseLinkTex(key);
+    out_id            = static_cast<i32>(id);
+    return id != 0;
+}
+
+void AddSourceConsumer(ConsumerScanState& state, i32 source_id,
+                       const std::shared_ptr<SceneNode>& consumer)
+{
+    state.consumers[source_id].push_back(consumer);
+}
+
+void RecordMaterialLayerRefs(ConsumerScanState& state, const SceneMaterial* material,
+                             const std::shared_ptr<SceneNode>& consumer)
 {
     if (material == nullptr) return;
     for (const auto& tex : material->textures) {
         i32 source_id = 0;
         if (! ParseLayerSourceRef(tex, source_id)) continue;
-        if (! scene.layer_texture_sources.contains(source_id)) continue;
-        consumers[source_id].push_back(consumer);
-    }
-}
-
-void CollectMeshLayerRefs(const Scene& scene, const SceneMesh* mesh,
-                          const std::shared_ptr<SceneNode>& consumer, ConsumerMap& consumers)
-{
-    if (mesh == nullptr) return;
-    for (const auto& slot : mesh->MaterialSlots()) {
-        RecordMaterialLayerRefs(scene, slot.get(), consumer, consumers);
-    }
-}
-
-void CollectEffectLayerRefs(const Scene& scene, const std::shared_ptr<SceneNode>& node,
-                            ConsumerMap& consumers)
-{
-    const auto cam_it = scene.cameras.find(node->Camera());
-    if (cam_it == scene.cameras.end() || cam_it->second == nullptr) return;
-    if (! cam_it->second->HasImgEffect()) return;
-    const auto effect_layer = cam_it->second->GetImgEffect();
-    if (effect_layer == nullptr) return;
-    const std::size_t count = effect_layer->EffectCount();
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto& effect = effect_layer->GetEffect(i);
-        if (effect == nullptr) continue;
-        for (const auto& enode : effect->nodes) {
-            if (enode.sceneNode == nullptr) continue;
-            CollectMeshLayerRefs(scene, enode.sceneNode->Mesh(), node, consumers);
+        if (state.scene.layer_texture_sources.contains(source_id)) {
+            AddSourceConsumer(state, source_id, consumer);
         }
     }
 }
 
-void CollectSceneNodes(const Scene& scene, const std::shared_ptr<SceneNode>& node,
-                       NodeMap& node_by_id, ConsumerMap& consumers)
+void CollectMeshLayerRefs(ConsumerScanState& state, const SceneMesh* mesh,
+                          const std::shared_ptr<SceneNode>& consumer)
+{
+    if (mesh == nullptr) return;
+    for (const auto& slot : mesh->MaterialSlots()) {
+        RecordMaterialLayerRefs(state, slot.get(), consumer);
+    }
+}
+
+std::shared_ptr<SceneImageEffectLayer> ResolveNodeEffectLayer(const Scene&     scene,
+                                                              const SceneNode& node)
+{
+    const auto cam_it = scene.cameras.find(node.Camera());
+    if (cam_it == scene.cameras.end() || cam_it->second == nullptr) return nullptr;
+    return cam_it->second->HasImgEffect() ? cam_it->second->GetImgEffect() : nullptr;
+}
+
+void CollectSingleEffectRefs(ConsumerScanState& state, const SceneImageEffect& effect,
+                             const std::shared_ptr<SceneNode>& consumer)
+{
+    for (const auto& enode : effect.nodes) {
+        if (enode.sceneNode != nullptr) {
+            CollectMeshLayerRefs(state, enode.sceneNode->Mesh(), consumer);
+        }
+    }
+}
+
+void CollectEffectLayerRefs(ConsumerScanState& state, const std::shared_ptr<SceneNode>& node)
+{
+    const auto effect_layer = ResolveNodeEffectLayer(state.scene, *node);
+    if (effect_layer == nullptr) return;
+    const std::size_t count = effect_layer->EffectCount();
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& effect = effect_layer->GetEffect(i);
+        if (effect != nullptr) CollectSingleEffectRefs(state, *effect, node);
+    }
+}
+
+void CollectSceneNodes(ConsumerScanState& state, const std::shared_ptr<SceneNode>& node)
 {
     if (node == nullptr) return;
-    if (node->ID() != 0) node_by_id.try_emplace(node->ID(), node);
-    CollectMeshLayerRefs(scene, node->Mesh(), node, consumers);
-    CollectEffectLayerRefs(scene, node, consumers);
+    if (node->ID() != 0) state.node_by_id.try_emplace(node->ID(), node);
+    CollectMeshLayerRefs(state, node->Mesh(), node);
+    CollectEffectLayerRefs(state, node);
     for (const auto& child : node->GetChildren()) {
-        CollectSceneNodes(scene, child, node_by_id, consumers);
+        CollectSceneNodes(state, child);
     }
+}
+
+bool NodeSettledHidden(const SceneNode* node)
+{
+    return ! node->Visible() && node->VisibilitySettled();
 }
 
 bool IsConsumerActive(SceneNode* node, const std::unordered_set<i32>& live_sources)
 {
     for (SceneNode* cur = node; cur != nullptr; cur = cur->Parent()) {
         if (cur->ID() != 0 && live_sources.contains(cur->ID())) return true;
-        if (! cur->Visible() && cur->VisibilitySettled()) return false;
+        if (NodeSettledHidden(cur)) return false;
     }
     return true;
 }
 
-void SeedAuthoredConsumers(const Scene& scene, const NodeMap& node_by_id, ConsumerMap& consumers,
-                           std::unordered_set<i32>& out_live)
+std::shared_ptr<SceneNode> LookupConsumerNode(const NodeMap& node_by_id, i32 consumer_id)
 {
-    for (const i32 source_id : scene.layer_texture_sources) {
-        const auto found = scene.layer_texture_consumers.find(source_id);
-        if (found == scene.layer_texture_consumers.end() || found->second.empty()) {
-            out_live.insert(source_id);
+    if (consumer_id == 0) return nullptr;
+    const auto it = node_by_id.find(consumer_id);
+    return it == node_by_id.end() ? nullptr : it->second;
+}
+
+void SeedSingleSourceConsumers(i32 source_id, const std::vector<i32>& consumer_ids,
+                               ConsumerScanState& state)
+{
+    if (consumer_ids.empty()) {
+        state.out_live.insert(source_id);
+        return;
+    }
+    for (const i32 consumer_id : consumer_ids) {
+        auto node = LookupConsumerNode(state.node_by_id, consumer_id);
+        if (node == nullptr) {
+            state.out_live.insert(source_id);
+            return;
+        }
+        AddSourceConsumer(state, source_id, node);
+    }
+}
+
+void SeedAuthoredConsumers(ConsumerScanState& state)
+{
+    for (const i32 source_id : state.scene.layer_texture_sources) {
+        const auto found = state.scene.layer_texture_consumers.find(source_id);
+        if (found == state.scene.layer_texture_consumers.end()) {
+            state.out_live.insert(source_id);
             continue;
         }
-        for (const i32 consumer_id : found->second) {
-            if (consumer_id == 0) {
-                out_live.insert(source_id);
-                break;
-            }
-            const auto node_it = node_by_id.find(consumer_id);
-            if (node_it == node_by_id.end()) {
-                out_live.insert(source_id);
-                break;
-            }
-            consumers[source_id].push_back(node_it->second);
-        }
+        SeedSingleSourceConsumers(source_id, found->second, state);
     }
 }
 
@@ -139,22 +185,48 @@ bool SourceHasActiveConsumer(const std::vector<std::shared_ptr<SceneNode>>& entr
     return false;
 }
 
-void RecordPrunedConsumers(Scene& scene, const ConsumerMap& consumers,
-                           const std::unordered_set<i32>& live_sources)
+bool PropagateLivePass(ConsumerScanState& state)
 {
-    std::unordered_set<const SceneNode*> seen;
+    bool changed = false;
+    for (const i32 source_id : state.scene.layer_texture_sources) {
+        if (state.out_live.contains(source_id)) continue;
+        const auto found = state.consumers.find(source_id);
+        if (found == state.consumers.end()) continue;
+        if (SourceHasActiveConsumer(found->second, state.out_live)) {
+            state.out_live.insert(source_id);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+ExcludedSet CollectExistingExcludedNodes(const Scene& scene)
+{
+    ExcludedSet seen;
     for (const auto& weak : scene.render_excluded_nodes) {
         if (const auto node = weak.lock()) seen.insert(node.get());
     }
+    return seen;
+}
+
+void AppendSourceExcludedConsumers(Scene& scene, const std::vector<std::shared_ptr<SceneNode>>& list,
+                                   ExcludedSet& seen)
+{
+    for (const auto& consumer : list) {
+        if (consumer == nullptr) continue;
+        if (! seen.insert(consumer.get()).second) continue;
+        scene.render_excluded_nodes.push_back(consumer);
+    }
+}
+
+void RecordPrunedConsumers(Scene& scene, const ConsumerMap& consumers,
+                           const std::unordered_set<i32>& live_sources)
+{
+    ExcludedSet seen = CollectExistingExcludedNodes(scene);
     for (const i32 source_id : scene.layer_texture_sources) {
         if (live_sources.contains(source_id)) continue;
         const auto found = consumers.find(source_id);
-        if (found == consumers.end()) continue;
-        for (const auto& consumer : found->second) {
-            if (consumer == nullptr) continue;
-            if (! seen.insert(consumer.get()).second) continue;
-            scene.render_excluded_nodes.push_back(consumer);
-        }
+        if (found != consumers.end()) AppendSourceExcludedConsumers(scene, found->second, seen);
     }
 }
 
@@ -171,35 +243,53 @@ bool IsLargeTransientEffectTarget(const Scene& scene, std::string_view first_tar
 {
     if (first_target_key.empty()) return false;
     const SceneRenderTarget* rt = scene.FindRenderTarget(first_target_key);
-    if (rt == nullptr) return false;
-    return rt->width > 0 && rt->height > 0 &&
-           static_cast<int64_t>(rt->width) * static_cast<int64_t>(rt->height) >= 2000000LL;
+    if (rt == nullptr || rt->width <= 0) return false;
+    if (rt->height <= 0) return false;
+    return static_cast<int64_t>(rt->width) * static_cast<int64_t>(rt->height) >= 2000000LL;
 }
 
-bool ShouldSerializeLargeEffect(const Scene& scene, std::string_view first_target_key,
-                                bool scene_pass_merge_enabled, bool reflection_pass,
-                                int compose_depth)
+bool ShouldSerializeLargeEffect(const LargeEffectSerializeArgs& args)
 {
-    if (! LargeEffectSerializeEnabled() || ! scene_pass_merge_enabled) return false;
-    if (scene.transparent_sorting || reflection_pass) return false;
-    if (compose_depth != 0) return false;
-    return IsLargeTransientEffectTarget(scene, first_target_key);
+    if (! LargeEffectSerializeEnabled() || ! args.scene_pass_merge_enabled) return false;
+    if (args.scene.transparent_sorting || args.reflection_pass) return false;
+    if (args.compose_depth != 0) return false;
+    return IsLargeTransientEffectTarget(args.scene, args.first_target_key);
+}
+
+bool DrawPassWritesDefault(const rg::Pass* pass, rg::NodeID pid,
+                           std::optional<rg::NodeID>& final_draw)
+{
+    const auto* draw = dynamic_cast<const DrawPass*>(pass);
+    if (draw == nullptr || draw->desc().output != SpecTex_Default) return false;
+    final_draw = pid;
+    return true;
 }
 
 bool PassWritesDefault(const rg::Pass* pass, rg::NodeID pid, std::optional<rg::NodeID>& final_draw)
 {
-    if (const auto* draw = dynamic_cast<const DrawPass*>(pass)) {
-        const bool is_default = draw->desc().output == SpecTex_Default;
-        if (is_default) final_draw = pid;
-        return is_default;
-    }
+    if (DrawPassWritesDefault(pass, pid, final_draw)) return true;
     if (const auto* clear = dynamic_cast<const ClearPass*>(pass)) {
         return clear->desc().result == SpecTex_Default;
     }
-    if (const auto* copy = dynamic_cast<const CopyPass*>(pass)) {
-        return copy->desc().dst == SpecTex_Default;
+    const auto* copy = dynamic_cast<const CopyPass*>(pass);
+    return copy != nullptr && copy->desc().dst == SpecTex_Default;
+}
+
+void OrderEffectPassAfterPrevious(const LargeEffectSerializeArgs& args, rg::NodeID pid,
+                                  std::optional<rg::NodeID>& final_default_draw)
+{
+    if (PassWritesDefault(args.graph.getPass(pid), pid, final_default_draw)) return;
+    if (! args.prev_final_draw.has_value() || pid == *args.prev_final_draw) return;
+    if (! args.graph.mustPrecede(pid, *args.prev_final_draw)) {
+        args.graph.orderBefore(*args.prev_final_draw, pid);
     }
-    return false;
+}
+
+bool MaterialSamplesReflection(const SceneMaterial* material)
+{
+    if (material == nullptr) return false;
+    return std::find(material->textures.begin(), material->textures.end(), kReflectionTarget) !=
+           material->textures.end();
 }
 
 } // namespace
@@ -207,7 +297,7 @@ bool PassWritesDefault(const rg::Pass* pass, rg::NodeID pid, std::optional<rg::N
 bool IsHiddenForGood(const SceneNode* node)
 {
     for (; node != nullptr; node = node->Parent()) {
-        if (! node->Visible() && node->VisibilitySettled()) return true;
+        if (NodeSettledHidden(node)) return true;
     }
     return false;
 }
@@ -217,12 +307,7 @@ bool NodeSamplesReflection(SceneNode* node)
     if (node == nullptr || node->Mesh() == nullptr) return false;
     const auto& mesh = *node->Mesh();
     for (const auto& part : mesh.Submeshes()) {
-        const auto* material = mesh.MaterialForSlot(part.material_slot);
-        if (material == nullptr) continue;
-        if (std::find(material->textures.begin(), material->textures.end(), kReflectionTarget) !=
-            material->textures.end()) {
-            return true;
-        }
+        if (MaterialSamplesReflection(mesh.MaterialForSlot(part.material_slot))) return true;
     }
     return false;
 }
@@ -256,60 +341,29 @@ bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
 {
     scene.render_excluded_nodes.clear();
     out_live.clear();
-    if (scene.layer_texture_sources.empty()) {
-        scene.active_layer_texture_sources.clear();
-        scene.has_active_layer_texture_sources = true;
-        return scene.transparent_sorting && ! custom_sort;
-    }
-    NodeMap     node_by_id;
-    ConsumerMap consumers;
-    CollectSceneNodes(scene, scene.sceneGraph, node_by_id, consumers);
-    SeedAuthoredConsumers(scene, node_by_id, consumers, out_live);
-
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const i32 source_id : scene.layer_texture_sources) {
-            if (out_live.contains(source_id)) continue;
-            const auto found = consumers.find(source_id);
-            if (found == consumers.end()) continue;
-            if (SourceHasActiveConsumer(found->second, out_live)) {
-                out_live.insert(source_id);
-                changed = true;
-            }
-        }
+    ConsumerScanState state { scene, {}, {}, out_live };
+    if (! scene.layer_texture_sources.empty()) {
+        CollectSceneNodes(state, scene.sceneGraph);
+        SeedAuthoredConsumers(state);
+        while (PropagateLivePass(state)) {}
+        RecordPrunedConsumers(scene, state.consumers, out_live);
     }
     scene.active_layer_texture_sources     = out_live;
     scene.has_active_layer_texture_sources = true;
-    RecordPrunedConsumers(scene, consumers, out_live);
     if (! out_live.empty()) return true;
     return scene.transparent_sorting && ! custom_sort;
 }
 
-void MaybeSerializeLargeEffectPasses(const Scene& scene, rg::RenderGraph& graph,
-                                     std::string_view first_target_key,
-                                     bool scene_pass_merge_enabled, bool reflection_pass,
-                                     int compose_depth, const std::vector<rg::NodeID>& passes,
-                                     std::size_t first_idx,
-                                     std::optional<rg::NodeID>& prev_final_draw)
+void MaybeSerializeLargeEffectPasses(const LargeEffectSerializeArgs& args)
 {
-    if (first_idx >= passes.size()) return;
-    if (! ShouldSerializeLargeEffect(scene, first_target_key, scene_pass_merge_enabled,
-                                     reflection_pass, compose_depth)) {
-        return;
-    }
+    if (args.first_idx >= args.passes.size()) return;
+    if (! ShouldSerializeLargeEffect(args)) return;
     std::optional<rg::NodeID> final_default_draw;
-    for (std::size_t k = first_idx; k < passes.size(); ++k) {
-        const rg::NodeID pid            = passes[k];
-        const bool       writes_default = PassWritesDefault(graph.getPass(pid), pid, final_default_draw);
-        if (writes_default || ! prev_final_draw.has_value()) continue;
-        if (pid == *prev_final_draw) continue;
-        if (! graph.mustPrecede(pid, *prev_final_draw)) {
-            graph.orderBefore(*prev_final_draw, pid);
-        }
+    for (std::size_t k = args.first_idx; k < args.passes.size(); ++k) {
+        OrderEffectPassAfterPrevious(args, args.passes[k], final_default_draw);
     }
     if (final_default_draw.has_value()) {
-        prev_final_draw = *final_default_draw;
+        args.prev_final_draw = *final_default_draw;
     }
 }
 
