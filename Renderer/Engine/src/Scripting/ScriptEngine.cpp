@@ -1072,6 +1072,7 @@ enum LibFn : int
     kLibRunInit,
     kLibUserNotices,
     kLibNotifyVideoEnded,
+    kLibDisableProgram,
     kLibFnCount,
 };
 
@@ -1080,7 +1081,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     "tickScene",     "cursorEvent",    "animationEvent", "animationListeners", "mediaJson",
     "mediaThumbnail", "resizeProgram", "resizeListeners", "applyProps",     "destroyProgram",
     "notifyEnded",   "noticeLanguage", "resetTransient", "runInit",      "userNotices",
-    "notifyVideoEnded",
+    "notifyVideoEnded", "disableProgram",
 };
 
 #define SCRIPT_NATIVE_LIST(X)                                                                      \
@@ -1164,6 +1165,7 @@ struct ScriptGuard {
     int         consecutive_errors { 0 };
     bool        disabled { false };
     std::string name;
+    std::string program_id;
 };
 
 struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
@@ -1191,6 +1193,12 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     int                                       call_depth { 0 };
     LibFn                                     active_call { kLibFnCount };
     bool                                      call_error_reported { false };
+    std::string                               active_call_program_id;
+    struct RegisteredProgram {
+        ScriptGuard* guard { nullptr };
+        JSValue*     prog { nullptr };
+    };
+    std::unordered_map<std::string, RegisteredProgram> programs_by_id;
     // What the library reports through `n.waiting`: the scene time at which its earliest live
     // timer is due (infinite with none) and whether any audio buffer is registered. With no
     // timer due and no buffer, the per-frame call of a value program without `update` would
@@ -1215,6 +1223,12 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     ApplyLimits(const ScriptLimits& configured);
     // Points the script stack limit at the stack of the thread that is calling in now.
     void     AdoptThreadStack();
+    void     DisableProgram(ScriptGuard* guard, const std::string& reason);
+    void     ClearDisabledProgramCallbacks(const std::string& program_id);
+    void     RecordUpdateError(ScriptGuard* guard);
+    void     HandleUpdateErrorReport(const std::string& owner_id);
+    void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
+    void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
     // One interrupted call or step: its error, and a strike against the program.
     void     RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms);
     // Script code that ran in the open scope outside `Call` (an accessor the script
@@ -1513,6 +1527,68 @@ JSValue ScriptEngineContext::Factory(bool scene, const std::string& source, std:
     return found->second.factory;
 }
 
+void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& program_id) {
+    const auto found = programs_by_id.find(program_id);
+    if (found == programs_by_id.end()) return;
+    JSValue* prog = found->second.prog;
+    if (prog == nullptr || JS_IsUndefined(*prog)) return;
+    if (JS_IsUndefined(lib[kLibDisableProgram])) return;
+    const int64_t saved_deadline = deadline_ns;
+    deadline_ns                  = 0;
+    JSValue res = JS_Call(ctx, lib[kLibDisableProgram], JS_UNDEFINED, 1, prog);
+    deadline_ns = saved_deadline;
+    if (JS_IsException(res)) TakeException(nullptr);
+    JS_FreeValue(ctx, res);
+}
+
+void ScriptEngineContext::DisableProgram(ScriptGuard* guard, const std::string& reason) {
+    if (guard == nullptr || guard->disabled) return;
+    guard->disabled = true;
+    ClearDisabledProgramCallbacks(guard->program_id);
+    ReportError("disabled", reason, "");
+}
+
+void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
+    if (guard == nullptr || guard->disabled) return;
+    if (++guard->consecutive_errors < limits.max_consecutive_errors) return;
+    DisableProgram(guard, "script " + guard->name + " failed on " +
+                              std::to_string(guard->consecutive_errors) + " consecutive updates");
+}
+
+void ScriptEngineContext::HandleUpdateErrorReport(const std::string& owner_id) {
+    if (owner_id.empty() || owner_id == active_call_program_id) {
+        call_error_reported = true;
+        return;
+    }
+    const auto found = programs_by_id.find(owner_id);
+    if (found != programs_by_id.end()) RecordUpdateError(found->second.guard);
+}
+
+void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* entry, bool expired,
+                                                double budget_ms) {
+    if (expired) {
+        if (JS_HasException(ctx)) TakeException(nullptr);
+        RecordInterrupt(guard, entry, budget_ms);
+        return;
+    }
+    std::string stack;
+    const auto  message = TakeException(&stack);
+    ReportError(entry, message, stack);
+    if (std::string_view(entry) == "update") RecordUpdateError(guard);
+}
+
+void ScriptEngineContext::HandleCallSuccess(ScriptGuard* guard, const char* entry,
+                                              bool reported_error) {
+    if (guard == nullptr) return;
+    guard->interrupts = 0;
+    if (std::string_view(entry) != "update") return;
+    if (reported_error) {
+        RecordUpdateError(guard);
+    } else {
+        guard->consecutive_errors = 0;
+    }
+}
+
 void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms) {
     // A call that borrowed the budget of the scope around it names that one.
     const double shown   = budget_ms > 0.0 ? budget_ms : limits.call_budget_ms;
@@ -1527,16 +1603,11 @@ void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry,
         if (JS_IsException(reset)) TakeException(nullptr);
         JS_FreeValue(ctx, reset);
     }
-    if (guard != nullptr && ++guard->interrupts >= limits.max_consecutive_interrupts && ! guard->disabled) {
-        guard->disabled = true;
-        ReportError(entry, message, "");
-        ReportError("disabled", "script " + guard->name + " was interrupted on " +
-                                    std::to_string(guard->interrupts) +
-                                    " consecutive calls and is switched off",
-                    "");
-        return;
-    }
     ReportError(entry, message, "");
+    if (guard == nullptr || guard->disabled) return;
+    if (++guard->interrupts < limits.max_consecutive_interrupts) return;
+    DisableProgram(guard, "script " + guard->name + " was interrupted on " +
+                              std::to_string(guard->interrupts) + " consecutive calls and is switched off");
 }
 
 bool ScriptEngineContext::Overran(ScriptGuard* guard, const char* entry, double budget_ms) {
@@ -1555,25 +1626,36 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
     int     argc = 0;
     for (const JSValue value : args) argv[argc++] = value;
     // The call consumes its arguments whatever happens.
-    JSValue answer = JS_UNDEFINED;
-    bool    expired = false;
+    JSValue answer         = JS_UNDEFINED;
+    bool    expired        = false;
     bool    reported_error = false;
     {
-        CallScope scope(*this, nullptr, budget_ms);
-        const auto previous_call = std::exchange(active_call, fn);
-        const bool previous_err  = std::exchange(call_error_reported, false);
+        CallScope         scope(*this, nullptr, budget_ms);
+        const auto        previous_call = std::exchange(active_call, fn);
+        const bool        previous_err  = std::exchange(call_error_reported, false);
+        const std::string next_id       = guard != nullptr ? guard->program_id : std::string();
+        std::string       previous_id   = std::exchange(active_call_program_id, next_id);
         struct RestoreCall {
-            LibFn& current;
-            LibFn previous;
-            bool& err_flag;
-            bool previous_err;
-            bool& out_err;
+            LibFn&       current;
+            LibFn        previous;
+            bool&        err_flag;
+            bool         previous_err;
+            bool&        out_err;
+            std::string& id_slot;
+            std::string  previous_id;
             ~RestoreCall() {
                 out_err  = err_flag;
                 err_flag = previous_err || err_flag;
                 current  = previous;
+                id_slot  = std::move(previous_id);
             }
-        } restore_call {active_call, previous_call, call_error_reported, previous_err, reported_error};
+        } restore_call { active_call,
+                         previous_call,
+                         call_error_reported,
+                         previous_err,
+                         reported_error,
+                         active_call_program_id,
+                         std::move(previous_id) };
         ++g_call_counts.library_calls;
         answer = JS_Call(ctx, lib[fn], JS_UNDEFINED, argc, argv);
         if (! JS_IsException(answer) && previous_call == kLibFnCount && PumpJobs()) {
@@ -1585,44 +1667,11 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
         expired = interrupted;
     }
     for (int i = 0; i < argc; ++i) JS_FreeValue(ctx, argv[i]);
-    const bool is_update = std::string_view(entry) == "update";
     if (JS_IsException(answer)) {
-        if (expired) {
-            // The interrupt's exception, if still pending, is of no interest.
-            if (JS_HasException(ctx)) TakeException(nullptr);
-            RecordInterrupt(guard, entry, budget_ms);
-        } else {
-            std::string stack;
-            const auto  message = TakeException(&stack);
-            ReportError(entry, message, stack);
-            if (guard != nullptr && is_update &&
-                ++guard->consecutive_errors >= limits.max_consecutive_errors && ! guard->disabled) {
-                guard->disabled = true;
-                ReportError("disabled",
-                            "script " + guard->name + " failed on " +
-                                std::to_string(guard->consecutive_errors) + " consecutive updates",
-                            "");
-            }
-        }
+        HandleCallException(guard, entry, expired, budget_ms);
         return false;
     }
-    if (guard != nullptr) {
-        guard->interrupts = 0;
-        if (is_update) {
-            if (reported_error) {
-                if (++guard->consecutive_errors >= limits.max_consecutive_errors && ! guard->disabled) {
-                    guard->disabled = true;
-                    ReportError("disabled",
-                                "script " + guard->name + " failed on " +
-                                    std::to_string(guard->consecutive_errors) +
-                                    " consecutive updates",
-                                "");
-                }
-            } else {
-                guard->consecutive_errors = 0;
-            }
-        }
-    }
+    HandleCallSuccess(guard, entry, reported_error);
     if (result != nullptr) {
         *result = answer;
     } else {
@@ -1915,7 +1964,8 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     switch (id) {
     case kNative_error: {
         const auto err_entry = str(0);
-        if (err_entry == "update") call_error_reported = true;
+        const auto owner_id  = argc > 3 ? str(3) : std::string();
+        if (err_entry == "update") HandleUpdateErrorReport(owner_id);
         ReportError(err_entry, str(1), str(2));
         return JS_UNDEFINED;
     }
@@ -2643,9 +2693,12 @@ struct ProgramCore {
     ProjectProperties                         snapshot;
 
     ~ProgramCore() {
-        if (engine != nullptr && engine->ctx != nullptr) {
-            JS_FreeValue(engine->ctx, prog);
-            JS_FreeValue(engine->ctx, params);
+        if (engine != nullptr) {
+            if (! guard.program_id.empty()) engine->programs_by_id.erase(guard.program_id);
+            if (engine->ctx != nullptr) {
+                JS_FreeValue(engine->ctx, prog);
+                JS_FreeValue(engine->ctx, params);
+            }
         }
     }
 
@@ -2701,17 +2754,24 @@ bool CreateProgram(ProgramCore& core, bool scene, const std::string& source, con
         e.ReportError("script load", error, "");
         return false;
     }
+    if (core.guard.program_id.empty()) {
+        core.guard.program_id = std::to_string(e.next_program_id++);
+    }
     JSValue record = JS_UNDEFINED;
     if (! e.Call(&core.guard, "script start", kLibMake,
                  { JS_DupValue(e.ctx, factory), JS_NewInt32(e.ctx, scene ? 1 : 0),
                    JS_NewStringLen(e.ctx, layer.data(), layer.size()),
                    JS_NewInt32(e.ctx, animation_layer_index),
                    JS_NewStringLen(e.ctx, effect_reference.data(), effect_reference.size()),
-                   JS_NewStringLen(e.ctx, animation_reference.data(), animation_reference.size()) },
+                   JS_NewStringLen(e.ctx, animation_reference.data(), animation_reference.size()),
+                   JS_NewStringLen(e.ctx, core.guard.program_id.data(), core.guard.program_id.size()) },
                  e.limits.creation_budget_ms, &record)) {
         return false;
     }
     core.prog   = record;
+    e.programs_by_id.insert_or_assign(
+        core.guard.program_id,
+        ScriptEngineContext::RegisteredProgram { &core.guard, &core.prog });
     core.params = JS_GetPropertyStr(e.ctx, record, "sp");
     JSValue caps = JS_GetPropertyStr(e.ctx, record, "caps");
     int32_t bits = 0;

@@ -411,7 +411,7 @@ TEST(ScriptHost, SortLayerThroughTheRuntimeReportsWhetherAnythingMoved)
     EXPECT_EQ(unknown.Index("third"), 2);
 }
 
-TEST(ScriptHost, BrokenUpdateScriptIsDisabledAfterConsecutiveErrorsAndResetOnSuccess)
+TEST(ScriptHost, BrokenUpdateScriptIsDisabledAfterConsecutiveErrors)
 {
     auto rt = MakeRuntime();
     ScriptLimits limits = rt->scriptEngine().Limits();
@@ -434,19 +434,27 @@ TEST(ScriptHost, BrokenUpdateScriptIsDisabledAfterConsecutiveErrorsAndResetOnSuc
     }
     EXPECT_FALSE(broken->Valid());
     const auto errors_when_disabled = rt->scriptErrorCount();
-    EXPECT_EQ(errors_when_disabled, 5u); // 4 update errors + 1 disabled notice
+    EXPECT_EQ(errors_when_disabled, 5u);
     for (int i = 4; i < 12; ++i) {
         ScriptHostContext host {};
         host.runtime_seconds = i * kFrame;
         EXPECT_EQ(broken->Evaluate(host, DynamicValue(0.0f)), nullptr);
     }
     EXPECT_EQ(rt->scriptErrorCount(), errors_when_disabled);
+}
+
+TEST(ScriptHost, TransientUpdateErrorResetsConsecutiveErrorStreakOnSuccess)
+{
+    auto rt = MakeRuntime();
+    ScriptLimits limits = rt->scriptEngine().Limits();
+    limits.max_consecutive_errors = 4;
+    rt->scriptEngine().SetLimits(limits);
 
     auto transient = Start(rt->scriptEngine(), rt.get(), R"js(
         var n = 0;
         export function update(value) {
             ++n;
-            if (n === 1 || n === 2 || n === 3 || n === 5 || n === 6) {
+            if (n % 4 !== 0 && n < 7) {
                 throw new Error("transient");
             }
             return n;
@@ -459,6 +467,49 @@ TEST(ScriptHost, BrokenUpdateScriptIsDisabledAfterConsecutiveErrorsAndResetOnSuc
     }
     EXPECT_TRUE(transient->Valid());
     EXPECT_FLOAT_EQ(Frame(*transient, 6 * kFrame), 7.0f);
+}
+
+TEST(ScriptHost, SharedUpdateListenerErrorDisablesOwnerWithoutDisablingHealthyProgram)
+{
+    auto rt = MakeRuntime();
+    ScriptLimits limits = rt->scriptEngine().Limits();
+    limits.max_consecutive_errors = 4;
+    rt->scriptEngine().SetLimits(limits);
+
+    ProjectProperties props;
+    ScriptHostContext init_host {};
+    auto bad = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.badIntervals = 0;
+            engine.setInterval(function () { shared.badIntervals += 1; }, 10);
+            engine.on('update', function () {
+                let missing = undefined;
+                return missing.x;
+            });
+            export function init() {}
+        )js", "bad_layer", props, init_host);
+    auto good = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.goodTicks = 0;
+            export function update() { shared.goodTicks += 1; }
+        )js", "good_layer", props, init_host);
+    ASSERT_NE(bad, nullptr);
+    ASSERT_NE(good, nullptr);
+
+    for (int i = 0; i < 10; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = (i + 1) * 0.02;
+        if (bad->Valid()) bad->Tick(host);
+        if (good->Valid()) good->Tick(host);
+    }
+    EXPECT_FALSE(bad->Valid());
+    EXPECT_TRUE(good->Valid());
+
+    auto probe = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function update() { return shared.goodTicks * 100 + shared.badIntervals; }
+    )js", "probe");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 1002.0f);
 }
 
 } // namespace

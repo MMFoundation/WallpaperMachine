@@ -75,7 +75,7 @@ var MEDIA_COLORS = ['primaryColor', 'secondaryColor', 'tertiaryColor', 'textColo
 
 // Runs the factory the native side compiled: the script's top level executes here
 // and its handlers come back as plain functions of that scope.
-function make(factory, kind, layerName, animIndex, effectRef, animRef) {
+function make(factory, kind, layerName, animIndex, effectRef, animRef, programId) {
   var sp = {};
   var builder = makeBuilder(sp);
   // The layer the script belongs to: its key, or (a test's) name.
@@ -99,7 +99,7 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef) {
     },
     writable: true, configurable: true, enumerable: false
   });
-  var prog = { kind: kind, layerName: layerName, layerKey: layerKey, layer: layer, object: object,
+  var prog = { kind: kind, id: programId || '', disabled: false, layerName: layerName, layerKey: layerKey, layer: layer, object: object,
                h: null, sp: sp, started: false, caps: 0, handledButton: false };
   hooks.scope = Object.create(null);
   Object.defineProperties(hooks.scope, {
@@ -129,9 +129,10 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef) {
 }
 
 function guard(entry, prog, arg) {
+  if (prog.disabled) return;
   var f = prog.h[entry];
   if (typeof f !== 'function') return;
-  try { callInProgram(prog, f, arg); } catch (e) { reportError(entry, e); }
+  try { callInProgram(prog, f, arg); } catch (e) { reportError(entry, e, prog); }
 }
 
 function noticeLanguage(prog) { guard('applyGeneralSettings', prog, { language: language }); }
@@ -166,11 +167,12 @@ function userNotices(prog, hasRuntime) {
 // One evaluation of a value program (the host has refreshed `engine` already).
 // Answers what `update` returned; `undefined` is "no value".
 function evaluate(prog, value, hasRuntime) {
+  if (prog.disabled) return undefined;
   refreshAudio();
   runTimers();
   var update = prog.h.update;
   if (typeof update !== 'function') return undefined;
-  try { return callInProgram(prog, update, ownCopy(value)); } catch (e) { reportError('update', e); return undefined; }
+  try { return callInProgram(prog, update, ownCopy(value)); } catch (e) { reportError('update', e, prog); return undefined; }
 }
 
 function startScene(prog) {
@@ -184,7 +186,7 @@ function tickScene(prog) {
   refreshAudio();
   runTimers();
   guard('update', prog, undefined);
-  try { runListeners('update', undefined); } catch (e) { reportError('update', e); }
+  runUpdateListeners();
 }
 
 function cursorEvent(prog, index, button) {
@@ -291,7 +293,7 @@ return {
   mediaJson: mediaJson, mediaThumbnail: mediaThumbnail, resizeProgram: resizeProgram,
   resizeListeners: resizeListeners, applyProps: applyProps, destroyProgram: destroyProgram,
   noticeLanguage: noticeLanguage, notifyEnded: notifyAnimationLayerEnded, notifyVideoEnded: notifyVideoEnded,
-  resetTransient: resetTransient, runInit: runInit, userNotices: userNotices
+  resetTransient: resetTransient, runInit: runInit, userNotices: userNotices, disableProgram: disableProgram
 };
 })
 )JS";

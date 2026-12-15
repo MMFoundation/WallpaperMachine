@@ -29,12 +29,17 @@ function stackOf(e) {
   try { return e !== null && typeof e === 'object' && typeof e.stack === 'string' ? e.stack : ''; }
   catch (_) { return ''; }
 }
-function reportError(entry, e) { n.error(entry, describe(e), stackOf(e)); }
+function reportError(entry, e, owner) {
+  var src = owner || activeProgram;
+  var ownerId = src && src.id ? src.id : '';
+  n.error(entry, describe(e), stackOf(e), ownerId);
+}
 
 function finiteOr(value, fallback) { return typeof value === 'number' && isFinite(value) ? value : fallback; }
 
 var activeProgram = null;
 function callInProgram(program, fn, arg) {
+  if (program && program.disabled) return undefined;
   var previous = activeProgram;
   activeProgram = program;
   try { return fn(arg); }
@@ -172,7 +177,22 @@ function runListeners(event, arg) {
   var list = listeners[event];
   if (list === undefined) return;
   var count = list.length;
-  for (var i = 0; i < count; ++i) callInProgram(list[i].program, list[i].fn, arg);
+  for (var i = 0; i < count; ++i) {
+    var cb = list[i];
+    if (cb.program && cb.program.disabled) continue;
+    callInProgram(cb.program, cb.fn, arg);
+  }
+}
+function runUpdateListeners() {
+  var list = listeners.update;
+  if (list === undefined) return;
+  var count = list.length;
+  for (var i = 0; i < count; ++i) {
+    var cb = list[i];
+    if (cb.program && cb.program.disabled) continue;
+    try { callInProgram(cb.program, cb.fn, undefined); }
+    catch (e) { reportError('update', e, cb.program); return; }
+  }
 }
 engine.on = addListener;
 
@@ -199,6 +219,7 @@ function tellHost() {
   n.waiting(due, audio);
 }
 function addTimer(fn, delay, repeat) {
+  if (activeProgram && activeProgram.disabled) return function () {};
   var ms = Number(delay);
   if (!(ms > 0)) ms = 0;
   var seconds = ms / 1000;
@@ -214,15 +235,41 @@ function clearTimer(handle) {
   var timer = cancelers.get(handle);
   if (timer !== undefined) timer.dead = true;
 }
+function disableProgram(prog) {
+  if (!prog) return;
+  prog.disabled = true;
+  var removedTimer = false;
+  for (var i = 0; i < timers.length; ++i) {
+    if (timers[i].program === prog) {
+      timers[i].dead = true;
+      removedTimer = true;
+    }
+  }
+  if (removedTimer) tellHost();
+  for (var ev in listeners) {
+    var list = listeners[ev];
+    if (!Array.isArray(list)) continue;
+    var kept = [];
+    for (var j = 0; j < list.length; ++j) {
+      if (list[j].program !== prog) kept.push(list[j]);
+    }
+    listeners[ev] = kept;
+  }
+}
 function runTimers() {
   var count = timers.length;
   if (count === 0) return;
   var now = sceneTime;
-  var failed = false, failure;
+  var failed = false, failure, failedProgram = null;
   var anyDead = false, anyRan = false;
   for (var i = 0; i < count; ++i) {
     var timer = timers[i];
     if (timer.dead) { anyDead = true; continue; }
+    if (timer.program && timer.program.disabled) {
+      timer.dead = true;
+      anyDead = true;
+      continue;
+    }
     if (timer.due > now) continue;
     anyRan = true;
     if (timer.repeat) {
@@ -233,7 +280,8 @@ function runTimers() {
       anyDead = true;
     }
     if (typeof timer.fn !== 'function') continue;
-    try { callInProgram(timer.program, timer.fn); } catch (e) { if (!failed) { failed = true; failure = e; } }
+    try { callInProgram(timer.program, timer.fn); }
+    catch (e) { if (!failed) { failed = true; failure = e; failedProgram = timer.program; } }
   }
   if (anyDead || timers.length !== count) {
     var kept = [];
@@ -241,7 +289,7 @@ function runTimers() {
     timers = kept;
   }
   if (anyRan || anyDead || timers.length !== count) tellHost();
-  if (failed) reportError('timer pass', failure);
+  if (failed) reportError('timer pass', failure, failedProgram);
 }
 engine.setTimeout = function (fn, delay) { return addTimer(fn, delay, false); };
 engine.setInterval = function (fn, delay) { return addTimer(fn, delay, true); };
