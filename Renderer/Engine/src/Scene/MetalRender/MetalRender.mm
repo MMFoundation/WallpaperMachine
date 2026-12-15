@@ -2902,6 +2902,11 @@ struct MetalRender::Impl
     void refreshLightCookie(Scene& scene);
     id<MTLTexture> resolveTexture(Scene& scene, const std::string& key,
                                   id<MTLSamplerState>* sampler_out, int image_slot = -1);
+    id<MTLTexture> importStaticImage(Scene& scene, const std::string& key,
+                                     id<MTLSamplerState>* sampler_out, int image_slot);
+    void           clearImageCaches();
+    double         effectiveAuthorDisplayScale(const Scene& scene) const;
+    void           refreshTargetMipLevels(Scene& scene) const;
     std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> rescaled_image_sizes;
     bool resolveUniformTextureExtent(const ScenePassDescription& desc, std::size_t slot,
                                      uint32_t& width, uint32_t& height) const;
@@ -3008,8 +3013,7 @@ void MetalRender::Impl::releaseGraph()
     hidden_copies.clear();
     hidden_stale.clear();
     hidden_stale_at_frame_start.clear();
-    rescaled_image_sizes.clear();
-    images.clear();
+    clearImageCaches();
     cookie_sources_ready = cookie_binding_ready = cookie_projection_read = false;
     bound_cookie_light = nullptr;
     light_cookie_texture = nil;
@@ -3017,7 +3021,6 @@ void MetalRender::Impl::releaseGraph()
     runtime_image_rings.clear();
     runtime_image_keys.clear();
     runtime_image_uploads = 0;
-    samplers.clear();
     // A new graph, and nothing an optional build started for the old one may
     // arrive in it. The mailbox is replaced rather than emptied, so a build
     // still running writes into a box nobody reads and the pipeline it produces
@@ -3778,10 +3781,23 @@ id<MTLTexture> MetalRender::Impl::resolveTexture(Scene& scene, const std::string
     }
 
     if (scene.imageParser == nullptr) return nil;
+    return importStaticImage(scene, key, sampler_out, image_slot);
+}
+
+void MetalRender::Impl::clearImageCaches()
+{
+    rescaled_image_sizes.clear();
+    images.clear();
+    samplers.clear();
+}
+
+id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::string& key,
+                                                    id<MTLSamplerState>* sampler_out,
+                                                    int                  image_slot)
+{
     auto parsed = scene.imageParser->Parse(key);
-    if (parsed == nullptr || parsed->slots.empty() || parsed->slots.front().mipmaps.empty()) {
-        return nil;
-    }
+    if (parsed == nullptr || parsed->slots.empty()) return nil;
+    if (parsed->slots.front().mipmaps.empty()) return nil;
 
     MTLPixelFormat format {};
     uint32_t       bytes_per_pixel = 0;
@@ -3790,14 +3806,8 @@ id<MTLTexture> MetalRender::Impl::resolveTexture(Scene& scene, const std::string
                              bytes_per_pixel, block_bytes)) {
         return nil;
     }
-
-    // Every slot for a sprite sheet, the first one for anything else. A sheet
-    // whose frames are spread over several images names the one it wants
-    // through the frame's `imageId`, and importing only one would play the whole animation
-    // out of the first sheet. A texture that is not a sheet has no way to reach
-    // a second slot, so uploading one would be memory nothing can sample.
-    const auto  scene_texture = scene.textures.find(key);
-    const bool  is_sprite =
+    const auto        scene_texture = scene.textures.find(key);
+    const bool        is_sprite =
         scene_texture != scene.textures.end() ? scene_texture->second.isSprite
                                               : parsed->header.isSprite;
     const std::size_t wanted = is_sprite ? parsed->slots.size() : 1;
@@ -3805,62 +3815,46 @@ id<MTLTexture> MetalRender::Impl::resolveTexture(Scene& scene, const std::string
     slot_textures.reserve(wanted);
     for (std::size_t slot_index = 0; slot_index < wanted; ++slot_index) {
         auto& slot = parsed->slots[slot_index];
-        if (slot.mipmaps.empty() || slot.width <= 0 || slot.height <= 0) break;
-        // Block-compressed volumes are not a thing the reference loads either.
+        if (slot.mipmaps.empty() || slot.width <= 0) break;
+        if (slot.height <= 0) break;
         if (slot.depth > 1 && block_bytes > 0) break;
         metal::StaticImagePrepContext prep_ctx {
-            scene,
-            key,
-            descriptions,
-            device,
-            *parsed,
-            displayCoverScale(scene),
-            output_width,
-            output_height,
-            is_sprite,
-            pipeline_archive_root,
+            scene, key, descriptions, device, *parsed, displayCoverScale(scene),
+            output_width, output_height, is_sprite, pipeline_archive_root,
         };
-        metal::StaticImagePrepResult prep_res {
-            format,
-            bytes_per_pixel,
-            block_bytes,
-            std::nullopt,
-        };
+        metal::StaticImagePrepResult prep_res { format, bytes_per_pixel, block_bytes, std::nullopt };
         metal::PrepareStaticImageSlot(prep_ctx, slot, prep_res);
-        const MTLPixelFormat slot_format      = prep_res.format;
-        const uint32_t       slot_bpp         = prep_res.bytes_per_pixel;
-        const uint32_t       slot_block_bytes = prep_res.block_bytes;
         if (prep_res.rescaled_size.has_value()) {
             rescaled_image_sizes.insert_or_assign(key, *prep_res.rescaled_size);
         }
-        // The same picture on the same GPU is one texture, whichever display asked: a texture
-        // another display holds is bound as it is, once its pixels are confirmed equal to the
-        // ones parsed here.
         SharedImageRequest request;
         request.device          = device;
         request.name            = key;
         request.slot_index      = slot_index;
-        request.format          = slot_format;
+        request.format          = prep_res.format;
         request.slot            = &slot;
-        request.bytes_per_pixel = slot_bpp;
-        request.block_bytes     = slot_block_bytes;
+        request.bytes_per_pixel = prep_res.bytes_per_pixel;
+        request.block_bytes     = prep_res.block_bytes;
         request.depth           = static_cast<uint32_t>(std::max(slot.depth, 1));
         request.queue           = queue;
         id<MTLTexture> texture = SharedImageCache::shared().import(request, [&]() -> id<MTLTexture> {
-            return MakeImageTexture(device, slot_format, slot, slot_bpp, slot_block_bytes);
+            return MakeImageTexture(device, prep_res.format, slot, prep_res.bytes_per_pixel,
+                                    prep_res.block_bytes);
         });
         if (texture == nil) break;
         slot_textures.push_back(texture);
     }
     if (slot_textures.empty()) return nil;
-
     const auto inserted = images.emplace(key, std::move(slot_textures)).first;
     if (sampler_out != nullptr) {
-        const auto found = scene.textures.find(key);
-        *sampler_out     = samplerFor(found != scene.textures.end() ? found->second.sample
-                                                                   : parsed->header.sample);
+        *sampler_out = samplerFor(scene_texture != scene.textures.end() ? scene_texture->second.sample
+                                                                        : parsed->header.sample);
     }
-    return pick(inserted->second);
+    const auto& slots = inserted->second;
+    if (image_slot < 0 || static_cast<std::size_t>(image_slot) >= slots.size()) {
+        return slots.front();
+    }
+    return slots[static_cast<std::size_t>(image_slot)];
 }
 
 bool MetalRender::Impl::resolveUniformTextureExtent(const ScenePassDescription& desc,
@@ -3925,6 +3919,23 @@ double MetalRender::Impl::displayCoverScale(const Scene& scene) const
                : 1.0;
 }
 
+double MetalRender::Impl::effectiveAuthorDisplayScale(const Scene& scene) const
+{
+    if (! DisplayScaleAuthorTargetsSwitch().load(std::memory_order_relaxed)) return 1.0;
+    return displayCoverScale(scene);
+}
+
+void MetalRender::Impl::refreshTargetMipLevels(Scene& scene) const
+{
+    for (auto& [name, target] : scene.renderTargets) {
+        (void)name;
+        if (! target.has_mipmap) continue;
+        const auto smaller = std::max(1, std::min(target.width, target.height));
+        target.mipmap_level =
+            std::max(3u, static_cast<uint32_t>(std::floor(std::log2(smaller)))) - 2u;
+    }
+}
+
 void MetalRender::Impl::resolveTargetSizes(Scene& scene)
 {
     const Extent2D fallback { std::max<uint32_t>(1, output_width),
@@ -3944,10 +3955,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
     if (raster_window.Framed()) surface.window = raster_window.size;
     const auto extents = render::ResolveScreenBoundRenderTargetSizes(scene, fallback, surface);
     const auto render_scale = render::ResolveSceneRenderScale(scene);
-    const double author_display_scale =
-        DisplayScaleAuthorTargetsSwitch().load(std::memory_order_relaxed)
-            ? displayCoverScale(scene)
-            : 1.0;
+    const double author_display_scale = effectiveAuthorDisplayScale(scene);
     raster_width            = std::max(1u, extents.raster.width);
     raster_height           = std::max(1u, extents.raster.height);
 
@@ -4011,14 +4019,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
             target->height = static_cast<int32_t>(capped.height);
         }
     }
-
-    for (auto& [name, target] : scene.renderTargets) {
-        (void)name;
-        if (! target.has_mipmap) continue;
-        const auto smaller = std::max(1, std::min(target.width, target.height));
-        target.mipmap_level =
-            std::max(3u, static_cast<uint32_t>(std::floor(std::log2(smaller)))) - 2u;
-    }
+    refreshTargetMipLevels(scene);
 }
 
 static std::unordered_set<std::string> ReferencedRenderTargets(
