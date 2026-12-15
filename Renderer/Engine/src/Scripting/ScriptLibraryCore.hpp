@@ -248,10 +248,11 @@ function disableProgram(prog) {
   if (removedTimer) tellHost();
   for (var ev in listeners) {
     var list = listeners[ev];
-    if (!Array.isArray(list)) continue;
+    if (list === undefined) continue;
     var kept = [];
+    var k = 0;
     for (var j = 0; j < list.length; ++j) {
-      if (list[j].program !== prog) kept.push(list[j]);
+      if (list[j].program !== prog) kept[k++] = list[j];
     }
     listeners[ev] = kept;
   }

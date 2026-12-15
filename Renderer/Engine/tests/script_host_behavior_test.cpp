@@ -512,5 +512,44 @@ TEST(ScriptHost, SharedUpdateListenerErrorDisablesOwnerWithoutDisablingHealthyPr
     EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 1002.0f);
 }
 
+TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
+{
+    auto rt = MakeRuntime();
+    ProjectProperties props;
+    ScriptHostContext init_host {};
+    auto failed = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.orphanTicks = 0;
+            engine.setInterval(function () { shared.orphanTicks += 1; }, 5);
+            engine.on('update', function () {
+                throw new Error("orphan update listener");
+            });
+            throw new Error("top-level load failure");
+        )js", "failed_layer", props, init_host);
+    EXPECT_EQ(failed, nullptr);
+
+    auto healthy = rt->scriptEngine().CreateSceneScriptProgram(
+        *rt, R"js(
+            shared.healthyTicks = 0;
+            export function update() { shared.healthyTicks += 1; }
+        )js", "healthy_layer", props, init_host);
+    ASSERT_NE(healthy, nullptr);
+
+    const auto errors_before_ticks = rt->scriptErrorCount();
+    for (int i = 0; i < 5; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = (i + 1) * 0.02;
+        healthy->Tick(host);
+    }
+    EXPECT_TRUE(healthy->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), errors_before_ticks);
+
+    auto probe = Start(rt->scriptEngine(), rt.get(), R"js(
+        export function update() { return shared.healthyTicks * 100 + shared.orphanTicks; }
+    )js", "probe");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 500.0f);
+}
+
 } // namespace
 } // namespace wallpaper

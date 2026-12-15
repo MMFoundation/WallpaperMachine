@@ -1533,10 +1533,14 @@ void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& progr
     JSValue* prog = found->second.prog;
     if (prog == nullptr || JS_IsUndefined(*prog)) return;
     if (JS_IsUndefined(lib[kLibDisableProgram])) return;
-    const int64_t saved_deadline = deadline_ns;
-    deadline_ns                  = 0;
+    const int64_t saved_deadline    = deadline_ns;
+    const bool    saved_interrupted = interrupted;
+    const double  budget_ms         = limits.call_budget_ms > 0.0 ? limits.call_budget_ms : 50.0;
+    deadline_ns = NowNanoseconds() + static_cast<int64_t>(budget_ms * 1e6);
+    interrupted = false;
     JSValue res = JS_Call(ctx, lib[kLibDisableProgram], JS_UNDEFINED, 1, prog);
     deadline_ns = saved_deadline;
+    interrupted = saved_interrupted;
     if (JS_IsException(res)) TakeException(nullptr);
     JS_FreeValue(ctx, res);
 }

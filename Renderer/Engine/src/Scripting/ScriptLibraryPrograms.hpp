@@ -99,8 +99,9 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef, programId
     },
     writable: true, configurable: true, enumerable: false
   });
-  var prog = { kind: kind, id: programId || '', disabled: false, layerName: layerName, layerKey: layerKey, layer: layer, object: object,
-               h: null, sp: sp, started: false, caps: 0, handledButton: false };
+  var prog = { kind: kind, id: programId || '', ready: false, disabled: false, layerName: layerName,
+               layerKey: layerKey, layer: layer, object: object, h: null, sp: sp, started: false,
+               caps: 0, handledButton: false };
   hooks.scope = Object.create(null);
   Object.defineProperties(hooks.scope, {
     thisLayer: { get: function () { return (activeProgram || prog).layer; } },
@@ -111,6 +112,7 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef, programId
   try {
     prog.h = factory(scene, function createScriptProperties() { return builder; }, sp,
                      moduleNamespace, moduleNamed, hooks);
+    prog.ready = true;
   } catch (e) {
     // What a script threw is described here, inside the budgeted call, rather than by
     // the host reading properties off an object the script made.
@@ -119,6 +121,7 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef, programId
     throw failure;
   } finally {
     activeProgram = previous;
+    if (!prog.ready) disableProgram(prog);
   }
   var h = prog.h;
   var caps = typeof h.update === 'function' ? 1 : 0;
@@ -261,7 +264,11 @@ function resizeListeners() {
 function applyProps(prog, changed) { guard('applyUserProperties', prog, changed); }
 function destroyProgram(prog) { guard('destroy', prog, undefined); }
 // After an interrupted call: the state a call leaves behind while it runs.
-function resetTransient() { shortcutBudget = Infinity; activeProgram = null; }
+function resetTransient() {
+  if (activeProgram && !activeProgram.ready) disableProgram(activeProgram);
+  shortcutBudget = Infinity;
+  activeProgram = null;
+}
 
 // ---- the global environment scripts see -----------------------------------
 function lock(name, value) {
