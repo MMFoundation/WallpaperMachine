@@ -463,9 +463,16 @@ public:
             // would make the blanket rule cost a frame per display added, per
             // wallpaper switched, per reconcile. Its handler requests a frame
             // when — and only when — the pixels actually moved.
-            if (cmd != CMD::CMD_DRAW && cmd != CMD::CMD_SYSTEM_MEDIA_ARTWORK &&
-                cmd != CMD::CMD_TRIM_SUSPENDED)
-                requestFrame();
+            if (commandRequestsFrame(cmd)) requestFrame();
+        }
+    }
+
+    static bool commandRequestsFrame(CMD cmd) {
+        switch (cmd) {
+        case CMD::CMD_DRAW:
+        case CMD::CMD_SYSTEM_MEDIA_ARTWORK:
+        case CMD::CMD_TRIM_SUSPENDED: return false;
+        default: return true;
         }
     }
 
@@ -1018,6 +1025,7 @@ private:
         ++m_suspend_trim_generation;
         clearRenderBlock();
         m_render->SetVideoPlaybackPaused(! frame_timer.Running() || m_render_blocked);
+        if (! m_clock_requested) scheduleSuspendTrim();
 #ifdef __APPLE__
         malloc_zone_pressure_relief(nullptr, 0);
 #endif
@@ -1208,18 +1216,19 @@ private:
                             static_cast<float>(m_render_init_info->height)));
     }
 
-    MHANDLER_CMD(TRIM_SUSPENDED) {
+    bool canTrimSuspended(int32_t gen) const {
+        if (gen != m_suspend_trim_generation) return false;
+        if (m_clock_requested || frame_timer.Running()) return false;
+        return renderInited();
+    }
+
+    void handleTrimSuspended(const std::shared_ptr<looper::Message>& msg) {
         int32_t gen = 0;
         if (! msg->findInt32("gen", &gen)) return;
-        if (gen != m_suspend_trim_generation || m_clock_requested || frame_timer.Running() ||
-            ! renderInited()) {
-            return;
-        }
-        m_render->TrimForSuspension();
+        if (canTrimSuspended(gen)) m_render->TrimForSuspension();
     }
-    MHANDLER_CMD(STOP) {
-        bool paused = false;
-        if (! msg->findBool("paused", &paused)) return;
+
+    void handleStopPauseState(bool paused) {
         ++m_suspend_trim_generation;
         m_clock_requested = ! paused;
         // e1 R-R5: a resume forgets which frame was last presented.
@@ -1232,6 +1241,12 @@ private:
         refreshFrameDemand();
         publishPauseReasons();
         if (paused) scheduleSuspendTrim();
+    }
+
+    MHANDLER_CMD(TRIM_SUSPENDED) { handleTrimSuspended(msg); }
+    MHANDLER_CMD(STOP) {
+        bool paused = false;
+        if (msg->findBool("paused", &paused)) handleStopPauseState(paused);
     }
     MHANDLER_CMD(SET_DISPLAY_ID) {
         int32_t value=0;

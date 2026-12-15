@@ -1,6 +1,8 @@
 // Clean-room implementation from the WallpaperMachine spec p6-textures-packages.md; written without access to the original source.
 #include "WPTexImageParser.hpp"
 #include "ImageOrientation.hpp"
+#define WESCENE_USE_LARGE_MMAP_STB 1
+#include "LargeMmapAllocator.hpp"
 
 #include "Type.hpp"
 #include "Video/VideoContainerProbe.hpp"
@@ -8,17 +10,6 @@
 #include "WPCommon.hpp"
 #include "WPTextureFormats.hpp"
 #include <nlohmann/json.hpp>
-#include <algorithm>
-#include <atomic>
-#include <cstdlib>
-#include <cstring>
-#include <mutex>
-#include <unordered_map>
-#include <cstdint>
-#ifdef __APPLE__
-#include <malloc/malloc.h>
-#include <sys/mman.h>
-#endif
 #include <lz4.h>
 
 #include "SpriteAnimation.hpp"
@@ -28,117 +19,6 @@
 #include "Fs/CBinaryStream.h"
 #include "Media/ByteSource.hpp"
 #include "WPVideoCache.hpp"
-
-#ifdef __APPLE__
-namespace stbi_mmap_alloc
-{
-constexpr std::size_t kThreshold = 256u * 1024u;
-
-struct Table {
-    std::mutex                           mutex;
-    std::unordered_map<void*, std::size_t> blocks;
-    std::atomic<std::size_t>             count { 0 };
-};
-
-Table& GetTable() {
-    static Table table;
-    return table;
-}
-
-void* Malloc(std::size_t size) {
-    if (size >= kThreshold) {
-        void* mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (mapped != MAP_FAILED) {
-            auto& t = GetTable();
-            {
-                const std::lock_guard lock { t.mutex };
-                t.blocks.emplace(mapped, size);
-                t.count.fetch_add(1, std::memory_order_relaxed);
-            }
-            return mapped;
-        }
-    }
-    return std::malloc(size);
-}
-
-void Free(void* ptr) {
-    if (ptr == nullptr) return;
-    auto& t = GetTable();
-    if (t.count.load(std::memory_order_relaxed) > 0) {
-        std::size_t mapped_size = 0;
-        {
-            const std::lock_guard lock { t.mutex };
-            const auto            it = t.blocks.find(ptr);
-            if (it != t.blocks.end()) {
-                mapped_size = it->second;
-                t.blocks.erase(it);
-                t.count.fetch_sub(1, std::memory_order_relaxed);
-            }
-        }
-        if (mapped_size > 0) {
-            munmap(ptr, mapped_size);
-            return;
-        }
-    }
-    std::free(ptr);
-}
-
-void* ReallocSized(void* ptr, std::size_t old_size, std::size_t new_size) {
-    if (ptr == nullptr) return Malloc(new_size);
-    if (new_size == 0) {
-        Free(ptr);
-        return nullptr;
-    }
-    std::size_t mapped_size = 0;
-    auto&       t           = GetTable();
-    if (t.count.load(std::memory_order_relaxed) > 0) {
-        const std::lock_guard lock { t.mutex };
-        const auto            it = t.blocks.find(ptr);
-        if (it != t.blocks.end()) mapped_size = it->second;
-    }
-    if (mapped_size > 0 || new_size >= kThreshold) {
-        void* dst = Malloc(new_size);
-        if (dst == nullptr) return nullptr;
-        const std::size_t copy_bytes =
-            mapped_size > 0 ? std::min(mapped_size, new_size) : std::min(old_size, new_size);
-        if (copy_bytes > 0) std::memcpy(dst, ptr, copy_bytes);
-        Free(ptr);
-        return dst;
-    }
-    return std::realloc(ptr, new_size);
-}
-
-void* Realloc(void* ptr, std::size_t new_size) {
-    if (ptr == nullptr) return Malloc(new_size);
-    if (new_size == 0) {
-        Free(ptr);
-        return nullptr;
-    }
-    std::size_t mapped_size = 0;
-    auto&       t           = GetTable();
-    if (t.count.load(std::memory_order_relaxed) > 0) {
-        const std::lock_guard lock { t.mutex };
-        const auto            it = t.blocks.find(ptr);
-        if (it != t.blocks.end()) mapped_size = it->second;
-    }
-    if (mapped_size > 0 || new_size >= kThreshold) {
-        void* dst = Malloc(new_size);
-        if (dst == nullptr) return nullptr;
-        const std::size_t old_bytes = mapped_size > 0 ? mapped_size : malloc_size(ptr);
-        const std::size_t copy_bytes = std::min(old_bytes, new_size);
-        if (copy_bytes > 0) std::memcpy(dst, ptr, copy_bytes);
-        Free(ptr);
-        return dst;
-    }
-    return std::realloc(ptr, new_size);
-}
-} // namespace stbi_mmap_alloc
-
-#define STBI_MALLOC(sz)                  stbi_mmap_alloc::Malloc(sz)
-#define STBI_REALLOC(p, newsz)           stbi_mmap_alloc::Realloc(p, newsz)
-#define STBI_REALLOC_SIZED(p, oldsz, sz) stbi_mmap_alloc::ReallocSized(p, oldsz, sz)
-#define STBI_FREE(p)                     stbi_mmap_alloc::Free(p)
-#endif
 
 #if (defined(__aarch64__) || defined(__arm64__)) && !defined(STBI_NO_SIMD)
 #define STBI_NEON
@@ -610,46 +490,14 @@ u64 NextLevelLongest(fs::IBinaryStream& file, i32 payload)
     return longest;
 }
 
-constexpr u64 kLargeBufferMmapThreshold = 256ULL * 1024ULL;
+using Bytes = wallpaper::LargeMmapBytes;
 
-struct BytesDeleter
-{
-    usize mapped_size { 0 };
-    void  operator()(uint8_t* p) const noexcept
-    {
-        if (p == nullptr) return;
-#ifdef __APPLE__
-        if (mapped_size > 0) {
-            munmap(p, mapped_size);
-            return;
-        }
-#endif
-        delete[] p;
-    }
-};
-
-using Bytes = std::unique_ptr<uint8_t[], BytesDeleter>;
-
-Bytes MakeBytes(u64 size)
-{
-#ifdef __APPLE__
-    if (size >= kLargeBufferMmapThreshold) {
-        const auto sz  = static_cast<usize>(size);
-        void*      raw = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (raw != MAP_FAILED) {
-            return Bytes(static_cast<uint8_t*>(raw), BytesDeleter { sz });
-        }
-    }
-#endif
-    return Bytes(new (std::nothrow) uint8_t[size], BytesDeleter { 0 });
-}
+Bytes MakeBytes(u64 size) { return wallpaper::MakeLargeMmapBytes(static_cast<usize>(size)); }
 
 ImageDataPtr OwnArray(Bytes bytes)
 {
-    const usize mapped = bytes.get_deleter().mapped_size;
-    return ImageDataPtr(bytes.release(), [mapped](uint8_t* p) {
-        BytesDeleter { mapped }(p);
-    });
+    const auto deleter = bytes.get_deleter();
+    return ImageDataPtr(bytes.release(), deleter);
 }
 
 // The bytes of one level, expanded when the level is compressed. The compressed

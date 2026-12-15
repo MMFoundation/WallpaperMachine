@@ -327,14 +327,61 @@ TEST_F(MetalImageLevels, SharedPictureSuspendsVolatileOnlyWhenAllReadersSuspendA
     SharedImageCache::shared().setReaderSuspended(tex_b, true);
     EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateVolatile);
 
+    // Force reclamation and verify resuming reports purged=true and reupload restores pixels.
+    ASSERT_EQ([tex_a setPurgeableState:MTLPurgeableStateEmpty], MTLPurgeableStateVolatile);
+
     // Resuming one reader restores non-volatile state and reports purge status cleanly.
     bool purged = false;
     SharedImageCache::shared().setReaderSuspended(tex_a, false, &purged);
+    EXPECT_TRUE(purged);
     EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateNonVolatile);
 
     EXPECT_TRUE(SharedImageCache::shared().reuploadPurged(tex_a, slot, 4, 0, queue));
     Drain(queue);
+    EXPECT_TRUE(AllEqual(Pixels(tex_a, 0), 19));
 
     SharedImageCache::shared().releaseReader(tex_a, false);
     SharedImageCache::shared().releaseReader(tex_b, true);
+}
+
+TEST_F(MetalImageLevels, DisplacedCacheTextureKeepsReaderResidencyTracking)
+{
+    id<MTLCommandQueue> queue   = [device newCommandQueue];
+    const Image::Slot   slot_a1 = SlotOf(Level(256, 256, 11));
+    const Image::Slot   slot_a2 = SlotOf(Level(256, 256, 77));
+    const auto          import_slot = [&](const Image::Slot& slot) {
+        SharedImageRequest request;
+        request.device          = device;
+        request.name            = "metal-image-levels/displaced-residency";
+        request.format          = MTLPixelFormatRGBA8Unorm;
+        request.slot            = &slot;
+        request.bytes_per_pixel = 4;
+        request.block_bytes     = 0;
+        request.queue           = queue;
+        return SharedImageCache::shared().import(request, [&] {
+            return MakeImageTexture(device, MTLPixelFormatRGBA8Unorm, slot, 4, 0);
+        });
+    };
+
+    id<MTLTexture> tex_a = import_slot(slot_a1);
+    id<MTLTexture> tex_b = import_slot(slot_a1);
+    ASSERT_NE(tex_a, nil);
+    ASSERT_EQ(tex_a, tex_b);
+
+    // Importing distinct pixels under the same key displaces tex_a from the lookup map.
+    id<MTLTexture> tex_c = import_slot(slot_a2);
+    ASSERT_NE(tex_c, nil);
+    ASSERT_NE(tex_c, tex_a);
+    Drain(queue);
+
+    // Suspending reader A must keep tex_a non-volatile while displaced reader B is still active.
+    SharedImageCache::shared().setReaderSuspended(tex_a, true);
+    EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateNonVolatile);
+
+    SharedImageCache::shared().setReaderSuspended(tex_b, true);
+    EXPECT_EQ([tex_a setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateVolatile);
+
+    SharedImageCache::shared().releaseReader(tex_a, true);
+    SharedImageCache::shared().releaseReader(tex_b, true);
+    SharedImageCache::shared().releaseReader(tex_c, false);
 }

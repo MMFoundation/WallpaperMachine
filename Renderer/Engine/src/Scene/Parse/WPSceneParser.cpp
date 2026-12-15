@@ -346,24 +346,26 @@ void CaptureVideoPlaneInputs(Scene& scene, PendingMetalTranslation& request,
     program.video_plane_inputs = std::move(inputs);
 }
 
+bool MetalBindingsEqual(const SceneMetalBinding& a, const SceneMetalBinding& b) {
+    if (a.name != b.name || a.set != b.set) return false;
+    if (a.binding != b.binding || a.slot_kind != b.slot_kind) return false;
+    return a.slot == b.slot;
+}
+
+bool MetalStagesEqual(const SceneMetalStage& sa, const SceneMetalStage& sb) {
+    if (sa.kind != sb.kind || sa.entry_point != sb.entry_point) return false;
+    if (sa.language_version != sb.language_version || sa.source != sb.source) return false;
+    if (sa.bindings.size() != sb.bindings.size()) return false;
+    for (std::size_t j = 0; j < sa.bindings.size(); ++j) {
+        if (! MetalBindingsEqual(sa.bindings[j], sb.bindings[j])) return false;
+    }
+    return true;
+}
+
 bool MetalProgramsEqual(const SceneMetalProgram& a, const SceneMetalProgram& b) {
     if (a.reflection_json != b.reflection_json || a.stages.size() != b.stages.size()) return false;
     for (std::size_t i = 0; i < a.stages.size(); ++i) {
-        const auto& sa = a.stages[i];
-        const auto& sb = b.stages[i];
-        if (sa.kind != sb.kind || sa.entry_point != sb.entry_point ||
-            sa.language_version != sb.language_version || sa.source != sb.source ||
-            sa.bindings.size() != sb.bindings.size()) {
-            return false;
-        }
-        for (std::size_t j = 0; j < sa.bindings.size(); ++j) {
-            const auto& ba = sa.bindings[j];
-            const auto& bb = sb.bindings[j];
-            if (ba.name != bb.name || ba.set != bb.set || ba.binding != bb.binding ||
-                ba.slot_kind != bb.slot_kind || ba.slot != bb.slot) {
-                return false;
-            }
-        }
+        if (! MetalStagesEqual(a.stages[i], b.stages[i])) return false;
     }
     return true;
 }
@@ -382,6 +384,26 @@ std::size_t HashMetalProgram(const SceneMetalProgram& p) {
     return h;
 }
 
+using MetalProgramDedupMap =
+    std::unordered_map<std::size_t, std::vector<std::shared_ptr<const SceneMetalProgram>>>;
+
+void AssignDeduplicatedMetalProgram(SceneShader& shader, std::shared_ptr<SceneMetalProgram> program,
+                                    MetalProgramDedupMap& dedup) {
+    if (! program->error.empty() || program->hasVideoPlaneCandidate()) {
+        shader.metal_program = std::move(program);
+        return;
+    }
+    auto& bucket = dedup[HashMetalProgram(*program)];
+    for (const auto& existing : bucket) {
+        if (MetalProgramsEqual(*existing, *program)) {
+            shader.metal_program = existing;
+            return;
+        }
+    }
+    bucket.push_back(program);
+    shader.metal_program = std::move(program);
+}
+
 /// Attaches the queued programs to their shaders, if the scene is still a
 /// candidate for this backend.
 ///
@@ -395,47 +417,23 @@ void FlushPendingMetalTranslations(Scene& scene) {
     if (pending.empty()) return;
     if (! metal::SceneMetalStructuralRejection(scene).empty()) return;
 
-    std::unordered_map<std::size_t, std::vector<std::shared_ptr<const SceneMetalProgram>>> dedup;
+    MetalProgramDedupMap dedup;
     for (auto& request : pending) {
         if (request.shader == nullptr) continue;
-        auto program = std::make_shared<SceneMetalProgram>();
-
+        auto program             = std::make_shared<SceneMetalProgram>();
         program->reflection_json = std::move(request.reflection_json);
-        for (const auto& stage : request.stages) program->stages.push_back(shader::ToSceneMetalStage(stage));
+        for (const auto& stage : request.stages) {
+            program->stages.push_back(shader::ToSceneMetalStage(stage));
+        }
         if (program->stages.empty() || program->reflection_json.empty()) {
             program->error = "metal translation produced no usable shader";
             LOG_ERROR("metal translation of '%s' failed: %s",
-                      request.shader_name.c_str(),
-                      program->error.c_str());
+                      request.shader_name.c_str(), program->error.c_str());
         } else {
             CaptureVideoPlaneInputs(scene, request, *program, std::move(request.includes));
-            if (program->hasVideoPlaneCandidate()) {
-                scene.metal_variant_candidates.push_back(program);
-            }
+            if (program->hasVideoPlaneCandidate()) scene.metal_variant_candidates.push_back(program);
         }
-        // Stored either way: a recorded failure is what distinguishes "tried
-        // and could not" from "never tried", and only the first is a fault in
-        // the shader.
-        if (program->error.empty() && ! program->hasVideoPlaneCandidate()) {
-            const std::size_t                        h = HashMetalProgram(*program);
-            auto&                                    bucket = dedup[h];
-            std::shared_ptr<const SceneMetalProgram> shared_match;
-            for (const auto& existing : bucket) {
-                if (MetalProgramsEqual(*existing, *program)) {
-                    shared_match = existing;
-                    break;
-                }
-            }
-            if (shared_match) {
-                request.shader->metal_program = std::move(shared_match);
-            } else {
-                bucket.push_back(program);
-                request.shader->metal_program = std::move(program);
-            }
-        } else {
-            request.shader->metal_program = std::move(program);
-        }
-        request.shader->rust_reflection_json.reset();
+        AssignDeduplicatedMetalProgram(*request.shader, std::move(program), dedup);
     }
 }
 
