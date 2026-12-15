@@ -2531,3 +2531,79 @@ TEST(LayerTextureReference, PermanentlyHiddenConsumersPruneUnreachableLayerTextu
     ASSERT_NE(source_pass, nullptr);
     EXPECT_EQ(source_pass->desc().output, LayerCompositeTargetKey(10));
 }
+
+TEST(LayerTextureReference, ShowingInGraphPrunedConsumerTriggersRebuildAndRestoresSource) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        { "/linked_30.json", R"({"width":64,"height":32,"material":"linked_mat_30.json"})" },
+        { "/linked_mat_30.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_30"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"parent_consumer","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":false}},
+        {"id":30,"name":"kept_child","parent":20,"image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":40,"name":"live_reader","image":"linked_30.json","origin":[32,16,0],"visible":true}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->runtime, nullptr);
+    AddScreenTarget(*scene);
+
+    auto graph = sceneToRenderGraph(*scene);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(30));
+    EXPECT_EQ(FindPassByNode(*graph, "source"), nullptr);
+
+    (void)scene->runtime->ConsumeSceneGraphMutationFlag();
+    ASSERT_TRUE(scene->runtime->SetNodeVisible("parent_consumer", true));
+    EXPECT_TRUE(scene->runtime->ConsumeSceneGraphMutationFlag());
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*rebuilt, "source"), nullptr);
+}
+
+TEST(LayerTextureReference, RuntimeCreatedConsumerKeepsLayerTextureSourceLive) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"authored_hidden","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":false}}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+
+    auto initial = sceneToRenderGraph(*scene);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+
+    auto dynamic_consumer = std::make_shared<SceneNode>();
+    dynamic_consumer->SetName("script_created_consumer");
+    dynamic_consumer->SetVisible(true);
+    auto mesh = std::make_shared<SceneMesh>(MeshUpdate::Fixed);
+    SceneMaterial mat;
+    mat.textures.push_back(LayerCompositeTargetKey(10));
+    mesh->AddMaterial(std::move(mat));
+    dynamic_consumer->AddMesh(std::move(mesh));
+    scene->sceneGraph->AppendChild(dynamic_consumer);
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*rebuilt, "source"), nullptr);
+}

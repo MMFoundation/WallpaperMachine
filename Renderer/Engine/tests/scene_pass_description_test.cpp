@@ -3,6 +3,7 @@
 /// own settings. No Metal device is needed.
 #include "graph_contract_support.hpp"
 
+#include "MetalRender/SceneMetalProgram.hpp"
 #include "MetalRender/ScenePassDescription.hpp"
 #include "Scene/SceneShader.h"
 #include "Scene/SceneShadows.hpp"
@@ -629,29 +630,35 @@ TEST(ScenePassDescriptions, AStepThatCannotBeDescribedRefusesTheGraphWithItsReas
 
 TEST(ScenePassDescription, TileReadSchedulingAppliesWhenAllLayerTextureSourcesArePruned) {
     const MergeSwitch merge(true);
-    const auto run_with = [](bool with_pruned_source) {
+    const auto run_with = [](bool with_active_source) {
         Scene scene;
         Prepare(scene);
-        CopiesAndASnapshot(scene);
-        for (const auto& child : scene.sceneGraph->GetChildren()) {
-            if (child->Name() == "screen_blend") {
-                auto shader = std::make_shared<SceneShader>();
-                shader->rust_reflection_json =
-                    R"({"descriptors":[],"vertex_position":{"input":"a_Position"},"framebuffer_fetch":{"slot":0,"msl":"void main() {}"}})";
-                child->Mesh()->MaterialSlots()[0]->customShader.shader = std::move(shader);
-            }
-        }
-        if (with_pruned_source) {
-            auto consumer = Drawn(append(scene, "hidden_consumer", { "contract_picture" }));
-            consumer->ID() = 100;
-            consumer->SetVisible(false);
-            consumer->SetVisibilitySettled(true);
-            scene.layer_texture_sources.insert(99);
-            scene.layer_texture_consumers[99].push_back(100);
-        }
+        target(scene, "_rt_contract_effect", 320, 180);
+        target(scene, "_rt_consumer", 64, 64);
+        Drawn(append(scene, "scene_card", { "contract_picture" }));
+        Drawn(append(scene, "effect", { "contract_picture" }, "_rt_contract_effect"));
+        auto screen_blend = Drawn(append(scene, "screen_blend",
+                                         { std::string(SpecTex_Default), "_rt_contract_effect" }));
+        auto shader       = std::make_shared<SceneShader>();
+        auto metal_prog   = std::make_shared<SceneMetalProgram>();
+        metal_prog->stages.push_back(
+            { SceneMetalStageKind::Vertex, "vertex void v() {}", "v", "metal2.4", {} });
+        metal_prog->stages.push_back(
+            { SceneMetalStageKind::Fragment, "fragment void f() {}", "f", "metal2.4", {} });
+        metal_prog->reflection_json =
+            R"({"descriptors":[],"vertex_position":{"input":"a_Position"},"framebuffer_fetch":{"slot":0,"msl":"void main() {}"}})";
+        shader->metal_program = std::move(metal_prog);
+        screen_blend->Mesh()->MaterialSlots()[0]->customShader.shader = std::move(shader);
+
+        auto consumer = Drawn(append(scene, "layer_consumer", { "contract_picture" }, "_rt_consumer"));
+        consumer->ID() = 100;
+        consumer->SetVisible(with_active_source);
+        consumer->SetVisibilitySettled(true);
+        scene.layer_texture_sources.insert(99);
+        scene.layer_texture_consumers[99].push_back(100);
 
         const Observation graph(scene);
-        EXPECT_TRUE(scene.ActiveLayerTextureSources().empty());
+        EXPECT_EQ(scene.ActiveLayerTextureSources().empty(), ! with_active_source);
         std::vector<ScenePassDescription> out;
         std::string error;
         REQUIRE(metal::BuildScenePassDescriptions(scene, *graph.graph, out,
@@ -660,14 +667,31 @@ TEST(ScenePassDescription, TileReadSchedulingAppliesWhenAllLayerTextureSourcesAr
         return out;
     };
 
-    const auto baseline = run_with(false);
-    const auto pruned   = run_with(true);
-    ASSERT_EQ(baseline.size(), pruned.size());
-    for (std::size_t i = 0; i < baseline.size(); ++i) {
-        EXPECT_EQ(pruned[i].kind, baseline[i].kind);
-        EXPECT_EQ(pruned[i].target_key, baseline[i].target_key);
-        EXPECT_EQ(pruned[i].name, baseline[i].name);
-    }
+    const auto pruned   = run_with(false);
+    const auto unpruned = run_with(true);
+    const auto index_of = [](const std::vector<ScenePassDescription>& passes,
+                             std::string_view kind_name, std::string_view target_key) -> int {
+        for (int i = 0; i < static_cast<int>(passes.size()); ++i) {
+            if (passes[i].name == kind_name && passes[i].target_key == target_key) return i;
+        }
+        return -1;
+    };
+    const int pruned_effect   = index_of(pruned, "effect", "_rt_contract_effect");
+    const int pruned_card     = index_of(pruned, "scene_card", std::string(SpecTex_Default));
+    const int pruned_copy     = index_of(pruned, "copy", "_rt_default_snapshot_0");
+    const int unpruned_effect = index_of(unpruned, "effect", "_rt_contract_effect");
+    const int unpruned_card   = index_of(unpruned, "scene_card", std::string(SpecTex_Default));
+    ASSERT_GE(pruned_effect, 0);
+    ASSERT_GE(pruned_card, 0);
+    ASSERT_GE(pruned_copy, 0);
+    ASSERT_GE(unpruned_effect, 0);
+    ASSERT_GE(unpruned_card, 0);
+    // When all layer texture sources are pruned, tile-read scheduling pulls the independent
+    // effect pass ahead of scene_card so scene_card and the snapshot copy stay adjacent;
+    // with an active source, tile-read scheduling is skipped and scene_card stays first.
+    EXPECT_LT(pruned_effect, pruned_card);
+    EXPECT_EQ(pruned_copy, pruned_card + 1);
+    EXPECT_LT(unpruned_card, unpruned_effect);
 }
 
 } // namespace

@@ -10,6 +10,7 @@ set(LIB_NAME wpRenderCommon)
 add_library(${LIB_NAME}
 STATIC
 CopyElision.cpp
+RenderGraphPruning.cpp
 SceneDemandMapping.cpp
 ScenePass.cpp
 SceneToRenderGraph.cpp

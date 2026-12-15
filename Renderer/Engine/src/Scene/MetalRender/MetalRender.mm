@@ -2813,6 +2813,23 @@ struct MetalRender::Impl
     void configureSceneOpeningReuse(std::vector<render::StaticPassDesc>& descs);
     void foldSceneOpeningSamples(const uint8_t* uniform_base);
     void compileStaticCache(Scene& scene);
+    std::unordered_set<std::string> collectStaticExternalOutputs(const Scene& scene) const;
+    void collectEligibleStaticTargets(const Scene& scene,
+                                      const std::unordered_map<const void*, uint32_t>& keys_per_image,
+                                      std::vector<uint8_t>& eligible,
+                                      std::vector<uint64_t>& target_bytes,
+                                      std::unordered_map<std::string, std::size_t>& key_to_idx) const;
+    void buildStaticUpstreamGraph(const std::vector<render::StaticPassDesc>& descs,
+                                  const std::vector<uint8_t>& eligible,
+                                  const std::unordered_map<std::string, std::size_t>& key_to_idx,
+                                  std::vector<uint8_t>& has_non_eligible_consumer,
+                                  std::vector<std::vector<std::size_t>>& upstream_by_writer) const;
+    void pinStaticTargetsFrontierFirst(
+        const std::unordered_set<std::string>& external_outputs,
+        const std::vector<uint8_t>& eligible, const std::vector<uint64_t>& target_bytes,
+        const std::vector<uint8_t>& has_non_eligible_consumer,
+        const std::vector<std::vector<std::size_t>>& upstream_by_writer);
+    void recordStaticSkippedPooledCopies();
     void releaseSceneOptimization();
     /// Rebuilds the copy plan, the target table and the reuse table for the
     /// current setting, at a frame boundary. Clears for targets that regain an
@@ -7109,6 +7126,32 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         if (texture != nil) ++keys_per_image[(__bridge const void*)texture];
     }
 
+    auto                                        external_outputs = collectStaticExternalOutputs(scene);
+    const std::size_t                           target_count     = static_cache.TargetCount();
+    std::vector<uint8_t>                        eligible(target_count, uint8_t { 0 });
+    std::vector<uint64_t>                       target_bytes(target_count, 0);
+    std::unordered_map<std::string, std::size_t> key_to_idx;
+    key_to_idx.reserve(target_count);
+    collectEligibleStaticTargets(scene, keys_per_image, eligible, target_bytes, key_to_idx);
+
+    std::vector<uint8_t>                  has_non_eligible_consumer(target_count, uint8_t { 0 });
+    std::vector<std::vector<std::size_t>> upstream_by_writer(target_count);
+    buildStaticUpstreamGraph(descs, eligible, key_to_idx, has_non_eligible_consumer,
+                             upstream_by_writer);
+    pinStaticTargetsFrontierFirst(external_outputs, eligible, target_bytes,
+                                  has_non_eligible_consumer, upstream_by_writer);
+
+    static_cache.SetSkipUnreadCacheableTargets(render::SceneOptimizationEnabled(),
+                                               std::move(external_outputs));
+    if (static_pinned_bytes != 0) {
+        render::AdjustSceneOptimizationPinnedBytes(static_cast<int64_t>(static_pinned_bytes));
+    }
+    optimization_compiled = true;
+}
+
+std::unordered_set<std::string> MetalRender::Impl::collectStaticExternalOutputs(
+    const Scene& scene) const
+{
     std::unordered_set<std::string> external_outputs { scene_output_key };
     for (const auto& [key, rt] : scene.renderTargets) {
         if (rt.carriesPreviousFrame) external_outputs.insert(key);
@@ -7117,35 +7160,33 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         (void)texture;
         const std::string_view sv(key);
         if (! sv.starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) continue;
-        const std::string_view suffix = sv.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
+        const std::string_view suffix   = sv.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
         int32_t                layer_id = 0;
         const auto [end_ptr, ec] =
             std::from_chars(suffix.data(), suffix.data() + suffix.size(), layer_id);
-        if (ec == std::errc() && end_ptr == suffix.data() + suffix.size() &&
-            scene.ActiveLayerTextureSources().contains(layer_id)) {
-            external_outputs.insert(key);
-        }
+        if (ec != std::errc() || end_ptr != suffix.data() + suffix.size()) continue;
+        if (scene.ActiveLayerTextureSources().contains(layer_id)) external_outputs.insert(key);
     }
+    return external_outputs;
+}
 
-    const std::size_t               target_count = static_cache.TargetCount();
-    std::vector<uint8_t>            eligible(target_count, uint8_t { 0 });
-    std::vector<uint64_t>           target_bytes(target_count, 0);
-    std::unordered_map<std::string, std::size_t> key_to_idx;
-    key_to_idx.reserve(target_count);
-
+void MetalRender::Impl::collectEligibleStaticTargets(
+    const Scene& scene, const std::unordered_map<const void*, uint32_t>& keys_per_image,
+    std::vector<uint8_t>& eligible, std::vector<uint64_t>& target_bytes,
+    std::unordered_map<std::string, std::size_t>& key_to_idx) const
+{
+    const std::size_t target_count = static_cache.TargetCount();
+    const bool        opt_enabled  = render::SceneOptimizationEnabled();
     for (std::size_t i = 0; i < target_count; ++i) {
         const auto& key = static_cache.TargetKey(i);
         key_to_idx.emplace(key, i);
-        if (! render::SceneOptimizationEnabled() || ! static_cache.TargetCacheable(i)) continue;
+        if (! opt_enabled || ! static_cache.TargetCacheable(i)) continue;
         const auto found = targets.find(key);
-        if (found == targets.end()) continue;
-        // A shared image is redrawn by another target every frame, so the
-        // pixels this one would keep are not there to keep.
-        if (found->second == nil || keys_per_image[(__bridge const void*)found->second] > 1) {
-            continue;
-        }
+        if (found == targets.end() || found->second == nil) continue;
+        if (keys_per_image.at((__bridge const void*)found->second) > 1) continue;
         const auto* target = scene.FindRenderTarget(key);
-        if (target == nullptr || target->width <= 0 || target->height <= 0) continue;
+        if (target == nullptr) continue;
+        if (target->width <= 0 || target->height <= 0) continue;
         uint64_t bytes = static_cast<uint64_t>(target->width) *
                          static_cast<uint64_t>(target->height) *
                          SceneTargetBytesPerPixel(target->format);
@@ -7154,77 +7195,88 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         eligible[i]     = 1;
         target_bytes[i] = bytes;
     }
+}
 
-    std::vector<uint8_t>                  has_non_eligible_consumer(target_count, uint8_t { 0 });
-    std::vector<std::vector<std::size_t>> upstream_by_writer(target_count);
+void MetalRender::Impl::buildStaticUpstreamGraph(
+    const std::vector<render::StaticPassDesc>& descs, const std::vector<uint8_t>& eligible,
+    const std::unordered_map<std::string, std::size_t>& key_to_idx,
+    std::vector<uint8_t>& has_non_eligible_consumer,
+    std::vector<std::vector<std::size_t>>& upstream_by_writer) const
+{
+    const std::size_t target_count = eligible.size();
     for (std::size_t p = 0; p < descs.size(); ++p) {
         const auto& d = descs[p];
         if (p < descriptions.size() && ! descriptions[p].enabled) continue;
-        std::size_t writer_idx         = target_count;
-        bool        writer_is_eligible = false;
+        std::size_t writer_idx = target_count;
         if (! d.target.empty()) {
             const auto found_w = key_to_idx.find(d.target);
             if (found_w != key_to_idx.end() && eligible[found_w->second] != 0) {
-                writer_idx         = found_w->second;
-                writer_is_eligible = true;
+                writer_idx = found_w->second;
             }
         }
+        const bool writer_is_eligible = writer_idx < target_count;
         for (const auto& input : d.inputs) {
             if (input.empty()) continue;
-            const auto resolved = render::ResolveCopyAliasKey(target_aliases, input);
-            const auto found_r  = key_to_idx.find(resolved);
+            const auto found_r = key_to_idx.find(render::ResolveCopyAliasKey(target_aliases, input));
             if (found_r == key_to_idx.end()) continue;
             const std::size_t r_idx = found_r->second;
             if (eligible[r_idx] == 0) continue;
-            if (writer_is_eligible) {
-                if (r_idx != writer_idx) upstream_by_writer[writer_idx].push_back(r_idx);
-            } else {
+            if (writer_is_eligible && r_idx != writer_idx) {
+                upstream_by_writer[writer_idx].push_back(r_idx);
+            } else if (! writer_is_eligible) {
                 has_non_eligible_consumer[r_idx] = 1;
             }
         }
     }
+}
 
+void MetalRender::Impl::pinStaticTargetsFrontierFirst(
+    const std::unordered_set<std::string>& external_outputs,
+    const std::vector<uint8_t>& eligible, const std::vector<uint64_t>& target_bytes,
+    const std::vector<uint8_t>& has_non_eligible_consumer,
+    const std::vector<std::vector<std::size_t>>& upstream_by_writer)
+{
+    const std::size_t target_count = eligible.size();
     std::deque<std::size_t> worklist;
     std::vector<uint8_t>    visited(target_count, uint8_t { 0 });
     for (std::size_t i = 0; i < target_count; ++i) {
         if (eligible[i] == 0) continue;
-        const auto& key = static_cache.TargetKey(i);
-        if (external_outputs.contains(key) || static_cache.TargetReadFromPreviousFrame(i) ||
-            has_non_eligible_consumer[i] != 0) {
-            visited[i] = 1;
-            worklist.push_back(i);
-        }
+        const bool seed = static_cache.TargetReadFromPreviousFrame(i) ||
+                          has_non_eligible_consumer[i] != 0;
+        if (! seed && ! external_outputs.contains(static_cache.TargetKey(i))) continue;
+        visited[i] = 1;
+        worklist.push_back(i);
     }
     const auto try_pin = [&](std::size_t i) {
         const uint64_t bytes = target_bytes[i];
-        if (static_pinned_bytes + bytes <= kStaticCacheBudgetBytes) {
-            const auto& key = static_cache.TargetKey(i);
-            static_cache.SetTargetPinned(i, true, bytes);
-            static_pinned_bytes += bytes;
-            pinned_target_keys.insert(key);
-        }
+        if (static_pinned_bytes + bytes > kStaticCacheBudgetBytes) return;
+        const auto& key = static_cache.TargetKey(i);
+        static_cache.SetTargetPinned(i, true, bytes);
+        static_pinned_bytes += bytes;
+        pinned_target_keys.insert(key);
     };
     while (! worklist.empty()) {
         const std::size_t i = worklist.front();
         worklist.pop_front();
         try_pin(i);
         for (const std::size_t u : upstream_by_writer[i]) {
-            if (eligible[u] != 0 && visited[u] == 0) {
-                visited[u] = 1;
-                worklist.push_back(u);
-            }
+            if (eligible[u] == 0 || visited[u] != 0) continue;
+            visited[u] = 1;
+            worklist.push_back(u);
         }
     }
     for (std::size_t i = 0; i < target_count; ++i) {
         if (eligible[i] != 0 && visited[i] == 0) try_pin(i);
     }
+}
 
-    static_cache.SetSkipUnreadCacheableTargets(render::SceneOptimizationEnabled(),
-                                               std::move(external_outputs));
-    if (static_pinned_bytes != 0) {
-        render::AdjustSceneOptimizationPinnedBytes(static_cast<int64_t>(static_pinned_bytes));
+void MetalRender::Impl::recordStaticSkippedPooledCopies()
+{
+    for (std::size_t i = 0; i < static_skip.size() && i < pooled_copy_at.size(); ++i) {
+        if (static_skip[i] == 0) continue;
+        if (pooled_copy_at[i].first < 0) continue;
+        pooled_skipped.push_back(pooled_copy_at[i]);
     }
-    optimization_compiled = true;
 }
 
 render::StaticPassSample MetalRender::Impl::frameSample(Scene& scene, std::size_t index) const
@@ -8692,6 +8744,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
         }
         impl.beginPooledTrades();
         impl.pooled_skipped.clear();
+        impl.recordStaticSkippedPooledCopies();
         const auto abandon_frame = [&impl, &scene](std::string message) {
             // Its command buffer never runs, so every texture still holds what
             // it held when the frame began, and every name has to point back at
