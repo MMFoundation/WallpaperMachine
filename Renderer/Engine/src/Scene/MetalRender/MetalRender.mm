@@ -2915,6 +2915,8 @@ struct MetalRender::Impl
     id<MTLSamplerState> samplerFor(const TextureSample& sample);
     /// A 1x1 texture of the declared type that reads zero, made once per type.
     id<MTLTexture> standInTexture(MetalDescriptorBinding::Image image);
+    id<MTLTexture> safeLightCookieTexture(id<MTLTexture> target, id<MTLTexture> attachment,
+                                          MetalDescriptorBinding::Image image);
     std::array<id<MTLTexture>, 5> stand_in_textures {};
     /// Whether slot `slot` of `desc` samples a published cover this frame instead of the
     /// layer composite it names; see `SceneMaterial::cover_slots`.
@@ -3552,6 +3554,17 @@ id<MTLTexture> MetalRender::Impl::standInTexture(MetalDescriptorBinding::Image i
     }
     stand_in_textures[index] = texture;
     return texture;
+}
+
+id<MTLTexture> MetalRender::Impl::safeLightCookieTexture(id<MTLTexture> target,
+                                                         id<MTLTexture> attachment,
+                                                         MetalDescriptorBinding::Image image)
+{
+    if (light_cookie_texture == nil) return nil;
+    if (light_cookie_texture == target || light_cookie_texture == attachment) {
+        return standInTexture(image);
+    }
+    return light_cookie_texture;
 }
 
 id<MTLSamplerState> MetalRender::Impl::chromaSamplerFor(const TextureSample& sample)
@@ -9423,7 +9436,9 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
                         continue;
                     }
                     if ((desc.light_cookie_slots & (1u << t)) != 0) {
-                        bind_texture(slot, impl.light_cookie_texture, impl.light_cookie_sampler);
+                        bind_texture(slot,
+                                     impl.safeLightCookieTexture(target, attachment, slot.image),
+                                     impl.light_cookie_sampler);
                         continue;
                     }
                     int image_slot = -1;

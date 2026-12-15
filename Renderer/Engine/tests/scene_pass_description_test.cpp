@@ -694,5 +694,29 @@ TEST(ScenePassDescription, TileReadSchedulingAppliesWhenAllLayerTextureSourcesAr
     EXPECT_LT(unpruned_card, unpruned_effect);
 }
 
+TEST(ScenePassDescription, LightCookieAliasingCurrentTargetKeepsSnapshotBinding) {
+    Scene scene;
+    Prepare(scene);
+    const std::string target_key = "_rt_imageLayerComposite_20";
+    target(scene, target_key, 320, 180);
+    scene.shadows.cookie_features                = true;
+    scene.renderTargetAliases[kLightCookieAlias] = target_key;
+    Drawn(append(scene, "writer", { "contract_picture" }, target_key));
+    Drawn(append(scene, "self_cookie_draw", { kLightCookieAlias }, target_key));
+
+    const Observation graph(scene);
+    std::vector<ScenePassDescription> out;
+    std::string error;
+    REQUIRE(metal::BuildScenePassDescriptions(scene, *graph.graph, out,
+                                              metal::ScenePassBuildOptions { .error = &error }));
+    const auto it = std::find_if(out.begin(), out.end(), [](const ScenePassDescription& d) {
+        return d.name == "self_cookie_draw";
+    });
+    ASSERT_NE(it, out.end());
+    ASSERT_EQ(it->texture_keys.size(), 1u);
+    EXPECT_EQ(it->texture_keys[0], target_key + "_snapshot_0");
+    EXPECT_EQ(it->light_cookie_slots & 1u, 0u);
+}
+
 } // namespace
 } // namespace graph_contract
