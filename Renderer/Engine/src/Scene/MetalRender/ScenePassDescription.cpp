@@ -154,6 +154,19 @@ std::vector<std::optional<std::vector<std::size_t>>> PlanUnreadCopies(
     return plan;
 }
 
+TextureSample LightCookieSample(const Scene& scene, const std::string& key)
+{
+    TextureSample sample;
+    if (const auto* target = scene.FindRenderTarget(key)) {
+        sample = target->sample;
+    } else if (const auto file = scene.textures.find(key); file != scene.textures.end()) {
+        sample = file->second.sample;
+    }
+    sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
+    sample.maxAnisotropy = 1;
+    return sample;
+}
+
 bool FramebufferPointSampler(const TextureSample& sampler)
 {
     return sampler.magFilter == TextureFilter::NEAREST && sampler.minFilter == TextureFilter::NEAREST &&

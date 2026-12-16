@@ -3948,12 +3948,11 @@ void MetalRender::Impl::refreshLightCookie(Scene& scene)
     light_cookie_texture = nil;
     if (chosen != nullptr && !chosen->cookie().empty()) {
         light_cookie_texture = resolveTexture(scene, chosen->cookie(), nullptr);
-        if (const auto found = scene.textures.find(chosen->cookie()); found != scene.textures.end())
-            sample = found->second.sample;
+        sample = LightCookieSample(scene, chosen->cookie());
+    } else {
+        sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
     }
     if (light_cookie_texture == nil) light_cookie_texture = standInTexture(MetalDescriptorBinding::Image::D2);
-    sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
-    sample.maxAnisotropy = 1;
     light_cookie_sampler = samplerFor(sample);
 }
 

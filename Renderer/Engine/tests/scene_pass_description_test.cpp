@@ -694,6 +694,21 @@ TEST(ScenePassDescription, TileReadSchedulingAppliesWhenAllLayerTextureSourcesAr
     EXPECT_LT(unpruned_card, unpruned_effect);
 }
 
+TEST(ScenePassDescription, ARenderTargetCookieKeepsTheTargetsFilterAndBorder) {
+    Scene scene;
+    const std::string key = "_rt_projected";
+    target(scene, key, 64, 32);
+    auto& sample = scene.renderTargets.at(key).sample;
+    sample.magFilter = sample.minFilter = TextureFilter::LINEAR;
+    sample.maxAnisotropy = 4;
+    const auto cookie = metal::LightCookieSample(scene, key);
+    EXPECT_EQ(cookie.magFilter, TextureFilter::LINEAR);
+    EXPECT_EQ(cookie.minFilter, TextureFilter::LINEAR);
+    EXPECT_EQ(cookie.wrapS, TextureWrap::CLAMP_TO_BORDER);
+    EXPECT_EQ(cookie.wrapT, TextureWrap::CLAMP_TO_BORDER);
+    EXPECT_EQ(cookie.maxAnisotropy, 1);
+}
+
 TEST(ScenePassDescription, LightCookieAliasingCurrentTargetKeepsSnapshotBinding) {
     Scene scene;
     Prepare(scene);
