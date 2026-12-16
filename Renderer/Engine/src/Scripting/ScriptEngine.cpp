@@ -1193,7 +1193,6 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     int                                       call_depth { 0 };
     LibFn                                     active_call { kLibFnCount };
     bool                                      call_error_reported { false };
-    std::string                               active_call_program_id;
     struct RegisteredProgram {
         ScriptGuard* guard { nullptr };
         JSValue*     prog { nullptr };
@@ -1226,7 +1225,8 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     DisableProgram(ScriptGuard* guard, const std::string& reason);
     void     ClearDisabledProgramCallbacks(const std::string& program_id);
     void     RecordUpdateError(ScriptGuard* guard);
-    void     HandleUpdateErrorReport(const std::string& owner_id);
+    void     RecordListenerError(const std::string& owner_id, double failures);
+    void     RunCleanup(LibFn fn, JSValue* program = nullptr);
     void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
     void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
     // One interrupted call or step: its error, and a strike against the program.
@@ -1533,13 +1533,19 @@ void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& progr
     JSValue* prog = found->second.prog;
     if (prog == nullptr || JS_IsUndefined(*prog)) return;
     if (JS_SetPropertyStr(ctx, *prog, "disabled", JS_TRUE) < 0) TakeException(nullptr);
-    if (JS_IsUndefined(lib[kLibDisableProgram])) return;
+    RunCleanup(kLibDisableProgram, prog);
+}
+
+// Cleanup can walk callback lists even after an interrupted factory. Give it a
+// fresh, bounded budget without resetting the caller's interrupt state.
+void ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
+    if (JS_IsUndefined(lib[fn])) return;
     const int64_t saved_deadline    = deadline_ns;
     const bool    saved_interrupted = interrupted;
     const double  budget_ms         = limits.call_budget_ms > 0.0 ? limits.call_budget_ms : 50.0;
     deadline_ns = NowNanoseconds() + static_cast<int64_t>(budget_ms * 1e6);
     interrupted = false;
-    JSValue res = JS_Call(ctx, lib[kLibDisableProgram], JS_UNDEFINED, 1, prog);
+    JSValue res = JS_Call(ctx, lib[fn], JS_UNDEFINED, program ? 1 : 0, program);
     deadline_ns = saved_deadline;
     interrupted = saved_interrupted;
     if (JS_IsException(res)) TakeException(nullptr);
@@ -1560,13 +1566,13 @@ void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
                               std::to_string(guard->consecutive_errors) + " consecutive updates");
 }
 
-void ScriptEngineContext::HandleUpdateErrorReport(const std::string& owner_id) {
-    if (owner_id.empty() || owner_id == active_call_program_id) {
-        call_error_reported = true;
-        return;
-    }
+void ScriptEngineContext::RecordListenerError(const std::string& owner_id, double failures) {
+    if (failures < limits.max_consecutive_errors) return;
     const auto found = programs_by_id.find(owner_id);
-    if (found != programs_by_id.end()) RecordUpdateError(found->second.guard);
+    if (found == programs_by_id.end()) return;
+    auto* guard = found->second.guard;
+    DisableProgram(guard, "script " + guard->name + " failed on " +
+                              std::to_string(limits.max_consecutive_errors) + " consecutive update callbacks");
 }
 
 void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* entry, bool expired,
@@ -1598,16 +1604,7 @@ void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry,
     // A call that borrowed the budget of the scope around it names that one.
     const double shown   = budget_ms > 0.0 ? budget_ms : limits.call_budget_ms;
     const auto   message = "interrupted after " + std::to_string(static_cast<long long>(shown)) + " ms";
-    // The interrupted call may have left transient script state behind. The budget it
-    // ran out of may be the one of the scope still open, so this runs without one.
-    if (! JS_IsUndefined(lib[kLibResetTransient])) {
-        const int64_t open_deadline = deadline_ns;
-        deadline_ns                 = 0;
-        JSValue reset = JS_Call(ctx, lib[kLibResetTransient], JS_UNDEFINED, 0, nullptr);
-        deadline_ns   = open_deadline;
-        if (JS_IsException(reset)) TakeException(nullptr);
-        JS_FreeValue(ctx, reset);
-    }
+    RunCleanup(kLibResetTransient);
     ReportError(entry, message, "");
     if (guard == nullptr || guard->disabled) return;
     if (++guard->interrupts < limits.max_consecutive_interrupts) return;
@@ -1638,29 +1635,8 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
         CallScope         scope(*this, nullptr, budget_ms);
         const auto        previous_call = std::exchange(active_call, fn);
         const bool        previous_err  = std::exchange(call_error_reported, false);
-        const std::string next_id       = guard != nullptr ? guard->program_id : std::string();
-        std::string       previous_id   = std::exchange(active_call_program_id, next_id);
-        struct RestoreCall {
-            LibFn&       current;
-            LibFn        previous;
-            bool&        err_flag;
-            bool         previous_err;
-            bool&        out_err;
-            std::string& id_slot;
-            std::string  previous_id;
-            ~RestoreCall() {
-                out_err  = err_flag;
-                err_flag = previous_err || err_flag;
-                current  = previous;
-                id_slot  = std::move(previous_id);
-            }
-        } restore_call { active_call,
-                         previous_call,
-                         call_error_reported,
-                         previous_err,
-                         reported_error,
-                         active_call_program_id,
-                         std::move(previous_id) };
+        // Nested calls own their failures. Only the exported update being
+        // invoked here can advance this guard's streak.
         ++g_call_counts.library_calls;
         answer = JS_Call(ctx, lib[fn], JS_UNDEFINED, argc, argv);
         if (! JS_IsException(answer) && previous_call == kLibFnCount && PumpJobs()) {
@@ -1669,6 +1645,8 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
             JS_FreeValue(ctx, answer);
             answer = JS_EXCEPTION;
         }
+        reported_error = std::exchange(call_error_reported, previous_err);
+        active_call    = previous_call;
         expired = interrupted;
     }
     for (int i = 0; i < argc; ++i) JS_FreeValue(ctx, argv[i]);
@@ -1969,9 +1947,11 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     switch (id) {
     case kNative_error: {
         const auto err_entry = str(0);
-        const auto owner_id  = argc > 3 ? str(3) : std::string();
-        if (err_entry == "update") HandleUpdateErrorReport(owner_id);
         ReportError(err_entry, str(1), str(2));
+        if (err_entry == "update") {
+            if (argc > 4) RecordListenerError(str(3), num(4));
+            else call_error_reported = true;
+        }
         return JS_UNDEFINED;
     }
     case kNative_waiting:

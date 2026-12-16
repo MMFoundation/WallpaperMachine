@@ -512,6 +512,50 @@ TEST(ScriptHost, SharedUpdateListenerErrorDisablesOwnerWithoutDisablingHealthyPr
     EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 1002.0f);
 }
 
+TEST(ScriptHost, SuccessfulSharedListenerRunsBreakItsOwnErrorStreak)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto owner = Start(engine, rt.get(), R"js(
+        var runs = 0;
+        engine.on('update', function () {
+            if (++runs % 2) throw new Error("intermittent");
+        });
+    )js");
+    auto ticker = engine.CreateSceneScriptProgram(*rt, "export function update() {}", "ticker", {}, {});
+    ASSERT_NE(owner, nullptr);
+    ASSERT_NE(ticker, nullptr);
+    for (int i = 0; i < 6; ++i) ticker->Tick({});
+    EXPECT_TRUE(owner->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+}
+
+TEST(ScriptHost, SuccessfulPropertyUpdatesDoNotMaskARepeatingListenerFailure)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto owner = Start(engine, rt.get(), R"js(
+        engine.on('update', function () { throw new Error("persistent"); });
+        export function update(value) { return value; }
+    )js");
+    auto ticker = engine.CreateSceneScriptProgram(*rt, "export function update() {}", "ticker", {}, {});
+    ASSERT_NE(owner, nullptr);
+    ASSERT_NE(ticker, nullptr);
+    for (int i = 0; i < 4; ++i) {
+        if (owner->Valid()) (void)Frame(*owner, i * kFrame);
+        ticker->Tick({});
+    }
+    EXPECT_FALSE(owner->Valid());
+    EXPECT_TRUE(ticker->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+}
+
 TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 {
     auto rt = MakeRuntime();

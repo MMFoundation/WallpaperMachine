@@ -135,7 +135,7 @@ function guard(entry, prog, arg) {
   if (prog.disabled) return;
   var f = prog.h[entry];
   if (typeof f !== 'function') return;
-  try { callInProgram(prog, f, arg); } catch (e) { reportError(entry, e, prog); }
+  try { callInProgram(prog, f, arg); } catch (e) { reportError(entry, e); }
 }
 
 function noticeLanguage(prog) { guard('applyGeneralSettings', prog, { language: language }); }
@@ -175,7 +175,7 @@ function evaluate(prog, value, hasRuntime) {
   runTimers();
   var update = prog.h.update;
   if (typeof update !== 'function') return undefined;
-  try { return callInProgram(prog, update, ownCopy(value)); } catch (e) { reportError('update', e, prog); return undefined; }
+  try { return callInProgram(prog, update, ownCopy(value)); } catch (e) { reportError('update', e); return undefined; }
 }
 
 function startScene(prog) {
@@ -265,9 +265,11 @@ function applyProps(prog, changed) { guard('applyUserProperties', prog, changed)
 function destroyProgram(prog) { guard('destroy', prog, undefined); }
 // After an interrupted call: the state a call leaves behind while it runs.
 function resetTransient() {
-  if (activeProgram && !activeProgram.ready) disableProgram(activeProgram);
+  var interrupted = activeProgram;
   shortcutBudget = Infinity;
   activeProgram = null;
+  runningTimers = false;
+  if (interrupted && !interrupted.ready) disableProgram(interrupted);
 }
 
 // ---- the global environment scripts see -----------------------------------

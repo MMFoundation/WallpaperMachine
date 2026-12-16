@@ -29,11 +29,7 @@ function stackOf(e) {
   try { return e !== null && typeof e === 'object' && typeof e.stack === 'string' ? e.stack : ''; }
   catch (_) { return ''; }
 }
-function reportError(entry, e, owner) {
-  var src = owner || activeProgram;
-  var ownerId = src && src.id ? src.id : '';
-  n.error(entry, describe(e), stackOf(e), ownerId);
-}
+function reportError(entry, e) { n.error(entry, describe(e), stackOf(e)); }
 
 function finiteOr(value, fallback) { return typeof value === 'number' && isFinite(value) ? value : fallback; }
 
@@ -165,6 +161,7 @@ function addListener(event, fn) {
   var list = listeners[event];
   if (list === undefined) listeners[event] = list = [];
   var callback = captureCallback(fn);
+  if (event === 'update') callback.failures = 0;
   if (callback.program && (event === 'cursorClick' || event === 'cursorDown' || event === 'cursorUp')) {
     var owner = callback.program;
     callback.fn = function (arg) { owner.handledButton = true; return fn(arg); };
@@ -190,8 +187,16 @@ function runUpdateListeners() {
   for (var i = 0; i < count; ++i) {
     var cb = list[i];
     if (cb.program && cb.program.disabled) continue;
-    try { callInProgram(cb.program, cb.fn, undefined); }
-    catch (e) { reportError('update', e, cb.program); return; }
+    // Listeners run on other programs' ticks too. Only a successful run
+    // of this same callback ends its streak, independent of its owner's update.
+    try {
+      callInProgram(cb.program, cb.fn, undefined);
+      if (cb.failures) cb.failures = 0;
+    } catch (e) {
+      ++cb.failures;
+      n.error('update', describe(e), stackOf(e), cb.program ? cb.program.id : '', cb.failures);
+      return;
+    }
   }
 }
 engine.on = addListener;
@@ -275,7 +280,7 @@ function runTimers() {
   var count = timers.length;
   if (count === 0) return;
   var now = sceneTime;
-  var failed = false, failure, failedProgram = null;
+  var failed = false, failure;
   var anyDead = false, anyRan = false;
   runningTimers = true;
   try {
@@ -298,14 +303,14 @@ function runTimers() {
       }
       if (typeof timer.fn !== 'function') continue;
       try { callInProgram(timer.program, timer.fn); }
-      catch (e) { if (!failed) { failed = true; failure = e; failedProgram = timer.program; } }
+      catch (e) { if (!failed) { failed = true; failure = e; } }
     }
   } finally {
     runningTimers = false;
   }
   if (anyDead || timers.length !== count) compactTimers();
   if (anyRan || anyDead || timers.length !== count) tellHost();
-  if (failed) reportError('timer pass', failure, failedProgram);
+  if (failed) reportError('timer pass', failure);
 }
 engine.setTimeout = function (fn, delay) { return addTimer(fn, delay, false); };
 engine.setInterval = function (fn, delay) { return addTimer(fn, delay, true); };
