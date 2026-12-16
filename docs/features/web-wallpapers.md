@@ -66,9 +66,14 @@ player uses a separate decoder. [WebKit fixed the decoder upstream](https://gith
 but a successful `canPlayType()` check alone cannot tell you whether the installed
 framework preserves transparency.
 
-For a project you edit, keep the original WebM and offer an HEVC movie with alpha
-as the first source. For example, to convert a **silent** clip with a macOS build
-of FFmpeg that includes `libvpx-vp9` and the VideoToolbox HEVC alpha encoder:
+For a project you edit, keep the WebM and offer an HEVC movie with alpha as
+the first source. Work in a copy outside the library. Give its folder a unique,
+non-numeric name and remove the top-level `workshopid` and `workshopurl` fields
+from the copy's `project.json` before importing it. This keeps the edited
+installation separate from Workshop updates.
+
+To convert a silent clip, use a macOS build of FFmpeg with `libvpx-vp9` and
+the VideoToolbox HEVC alpha encoder. This example discards audio.
 
 ```sh
 ffmpeg -n -c:v libvpx-vp9 -i overlay.webm \
@@ -84,7 +89,6 @@ ffmpeg -n -c:v libvpx-vp9 -i overlay.webm \
 </video>
 ```
 
-Use a copy of the project so a Workshop update cannot overwrite your changes.
 If the page sets `video.src` in JavaScript, change that assignment in the copy.
 Check the animation over a contrasting background. The transparent areas should
 let that background show through, including after the video loops.
