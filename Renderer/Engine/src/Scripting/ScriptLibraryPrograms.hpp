@@ -75,20 +75,23 @@ var MEDIA_COLORS = ['primaryColor', 'secondaryColor', 'tertiaryColor', 'textColo
 
 // Runs the factory the native side compiled: the script's top level executes here
 // and its handlers come back as plain functions of that scope.
+function scriptObjectOf(layer, layerKey, animIndex, effectRef, animRef) {
+  if (layer === undefined) return undefined;
+  var object = layer;
+  if (animIndex >= 0) object = animationLayerOf(layerKey, animIndex);
+  else if (effectRef === 'particle:') object = particleInstanceObjectOf(layer);
+  else if (effectRef && effectRef.indexOf('material:') === 0) object = layerMaterialObjectOf(layer, effectRef);
+  else if (effectRef) object = effectObjectOf(layer, effectRef);
+  return animRef ? settingObjectOf(object, layer, animRef) : object;
+}
+
 function make(factory, kind, layerName, animIndex, effectRef, animRef, programId) {
   var sp = {};
   var builder = makeBuilder(sp);
   // The layer the script belongs to: its key, or (a test's) name.
   var layerKey = layerName ? (n.hasNode(layerName) ? layerName : n.resolve(layerName)) : '';
   var layer = layerName ? layerFor(layerKey) : undefined;
-  var object = layer;
-  if (layer !== undefined) {
-    if (animIndex >= 0) object = animationLayerOf(layerKey, animIndex);
-    else if (effectRef === 'particle:') object = particleInstanceObjectOf(layer);
-    else if (effectRef && effectRef.indexOf('material:') === 0) object = layerMaterialObjectOf(layer, effectRef);
-    else if (effectRef) object = effectObjectOf(layer, effectRef);
-    if (animRef) object = settingObjectOf(object, layer, animRef);
-  }
+  var object = scriptObjectOf(layer, layerKey, animIndex, effectRef, animRef);
   var hooks = {};
   var scene = Object.create(sceneProxy);
   Object.defineProperty(scene, 'createLayer', {
@@ -270,6 +273,7 @@ function resetTransient() {
   activeProgram = null;
   runningTimers = false;
   if (interrupted && !interrupted.ready) disableProgram(interrupted);
+  return interruptUpdateListener();
 }
 
 // ---- the global environment scripts see -----------------------------------

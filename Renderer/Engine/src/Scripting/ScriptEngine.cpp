@@ -1103,7 +1103,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(light) X(setLight) X(soundMember) X(setSoundMember) X(cameraTransforms) X(setCameraTransforms) \
     X(sceneGeneral) X(setSceneGeneral) X(hasParticles) X(particle) X(particleInstance) X(setParticleInstance) \
     X(modelDataCreate) X(modelDataUpdate) X(modelDataDestroy) X(modelDataLayer) X(cursorData) X(materialConstant) \
-    X(materialConstantNames) X(waiting)
+    X(materialConstantNames) X(waiting) X(updateListeners) X(listenerTimeout)
 
 enum NativeId : int
 {
@@ -1204,6 +1204,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     // change nothing a script can see.
     double                                    timer_due { std::numeric_limits<double>::infinity() };
     bool                                      audio_buffers { false };
+    bool                                      has_update_listeners { false };
     struct LogRecord {
         int    logged { 0 };
         int    suppressed { 0 };
@@ -1225,8 +1226,8 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     DisableProgram(ScriptGuard* guard, const std::string& reason);
     void     ClearDisabledProgramCallbacks(const std::string& program_id);
     void     RecordUpdateError(ScriptGuard* guard);
-    bool     ShouldDropListener(const std::string& owner_id, double failures);
-    void     RunCleanup(LibFn fn, JSValue* program = nullptr);
+    bool     ShouldDropListener(const std::string& owner_id, double failures, int limit);
+    bool     RunCleanup(LibFn fn, JSValue* program = nullptr);
     void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
     void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
     // One interrupted call or step: its error, and a strike against the program.
@@ -1538,8 +1539,8 @@ void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& progr
 
 // Cleanup can walk callback lists even after an interrupted factory. Give it a
 // fresh, bounded budget without resetting the caller's interrupt state.
-void ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
-    if (JS_IsUndefined(lib[fn])) return;
+bool ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
+    if (JS_IsUndefined(lib[fn])) return false;
     const int64_t saved_deadline    = deadline_ns;
     const bool    saved_interrupted = interrupted;
     const double  budget_ms         = limits.call_budget_ms > 0.0 ? limits.call_budget_ms : 50.0;
@@ -1549,7 +1550,9 @@ void ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
     deadline_ns = saved_deadline;
     interrupted = saved_interrupted;
     if (JS_IsException(res)) TakeException(nullptr);
+    const bool handled = JS_IsBool(res) && JS_ToBool(ctx, res) > 0;
     JS_FreeValue(ctx, res);
+    return handled;
 }
 
 void ScriptEngineContext::DisableProgram(ScriptGuard* guard, const std::string& reason) {
@@ -1566,19 +1569,19 @@ void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
                               std::to_string(guard->consecutive_errors) + " consecutive updates");
 }
 
-bool ScriptEngineContext::ShouldDropListener(const std::string& owner_id, double failures) {
-    if (failures < limits.max_consecutive_errors) return false;
+bool ScriptEngineContext::ShouldDropListener(const std::string& owner_id, double failures, int limit) {
+    if (failures < limit) return false;
     const auto found = programs_by_id.find(owner_id);
     if (found == programs_by_id.end()) {
         // An async continuation can register a listener without an active
         // program. Retire just that listener, never the program ticking it.
         ReportError("disabled", "update listener failed on " +
-                                    std::to_string(limits.max_consecutive_errors) + " consecutive calls", "");
+                                    std::to_string(limit) + " consecutive calls", "");
         return true;
     }
     auto* guard = found->second.guard;
     DisableProgram(guard, "script " + guard->name + " failed on " +
-                              std::to_string(limits.max_consecutive_errors) + " consecutive update callbacks");
+                              std::to_string(limit) + " consecutive update callbacks");
     return false; // DisableProgram already retires all callbacks of the owner.
 }
 
@@ -1611,8 +1614,8 @@ void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry,
     // A call that borrowed the budget of the scope around it names that one.
     const double shown   = budget_ms > 0.0 ? budget_ms : limits.call_budget_ms;
     const auto   message = "interrupted after " + std::to_string(static_cast<long long>(shown)) + " ms";
-    RunCleanup(kLibResetTransient);
     ReportError(entry, message, "");
+    if (RunCleanup(kLibResetTransient)) return;
     if (guard == nullptr || guard->disabled) return;
     if (++guard->interrupts < limits.max_consecutive_interrupts) return;
     DisableProgram(guard, "script " + guard->name + " was interrupted on " +
@@ -1956,11 +1959,16 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         const auto err_entry = str(0);
         ReportError(err_entry, str(1), str(2));
         if (err_entry == "update") {
-            if (argc > 4) return boolean(ShouldDropListener(str(3), num(4)));
+            if (argc > 4) return boolean(ShouldDropListener(str(3), num(4), limits.max_consecutive_errors));
             call_error_reported = true;
         }
         return JS_UNDEFINED;
     }
+    case kNative_updateListeners:
+        has_update_listeners = flag(0);
+        return JS_UNDEFINED;
+    case kNative_listenerTimeout:
+        return boolean(ShouldDropListener(str(0), num(1), limits.max_consecutive_interrupts));
     case kNative_waiting:
         // A missing or unreadable time is "due now": the host then keeps calling.
         timer_due     = has(0) ? num(0) : -std::numeric_limits<double>::infinity();
@@ -3112,7 +3120,10 @@ void SceneScriptProgram::ApplyProjectProperties(const ProjectProperties& project
 }
 
 void SceneScriptProgram::Tick(const ScriptHostContext& host_context) {
-    if (! Valid() || m_destroyed) return;
+    if (m_destroyed || ! m_state || ! m_state->valid) return;
+    // A scene tick also delivers property scripts' update listeners. A disabled
+    // program's own handler is guarded in JS, but other owners still get their turn.
+    if (m_state->guard.disabled && ! m_state->engine->has_update_listeners) return;
     auto&     core = *m_state;
     auto&     e    = *core.engine;
     CallScope scope(e, core.runtime, e.limits.call_budget_ms);

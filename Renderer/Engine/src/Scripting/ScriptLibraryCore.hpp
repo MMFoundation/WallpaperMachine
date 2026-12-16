@@ -156,17 +156,19 @@ function propertyFallback(name) {
 
 // ---- event listeners ------------------------------------------------------
 var listeners = Object.create(null);
+var activeUpdateListener = null;
 function addListener(event, fn) {
   if (typeof event !== 'string' || typeof fn !== 'function') return;
   var list = listeners[event];
   if (list === undefined) listeners[event] = list = [];
   var callback = captureCallback(fn);
-  if (event === 'update') callback.failures = 0;
+  if (event === 'update') { callback.failures = 0; callback.timeouts = 0; }
   if (callback.program && (event === 'cursorClick' || event === 'cursorDown' || event === 'cursorUp')) {
     var owner = callback.program;
     callback.fn = function (arg) { owner.handledButton = true; return fn(arg); };
   }
   list.push(callback);
+  if (event === 'update' && list.length === 1) n.updateListeners(true);
 }
 // A listener added while the list runs is first called by the next run; a
 // throwing listener ends this run (the caller reports it once).
@@ -180,6 +182,20 @@ function runListeners(event, arg) {
     callInProgram(cb.program, cb.fn, arg);
   }
 }
+function removeUpdateListener(cb) {
+  var list = listeners.update;
+  var index = list.indexOf(cb);
+  if (index >= 0) list.splice(index, 1);
+  if (!list.length) n.updateListeners(false);
+}
+// A QuickJS budget interrupt skips the JS catch and finally handlers.
+function interruptUpdateListener() {
+  var cb = activeUpdateListener;
+  activeUpdateListener = null;
+  if (!cb) return false;
+  if (n.listenerTimeout(cb.program ? cb.program.id : '', ++cb.timeouts)) removeUpdateListener(cb);
+  return true;
+}
 function runUpdateListeners() {
   var list = listeners.update;
   if (list === undefined) return;
@@ -189,13 +205,18 @@ function runUpdateListeners() {
     if (cb.program && cb.program.disabled) continue;
     // Listeners run on other programs' ticks too. Only a successful run
     // of this same callback ends its streak, independent of its owner's update.
+    activeUpdateListener = cb;
     try {
       callInProgram(cb.program, cb.fn, undefined);
+      activeUpdateListener = null;
+      if (cb.timeouts) cb.timeouts = 0;
       if (cb.failures) cb.failures = 0;
     } catch (e) {
+      activeUpdateListener = null;
+      cb.timeouts = 0;
       ++cb.failures;
       if (n.error('update', describe(e), stackOf(e), cb.program ? cb.program.id : '', cb.failures))
-        list.splice(i, 1);
+        removeUpdateListener(cb);
       return;
     }
   }
@@ -275,6 +296,7 @@ function disableProgram(prog) {
       if (list[j].program !== prog) kept[k++] = list[j];
     }
     listeners[ev] = kept;
+    if (ev === 'update' && !kept.length) n.updateListeners(false);
   }
 }
 function runTimers() {

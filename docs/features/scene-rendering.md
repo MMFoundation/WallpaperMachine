@@ -415,8 +415,10 @@ receiver dimensions still return no projection. The
 describes the public overloads; runtime controls establish the edge behavior above.
 
 If a SceneScript `update` function or an individual `update` listener throws on
-16 consecutive calls, the host disables the owning script and stops its callbacks
-for the rest of that load. A successful call resets that function's count.
+16 consecutive calls, the host stops calling the owning script and removes
+its registered event listeners and timers for the rest of that load. A native
+JavaScript continuation already waiting at `await` can still resume. A successful
+call resets that function's count.
 Listeners run during other scripts' ticks, so a failing listener belongs to the
 script that registered it. When an asynchronous continuation has no known
 owner, only its failing listener is removed. The time limit for runaway code

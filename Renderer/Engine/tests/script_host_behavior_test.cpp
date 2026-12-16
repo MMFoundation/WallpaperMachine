@@ -582,6 +582,48 @@ TEST(ScriptHost, AThrowingListenerRegisteredAfterAwaitCannotBlockLaterListenersF
     EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 3.0f);
 }
 
+TEST(ScriptHost, APropertyListenerKeepsRunningWhenTheOnlySceneUpdateIsDisabled)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto listener = Start(engine, rt.get(), R"js(
+        shared.ticks = 0;
+        engine.on('update', function () { ++shared.ticks; });
+        export function update() { return shared.ticks; }
+    )js");
+    auto scene = engine.CreateSceneScriptProgram(*rt,
+        "export function update() { throw new Error('broken'); }", "ticker", {}, {});
+    ASSERT_NE(listener, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 0; i < 5; ++i) scene->Tick({});
+    EXPECT_FALSE(scene->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+    EXPECT_FLOAT_EQ(Frame(*listener, 1.0), 5.0f);
+}
+
+TEST(ScriptHost, ASharedListenerTimeoutRetiresItsOwnerAndLeavesTheTickerAlone)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 10;
+    limits.max_consecutive_interrupts = 2;
+    engine.SetLimits(limits);
+    auto listener = Start(engine, rt.get(),
+        "engine.on('update', function () { for (;;) {} });", "listener");
+    auto scene = engine.CreateSceneScriptProgram(*rt,
+        "export function update() {}", "ticker", {}, {});
+    ASSERT_NE(listener, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 0; i < 4; ++i) scene->Tick({});
+    EXPECT_FALSE(listener->Valid());
+    EXPECT_TRUE(scene->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+}
+
 TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 {
     auto rt = MakeRuntime();
