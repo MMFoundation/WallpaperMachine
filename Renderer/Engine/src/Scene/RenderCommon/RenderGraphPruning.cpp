@@ -23,7 +23,11 @@ using rg::ClearPass;
 using rg::CopyPass;
 using rg::DrawPass;
 using ConsumerMap  = std::unordered_map<i32, std::vector<std::shared_ptr<SceneNode>>>;
-using NodeMap      = std::unordered_map<i32, std::shared_ptr<SceneNode>>;
+struct OrderedNode {
+    std::shared_ptr<SceneNode> node;
+    std::size_t rank;
+};
+using NodeMap = std::unordered_map<i32, OrderedNode>;
 using ExcludedSet  = std::unordered_set<const SceneNode*>;
 
 struct ConsumerScanState
@@ -125,7 +129,9 @@ void CollectEffectLayerRefs(ConsumerScanState& state, const std::shared_ptr<Scen
 void CollectSceneNodes(ConsumerScanState& state, const std::shared_ptr<SceneNode>& node)
 {
     if (node == nullptr) return;
-    if (node->ID() != 0) state.node_by_id.try_emplace(node->ID(), node);
+    if (node->ID() != 0) {
+        state.node_by_id.try_emplace(node->ID(), node, state.node_by_id.size());
+    }
     CollectMeshLayerRefs(state, node->Mesh(), node);
     CollectEffectLayerRefs(state, node);
     for (const auto& child : node->GetChildren()) {
@@ -151,7 +157,7 @@ std::shared_ptr<SceneNode> LookupConsumerNode(const NodeMap& node_by_id, i32 con
 {
     if (consumer_id == 0) return nullptr;
     const auto it = node_by_id.find(consumer_id);
-    return it == node_by_id.end() ? nullptr : it->second;
+    return it == node_by_id.end() ? nullptr : it->second.node;
 }
 
 void SeedSingleSourceConsumers(i32 source_id, const std::vector<i32>& consumer_ids,
@@ -205,6 +211,22 @@ bool SourceHasActiveConsumer(const std::vector<std::shared_ptr<SceneNode>>& entr
 {
     for (const auto& node : entries) {
         if (node == nullptr || IsConsumerActive(node.get(), live_sources)) return true;
+    }
+    return false;
+}
+
+// An earlier reader can need the preceding frame on the first tick it
+// becomes visible. Keep that history warm even while this reader is hidden.
+bool MayReadPriorFrame(const ConsumerScanState& state, i32 source_id)
+{
+    if (state.scene.transparent_sorting) return true;
+    const auto source = state.node_by_id.find(source_id);
+    if (source == state.node_by_id.end()) return false;
+    const auto readers = state.consumers.find(source_id);
+    if (readers == state.consumers.end()) return false;
+    for (const auto& node : readers->second) {
+        const auto reader = state.node_by_id.find(node->ID());
+        if (reader != state.node_by_id.end() && reader->second.rank <= source->second.rank) return true;
     }
     return false;
 }
@@ -393,6 +415,8 @@ bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
         CollectSceneNodes(state, scene.sceneGraph);
         SeedAuthoredConsumers(state);
         SeedLightCookieConsumers(state);
+        for (const auto id : scene.layer_texture_sources)
+            if (MayReadPriorFrame(state, id)) out_live.insert(id);
         while (PropagateLivePass(state)) {}
         RecordPrunedConsumers(scene, state.consumers, out_live);
     }
@@ -400,6 +424,18 @@ bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
     scene.has_active_layer_texture_sources = true;
     if (! out_live.empty()) return true;
     return scene.transparent_sorting && ! custom_sort;
+}
+
+void PreserveLightCookieTargets(Scene& scene)
+{
+    scene.light_cookie_targets.clear();
+    for (const auto& light : scene.lights) {
+        if (!light || light->cookie().empty()) continue;
+        auto* target = scene.FindRenderTarget(light->cookie());
+        if (!target) continue;
+        target->carriesPreviousFrame = true;
+        scene.light_cookie_targets.insert(scene.ResolveRenderTargetName(light->cookie()));
+    }
 }
 
 void MaybeSerializeLargeEffectPasses(const LargeEffectSerializeArgs& args)

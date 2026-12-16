@@ -145,6 +145,9 @@ public:
         return has_active_layer_texture_sources ? active_layer_texture_sources
                                                 : layer_texture_sources;
     }
+    /// A spotlight can change between draws without rebuilding the graph.
+    /// These targets must survive every potential read through the live alias.
+    std::unordered_set<std::string> light_cookie_targets;
     std::string                 layer_texture_error;
     /// One sentence per shader of the scene that could not be compiled for Metal, naming the
     /// shader and the compiler's reason. Diagnostic only: the pass that wanted it is drawn with

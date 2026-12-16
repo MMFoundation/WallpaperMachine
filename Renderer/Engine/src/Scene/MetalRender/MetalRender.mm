@@ -1762,7 +1762,7 @@ bool BlendKeepsTexelsExactly(MTLPixelFormat format)
 /// the targets are sized.
 std::unordered_set<std::string> GraphRenderTargets(const Scene& scene, const rg::RenderGraph& graph)
 {
-    std::unordered_set<std::string> keys;
+    auto keys = scene.light_cookie_targets;
     keys.insert(scene.ResolveRenderTargetName(SpecTex_Default));
     const auto add = [&](const std::string& name) {
         if (! name.empty()) keys.insert(scene.ResolveRenderTargetName(name));
@@ -3129,7 +3129,7 @@ struct MetalRender::Impl
     id<MTLSamplerState> samplerFor(const TextureSample& sample);
     /// A 1x1 texture of the declared type that reads zero, made once per type.
     id<MTLTexture> standInTexture(MetalDescriptorBinding::Image image);
-    id<MTLTexture> safeLightCookieTexture(id<MTLTexture> target, id<MTLTexture> attachment,
+    id<MTLTexture> safeLightCookieTexture(const std::string& key, id<MTLTexture> target, id<MTLTexture> attachment,
                                           MetalDescriptorBinding::Image image);
     std::array<id<MTLTexture>, 5> stand_in_textures {};
     /// Whether slot `slot` of `desc` samples a published cover this frame instead of the
@@ -3779,12 +3779,16 @@ id<MTLTexture> MetalRender::Impl::standInTexture(MetalDescriptorBinding::Image i
     return texture;
 }
 
-id<MTLTexture> MetalRender::Impl::safeLightCookieTexture(id<MTLTexture> target,
+id<MTLTexture> MetalRender::Impl::safeLightCookieTexture(const std::string& key,
+                                                         id<MTLTexture> target,
                                                          id<MTLTexture> attachment,
                                                          MetalDescriptorBinding::Image image)
 {
     if (light_cookie_texture == nil) return nil;
     if (light_cookie_texture == target || light_cookie_texture == attachment) {
+        const auto snapshot = targets.find(key);
+        if (snapshot != targets.end() && snapshot->second != target && snapshot->second != attachment)
+            return snapshot->second;
         return standInTexture(image);
     }
     return light_cookie_texture;
@@ -4195,7 +4199,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
 static std::unordered_set<std::string> ReferencedRenderTargets(
     const Scene& scene, const std::vector<ScenePassDescription>& descriptions)
 {
-    std::unordered_set<std::string> keys;
+    auto keys = scene.light_cookie_targets;
     keys.insert(scene.ResolveRenderTargetName(SpecTex_Default));
     for (const auto& description : descriptions) {
         if (! description.target_key.empty()) keys.insert(description.target_key);
@@ -4484,6 +4488,7 @@ bool MetalRender::Impl::prepareDepthTargets()
 
 void MetalRender::Impl::refreshPassTargets(Scene& scene)
 {
+    if (!scene.light_cookie_targets.empty()) cookie_binding_ready = false;
     const auto lookup = [](const std::unordered_map<std::string, id<MTLTexture>>& table,
                            const std::string& key) -> id<MTLTexture> {
         if (key.empty()) return nil;
@@ -4806,7 +4811,8 @@ void MetalRender::Impl::planHiddenWork(const Scene& scene)
     // Names whose image another name may hold, trade or pin, that a copy writes whole whatever
     // is visible, that carry depth or samples, or that anything outside the pass list reads:
     // left alone.
-    std::unordered_set<std::string> excluded { scene_output_key };
+    auto excluded = scene.light_cookie_targets;
+    excluded.insert(scene_output_key);
     excluded.insert(pinned_target_keys.begin(), pinned_target_keys.end());
     for (const auto& [alias, key] : target_aliases) {
         excluded.insert(alias);
@@ -6262,6 +6268,7 @@ void MetalRender::Impl::planFeedbackSwaps(const Scene& scene)
         if (texture != nil) ++names_per_texture[(__bridge const void*)texture];
     }
     const auto exclusive = [&](const std::string& key) -> id<MTLTexture> {
+        if (scene.light_cookie_targets.contains(key)) return nil;
         const auto found = targets.find(key);
         if (found == targets.end() || found->second == nil) return nil;
         return names_per_texture[(__bridge const void*)found->second] == 1 ? found->second : nil;
@@ -6415,6 +6422,7 @@ void MetalRender::Impl::planCopyTrades(Scene& scene)
         }
     }
     const auto exclusive = [&](const std::string& key) -> id<MTLTexture> {
+        if (scene.light_cookie_targets.contains(key)) return nil;
         const auto found = targets.find(key);
         if (found == targets.end() || found->second == nil) return nil;
         const auto* image = (__bridge const void*)found->second;
@@ -7883,6 +7891,8 @@ void MetalRender::Impl::planCopyElision(Scene& scene)
         case MetalPassKind::CustomShader:
             entry.kind   = render::ElisionPassDesc::Kind::Custom;
             entry.writes = desc.target_key;
+            if (desc.light_cookie_slots != 0)
+                entry.reads.assign(scene.light_cookie_targets.begin(), scene.light_cookie_targets.end());
             for (const auto& key : desc.texture_keys) {
                 if (! key.empty()) entry.reads.push_back(key);
             }
@@ -7905,6 +7915,7 @@ void MetalRender::Impl::planCopyElision(Scene& scene)
         const auto i = passAt(position);
         if (descriptions[i].kind != MetalPassKind::Copy) continue;
         if (plan[position] == render::CopyElision::None) continue;
+        if (scene.light_cookie_targets.contains(descriptions[i].target_key)) continue;
         if (plan[position] == render::CopyElision::Alias && !execution_order.empty() &&
             (!ownerLocalTarget(descriptions[i].source_key, descriptions[i].sort_owner) ||
              !ownerLocalTarget(descriptions[i].target_key, descriptions[i].sort_owner))) continue;
@@ -8161,6 +8172,10 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
                 out.inputs.push_back(render::ResolveCopyAliasKey(target_aliases, key));
             }
             uint32_t reasons = 0;
+            if (desc.light_cookie_slots != 0 && !scene.light_cookie_targets.empty()) {
+                out.inputs.insert(out.inputs.end(), scene.light_cookie_targets.begin(), scene.light_cookie_targets.end());
+                reasons |= render::DynamicReason::UnknownInput;
+            }
             const uint32_t varying =
                 updater != nullptr
                     ? updater->FrameVaryingUniforms(desc.node, desc.material_slot,
@@ -10550,7 +10565,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
                     }
                     if ((desc.light_cookie_slots & (1u << t)) != 0) {
                         bind_texture(slot,
-                                     impl.safeLightCookieTexture(target, attachment, slot.image),
+                                     impl.safeLightCookieTexture(desc.texture_keys[t], target, attachment, slot.image),
                                      impl.light_cookie_sampler);
                         continue;
                     }

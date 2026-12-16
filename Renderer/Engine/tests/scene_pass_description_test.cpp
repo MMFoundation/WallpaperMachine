@@ -715,7 +715,8 @@ TEST(ScenePassDescription, LightCookieAliasingCurrentTargetKeepsSnapshotBinding)
     ASSERT_NE(it, out.end());
     ASSERT_EQ(it->texture_keys.size(), 1u);
     EXPECT_EQ(it->texture_keys[0], target_key + "_snapshot_0");
-    EXPECT_EQ(it->light_cookie_slots & 1u, 0u);
+    EXPECT_EQ(it->light_cookie_slots & 1u, 1u)
+        << "a different spotlight can take over without rebuilding the graph";
 }
 
 } // namespace

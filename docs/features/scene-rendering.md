@@ -2849,7 +2849,11 @@ time one is built. A hidden layer another layer samples keeps drawing into its
 composite, unless every layer sampling it is itself hidden for good: unreachable
 layer-texture sources are pruned before building the graph, so Native Metal keeps
 tile-read scheduling when all layer-texture references belong to hidden themes or
-options. Under pass merging, large (`>= 2,000,000`-pixel) non-compose effect chains
+options. An earlier reader can need the previous frame as soon as it becomes
+visible, so a later source stays warm. The graph also retains any render target
+that a spotlight can select. A draw sampling its own output uses the safe
+snapshot while that light is selected and follows the live cookie when a
+different light takes over. Under pass merging, large (`>= 2,000,000`-pixel) non-compose effect chains
 are also serialized across the main render target (`WALLPAPER_MACHINE_LARGE_EFFECT_SERIALIZE=0`
 disables) to limit peak concurrent intermediate targets.
 

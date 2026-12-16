@@ -891,25 +891,20 @@ bool IsTargetSnapshotKey(std::string_view key, std::string_view target_key)
     return key.substr(target_key.size()).starts_with("_snapshot_");
 }
 
-bool IsLiveLightCookieSlot(const Scene& scene, const ScenePassDescription& desc, BorderSlotRef ref)
-{
-    if (! scene.shadows.cookie_features || ref.key != kLightCookieAlias) return false;
-    return ! IsTargetSnapshotKey(desc.texture_keys[ref.slot], desc.target_key);
-}
-
 void MarkBorderSlot(const Scene& scene, ScenePassDescription& desc, BorderSlotRef ref)
 {
     if (! ref.key.starts_with(WE_ALIAS_PREFIX)) return;
     desc.border_slots.resize(desc.texture_keys.size());
     desc.border_slots[ref.slot] = true;
-    if (! IsLiveLightCookieSlot(scene, desc, ref)) return;
+    if (!scene.shadows.cookie_features || ref.key != kLightCookieAlias) return;
+    if (ref.slot >= 32) return;
     desc.light_cookie_slots |= 1u << ref.slot;
-    desc.texture_keys[ref.slot] = kLightCookieAlias;
+    if (!IsTargetSnapshotKey(desc.texture_keys[ref.slot], desc.target_key))
+        desc.texture_keys[ref.slot] = kLightCookieAlias;
 }
 
-/// Marks the slots that name an `_alias_*` texture, and keeps a light cookie's slot on the
-/// alias, which the backend binds the live light's cookie through (unless the render graph
-/// replaced it with a snapshot to avoid reading the pass's own target).
+/// Keep the live cookie marker even when the graph needs a snapshot as a
+/// fallback. A different light can take over without a graph rebuild.
 void MarkBorderSlots(const Scene& scene, const SceneMaterial& material, ScenePassDescription& desc)
 {
     const auto slots = std::min(material.textures.size(), desc.texture_keys.size());

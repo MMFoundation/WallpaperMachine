@@ -2533,6 +2533,23 @@ TEST(LayerTextureReference, PermanentlyHiddenConsumersPruneUnreachableLayerTextu
     EXPECT_EQ(source_pass->desc().output, LayerCompositeTargetKey(10));
 }
 
+TEST(LayerTextureReference, EarlierHiddenReaderKeepsALaterSourceWarmForItsFirstVisibleFrame) {
+    fs::VFS vfs;
+    const ProjectProperties properties { { "shown", RuntimeScalarValue::Bool(false) } };
+    auto scene = ParseScene(vfs, R"([
+        {"id":20,"name":"early","image":"linked.json","visible":{"user":"shown","value":true}},
+        {"id":10,"name":"late","image":"image.json","visible":false}
+    ])", { { "/linked_mat.json", R"({"passes":[{"shader":"genericimage",
+        "blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled",
+        "textures":["_rt_imageLayerComposite_10"]}]})" } }, &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+    auto graph = sceneToRenderGraph(*scene);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*graph, "late"), nullptr);
+}
+
 TEST(LayerTextureReference, ShowingInGraphPrunedConsumerTriggersRebuildAndRestoresSource) {
     fs::VFS                 vfs;
     const ProjectProperties properties {
@@ -2643,6 +2660,9 @@ TEST(LayerTextureReference, LightCookieRetainsTargetLayerTextureAndUpstreamSourc
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(20));
     EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    const auto* cookie_target = scene->FindRenderTarget(LayerCompositeTargetKey(20));
+    ASSERT_NE(cookie_target, nullptr);
+    EXPECT_TRUE(cookie_target->carriesPreviousFrame);
     EXPECT_NE(FindPassByNode(*rebuilt, "cookie_source"), nullptr);
     EXPECT_NE(FindPassByNode(*rebuilt, "upstream_source"), nullptr);
 }

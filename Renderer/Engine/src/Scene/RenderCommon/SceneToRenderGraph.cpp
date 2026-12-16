@@ -166,6 +166,7 @@ public:
         resolveLinks();
         sequenceSortedPasses();
         declareHistory();
+        render::PreserveLightCookieTargets(m_scene);
         applyLoadActions();
         return std::move(m_graph);
     }

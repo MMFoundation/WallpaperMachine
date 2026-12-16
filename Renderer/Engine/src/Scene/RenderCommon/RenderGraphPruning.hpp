@@ -52,6 +52,9 @@ bool IsDirectLayerProducer(const Scene& scene, SceneNode* node,
 bool ComputeLiveLayerTextureSources(Scene& scene, bool custom_sort,
                                     std::unordered_set<i32>& out_live);
 
+/// Keep the pictures a spotlight may select, including a previous-frame read.
+void PreserveLightCookieTargets(Scene& scene);
+
 /// Orders a large transient effect chain strictly after the preceding large effect's
 /// default-target draw so their intermediate targets never have overlapping lifetimes.
 void MaybeSerializeLargeEffectPasses(const LargeEffectSerializeArgs& args);
