@@ -36,7 +36,7 @@ struct DesktopSettingsSection: View {
     id: "desktop.hide-desktop-icons", section: .desktop, group: desktop,
     title: "Hide desktop icons",
     note:
-      "Finder stops showing files, folders and disks on the desktop, so they no longer cover the wallpaper. They stay in your Desktop folder. Finder restarts to apply the change.",
+      "Finder restarts to hide files, folders and disks on the desktop. Your files stay in the Desktop folder. While icons are hidden, clicking the wallpaper may no longer reveal the desktop.",
     keywords: ["Restart Finder"])
   static let hideNotch = SettingsItem(
     id: "desktop.hide-notch", section: .desktop, group: desktop,

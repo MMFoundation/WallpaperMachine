@@ -102,6 +102,12 @@ show it, and Finder applies it the next time it starts. The app never changes it
 leaves it as it is, as it leaves macOS's "Click wallpaper to reveal desktop". Every read,
 write and restart goes through `DesktopActions`, so the unit tests use a stand-in Finder.
 
+On some macOS versions, hiding the icons also removes the Finder desktop window
+that receives wallpaper clicks. Even with **Keep windows in place when clicking the
+wallpaper** off and **Click wallpaper to reveal desktop** set to **Always**, a click
+may then leave windows in place. Show the icons again to restore click-to-reveal.
+Changing icon visibility leaves the macOS click preference alone.
+
 **Hide the notch** (Settings › Desktop & Lock Screen › Desktop, off by default,
 `WallpaperMachine.hideNotch`) puts an opaque black window behind the menu bar of every
 display with a camera notch (`NSScreen.safeAreaInsets.top` above 0 or an
