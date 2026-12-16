@@ -759,25 +759,43 @@ TEST(ScriptHost, ARepeatingTimerCannotExhaustAnotherProgramsTickForever)
     EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 3.0f);
 }
 
+// Advance on QuickJS budget polls, independent of machine load. Measure one
+// unit of script work so one unit fits a call but two together exceed it.
+void InstallSharedBudgetWork(SceneRuntimeContext& rt)
+{
+    auto& engine = rt.scriptEngine();
+    const auto clock = std::make_shared<int64_t>(0);
+    auto limits = engine.Limits();
+    limits.clock_nanoseconds = [clock] { return *clock += 10000; };
+    limits.max_consecutive_interrupts = 2;
+    engine.SetLimits(limits);
+    auto probe = Start(engine, &rt, R"js(
+        shared.spend = function (units) {
+            let total = 0;
+            for (let i = 0; i < units * 100000; ++i) total += i;
+            return total;
+        };
+        export function update() { return shared.spend(1); }
+    )js");
+    ASSERT_NE(probe, nullptr);
+    (void)Frame(*probe, 0.0);
+    const int64_t before = *clock;
+    (void)Frame(*probe, 0.0);
+    limits.call_budget_ms = 1.5 * static_cast<double>(*clock - before) / 1e6;
+    ASSERT_GT(limits.call_budget_ms, 0.0);
+    engine.SetLimits(limits);
+}
+
 TEST(ScriptHost, AListenerThatFitsItsOwnBudgetSurvivesASlowPrecedingUpdate)
 {
     auto rt = MakeRuntime();
     auto& engine = rt->scriptEngine();
-    auto limits = engine.Limits();
-    limits.call_budget_ms = 50;
-    limits.max_consecutive_interrupts = 2;
-    engine.SetLimits(limits);
+    ASSERT_NO_FATAL_FAILURE(InstallSharedBudgetWork(*rt));
     auto listener = Start(engine, rt.get(), R"js(
-        engine.on('update', function () {
-            const end = Date.now() + 30;
-            while (Date.now() < end) {}
-        });
+        engine.on('update', function () { shared.spend(1); });
     )js", "listener");
     auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
-        export function update() {
-            const end = Date.now() + 30;
-            while (Date.now() < end) {}
-        }
+        export function update() { shared.spend(1); }
     )js", "ticker", {}, {});
     ASSERT_NE(listener, nullptr);
     ASSERT_NE(scene, nullptr);
@@ -791,23 +809,17 @@ TEST(ScriptHost, ACallbackWithoutItsRequestedRetryBudgetDoesNotTakeASecondStrike
 {
     auto rt = MakeRuntime();
     auto& engine = rt->scriptEngine();
-    auto limits = engine.Limits();
-    limits.call_budget_ms = 50;
-    limits.max_consecutive_interrupts = 2;
-    engine.SetLimits(limits);
+    ASSERT_NO_FATAL_FAILURE(InstallSharedBudgetWork(*rt));
+    // Tick one interrupts the listener. Tick two interrupts the timer before
+    // the listener runs. On tick three both need a retry, but only the timer
+    // gets it. Tick four finally lets the listener run with its full budget.
     auto timer = Start(engine, rt.get(), R"js(
-        var i = 0;
-        engine.setInterval(function () {
-            if (++i === 2) for (;;) {}
-            if (i === 3) { const end = Date.now() + 30; while (Date.now() < end) {} }
-        }, 1);
+        const work = [0, 3, 1, 0];
+        engine.setInterval(function () { shared.spend(work.shift()); }, 1);
     )js", "early");
     auto listener = Start(engine, rt.get(), R"js(
-        var i = 0;
-        engine.on('update', function () {
-            if (++i === 1) for (;;) {}
-            const end = Date.now() + 30; while (Date.now() < end) {}
-        });
+        const work = [3, 1, 1];
+        engine.on('update', function () { shared.spend(work.shift()); });
     )js", "late");
     auto scene = engine.CreateSceneScriptProgram(*rt, "export function update() {}", "ticker", {}, {});
     ASSERT_NE(timer, nullptr);
