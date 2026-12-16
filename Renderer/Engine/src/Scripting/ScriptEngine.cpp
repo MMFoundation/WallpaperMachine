@@ -4,6 +4,7 @@
 #include "Scripting/ScriptLibraryCore.hpp"
 #include "Scripting/ScriptLibraryPrograms.hpp"
 #include "Scripting/ScriptLibraryScene.hpp"
+#include "Scripting/ScriptLibraryLayerCreation.hpp"
 #include "Scripting/ScriptModuleSyntax.hpp"
 #include "Scripting/ScriptValueInput.hpp"
 
@@ -1087,7 +1088,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(error) X(resolve) X(hasNode) X(layerCount) X(layerNameAt) X(layerIndex) X(sortLayer)        \
     X(layerById) X(authoredName) X(requestConfig) X(initialConfig) X(visible) X(setVisible)       \
     X(origin) X(setOrigin) X(scale) X(setScale) X(rotation) X(setRotation) X(size) X(color)       \
-    X(setColor) X(alpha) X(setAlpha) X(text) X(setText) X(setAlignment) X(textStyle)              \
+    X(setColor) X(alpha) X(setAlpha) X(text) X(setText) X(alignment) X(setAlignment) X(textStyle)  \
     X(setTextStyle) X(parent) X(setParent) X(attachmentIndex) X(attachmentMatrix) X(attachmentTexture) \
     X(setSize) X(parallax) X(setParallax) X(matrix)                                             \
     X(createFromTemplate) X(createText) X(renameLayer) X(destroyLayer) X(hasSound) X(soundPlay)     \
@@ -1139,9 +1140,10 @@ double MillisecondsSince(std::chrono::steady_clock::time_point start) {
 std::string CompleteLibraryText() {
     std::string text;
     text.reserve(sizeof(script_library::kCore) + sizeof(script_library::kScene) +
-                 sizeof(script_library::kPrograms));
+                 sizeof(script_library::kLayerCreation) + sizeof(script_library::kPrograms));
     text += script_library::kCore;
     text += script_library::kScene;
+    text += script_library::kLayerCreation;
     text += script_library::kPrograms;
     return text;
 }
@@ -2049,6 +2051,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     case kNative_setText:
         if (rt_ != nullptr) rt_->SetNodeText(str(0), str(1));
         return JS_UNDEFINED;
+    case kNative_alignment: return text(rt_ ? rt_->NodeAlignment(str(0)) : "center");
     case kNative_setAlignment:
         if (rt_ != nullptr) rt_->SetNodeAlignment(str(0), str(1));
         return JS_UNDEFINED;
@@ -2181,7 +2184,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
             return has(i) ? std::optional(vec3(i)) : std::nullopt;
         };
         return text(rt_ ? rt_->CreateLayerFromTemplate(str(0), str(1), str(2),
-                    { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }) : std::string());
+                    { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }, flag(13)) : std::string());
     }
     case kNative_createText:
         return text(rt_ != nullptr ? rt_->CreateTextLayer(str(0), str(1)) : std::string());

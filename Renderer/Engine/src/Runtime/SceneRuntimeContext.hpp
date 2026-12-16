@@ -356,7 +356,7 @@ public:
                                 const linalg::Vector3d& angular_degrees);
     bool ResetPuppetBoneSimulation(std::string_view layer, int32_t bone);
     void          RegisterLayerTemplate(std::string template_path, std::shared_ptr<SceneNode> node,
-                                        linalg::Vector2f size);
+                                        linalg::Vector2f size, bool solid = false);
     struct LayerPlacement {
         std::string parent;
         std::optional<linalg::Vector3f> origin, scale, angles;
@@ -745,7 +745,7 @@ public:
     std::string CreateLayerFromTemplate(std::string_view requested_template_path,
                                         std::string_view current_layer_name,
                                         std::string_view script_workshop_id = {},
-                                        const LayerPlacement& placement = {});
+                                        const LayerPlacement& placement = {}, bool require_solid = false);
     // Removes a layer `CreateLayerFromTemplate` (or `CreateTextLayer`) made: it
     // leaves the scene graph and every registry at once, so whatever a script
     // still holds for it reaches nothing. So does every layer registered below it
@@ -785,6 +785,7 @@ public:
     std::optional<bool> ApplyLayerState(const SceneLayerState& state);
     bool            SetNodeTranslate(std::string_view name, const linalg::Vector3f& value);
     bool            SetNodeScale(std::string_view name, const linalg::Vector3f& value);
+    std::string     NodeAlignment(std::string_view name) const;
     bool            SetNodeAlignment(std::string_view name, std::string alignment);
     // Authored anchor alignment: the origin is the anchor point, so the runtime
     // re-derives the offset whenever a dynamic origin or scale replaces it.
@@ -1063,6 +1064,7 @@ private:
         /// The scale the layer had when a script gave it an alignment: the offset of such an
         /// anchor grows with the scale from there.
         linalg::Vector3f base_scale { linalg::Vector3f::Ones() };
+        bool            solid_card { false };
         bool            size_anchor { false };
         bool transform_dirty { true };
         linalg::Vector3f cached_translate { linalg::Vector3f::Zero() };
@@ -1162,7 +1164,9 @@ private:
         std::shared_ptr<SceneNode> node;
         linalg::Vector2f           size { linalg::Vector2f::Zero() };
         LayerAssetFactory          create;
+        bool                       solid { false };
         bool NeedsReload() const;
+        bool CanResizeCard() const;
     };
     using LayerTemplates = std::unordered_map<std::string, LayerTemplate>;
     using TemplateEntry = LayerTemplates::value_type;

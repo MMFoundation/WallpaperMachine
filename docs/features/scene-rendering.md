@@ -175,7 +175,10 @@ unchanged pictures return to the normal idle path.
 
 `thisScene.createLayer` reads its configuration like an object in the scene file:
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
-and writes degrees.
+and writes degrees. Passing a color and size without a layer type creates a
+solid card. Calling `createLayer()` also creates a solid that can be resized.
+Scripts can read the authored `alignment` of an image when positioning a new
+background to match it.
 Passing a registered particle asset creates a particle system with its own emitters,
 children, playback and instance overrides. The requested parent, origin, scale and
 angles are in effect before the engine positions children and simulates the asset's
@@ -2860,7 +2863,16 @@ showing it afterwards asks for one more graph. The graph can therefore hold the
 layers a preview showed since it was last built, never more than the wallpaper
 ships, and is back to what a fresh load with the current values holds the next
 time one is built. A hidden layer another layer samples keeps drawing into its
-composite.
+composite, unless every layer sampling it is itself hidden for good: unreachable
+layer-texture sources are pruned before building the graph, so Native Metal keeps
+tile-read scheduling when all layer-texture references belong to hidden themes or
+options. An earlier reader can need the previous frame as soon as it becomes
+visible, so a later source stays warm. The graph also retains any render target
+that a spotlight can select. A draw sampling its own output uses the safe
+snapshot while that light is selected and follows the live cookie when a
+different light takes over. Under pass merging, large (`>= 2,000,000`-pixel) non-compose effect chains
+are also serialized across the main render target (`WALLPAPER_MACHINE_LARGE_EFFECT_SERIALIZE=0`
+disables) to limit peak concurrent intermediate targets.
 
 A layer the scene file hides outright (`"visible": false`, no property or script
 deciding it) is built, hidden, only when something can need it: another layer
@@ -2877,7 +2889,10 @@ them, plus the final output. Parser-provided shadow, mipmapped-frame and bloom
 buffers are metadata until a pass needs them. References from hidden passes left in
 the graph (a script decides their visibility) and elided copies still count, so
 animation and live optimization toggles retain the targets they can use, and the
-same filter applies when a toggle reallocates targets.
+same filter applies when a toggle reallocates targets. For static subgraph caching,
+the pin budget prioritizes frontier targets read by downstream dynamic passes or
+external outputs ahead of interior targets, and skips unread unpinned cacheable
+interiors whenever every consumer pass is already skipped.
 This applies to scenes drawn with **Native Metal preferred**; the Compatibility
 backend already requests its targets from the cache as passes prepare them.
 

@@ -475,6 +475,190 @@ export function init(value) {
     EXPECT_EQ(run.rt().NodeText(made), "from init");
 }
 
+TEST(ScriptMadeSolid, DefaultCardsResizeIndependentlyAndLeaveTheTemplateUsable)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    const auto owner = ScriptOwner(1, R"JS(
+        export function init() {
+            const first = thisScene.createLayer();
+            first.name = 'first';
+            first.size = new Vec2(80, 20);
+            thisScene.createLayer({name: 'second', color: [1, 0.5, 0], size: [20, 10],
+                                   origin: {value: [3, 7, 0]}, alpha: {value: 0.25}});
+        }
+    )JS");
+    Played run(Json::array({ owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    auto& rt = run.rt();
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    EXPECT_FLOAT_EQ(rt.NodeSize(rt.ResolveLayerName("first")).x(), 80.0f);
+    const auto second = rt.ResolveLayerName("second");
+    EXPECT_FLOAT_EQ(rt.NodeSize(second).x(), 20.0f);
+    EXPECT_FLOAT_EQ(rt.NodeColor(second).y(), 0.5f);
+    EXPECT_FLOAT_EQ(rt.NodeTranslate(second).y(), 7.0f);
+    EXPECT_FLOAT_EQ(rt.NodeAlpha(second).value_or(-1), 0.25f);
+}
+
+TEST(ScriptMadeSolid, OrdinaryImageCopiesStayInPlaceOnAlignmentChange)
+{
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() {
+            const card = thisScene.createLayer({image: 'image.json', name: 'copy', origin: '100 30 0'});
+            card.alignment = 'left';
+        }
+    )JS") }));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto* card = run.Root(run.rt().ResolveLayerName("copy"));
+    ASSERT_NE(card, nullptr);
+    EXPECT_FLOAT_EQ(card->Translate().x(), 100.0f);
+}
+
+TEST(ScriptMadeSolid, AnExplicitSolidUsesItsEdgeAndALateAlignmentReadSeesTheAuthoredValue)
+{
+    auto files = BasicAssets();
+    files["/flat.json"] = R"({"solidlayer":{"value":true},"width":32,"height":8,"material":"mat.json"})";
+    const auto owner = ScriptOwner(1, R"JS(
+        const early = thisLayer.alignment;
+        export function init() {
+            const card = thisScene.createLayer({image:'flat.json', name:'flat', origin:[100, 30, 0]});
+            card.alignment = thisLayer.alignment;
+        }
+    )JS", { { "alignment", "left" } });
+    Played run(Json::array({ owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto* card = run.Root(run.rt().ResolveLayerName("flat"));
+    ASSERT_NE(card, nullptr);
+    EXPECT_FLOAT_EQ(card->Translate().x(), 116.0f);
+}
+
+TEST(ScriptMadeSolid, ARejectedConfigurationNeverLeavesAPartialLayer)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() {
+            try {
+                thisScene.createLayer({color:'1 1 1', name:'partial', get size(){ throw new Error('bad size'); }});
+            } catch (_) {}
+        }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    EXPECT_EQ(run.rt().LayerCount(), 1u);
+    for (const auto& name : run.RootNames()) EXPECT_FALSE(name.starts_with("__generated_layer_")) << name;
+}
+
+TEST(ScriptMadeSolid, ADefaultCardRejectsANonSolidAssetBeforePublishingIt)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = files.at("/particle.json");
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() { try { thisScene.createLayer(); } catch (_) {} }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    for (const auto& name : run.RootNames()) EXPECT_FALSE(name.starts_with("__generated_layer_")) << name;
+}
+
+TEST(ScriptMadeSolid, SizedCardsAcceptWrappedFlagsOrAPlainResizableModel)
+{
+    for (const auto* flag : { R"("solidlayer":{"value":true},)", "" }) {
+        SCOPED_TRACE(flag);
+        auto files = BasicAssets();
+        files["/models/util/solidlayer.json"] =
+            std::string("{") + flag + R"("width":24,"height":8,"material":"mat.json"})";
+        Played run(Json::array({ ScriptOwner(1, R"JS(
+            export function init() {
+                const card = thisScene.createLayer({color: '0 1 0', name:'created'});
+                card.alignment = 'left';
+            }
+        )JS") }), std::move(files));
+        ASSERT_TRUE(run.ok());
+        EXPECT_EQ(run.rt().scriptErrorCount(), 0u);
+        EXPECT_EQ(run.rt().LayerCount(), 2u) << "the detached template is not a scene layer";
+        const auto* card = run.Root(run.rt().ResolveLayerName("created"));
+        ASSERT_NE(card, nullptr);
+        EXPECT_FLOAT_EQ(card->Translate().x(), 12.0f);
+    }
+}
+
+TEST(ScriptMadeSolid, ATemplateWithNoUsableSizeStaysOutOfTheLayerList)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"width":0,"height":0,"material":"mat.json"})";
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() { try { thisScene.createLayer(); } catch (_) {} }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    EXPECT_EQ(run.rt().LayerCount(), 1u);
+}
+
+TEST(ScriptMadeSolid, ATexturedTemplateKeepsItsNaturalSize)
+{
+    auto files = BasicAssets();
+    files["/tinted.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    ByteWriter header;
+    header.Stamp("TEXV", 5).Stamp("TEXI", 1).I32(9).U32(0);
+    header.I32(48).I32(36).I32(48).I32(36).I32(0);
+    header.Stamp("TEXB", 3).I32(1).I32(-1).I32(0);
+    files["/materials/a.tex.tex"] = header.Take();
+    const auto owner = ScriptOwner(1, R"JS(
+        export function init() { thisScene.createLayer({image: 'tinted.json', name: 'tinted'}); }
+    )JS");
+    Played run(Json::array({ owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto size = run.rt().NodeSize(run.rt().ResolveLayerName("tinted"));
+    EXPECT_FLOAT_EQ(size.x(), 48.0f);
+    EXPECT_FLOAT_EQ(size.y(), 36.0f);
+}
+
+TEST(ScriptMadeSolid, AColorAndSizeCreateAnIndependentCardBehindAStyledLabel)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    const auto owner = ScriptOwner(2, R"JS(
+        let bar, label;
+        export function init() {
+            bar = thisScene.createLayer({name: 'bar', color: new Vec3(0.2, 0.6, 1),
+                                         alpha: 0.5, size: thisLayer.size.toString()});
+            bar.alignment = thisLayer.alignment;
+            bar.scale = thisLayer.scale;
+            label = thisScene.createLayer(thisScene.getLayer('style'));
+            label.name = 'caption';
+            label.text = bar.alignment;
+        }
+        export function update(value) {
+            bar.origin = thisLayer.origin;
+            label.origin = bar.origin;
+            return value;
+        }
+    )JS", { { "size", "128 6" }, { "alignment", "left" }, { "origin", V3(50, 40, 0) },
+            { "scale", V3(0.5, 1, 1) } });
+    Played run(Json::array({ TextObject(1, "style"), owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    auto& rt = run.rt();
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    const auto bar = rt.ResolveLayerName("bar");
+    ASSERT_TRUE(rt.HasNodeNamed(bar));
+    EXPECT_FLOAT_EQ(rt.NodeSize(bar).x(), 128.0f);
+    EXPECT_FLOAT_EQ(rt.NodeSize(bar).y(), 6.0f);
+    EXPECT_FLOAT_EQ(rt.NodeColor(bar).y(), 0.6f);
+    EXPECT_FLOAT_EQ(rt.NodeAlpha(bar).value_or(-1), 0.5f);
+    EXPECT_FLOAT_EQ(rt.NodeTranslate(bar).x(), 50.0f);
+    EXPECT_FLOAT_EQ(rt.NodeTranslate(bar).y(), 40.0f);
+    ASSERT_NE(run.Root(bar), nullptr);
+    // The left edge stays at 50 even when the script copies the scale last.
+    EXPECT_FLOAT_EQ(run.Root(bar)->Translate().x(), 82.0f);
+    EXPECT_EQ(rt.NodeText("style"), "hello");
+    const auto label = rt.ResolveLayerName("caption");
+    EXPECT_EQ(rt.NodeText(label), "left");
+    EXPECT_FLOAT_EQ(rt.NodeTranslate(label).x(), 50.0f);
+    ASSERT_TRUE(rt.NodeTextState(label).has_value());
+    EXPECT_FLOAT_EQ(rt.NodeTextState(label)->point_size, 24.0f);
+}
+
 // ---- layers made with createLayer({ text }) -------------------------------------------------
 
 const std::string kMakeShadow = R"JS(

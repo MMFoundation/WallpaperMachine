@@ -5837,7 +5837,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     }
 
     const EntryPlan plan { .kind = EntryKind::Image, .admission = Admission::Object,
-                           .key = "__we_template_" + path };
+                           .key = "__template:" + path };
     nlohmann::json entry = { { "image", path },
                              { "name", plan.key },
                              { "visible", true },
@@ -5853,6 +5853,11 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
         const int32_t height = header.mapHeight > 0 ? header.mapHeight : header.height;
         if (width > 0 && height > 0) entry["size"] = { width, height };
     }
+    // With no model extent or usable source texture, a solid at the origin
+    // would otherwise have zero area and its copies could never be resized.
+    if (asset->solid && !asset->model_sized) {
+        if (!entry.contains("size")) entry["size"] = { 1, 1 };
+    }
     if (! LoadImageEntry(lazy, 0, entry, plan, inputs->general) || lazy.layers.empty()) {
         LOG_ERROR("createLayer: the template of '%s' could not be built", path.c_str());
         return false;
@@ -5860,7 +5865,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     FlushPendingMetalTranslations(*scene);
     auto node = lazy.layers.back().node;
     AddLiveSceneUniformMaterials(*scene, node.get());
-    scene->runtime->RegisterLayerTemplate(path, node, scene->runtime->NodeSize(plan.key));
+    scene->runtime->RegisterLayerTemplate(path, node, scene->runtime->NodeSize(plan.key), asset->solid);
     return true;
 }
 
@@ -8716,7 +8721,10 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
 
     // Layers that read other layers' pictures, and whether that is legal: the references
     // found before any layer was built (the files they came from do not change).
-    for (const auto& ref : early_refs) scene->layer_texture_sources.insert(ref.source_id);
+    for (const auto& ref : early_refs) {
+        scene->layer_texture_sources.insert(ref.source_id);
+        scene->layer_texture_consumers[ref.source_id].push_back(ref.consumer_id);
+    }
     scene->layer_texture_error = ClassifyLayerTextureReferences(early_refs, index);
 
     FlushPendingMetalTranslations(*scene);

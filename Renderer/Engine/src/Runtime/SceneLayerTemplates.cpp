@@ -1,5 +1,6 @@
 #include "Runtime/SceneRuntimeContext.hpp"
 #include "Scene/SceneNode.h"
+#include "Scene/SceneMesh.h"
 #include "Utils/Logging.h"
 
 #include <algorithm>
@@ -71,9 +72,9 @@ void SceneRuntimeContext::LayerPlacement::Apply(SceneRuntimeContext& runtime, co
 
 void SceneRuntimeContext::RegisterLayerTemplate(std::string                template_path,
                                                 std::shared_ptr<SceneNode> node,
-                                                linalg::Vector2f            size) {
+                                                linalg::Vector2f            size, bool solid) {
     if (node == nullptr) return;
-    StoreLayerTemplate(NormalizeTemplatePath(template_path), { std::move(node), size, {} });
+    StoreLayerTemplate(NormalizeTemplatePath(template_path), { std::move(node), size, {}, solid });
 }
 
 void SceneRuntimeContext::RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory) {
@@ -106,6 +107,17 @@ void SceneRuntimeContext::ReportUnsupportedLayerTemplate(std::string_view templa
 bool SceneRuntimeContext::LayerTemplate::NeedsReload() const {
     if (!node) return false;
     return !node->Camera().empty() || !node->GetChildren().empty();
+}
+
+static bool HasFixedGeometry(SceneNode& node) {
+    const auto* mesh = node.Mesh();
+    if (!mesh || mesh->Submeshes().empty()) return false;
+    return mesh->UpdateDriver() != MeshUpdate::PerFrame;
+}
+
+bool SceneRuntimeContext::LayerTemplate::CanResizeCard() const {
+    if (!node || !HasFixedGeometry(*node)) return false;
+    return std::min(size.x(), size.y()) > 0;
 }
 
 const SceneRuntimeContext::TemplateEntry* SceneRuntimeContext::FindLayerTemplate(const std::string& path) const {

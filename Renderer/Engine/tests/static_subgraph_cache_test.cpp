@@ -985,3 +985,58 @@ TEST(StaticSampleHash, ReuseDecisionsAreThoseOfComparingEveryInputExactly)
     EXPECT_GT(reused, 1000u);
     EXPECT_GT(drawn, 1000u);
 }
+
+TEST(StaticSubgraphCache, UnpinnedInteriorTargetIsSkippedWhenPinnedFrontierIsReused)
+{
+    StaticSubgraphCache cache;
+    cache.Compile(std::vector {
+        Pass("_rt_a"),
+        Pass("_rt_b", { "_rt_a" }),
+        Pass("_rt_c", { "_rt_b" }, static_cast<uint32_t>(DynamicReason::TimeUniform)),
+    });
+    ASSERT_EQ(cache.TargetCount(), 3u);
+    ASSERT_TRUE(cache.TargetCacheable(0));
+    ASSERT_TRUE(cache.TargetCacheable(1));
+    ASSERT_FALSE(cache.TargetCacheable(2));
+
+    // Pin ONLY frontier target _rt_b (index 1); leave interior _rt_a unpinned.
+    cache.SetTargetPinned(1, true, 1024);
+    cache.SetSkipUnreadCacheableTargets(true, { "_rt_c" });
+
+    // Frame 1: all passes execute.
+    auto skip = RunFrame(cache, { kStable, kStable, kStable });
+    EXPECT_EQ(skip, (std::vector<uint8_t> { 0, 0, 0 }));
+
+    // Frame 2: same hashes -> _rt_b is reused, so unpinned interior _rt_a is skipped too.
+    skip = RunFrame(cache, { kStable, kStable, kStable });
+    EXPECT_EQ(skip, (std::vector<uint8_t> { 1, 1, 0 }));
+
+    // Frame 3: _rt_a input changes -> _rt_b's mixed signature invalidates, both _rt_a & _rt_b render.
+    const StaticPassSample moved { .hash = 42, .visible = true };
+    skip = RunFrame(cache, { moved, kStable, kStable });
+    EXPECT_EQ(skip, (std::vector<uint8_t> { 0, 0, 0 }));
+
+    // Frame 4: stable again -> both _rt_a and _rt_b skipped again.
+    skip = RunFrame(cache, { moved, kStable, kStable });
+    EXPECT_EQ(skip, (std::vector<uint8_t> { 1, 1, 0 }));
+}
+
+TEST(StaticSubgraphCache, UnreadSkippingHonorsExternalOutputsAndReadersWithoutTargets)
+{
+    StaticSubgraphCache cache;
+    cache.Compile(std::vector {
+        Pass("source"),
+        Pass("interior", { "source" }),
+        Pass("frontier", { "interior" }),
+        Pass("", { "source" }),
+    });
+    cache.SetTargetPinned(2, true, 1024);
+    cache.SetSkipUnreadCacheableTargets(true, { "interior" });
+    const auto frame = [&] { return RunFrame(cache, { kStable, kStable, kStable, kStable }); };
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 0, 0 }));
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 1, 0 }));
+    cache.SetSkipUnreadCacheableTargets(true);
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 1, 1, 0 }));
+    cache.SetSkipUnreadCacheableTargets(false);
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 1, 0 }));
+}

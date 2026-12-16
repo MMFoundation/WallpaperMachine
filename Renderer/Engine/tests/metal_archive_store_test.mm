@@ -89,6 +89,19 @@ void OpenStores(const Roots& roots, int first, int count)
 
 } // namespace
 
+TEST(MetalArchiveStores, ADelayedPublicationOutlivesItsCallerAndReleasesTheCache)
+{
+    WE_SKIP_WITHOUT_METAL();
+    Roots roots;
+    const auto cache = MetalRender::QueueIsolatedArchiveWriteForTests(roots.At(0));
+    ASSERT_FALSE(cache.expired());
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (!cache.expired() && std::chrono::steady_clock::now() < limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_TRUE(cache.expired());
+    EXPECT_FALSE(disk::is_empty(roots.At(0)));
+}
+
 TEST(MetalArchiveStores, AnEvictedStoreIsNotRevivedByItsLateCompletion)
 {
     WE_SKIP_WITHOUT_METAL();

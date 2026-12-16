@@ -58,6 +58,7 @@
 #endif
 #include <bit>
 #include <limits>
+#include <memory>
 #include <charconv>
 #include <chrono>
 #include <deque>
@@ -671,7 +672,7 @@ uint64_t ProgramContentId(const std::vector<SceneMetalStage>& stages)
 /// correctly built object, so a long session cannot grow this without limit.
 /// Nothing is evicted, because evicting one entry of a scene that is still
 /// drawing would simply make it compile again on the next graph build.
-class MetalProgramCache
+class MetalProgramCache : public std::enable_shared_from_this<MetalProgramCache>
 {
 public:
     static constexpr std::size_t kMaxLibraries        = 256;
@@ -680,11 +681,20 @@ public:
 
     static MetalProgramCache& shared()
     {
-        static MetalProgramCache cache;
-        return cache;
+        static const auto cache = std::shared_ptr<MetalProgramCache>(new MetalProgramCache);
+        return *cache;
     }
 
 #ifdef WESCENE_BUILD_TESTS
+    static std::weak_ptr<void> queueIsolatedWrite(std::string_view root)
+    {
+        auto cache = std::shared_ptr<MetalProgramCache>(new MetalProgramCache);
+        if (!cache->buildArchivedPipeline(root, 1)) return {};
+        // Let collection hand the last reference to the deferred writer.
+        dispatch_sync(cache->m_archive_queue, ^{});
+        return cache;
+    }
+
     /// Drops the open archives without changing where they live, so the next
     /// pipeline reads the published file exactly as a new launch would.
     void reopenArchives()
@@ -1258,6 +1268,9 @@ private:
         MTLRenderPipelineDescriptor* stored = [descriptor copy];
         stored.binaryArchives                = nil;
         m_archive_collected.fetch_add(1, std::memory_order_relaxed);
+        // The process can drop its cache while either block is queued.
+        // Collection hands ownership to the delayed write without blocking exit.
+        const auto cache = shared_from_this();
         dispatch_async(m_archive_queue, ^{
             NSError* failure = nil;
             if (! [collector addRenderPipelineFunctionsWithDescriptor:stored error:&failure]) {
@@ -1270,12 +1283,12 @@ private:
             }
             {
 #ifdef WESCENE_BUILD_TESTS
-                const std::lock_guard lock { m_mutex };
+                const std::lock_guard lock { cache->m_mutex };
                 // This completion belongs to the store it was captured for. If that
                 // store was let go meanwhile (and perhaps opened again under the same
                 // path) there is nothing left to tell.
-                const auto found = m_archives.find(archive_id);
-                if (found == m_archives.end() || found->second.identity != identity) return;
+                const auto found = cache->m_archives.find(archive_id);
+                if (found == cache->m_archives.end() || found->second.identity != identity) return;
                 auto& entry = found->second;
                 // Bounded on its own account: `keys` is emptied when the store
                 // is reopened, and this must not grow with every reopen.
@@ -1284,7 +1297,7 @@ private:
                 }
 #endif
             }
-            scheduleArchiveWrite(archive_id, identity);
+            cache->scheduleArchiveWrite(archive_id, identity);
         });
     }
 
@@ -1311,20 +1324,21 @@ private:
             generation = ++m_archive_write_generations[archive_id];
         }
         m_archive_writes_pending.fetch_add(1, std::memory_order_relaxed);
+        const auto cache = shared_from_this();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(2 * NSEC_PER_SEC)),
                        m_archive_queue,
                        ^{
                            bool current = false;
                            {
-                               const std::lock_guard lock { m_mutex };
-                               const auto found      = m_archives.find(archive_id);
-                               const auto generation_record = m_archive_write_generations.find(archive_id);
-                               current = found != m_archives.end() && found->second.identity == identity &&
-                                         generation_record != m_archive_write_generations.end() &&
+                               const std::lock_guard lock { cache->m_mutex };
+                               const auto found      = cache->m_archives.find(archive_id);
+                               const auto generation_record = cache->m_archive_write_generations.find(archive_id);
+                               current = found != cache->m_archives.end() && found->second.identity == identity &&
+                                         generation_record != cache->m_archive_write_generations.end() &&
                                          generation_record->second == generation;
                            }
-                           if (current) writeArchive(archive_id, identity);
-                           m_archive_writes_pending.fetch_sub(1, std::memory_order_relaxed);
+                           if (current) cache->writeArchive(archive_id, identity);
+                           cache->m_archive_writes_pending.fetch_sub(1, std::memory_order_relaxed);
                        });
     }
 
@@ -1762,7 +1776,7 @@ bool BlendKeepsTexelsExactly(MTLPixelFormat format)
 /// the targets are sized.
 std::unordered_set<std::string> GraphRenderTargets(const Scene& scene, const rg::RenderGraph& graph)
 {
-    std::unordered_set<std::string> keys;
+    auto keys = scene.light_cookie_targets;
     keys.insert(scene.ResolveRenderTargetName(SpecTex_Default));
     const auto add = [&](const std::string& name) {
         if (! name.empty()) keys.insert(scene.ResolveRenderTargetName(name));
@@ -2913,6 +2927,22 @@ struct MetalRender::Impl
     void configureSceneOpeningReuse(std::vector<render::StaticPassDesc>& descs);
     void foldSceneOpeningSamples(const uint8_t* uniform_base);
     void compileStaticCache(Scene& scene);
+    std::unordered_set<std::string> collectStaticExternalOutputs(const Scene& scene) const;
+    void collectEligibleStaticTargets(const Scene& scene,
+                                      const std::unordered_map<const void*, uint32_t>& keys_per_image,
+                                      std::vector<uint8_t>& eligible,
+                                      std::vector<uint64_t>& target_bytes,
+                                      std::unordered_map<std::string, std::size_t>& key_to_idx) const;
+    void buildStaticUpstreamGraph(const std::vector<render::StaticPassDesc>& descs,
+                                  const std::vector<uint8_t>& eligible,
+                                  const std::unordered_map<std::string, std::size_t>& key_to_idx,
+                                  std::vector<uint8_t>& has_non_eligible_consumer,
+                                  std::vector<std::vector<std::size_t>>& upstream_by_writer) const;
+    void pinStaticTargetsFrontierFirst(
+        const std::unordered_set<std::string>& external_outputs,
+        const std::vector<uint8_t>& eligible, const std::vector<uint64_t>& target_bytes,
+        const std::vector<uint8_t>& has_non_eligible_consumer,
+        const std::vector<std::vector<std::size_t>>& upstream_by_writer);
     void releaseSceneOptimization();
     /// Rebuilds the copy plan, the target table and the reuse table for the
     /// current setting, at a frame boundary. Clears for targets that regain an
@@ -3124,6 +3154,8 @@ struct MetalRender::Impl
     id<MTLSamplerState> samplerFor(const TextureSample& sample);
     /// A 1x1 texture of the declared type that reads zero, made once per type.
     id<MTLTexture> standInTexture(MetalDescriptorBinding::Image image);
+    id<MTLTexture> safeLightCookieTexture(const std::string& key, id<MTLTexture> target, id<MTLTexture> attachment,
+                                          MetalDescriptorBinding::Image image);
     std::array<id<MTLTexture>, 5> stand_in_textures {};
     /// Whether slot `slot` of `desc` samples a published cover this frame instead of the
     /// layer composite it names; see `SceneMaterial::cover_slots`.
@@ -3771,6 +3803,21 @@ id<MTLTexture> MetalRender::Impl::standInTexture(MetalDescriptorBinding::Image i
     return texture;
 }
 
+id<MTLTexture> MetalRender::Impl::safeLightCookieTexture(const std::string& key,
+                                                         id<MTLTexture> target,
+                                                         id<MTLTexture> attachment,
+                                                         MetalDescriptorBinding::Image image)
+{
+    if (light_cookie_texture == nil) return nil;
+    if (light_cookie_texture == target || light_cookie_texture == attachment) {
+        const auto snapshot = targets.find(key);
+        if (snapshot != targets.end() && snapshot->second != target && snapshot->second != attachment)
+            return snapshot->second;
+        return standInTexture(image);
+    }
+    return light_cookie_texture;
+}
+
 id<MTLSamplerState> MetalRender::Impl::chromaSamplerFor(const TextureSample& sample)
 {
     // The author's wrap modes with linear filtering. The pre-converted path
@@ -3925,12 +3972,11 @@ void MetalRender::Impl::refreshLightCookie(Scene& scene)
     light_cookie_texture = nil;
     if (chosen != nullptr && !chosen->cookie().empty()) {
         light_cookie_texture = resolveTexture(scene, chosen->cookie(), nullptr);
-        if (const auto found = scene.textures.find(chosen->cookie()); found != scene.textures.end())
-            sample = found->second.sample;
+        sample = LightCookieSample(scene, chosen->cookie());
+    } else {
+        sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
     }
     if (light_cookie_texture == nil) light_cookie_texture = standInTexture(MetalDescriptorBinding::Image::D2);
-    sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
-    sample.maxAnisotropy = 1;
     light_cookie_sampler = samplerFor(sample);
 }
 
@@ -4245,7 +4291,7 @@ void MetalRender::Impl::resolveTargetSizes(Scene& scene)
 static std::unordered_set<std::string> ReferencedRenderTargets(
     const Scene& scene, const std::vector<ScenePassDescription>& descriptions)
 {
-    std::unordered_set<std::string> keys;
+    auto keys = scene.light_cookie_targets;
     keys.insert(scene.ResolveRenderTargetName(SpecTex_Default));
     for (const auto& description : descriptions) {
         if (! description.target_key.empty()) keys.insert(description.target_key);
@@ -4534,6 +4580,7 @@ bool MetalRender::Impl::prepareDepthTargets()
 
 void MetalRender::Impl::refreshPassTargets(Scene& scene)
 {
+    if (!scene.light_cookie_targets.empty()) cookie_binding_ready = false;
     const auto lookup = [](const std::unordered_map<std::string, id<MTLTexture>>& table,
                            const std::string& key) -> id<MTLTexture> {
         if (key.empty()) return nil;
@@ -4856,7 +4903,8 @@ void MetalRender::Impl::planHiddenWork(const Scene& scene)
     // Names whose image another name may hold, trade or pin, that a copy writes whole whatever
     // is visible, that carry depth or samples, or that anything outside the pass list reads:
     // left alone.
-    std::unordered_set<std::string> excluded { scene_output_key };
+    auto excluded = scene.light_cookie_targets;
+    excluded.insert(scene_output_key);
     excluded.insert(pinned_target_keys.begin(), pinned_target_keys.end());
     for (const auto& [alias, key] : target_aliases) {
         excluded.insert(alias);
@@ -6326,6 +6374,7 @@ void MetalRender::Impl::planFeedbackSwaps(const Scene& scene)
         if (texture != nil) ++names_per_texture[(__bridge const void*)texture];
     }
     const auto exclusive = [&](const std::string& key) -> id<MTLTexture> {
+        if (scene.light_cookie_targets.contains(key)) return nil;
         const auto found = targets.find(key);
         if (found == targets.end() || found->second == nil) return nil;
         return names_per_texture[(__bridge const void*)found->second] == 1 ? found->second : nil;
@@ -6479,6 +6528,7 @@ void MetalRender::Impl::planCopyTrades(Scene& scene)
         }
     }
     const auto exclusive = [&](const std::string& key) -> id<MTLTexture> {
+        if (scene.light_cookie_targets.contains(key)) return nil;
         const auto found = targets.find(key);
         if (found == targets.end() || found->second == nil) return nil;
         const auto* image = (__bridge const void*)found->second;
@@ -7947,6 +7997,8 @@ void MetalRender::Impl::planCopyElision(Scene& scene)
         case MetalPassKind::CustomShader:
             entry.kind   = render::ElisionPassDesc::Kind::Custom;
             entry.writes = desc.target_key;
+            if (desc.light_cookie_slots != 0)
+                entry.reads.assign(scene.light_cookie_targets.begin(), scene.light_cookie_targets.end());
             for (const auto& key : desc.texture_keys) {
                 if (! key.empty()) entry.reads.push_back(key);
             }
@@ -7969,6 +8021,7 @@ void MetalRender::Impl::planCopyElision(Scene& scene)
         const auto i = passAt(position);
         if (descriptions[i].kind != MetalPassKind::Copy) continue;
         if (plan[position] == render::CopyElision::None) continue;
+        if (scene.light_cookie_targets.contains(descriptions[i].target_key)) continue;
         if (plan[position] == render::CopyElision::Alias && !execution_order.empty() &&
             (!ownerLocalTarget(descriptions[i].source_key, descriptions[i].sort_owner) ||
              !ownerLocalTarget(descriptions[i].target_key, descriptions[i].sort_owner))) continue;
@@ -8225,6 +8278,10 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
                 out.inputs.push_back(render::ResolveCopyAliasKey(target_aliases, key));
             }
             uint32_t reasons = 0;
+            if (desc.light_cookie_slots != 0 && !scene.light_cookie_targets.empty()) {
+                out.inputs.insert(out.inputs.end(), scene.light_cookie_targets.begin(), scene.light_cookie_targets.end());
+                reasons |= render::DynamicReason::UnknownInput;
+            }
             const uint32_t varying =
                 updater != nullptr
                     ? updater->FrameVaryingUniforms(desc.node, desc.material_slot,
@@ -8336,35 +8393,151 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         (void)key;
         if (texture != nil) ++keys_per_image[(__bridge const void*)texture];
     }
-    for (std::size_t i = 0; i < static_cache.TargetCount(); ++i) {
-        if (!render::SceneOptimizationEnabled() || ! static_cache.TargetCacheable(i)) continue;
-        const auto& key   = static_cache.TargetKey(i);
-        const auto  found = targets.find(key);
-        if (found == targets.end()) continue;
-        // A shared image is redrawn by another target every frame, so the
-        // pixels this one would keep are not there to keep.
-        if (found->second == nil || keys_per_image[(__bridge const void*)found->second] > 1) {
-            continue;
-        }
-        const auto* target = scene.FindRenderTarget(key);
-        if (target == nullptr || target->width <= 0 || target->height <= 0) continue;
-        uint64_t bytes = static_cast<uint64_t>(target->width) *
-                         static_cast<uint64_t>(target->height) *
-                         SceneTargetBytesPerPixel(target->format);
-        if (found->second.mipmapLevelCount > 1) bytes += bytes / 3ULL;
-        if (bytes == 0) continue;
-        // Over budget the target simply re-renders; the frame is never blocked
-        // and nothing grows without a bound.
-        if (static_pinned_bytes + bytes > kStaticCacheBudgetBytes) continue;
-        static_cache.SetTargetPinned(i, true, bytes);
-        static_pinned_bytes += bytes;
-        pinned_target_keys.insert(key);
-    }
+
+    const auto                                  external_outputs = collectStaticExternalOutputs(scene);
+    const std::size_t                           target_count     = static_cache.TargetCount();
+    std::vector<uint8_t>                        eligible(target_count, uint8_t { 0 });
+    std::vector<uint64_t>                       target_bytes(target_count, 0);
+    std::unordered_map<std::string, std::size_t> key_to_idx;
+    key_to_idx.reserve(target_count);
+    collectEligibleStaticTargets(scene, keys_per_image, eligible, target_bytes, key_to_idx);
+
+    std::vector<uint8_t>                  has_non_eligible_consumer(target_count, uint8_t { 0 });
+    std::vector<std::vector<std::size_t>> upstream_by_writer(target_count);
+    buildStaticUpstreamGraph(descs, eligible, key_to_idx, has_non_eligible_consumer,
+                             upstream_by_writer);
+    pinStaticTargetsFrontierFirst(external_outputs, eligible, target_bytes,
+                                  has_non_eligible_consumer, upstream_by_writer);
+
+    static_cache.SetSkipUnreadCacheableTargets(render::SceneOptimizationEnabled(),
+                                               external_outputs);
     if (static_pinned_bytes != 0) {
         render::AdjustSceneOptimizationPinnedBytes(static_cast<int64_t>(static_pinned_bytes));
     }
     optimization_compiled = true;
 }
+
+std::unordered_set<std::string> MetalRender::Impl::collectStaticExternalOutputs(
+    const Scene& scene) const
+{
+    std::unordered_set<std::string> external_outputs { scene_output_key };
+    for (const auto& [key, rt] : scene.renderTargets) {
+        if (rt.carriesPreviousFrame) external_outputs.insert(key);
+    }
+    for (const auto& [key, texture] : targets) {
+        (void)texture;
+        const std::string_view sv(key);
+        if (! sv.starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) continue;
+        const std::string_view suffix   = sv.substr(WE_IMAGE_LAYER_COMPOSITE_PREFIX.size());
+        int32_t                layer_id = 0;
+        const auto [end_ptr, ec] =
+            std::from_chars(suffix.data(), suffix.data() + suffix.size(), layer_id);
+        if (ec != std::errc() || end_ptr != suffix.data() + suffix.size()) continue;
+        if (scene.ActiveLayerTextureSources().contains(layer_id)) external_outputs.insert(key);
+    }
+    return external_outputs;
+}
+
+void MetalRender::Impl::collectEligibleStaticTargets(
+    const Scene& scene, const std::unordered_map<const void*, uint32_t>& keys_per_image,
+    std::vector<uint8_t>& eligible, std::vector<uint64_t>& target_bytes,
+    std::unordered_map<std::string, std::size_t>& key_to_idx) const
+{
+    const std::size_t target_count = static_cache.TargetCount();
+    const bool        opt_enabled  = render::SceneOptimizationEnabled();
+    for (std::size_t i = 0; i < target_count; ++i) {
+        const auto& key = static_cache.TargetKey(i);
+        key_to_idx.emplace(key, i);
+        if (! opt_enabled || ! static_cache.TargetCacheable(i)) continue;
+        const auto found = targets.find(key);
+        if (found == targets.end() || found->second == nil) continue;
+        if (keys_per_image.at((__bridge const void*)found->second) > 1) continue;
+        const auto* target = scene.FindRenderTarget(key);
+        if (target == nullptr) continue;
+        if (target->width <= 0 || target->height <= 0) continue;
+        uint64_t bytes = static_cast<uint64_t>(target->width) *
+                         static_cast<uint64_t>(target->height) *
+                         SceneTargetBytesPerPixel(target->format);
+        if (found->second.mipmapLevelCount > 1) bytes += bytes / 3ULL;
+        if (bytes == 0) continue;
+        eligible[i]     = 1;
+        target_bytes[i] = bytes;
+    }
+}
+
+void MetalRender::Impl::buildStaticUpstreamGraph(
+    const std::vector<render::StaticPassDesc>& descs, const std::vector<uint8_t>& eligible,
+    const std::unordered_map<std::string, std::size_t>& key_to_idx,
+    std::vector<uint8_t>& has_non_eligible_consumer,
+    std::vector<std::vector<std::size_t>>& upstream_by_writer) const
+{
+    const std::size_t target_count = eligible.size();
+    for (std::size_t p = 0; p < descs.size(); ++p) {
+        const auto& d = descs[p];
+        if (p < descriptions.size() && ! descriptions[p].enabled) continue;
+        std::size_t writer_idx = target_count;
+        if (! d.target.empty()) {
+            const auto found_w = key_to_idx.find(d.target);
+            if (found_w != key_to_idx.end() && eligible[found_w->second] != 0) {
+                writer_idx = found_w->second;
+            }
+        }
+        const bool writer_is_eligible = writer_idx < target_count;
+        for (const auto& input : d.inputs) {
+            if (input.empty()) continue;
+            const auto found_r = key_to_idx.find(render::ResolveCopyAliasKey(target_aliases, input));
+            if (found_r == key_to_idx.end()) continue;
+            const std::size_t r_idx = found_r->second;
+            if (eligible[r_idx] == 0) continue;
+            if (writer_is_eligible && r_idx != writer_idx) {
+                upstream_by_writer[writer_idx].push_back(r_idx);
+            } else if (! writer_is_eligible) {
+                has_non_eligible_consumer[r_idx] = 1;
+            }
+        }
+    }
+}
+
+void MetalRender::Impl::pinStaticTargetsFrontierFirst(
+    const std::unordered_set<std::string>& external_outputs,
+    const std::vector<uint8_t>& eligible, const std::vector<uint64_t>& target_bytes,
+    const std::vector<uint8_t>& has_non_eligible_consumer,
+    const std::vector<std::vector<std::size_t>>& upstream_by_writer)
+{
+    const std::size_t target_count = eligible.size();
+    std::deque<std::size_t> worklist;
+    std::vector<uint8_t>    visited(target_count, uint8_t { 0 });
+    for (std::size_t i = 0; i < target_count; ++i) {
+        if (eligible[i] == 0) continue;
+        const bool seed = static_cache.TargetReadFromPreviousFrame(i) ||
+                          has_non_eligible_consumer[i] != 0;
+        if (! seed && ! external_outputs.contains(static_cache.TargetKey(i))) continue;
+        visited[i] = 1;
+        worklist.push_back(i);
+    }
+    const auto try_pin = [&](std::size_t i) {
+        const uint64_t bytes = target_bytes[i];
+        if (static_pinned_bytes + bytes > kStaticCacheBudgetBytes) return;
+        const auto& key = static_cache.TargetKey(i);
+        static_cache.SetTargetPinned(i, true, bytes);
+        static_pinned_bytes += bytes;
+        pinned_target_keys.insert(key);
+    };
+    while (! worklist.empty()) {
+        const std::size_t i = worklist.front();
+        worklist.pop_front();
+        try_pin(i);
+        for (const std::size_t u : upstream_by_writer[i]) {
+            if (eligible[u] == 0 || visited[u] != 0) continue;
+            visited[u] = 1;
+            worklist.push_back(u);
+        }
+    }
+    for (std::size_t i = 0; i < target_count; ++i) {
+        if (eligible[i] != 0 && visited[i] == 0) try_pin(i);
+    }
+}
+
 
 render::StaticPassSample MetalRender::Impl::frameSample(Scene& scene, std::size_t index) const
 {
@@ -8548,6 +8721,7 @@ bool MetalRender::Impl::planStaticSkips(Scene& scene, const uint8_t* uniform_bas
     if (static_skip.size() != descriptions.size()) {
         static_skip.assign(descriptions.size(), uint8_t { 0 });
     }
+    pooled_skipped.clear();
     std::fill(static_skip.begin(), static_skip.end(), uint8_t { 0 });
     if (! optimization_compiled || (!render::SceneOptimizationEnabled() && !static_cache.HasDelayedInputs()) ||
         static_cache.TargetCount() == 0) {
@@ -8603,10 +8777,15 @@ bool MetalRender::Impl::planStaticSkips(Scene& scene, const uint8_t* uniform_bas
     uint64_t executed = 0;
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
         if (descriptions[i].kind == MetalPassKind::Virtual) continue;
-        if (static_skip[i] != 0)
-            ++skipped;
-        else
+        if (static_skip[i] == 0) {
             ++executed;
+            continue;
+        }
+        ++skipped;
+        // A skipped copy never acquired its destination. Its last reader
+        // must not return that image to the pool a second time.
+        if (i < pooled_copy_at.size() && pooled_copy_at[i].first >= 0)
+            pooled_skipped.push_back(pooled_copy_at[i]);
     }
     render::RecordSceneOptimizationFrame(executed, skipped);
     return skipped != 0;
@@ -8787,7 +8966,7 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
 
 void MetalRender::Impl::compileDrawOrder(Scene& scene)
 {
-    if (!scene.transparent_sorting && scene.layer_texture_sources.empty() &&
+    if (!scene.transparent_sorting && scene.ActiveLayerTextureSources().empty() &&
         !scene.reflection.requested) return;
     execution_order.resize(descriptions.size());
     execution_rank.resize(descriptions.size());
@@ -9827,7 +10006,6 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             impl.forgetHiddenStale(texture);
         }
         impl.beginPooledTrades();
-        impl.pooled_skipped.clear();
         const bool  fence_signaled_at_start = impl.transient_heap_fence_signaled;
         const void* aliased_at_start        = impl.last_aliased_heap_tex;
         impl.transient_heap_fence_signaled  = false;
@@ -10497,7 +10675,9 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
                         continue;
                     }
                     if ((desc.light_cookie_slots & (1u << t)) != 0) {
-                        bind_texture(slot, impl.light_cookie_texture, impl.light_cookie_sampler);
+                        bind_texture(slot,
+                                     impl.safeLightCookieTexture(desc.texture_keys[t], target, attachment, slot.image),
+                                     impl.light_cookie_sampler);
                         continue;
                     }
                     int image_slot = -1;
@@ -11079,6 +11259,11 @@ bool MetalRender::PurgeStaticImagesForTests() const
         }
     }
     return purged;
+}
+
+std::weak_ptr<void> MetalRender::QueueIsolatedArchiveWriteForTests(std::string_view root)
+{
+    return MetalProgramCache::queueIsolatedWrite(root);
 }
 
 bool MetalRender::PurgeNonOutputTargetsForTests() const

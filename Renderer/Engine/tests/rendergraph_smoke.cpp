@@ -385,4 +385,40 @@ TEST(RenderGraph, parsedEffectVisibilityFollowsTheBoundUserProperty) {
              std::vector<std::string> { "effects/chosen", "effects/toggled", "effects/unbound" }));
 }
 
+TEST(RenderGraph, LargeNonComposeEffectChainsSerializeWhenPassMergeEnabled) {
+    struct ScopedMerge {
+        bool was { wallpaper::SetScenePassMergeForTests(true) };
+        ~ScopedMerge() { wallpaper::SetScenePassMergeForTests(was); }
+    } merge;
+    Scene       scene;
+    defaults(scene);
+
+    const auto make_large_layer = [&](std::string_view prefix) {
+        const std::string a = std::string(wallpaper::WE_EFFECT_PPONG_PREFIX_A) + std::string(prefix);
+        const std::string b = std::string(wallpaper::WE_EFFECT_PPONG_PREFIX) + std::string(prefix) + "_b";
+        target(scene, a, 2000, 1000);
+        target(scene, b, 2000, 1000);
+        auto owner = node(std::string(prefix) + "_card");
+        auto layer = std::make_shared<SceneImageEffectLayer>(owner.get(), 2000.0f, 1000.0f, a, b);
+        layer->AddEffect(oneEffect(node(std::string(prefix) + "_mid", { a }), b));
+        layer->AddEffect(oneEffect(node(std::string(prefix) + "_final", { b }), std::string(SpecTex_Default)));
+        auto camera = std::make_shared<SceneCamera>(2000, 1000, -1, 1);
+        camera->AttatchNode(owner);
+        camera->AttatchImgEffect(layer);
+        const std::string cam_name = std::string(prefix) + "_cam";
+        scene.cameras[cam_name]    = camera;
+        owner->SetCamera(cam_name);
+        scene.sceneGraph->AppendChild(owner);
+    };
+
+    make_large_layer("first");
+    make_large_layer("second");
+
+    const Observation observed(scene);
+    // Serializing large effect layers ensures the second layer's offscreen passes do not
+    // run before the first layer finishes writing the default target.
+    EXPECT_LT(observed.drawIndex("first_final"), observed.nodeIndex("second_card"));
+    EXPECT_LT(observed.drawIndex("first_final"), observed.drawIndex("second_mid"));
+}
+
 } // namespace

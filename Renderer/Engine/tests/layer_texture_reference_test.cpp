@@ -14,6 +14,7 @@
 #include "Scene/SceneCamera.h"
 #include "Scene/SceneImageEffectLayer.h"
 #include "Scene/SceneLayerReference.hpp"
+#include "Scene/SceneLight.hpp"
 #include "SpecTexs.hpp"
 #include "WPSceneParser.hpp"
 #include "RenderCommon/ScenePass.hpp"
@@ -2492,4 +2493,176 @@ TEST(CameraFraming, MovingTheCameraChangesTheStaticSampleOfAPassItDraws) {
     EXPECT_EQ(sample(), still) << "an unchanged pass must be reusable";
     parsed->FrameCanvas(2.0, linalg::Vector2f(8.0f, 4.0f));
     EXPECT_NE(sample(), still) << "the view moved and the pass would still be reused";
+}
+
+TEST(LayerTextureReference, PermanentlyHiddenConsumersPruneUnreachableLayerTextureSources) {
+    const auto make_scene = [](bool consumer_visible) {
+        fs::VFS                 vfs;
+        const ProjectProperties properties {
+            { "theme", RuntimeScalarValue::Bool(consumer_visible) },
+        };
+        std::map<std::string, std::string> extra {
+            { "/linked_mat.json",
+              R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        };
+        const std::string objects = R"([
+            {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+            {"id":20,"name":"consumer","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":true}}
+        ])";
+        return ParseScene(vfs, objects, std::move(extra), &properties);
+    };
+
+    auto pruned = make_scene(false);
+    ASSERT_NE(pruned, nullptr);
+    EXPECT_TRUE(pruned->layer_texture_sources.contains(10));
+    AddScreenTarget(*pruned);
+    auto pruned_graph = sceneToRenderGraph(*pruned);
+    ASSERT_NE(pruned_graph, nullptr);
+    EXPECT_FALSE(pruned->ActiveLayerTextureSources().contains(10));
+    EXPECT_EQ(FindPassByNode(*pruned_graph, "source"), nullptr);
+
+    auto active = make_scene(true);
+    ASSERT_NE(active, nullptr);
+    EXPECT_TRUE(active->layer_texture_sources.contains(10));
+    AddScreenTarget(*active);
+    auto active_graph = sceneToRenderGraph(*active);
+    ASSERT_NE(active_graph, nullptr);
+    EXPECT_TRUE(active->ActiveLayerTextureSources().contains(10));
+    const auto* source_pass = FindPassByNode(*active_graph, "source");
+    ASSERT_NE(source_pass, nullptr);
+    EXPECT_EQ(source_pass->desc().output, LayerCompositeTargetKey(10));
+}
+
+TEST(LayerTextureReference, EarlierHiddenReaderKeepsALaterSourceWarmForItsFirstVisibleFrame) {
+    fs::VFS vfs;
+    const ProjectProperties properties { { "shown", RuntimeScalarValue::Bool(false) } };
+    auto scene = ParseScene(vfs, R"([
+        {"id":20,"name":"early","image":"linked.json","visible":{"user":"shown","value":true}},
+        {"id":10,"name":"late","image":"image.json","visible":false}
+    ])", { { "/linked_mat.json", R"({"passes":[{"shader":"genericimage",
+        "blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled",
+        "textures":["_rt_imageLayerComposite_10"]}]})" } }, &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+    auto graph = sceneToRenderGraph(*scene);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*graph, "late"), nullptr);
+}
+
+TEST(LayerTextureReference, ShowingInGraphPrunedConsumerTriggersRebuildAndRestoresSource) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        { "/linked_30.json", R"({"width":64,"height":32,"material":"linked_mat_30.json"})" },
+        { "/linked_mat_30.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_30"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"parent_consumer","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":false}},
+        {"id":30,"name":"kept_child","parent":20,"image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":40,"name":"live_reader","image":"linked_30.json","origin":[32,16,0],"visible":true}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->runtime, nullptr);
+    AddScreenTarget(*scene);
+
+    auto graph = sceneToRenderGraph(*scene);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(30));
+    EXPECT_EQ(FindPassByNode(*graph, "source"), nullptr);
+
+    (void)scene->runtime->ConsumeSceneGraphMutationFlag();
+    ASSERT_TRUE(scene->runtime->SetNodeVisible("parent_consumer", true));
+    EXPECT_TRUE(scene->runtime->ConsumeSceneGraphMutationFlag());
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*rebuilt, "source"), nullptr);
+}
+
+TEST(LayerTextureReference, RuntimeCreatedConsumerKeepsLayerTextureSourceLive) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"authored_hidden","image":"linked.json","origin":[32,16,0],"visible":{"user":"theme","value":false}}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+
+    auto initial = sceneToRenderGraph(*scene);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+
+    auto dynamic_consumer = std::make_shared<SceneNode>();
+    dynamic_consumer->SetName("script_created_consumer");
+    dynamic_consumer->SetVisible(true);
+    auto mesh = std::make_shared<SceneMesh>(MeshUpdate::Fixed);
+    SceneMaterial mat;
+    mat.textures.push_back(LayerCompositeTargetKey(10));
+    mesh->AddMaterial(std::move(mat));
+    dynamic_consumer->AddMesh(std::move(mesh));
+    scene->sceneGraph->AppendChild(dynamic_consumer);
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    EXPECT_NE(FindPassByNode(*rebuilt, "source"), nullptr);
+}
+
+TEST(LayerTextureReference, LightCookieRetainsTargetLayerTextureAndUpstreamSources) {
+    fs::VFS                 vfs;
+    const ProjectProperties properties {
+        { "theme", RuntimeScalarValue::Bool(false) },
+    };
+    std::map<std::string, std::string> extra {
+        { "/linked_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_10"]}]})" },
+        { "/cookie_consumer.json", R"({"width":64,"height":32,"material":"cookie_consumer_mat.json"})" },
+        { "/cookie_consumer_mat.json",
+          R"({"passes":[{"blending":"translucent","cullmode":"nocull","depthtest":"disabled","depthwrite":"disabled","shader":"genericimage","textures":["_rt_imageLayerComposite_20"]}]})" },
+    };
+    const std::string objects = R"([
+        {"id":10,"name":"upstream_source","image":"image.json","origin":[32,16,0],"visible":false},
+        {"id":20,"name":"cookie_source","image":"linked.json","origin":[32,16,0],"visible":false},
+        {"id":30,"name":"hidden_consumer","image":"cookie_consumer.json","origin":[32,16,0],"visible":{"user":"theme","value":false}}
+    ])";
+    auto scene = ParseScene(vfs, objects, std::move(extra), &properties);
+    ASSERT_NE(scene, nullptr);
+    AddScreenTarget(*scene);
+
+    auto initial = sceneToRenderGraph(*scene);
+    ASSERT_NE(initial, nullptr);
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(20));
+    EXPECT_FALSE(scene->ActiveLayerTextureSources().contains(10));
+
+    auto light = std::make_unique<SceneLight>(linalg::Vector3f(0.0f, 0.0f, 0.0f), 100.0f, 1.0f);
+    light->setCookie(LayerCompositeTargetKey(20));
+    scene->lights.push_back(std::move(light));
+
+    auto rebuilt = sceneToRenderGraph(*scene);
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(20));
+    EXPECT_TRUE(scene->ActiveLayerTextureSources().contains(10));
+    const auto* cookie_target = scene->FindRenderTarget(LayerCompositeTargetKey(20));
+    ASSERT_NE(cookie_target, nullptr);
+    EXPECT_TRUE(cookie_target->carriesPreviousFrame);
+    EXPECT_NE(FindPassByNode(*rebuilt, "cookie_source"), nullptr);
+    EXPECT_NE(FindPassByNode(*rebuilt, "upstream_source"), nullptr);
 }
