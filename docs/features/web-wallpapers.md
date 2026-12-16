@@ -56,6 +56,39 @@ for them.
   and [Screen saver](lock-screen.md#use-wallpaper-as-screen-saver) for activation,
   independent selection and verification limits.
 
+## Transparent video in a web wallpaper
+
+If a rectangular background appears around an animation, check the video embedded
+in the page. On [affected system WebKit builds](https://bugs.webkit.org/show_bug.cgi?id=275908),
+a VP9 WebM can play with every pixel opaque, even with `AlphaMode=1`. This affects
+`<video>` in a web wallpaper, including Preview. The standalone WebM wallpaper
+player uses a separate decoder. [WebKit fixed the decoder upstream](https://github.com/WebKit/WebKit/pull/64837),
+but a successful `canPlayType()` check alone cannot tell you whether the installed
+framework preserves transparency.
+
+For a project you edit, keep the original WebM and offer an HEVC movie with alpha
+as the first source. For example, to convert a **silent** clip with a macOS build
+of FFmpeg that includes `libvpx-vp9` and the VideoToolbox HEVC alpha encoder:
+
+```sh
+ffmpeg -n -c:v libvpx-vp9 -i overlay.webm \
+  -vf 'format=gbrap,premultiply=inplace=1:planes=7,format=bgra' \
+  -c:v hevc_videotoolbox -allow_sw 1 -pix_fmt bgra -alpha_quality 0.95 \
+  -tag:v hvc1 -q:v 65 -bf 0 -an overlay.mov
+```
+
+```html
+<video autoplay muted loop playsinline>
+  <source src="overlay.mov" type='video/quicktime; codecs="hvc1"'>
+  <source src="overlay.webm" type='video/webm; codecs="vp9"'>
+</video>
+```
+
+Use a copy of the project so a Workshop update cannot overwrite your changes.
+If the page sets `video.src` in JavaScript, change that assignment in the copy.
+Check the animation over a contrasting background. The transparent areas should
+let that background show through, including after the video loops.
+
 ## Host protocol
 
 The page is loaded from `file://` with read access to its project folder, matching
