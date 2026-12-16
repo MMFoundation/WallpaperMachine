@@ -175,7 +175,10 @@ unchanged pictures return to the normal idle path.
 
 `thisScene.createLayer` reads its configuration like an object in the scene file:
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
-and writes degrees.
+and writes degrees. Passing a color and size without a layer type creates a
+solid card. Calling `createLayer()` also creates a solid that can be resized.
+Scripts can read the authored `alignment` of an image when positioning a new
+background to match it.
 Passing a registered particle asset creates a particle system with its own emitters,
 children, playback and instance overrides. The requested parent, origin, scale and
 angles are in effect before the engine positions children and simulates the asset's
@@ -2762,6 +2765,20 @@ limit, and loose images, videos, sprite atlases, multi-slot images and unknown
 encoded containers keep their original loading behavior. It is a texture-residency
 reduction, not a fixed ceiling on total process memory.
 
+Native Metal keeps all authored mip levels by default. For measurements,
+`WALLPAPER_MACHINE_TRIM_2D_MIPMAPS=1` estimates the footprint of static orthographic
+cards at **Display** resolution. It retains both levels used for linear filtering
+at fractional scales. A custom shader can sample a smaller region or choose its
+own LOD, so this experimental estimate can change the image.
+
+When **Compress scene textures (ASTC)** (`experimental.scene_texture_compression` in
+`config.toml`, off by default) is enabled on Apple Silicon (`MTLGPUFamilyApple2`),
+plain uncompressed RGBA8 color textures at least `256×256` (`>= 512×512` area,
+excluding normal/mask/flow/lookup/LUT/height/light/bump/roughness/metallic/emissive
+maps) encode via ImageIO at quality `1.0` to hardware `ASTC 4×4` (4× texture memory
+reduction, 8 bpp) and cache encoded levels under `<archive_root>/astc4x4-v2`.
+`WALLPAPER_MACHINE_ASTC_TEXTURES=1` or `=0` overrides the setting for measurements.
+
 When **Native Metal** draws one scene on several displays, each display reads and
 decodes the scene's pictures itself but uploads none that another display already
 holds: displays keeping the same mip levels of a picture (and the same sheet of a
@@ -2858,7 +2875,16 @@ showing it afterwards asks for one more graph. The graph can therefore hold the
 layers a preview showed since it was last built, never more than the wallpaper
 ships, and is back to what a fresh load with the current values holds the next
 time one is built. A hidden layer another layer samples keeps drawing into its
-composite.
+composite, unless every layer sampling it is itself hidden for good: unreachable
+layer-texture sources are pruned before building the graph, so Native Metal keeps
+tile-read scheduling when all layer-texture references belong to hidden themes or
+options. An earlier reader can need the previous frame as soon as it becomes
+visible, so a later source stays warm. The graph also retains any render target
+that a spotlight can select. A draw sampling its own output uses the safe
+snapshot while that light is selected and follows the live cookie when a
+different light takes over. Under pass merging, large (`>= 2,000,000`-pixel) non-compose effect chains
+are also serialized across the main render target (`WALLPAPER_MACHINE_LARGE_EFFECT_SERIALIZE=0`
+disables) to limit peak concurrent intermediate targets.
 
 A layer the scene file hides outright (`"visible": false`, no property or script
 deciding it) is built, hidden, only when something can need it: another layer
@@ -2875,7 +2901,10 @@ them, plus the final output. Parser-provided shadow, mipmapped-frame and bloom
 buffers are metadata until a pass needs them. References from hidden passes left in
 the graph (a script decides their visibility) and elided copies still count, so
 animation and live optimization toggles retain the targets they can use, and the
-same filter applies when a toggle reallocates targets.
+same filter applies when a toggle reallocates targets. For static subgraph caching,
+the pin budget prioritizes frontier targets read by downstream dynamic passes or
+external outputs ahead of interior targets, and skips unread unpinned cacheable
+interiors whenever every consumer pass is already skipped.
 This applies to scenes drawn with **Native Metal preferred**; the Compatibility
 backend already requests its targets from the cache as passes prepare them.
 
@@ -2892,6 +2921,22 @@ copies keeps two or three images instead of forty-one, with no extra blit. A sce
 that draws over the whole screen many times holds about a quarter of the target
 memory it did. `WALLPAPER_MACHINE_METAL_TARGET_SHARING=0` gives every target its own
 image again, for comparison or to read each target's own pixels after a frame.
+When `WALLPAPER_MACHINE_HEAP_ALIASING` is enabled (the default), eligible transient
+targets whose live pass intervals do not overlap across different shapes are placed on
+a shared `MTLHeap` (`MTLHeapTypePlacement`), even across mismatched dimensions and
+formats. After compilation, compiled `MTLLibrary` objects are released while built
+`MTLRenderPipelineState` objects remain cached, and `CAMetalLayer` uses double
+buffering (`maximumDrawableCount = 2`).
+
+When presentation stays paused for five seconds, Native Metal marks its transient
+targets, non-heap render targets, and ref-counted `SharedImageCache` textures
+`MTLPurgeableStateVolatile`, restoring `MTLPurgeableStateNonVolatile` and re-uploading
+any macOS-reclaimed static textures before resuming. While running, static images and
+retained non-heap render targets unused for 60 consecutive frames transition to
+`MTLPurgeableStateVolatile` (`WALLPAPER_MACHINE_DORMANT_IMAGE_PURGE=0` and
+`WALLPAPER_MACHINE_DORMANT_TARGET_PURGE=0` disable). Large (`>= 256 KiB`) texture
+decode buffers and poster readbacks use anonymous `mmap`/`munmap` allocations on macOS
+so freed buffers return to the kernel without dirtying malloc magazines.
 
 The lock-screen extension keeps its renderer paused while unlocked or asleep to
 avoid a cold reload on wake; see [lock-screen memory tradeoff](lock-screen.md#how-the-surface-behaves).

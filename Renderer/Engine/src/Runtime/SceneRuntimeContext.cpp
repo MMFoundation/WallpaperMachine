@@ -3226,11 +3226,14 @@ int SceneRuntimeContext::NodeSiblingIndex(std::string_view name) const {
 std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view requested_template_path,
                                                          std::string_view current_layer_name,
                                                          std::string_view script_workshop_id,
-                                                         const LayerPlacement& placement) {
+                                                         const LayerPlacement& placement, bool require_solid) {
     if (m_scene == nullptr || m_scene->sceneGraph == nullptr) return {};
     const auto* selected = ResolveLayerTemplate(requested_template_path, current_layer_name, script_workshop_id);
     if (!selected) return {};
     const auto& [found_path, entry] = *selected;
+    // Older solid models may omit the flag. They still have a fixed card
+    // that can take the requested colour and size, unlike particle factories.
+    if (require_solid && !entry.CanResizeCard()) return {};
 
     SceneNode* parent = m_scene->sceneGraph.get();
     if (const auto caller = m_nodes.find(std::string(current_layer_name));
@@ -3289,6 +3292,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
 
     RegisterNode(key, copy.get());
     RegisterNodeSize(key, size);
+    m_node_alignment.at(key).solid_card = require_solid || entry.solid;
     // The copied image keeps its alignment and authored child origin as well
     // as its drawn centre. Its later transform edits must not collapse the two.
     if (source.HasChildFrame() && !source.IgnoresParentTransform()) {
@@ -3621,6 +3625,12 @@ bool SceneRuntimeContext::SetNodeScale(std::string_view name, const linalg::Vect
     return true;
 }
 
+std::string SceneRuntimeContext::NodeAlignment(std::string_view name) const {
+    const auto found = m_node_alignment.find(std::string(name));
+    if (found == m_node_alignment.end() || found->second.alignment.empty()) return "center";
+    return found->second.alignment;
+}
+
 bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string alignment) {
     const std::string key(name);
     const auto        found = m_nodes.find(key);
@@ -3633,12 +3643,12 @@ bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string al
     if (anchor.alignment == alignment) return true;
     const auto            before = AnchorDirection(anchor.alignment);
     if (before.x() == 0.0f && before.y() == 0.0f) {
-        // A layer with no anchor: where it stands now is the origin, and scaling it from
-        // here keeps the named edge in place.
+        // A solid uses the requested edge as its origin. Realigning a
+        // regular image keeps its centre until its scale changes.
         anchor.origin       = found->second->Translate();
         anchor.scale        = found->second->Scale();
         anchor.base_scale   = found->second->Scale();
-        anchor.size_anchor  = false;
+        anchor.size_anchor  = anchor.solid_card;
     }
     anchor.alignment       = std::move(alignment);
     anchor.transform_dirty = true;

@@ -81,8 +81,7 @@ fn assert_default_app(config: &AppConfig) {
             unknown: true
         }
     );
-    assert!(!config.experimental.scene_video_plane_sampling);
-    assert!(!config.experimental.scene_display_framing);
+    assert_eq!(config.experimental, ExperimentalCfg::default());
     assert_eq!(config.quality.render_scale, 1.0);
     assert_eq!(config.quality.frame_rate_cap, None);
     assert_eq!(config.quality.legacy_battery_profile_enabled, None);
@@ -220,6 +219,72 @@ fn present_geometry_and_filter_tables_require_every_member() {
     assert_eq!(config.ui.settings_window.width, 520);
 }
 
+fn app_with_preferences(mode: BatteryModeCfg, resolution: SceneResolutionCfg, optional: bool) -> AppConfig {
+    AppConfig {
+        schema_version: 0,
+        audio_response_sensitivity: if optional { 2.25 } else { 0.5 },
+        audio_response_noise_floor_db: if optional { -60.0 } else { -36.0 },
+        audio_response_smoothing: if optional { 0.45 } else { 0.0 },
+        audio_response_target_app: optional.then(|| "com.spotify.client".to_owned()),
+        global_color_adjustments: optional.then(|| GlobalColorAdjustments {
+            color_enabled: true, brightness: 12.0, contrast: 80.0, saturation: 50.0, hue_shift: 34.0,
+        }),
+        primary_display: None,
+        general: GeneralCfg {
+            last_selected_wallpaper: optional.then(|| "item-52".to_owned()),
+            paused: optional,
+        },
+        power: PowerCfg {
+            on_battery: mode,
+            ..PowerCfg::default()
+        },
+        ui: UiCfg {
+            selector_window: WindowGeom {
+                x: -721,
+                y: 9,
+                width: 17,
+                height: 2,
+            },
+            settings_window: WindowGeom {
+                x: 61,
+                y: -88,
+                width: 0,
+                height: 19,
+            },
+            filter: FilterCfg {
+                scene: false,
+                video: true,
+                web: false,
+                unknown: false,
+            },
+        },
+        experimental: ExperimentalCfg {
+            scene_video_plane_sampling: true,
+            scene_display_framing: true,
+            scene_texture_compression: true,
+        },
+        quality: QualityCfg {
+            render_scale: 1.75,
+            frame_rate_cap: optional.then_some(0),
+            legacy_battery_profile_enabled: None,
+            battery: QualityProfileCfg {
+                render_scale: -0.5,
+                target_fps: 0,
+            },
+            scene_optimization_enabled: false,
+            scene_on_demand_enabled: true,
+            scene_resolution: resolution,
+            scene: SceneQualityCfg::default(),
+            metalfx_upscaling_enabled: true,
+        },
+        monitors: Vec::new(),
+        monitor_settings: Vec::new(),
+        diagnostics: DiagnosticsCfg {
+            verbose_logging: true,
+        },
+    }
+}
+
 // C02, C13, C16: complete represented records, raw preference preservation, immediate saves.
 #[test]
 fn all_app_fields_and_selector_variants_round_trip_without_normalizing_preferences() {
@@ -231,68 +296,7 @@ fn all_app_fields_and_selector_variants_round_trip_without_normalizing_preferenc
     ] {
         for resolution in [SceneResolutionCfg::Canvas, SceneResolutionCfg::Display] {
             for optional in [false, true] {
-                let mut expected = AppConfig {
-                    schema_version: 0,
-                    audio_response_sensitivity: if optional { 2.25 } else { 0.5 },
-                    audio_response_noise_floor_db: if optional { -60.0 } else { -36.0 },
-                    audio_response_smoothing: if optional { 0.45 } else { 0.0 },
-                    audio_response_target_app: optional.then(|| "com.spotify.client".to_owned()),
-                    global_color_adjustments: optional.then(|| GlobalColorAdjustments {
-                        color_enabled: true, brightness: 12.0, contrast: 80.0, saturation: 50.0, hue_shift: 34.0,
-                    }),
-                    primary_display: None,
-                    general: GeneralCfg {
-                        last_selected_wallpaper: optional.then(|| "item-52".to_owned()),
-                        paused: optional,
-                    },
-                    power: PowerCfg {
-                        on_battery: mode,
-                        ..PowerCfg::default()
-                    },
-                    ui: UiCfg {
-                        selector_window: WindowGeom {
-                            x: -721,
-                            y: 9,
-                            width: 17,
-                            height: 2,
-                        },
-                        settings_window: WindowGeom {
-                            x: 61,
-                            y: -88,
-                            width: 0,
-                            height: 19,
-                        },
-                        filter: FilterCfg {
-                            scene: false,
-                            video: true,
-                            web: false,
-                            unknown: false,
-                        },
-                    },
-                    experimental: ExperimentalCfg {
-                        scene_video_plane_sampling: true,
-                        scene_display_framing: true,
-                    },
-                    quality: QualityCfg {
-                        render_scale: 1.75,
-                        frame_rate_cap: optional.then_some(0),
-                        legacy_battery_profile_enabled: None,
-                        battery: QualityProfileCfg {
-                            render_scale: -0.5,
-                            target_fps: 0,
-                        },
-                        scene_optimization_enabled: false,
-                        scene_on_demand_enabled: true,
-                        scene_resolution: resolution,
-                        scene: SceneQualityCfg::default(),
-                        metalfx_upscaling_enabled: true,
-                    },
-                    monitors: Vec::new(),
-                    monitor_settings: Vec::new(),
-                    diagnostics: DiagnosticsCfg {
-                        verbose_logging: true,
-                    },
-                };
+                let mut expected = app_with_preferences(mode, resolution, optional);
                 for (index, selector) in selectors().into_iter().enumerate() {
                     expected.monitors.push(MonitorCfg {
                         selector: selector.clone(),
@@ -433,6 +437,7 @@ extra = { flag = false }
 [experimental]
 scene_video_plane_sampling = true
 scene_display_framing = true
+scene_texture_compression = true
 native_video_backend = false
 content_pacing = [3]
 shared_video_decode = { anything = "valid" }
@@ -450,6 +455,7 @@ x = 1
     );
     assert!(loaded.config.experimental.scene_video_plane_sampling);
     assert!(loaded.config.experimental.scene_display_framing);
+    assert!(loaded.config.experimental.scene_texture_compression);
     assert_eq!(loaded.config.quality.render_scale, 0.5);
     assert_eq!(loaded.config.power.on_battery, BatteryModeCfg::KeepRunning);
     assert_eq!(fs::read_to_string(app_path(&store)).unwrap(), raw);
@@ -478,7 +484,11 @@ x = 1
         output["general"]["last_selected_wallpaper"].as_str(),
         Some("retained")
     );
+}
 
+#[test]
+fn unknown_wallpaper_fields_are_removed_but_property_overrides_survive() {
+    let (_temporary, store) = isolated_store();
     let raw = json!({
         "workshop_id":"unknown-fields", "type":"scene", "marker":{"x":1},
         "audio":{"volume":0.25,"discard":[1,2]},
@@ -509,10 +519,12 @@ fn an_experimental_section_saved_before_display_framing_existed_loads_it_off() {
     let loaded = store.load().unwrap();
     assert!(loaded.config.experimental.scene_video_plane_sampling);
     assert!(!loaded.config.experimental.scene_display_framing);
+    assert!(!loaded.config.experimental.scene_texture_compression);
     store.save_app_config(&loaded.config).unwrap();
     let output = app_output(&store);
     assert_eq!(output["experimental"]["scene_video_plane_sampling"].as_bool(), Some(true));
     assert_eq!(output["experimental"]["scene_display_framing"].as_bool(), Some(false));
+    assert_eq!(output["experimental"]["scene_texture_compression"].as_bool(), Some(false));
 }
 
 #[test]

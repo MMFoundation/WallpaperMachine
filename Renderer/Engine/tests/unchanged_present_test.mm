@@ -9,6 +9,7 @@
 // no video wallpaper appears here.)
 
 #include "Core/RendererCounters.hpp"
+#include "Platform/Apple/SceneWallpaperBindings.h"
 #include "Presentation/WallpaperScaling.hpp"
 #include "Scene/SceneResolution.hpp"
 #include "Scene/SceneWallpaper.hpp"
@@ -691,6 +692,30 @@ TEST_F(UnchangedPresent, ARunningSceneTakesTheResolutionTheHostChooses)
 // reused presents the new picture once and goes back to repeating, and a scene
 // the on-demand clock has stopped is woken for exactly the frame it needs and goes
 // back to sleep.
+TEST_F(UnchangedPresent, ChangingCompressionWakesAnIdleSceneOnce)
+{
+    struct Restore {
+        bool demand { SceneOnDemandEnabled() };
+        bool compression { owe_scene_texture_compression_enabled() };
+        ~Restore() {
+            owe_set_scene_texture_compression_enabled(compression);
+            SetSceneOnDemandEnabled(demand);
+        }
+    } restore;
+    SetSceneOnDemandEnabled(true);
+    RunningWallpaper running(WriteSliderScene(root_ / "slider"), root_ / "compression");
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    std::this_thread::sleep_for(600ms);
+    const auto still = running.Read();
+    owe_set_scene_texture_compression_enabled(!restore.compression);
+    std::this_thread::sleep_for(400ms);
+    const auto toggled = running.Read();
+    EXPECT_EQ(Delta(still, toggled)[OWE_RC_DRAWS_EXECUTED], 1u);
+    owe_set_scene_texture_compression_enabled(!restore.compression);
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(Delta(toggled, running.Read())[OWE_RC_DRAWS_EXECUTED], 0u);
+}
+
 TEST_F(UnchangedPresent, APropertyPreviewShowsOnAStillSceneAndWakesAnIdleOneForOneFrame)
 {
     struct RestoreOnDemand

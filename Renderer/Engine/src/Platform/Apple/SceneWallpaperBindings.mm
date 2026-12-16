@@ -15,6 +15,7 @@
 #include "SceneWallpaperSurface.hpp"
 #include "Utils/Logging.h"
 #include "MetalRender/MetalDisplayFraming.hpp"
+#include "MetalRender/MetalTextureCompression.hpp"
 #include "MetalRender/MetalUpscaling.hpp"
 #include "MetalRender/MetalVideoSupport.hpp"
 #include "RenderCommon/StaticSubgraphCache.hpp"
@@ -28,6 +29,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#ifdef __APPLE__
+#include <sys/mman.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -325,7 +329,22 @@ public:
             const std::optional<std::string> text = creditOldestCapture();
             if (! text) return;
 
-            NSData*   bytes   = [NSData dataWithBytes:pixels.data() length:pixels.size()];
+            NSData* bytes = nil;
+#ifdef __APPLE__
+            if (pixels.size() >= 256u * 1024u) {
+                void* mapped = mmap(nullptr, pixels.size(), PROT_READ | PROT_WRITE,
+                                    MAP_PRIVATE | MAP_ANON, -1, 0);
+                if (mapped != MAP_FAILED) {
+                    std::memcpy(mapped, pixels.data(), pixels.size());
+                    bytes = [[NSData alloc] initWithBytesNoCopy:mapped
+                                                         length:pixels.size()
+                                                    deallocator:^(void* ptr, NSUInteger len) {
+                                                        if (ptr != nullptr && len > 0) munmap(ptr, len);
+                                                    }];
+                }
+            }
+#endif
+            if (bytes == nil) bytes = [NSData dataWithBytes:pixels.data() length:pixels.size()];
             NSString* context = [NSString stringWithUTF8String:text->c_str()] ?: @"";
             NSNotificationCenter* center = m_notifications;
             __weak CAMetalLayer*  weakLayer = layer;
@@ -1448,6 +1467,18 @@ extern "C" void owe_set_scene_display_framing_enabled(bool enabled)
 extern "C" bool owe_scene_display_framing_enabled(void)
 {
     return wallpaper::metal::MetalSceneDisplayFramingEnabled();
+}
+
+extern "C" void owe_set_scene_texture_compression_enabled(bool enabled)
+{
+    if (wallpaper::metal::MetalSceneTextureCompressionEnabled() == enabled) return;
+    wallpaper::metal::SetMetalSceneTextureCompressionEnabled(enabled);
+    wallpaper::SceneWallpaper::requestFramesForSettingsChange();
+}
+
+extern "C" bool owe_scene_texture_compression_enabled(void)
+{
+    return wallpaper::metal::MetalSceneTextureCompressionEnabled();
 }
 
 extern "C" void owe_set_metalfx_upscaling_enabled(bool enabled)

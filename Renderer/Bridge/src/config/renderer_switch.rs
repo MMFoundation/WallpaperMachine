@@ -23,6 +23,7 @@ impl RendererSwitchConfig for RendererSwitch {
             Self::SceneOnDemand => "on-demand rendering",
             Self::VideoPlaneSampling => "video-plane sampling",
             Self::DisplayFraming => "SDR display framing",
+            Self::TextureCompression => "scene texture compression (ASTC)",
             Self::MetalFxUpscaling => "MetalFX upscaling",
         }
     }
@@ -33,6 +34,7 @@ impl RendererSwitchConfig for RendererSwitch {
             Self::SceneOnDemand => config.quality.scene_on_demand_enabled,
             Self::VideoPlaneSampling => config.experimental.scene_video_plane_sampling,
             Self::DisplayFraming => config.experimental.scene_display_framing,
+            Self::TextureCompression => config.experimental.scene_texture_compression,
             Self::MetalFxUpscaling => config.quality.metalfx_upscaling_enabled,
         }
     }
@@ -43,6 +45,7 @@ impl RendererSwitchConfig for RendererSwitch {
             Self::SceneOnDemand => &mut config.quality.scene_on_demand_enabled,
             Self::VideoPlaneSampling => &mut config.experimental.scene_video_plane_sampling,
             Self::DisplayFraming => &mut config.experimental.scene_display_framing,
+            Self::TextureCompression => &mut config.experimental.scene_texture_compression,
             Self::MetalFxUpscaling => &mut config.quality.metalfx_upscaling_enabled,
         }
     }

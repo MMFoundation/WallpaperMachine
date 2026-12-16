@@ -486,6 +486,17 @@ void owe_set_scene_display_framing_enabled(bool enabled);
 bool owe_scene_display_framing_enabled(void);
 
 /*
+ * ASTC 4x4 scene texture compression, process-wide. Off by default.
+ *
+ * Compresses large uncompressed RGBA8 static textures in scene wallpapers to
+ * Apple GPU ASTC 4x4 format and caches encoded levels on disk. Slightly lossy;
+ * WALLPAPER_MACHINE_ASTC_TEXTURES=1 or =0 overrides it. Running scenes refresh
+ * their static textures on the next draw without recompiling.
+ */
+void owe_set_scene_texture_compression_enabled(bool enabled);
+bool owe_scene_texture_compression_enabled(void);
+
+/*
  * MetalFX upscaling of a scene drawn below full resolution, process-wide. Off
  * by default.
  *

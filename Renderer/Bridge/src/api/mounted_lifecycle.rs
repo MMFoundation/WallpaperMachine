@@ -194,6 +194,10 @@ pub(crate) enum EngineObservation {
         enabled: bool,
         phase: OperationPhase,
     },
+    TextureCompression {
+        enabled: bool,
+        phase: OperationPhase,
+    },
     Upscaling {
         enabled: bool,
         phase: OperationPhase,
@@ -296,6 +300,7 @@ struct Data {
     on_demand: Option<bool>,
     video_sampling: Option<bool>,
     display_framing: Option<bool>,
+    texture_compression: Option<bool>,
     upscaling: Option<bool>,
     resolution: Option<wallpaper_core::SceneResolution>,
     counters_enabled: bool,
@@ -360,6 +365,7 @@ impl ControlledEngine {
                     on_demand: None,
                     video_sampling: None,
                     display_framing: None,
+                    texture_compression: None,
                     upscaling: None,
                     resolution: None,
                     counters_enabled: false,
@@ -1383,6 +1389,12 @@ impl EngineFacade for ControlledEngine {
             |d| d.display_framing = Some(enabled),
         )
     }
+    fn set_scene_texture_compression_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.setting(
+            move |phase| EngineObservation::TextureCompression { enabled, phase },
+            |d| d.texture_compression = Some(enabled),
+        )
+    }
     fn set_metalfx_upscaling_enabled(&self, enabled: bool) -> Result<(), EngineError> {
         self.setting(
             move |phase| EngineObservation::Upscaling { enabled, phase },
@@ -2234,7 +2246,7 @@ async fn nonempty_bootstrap_releases_real_readiness_before_queued_first_frame_ha
         let scenes = bounded(control.entered).await.unwrap(); assert_eq!(scenes.len(), 1); assert_eq!(scenes[0].display.display_id, 731);
         let observed = engine.observations();
         let reconcile_start = observed.iter().position(|e| matches!(e, EngineObservation::Reconcile { phase: OperationPhase::Started, .. })).unwrap();
-        for index in [observed.iter().position(|e| matches!(e, EngineObservation::Optimization { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::OnDemand { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::Resolution { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::VideoSampling { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::DisplayFraming { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::Upscaling { phase: OperationPhase::Applied, .. }))] {
+        for index in [observed.iter().position(|e| matches!(e, EngineObservation::Optimization { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::OnDemand { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::Resolution { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::VideoSampling { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::DisplayFraming { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::TextureCompression { phase: OperationPhase::Applied, .. })), observed.iter().position(|e| matches!(e, EngineObservation::Upscaling { phase: OperationPhase::Applied, .. }))] {
             assert!(index.expect("real bootstrap must configure renderer before opening") < reconcile_start);
         }
         release.release();

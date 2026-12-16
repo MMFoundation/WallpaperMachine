@@ -271,6 +271,51 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
     }
   }
 
+  func testTextureCompressionShipsOffAndTheSwitchRoundTrips() async throws {
+    try await withRecordingPanel { panel, bridge in
+      panel.store.settingsSnapshot = BridgeSnapshotFixtures.settings()
+      let controller = panel.controller
+      XCTAssertFalse(
+        controller.performanceSettings.sceneTextureCompression,
+        "Lossy ASTC compression ships off")
+      XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
+
+      panel.store.appSnapshot.playbackState = .playing
+      var posterRefreshes = 0
+      panel.store.onSceneTextureCompressionChanged = { posterRefreshes += 1 }
+      try await controller.setSwitch(.sceneTextureCompression, to: true)
+      XCTAssertEqual(posterRefreshes, 1)
+      XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true])
+      XCTAssertTrue(
+        controller.isSwitchOn(.sceneTextureCompression),
+        "The state is the one the engine returned, not the click")
+      XCTAssertTrue(controller.performanceSettings.sceneTextureCompression)
+      XCTAssertFalse(
+        controller.performanceSettings.sceneDisplayFraming,
+        "One experimental switch does not turn another on")
+
+      try await controller.setSwitch(.sceneTextureCompression, to: false)
+      XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true, false])
+      XCTAssertEqual(posterRefreshes, 2)
+      XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
+    }
+  }
+
+  func testCompressionDefersPosterRefreshUntilPlaybackResumes() async throws {
+    try await withRecordingPanel { panel, _ in
+      var changes = 0
+      panel.store.onSceneTextureCompressionChanged = { changes += 1 }
+      panel.store.appSnapshot.playbackState = .paused
+      try await panel.controller.setSceneTextureCompression(true)
+      XCTAssertEqual(changes, 0)
+      panel.store.appSnapshot.playbackState = .playing
+      try await panel.controller.setSceneDisplayFraming(true)
+      XCTAssertEqual(changes, 1)
+      try await panel.controller.setSceneDisplayFraming(false)
+      XCTAssertEqual(changes, 1)
+    }
+  }
+
   // MARK: Playback choices
 
   func testConditionChoicesAreSavedAndSurviveARelaunch() async throws {

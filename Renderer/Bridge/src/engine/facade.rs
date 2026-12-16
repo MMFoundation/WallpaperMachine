@@ -381,6 +381,9 @@ pub trait EngineFacade: Send + Sync + 'static {
                 self.set_scene_video_plane_sampling_enabled(enabled)
             }
             RendererSwitch::DisplayFraming => self.set_scene_display_framing_enabled(enabled),
+            RendererSwitch::TextureCompression => {
+                self.set_scene_texture_compression_enabled(enabled)
+            }
             RendererSwitch::MetalFxUpscaling => self.set_metalfx_upscaling_enabled(enabled),
         }
     }
@@ -433,6 +436,17 @@ pub trait EngineFacade: Send + Sync + 'static {
     /// Returns an error when the renderer rejects the call.
     fn set_scene_display_framing_enabled(&self, enabled: bool) -> Result<(), EngineError> {
         self.set_renderer_switch(RendererSwitch::DisplayFraming, enabled)
+    }
+    /// Turns ASTC 4x4 compression of large uncompressed scene textures on or off,
+    /// process-wide. Off by default.
+    ///
+    /// Running scenes refresh static textures on the next draw without recompiling.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the renderer rejects the call.
+    fn set_scene_texture_compression_enabled(&self, enabled: bool) -> Result<(), EngineError> {
+        self.set_renderer_switch(RendererSwitch::TextureCompression, enabled)
     }
     /// Brings a scene drawn below full resolution back to full size with
     /// MetalFX instead of a bilinear stretch, process-wide. Off by default.
@@ -2137,6 +2151,12 @@ impl FakeEngineFacade {
     #[must_use]
     pub fn scene_display_framing_calls(&self) -> Vec<bool> {
         self.renderer_switch_calls(RendererSwitch::DisplayFraming)
+    }
+
+    /// Every ASTC scene texture compression change the bridge pushed, in order.
+    #[must_use]
+    pub fn scene_texture_compression_calls(&self) -> Vec<bool> {
+        self.renderer_switch_calls(RendererSwitch::TextureCompression)
     }
 
     /// Every MetalFX upscaling change the bridge pushed, in order.

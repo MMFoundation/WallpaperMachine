@@ -15,6 +15,9 @@ set(METAL_RENDER_SOURCES
 
 if(APPLE)
   find_library(APPKIT_FRAMEWORK AppKit REQUIRED)
+  find_library(ACCELERATE_FRAMEWORK Accelerate REQUIRED)
+  find_library(COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+  find_library(IMAGEIO_FRAMEWORK ImageIO REQUIRED)
   list(APPEND METAL_RENDER_SOURCES
     MetalRender.mm
     MetalDisplayOutput.mm
@@ -22,6 +25,8 @@ if(APPLE)
     MetalImageLevels.mm
     MetalPosterCapture.mm
     MetalSharedImages.mm
+    MetalTextureOptimize.mm
+    MetalTransientHeap.mm
     MetalUpscaler.mm
     MetalVideoTextures.mm)
 endif()
@@ -68,7 +73,10 @@ if(APPLE)
     ${QUARTZ_CORE_FRAMEWORK}
     ${CORE_VIDEO_FRAMEWORK}
     ${FOUNDATION_FRAMEWORK}
-    ${APPKIT_FRAMEWORK})
+    ${APPKIT_FRAMEWORK}
+    ${ACCELERATE_FRAMEWORK}
+    ${COREGRAPHICS_FRAMEWORK}
+    ${IMAGEIO_FRAMEWORK})
 endif()
 
 set_property(TARGET ${LIB_NAME} PROPERTY POSITION_INDEPENDENT_CODE ON)

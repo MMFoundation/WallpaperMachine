@@ -55,6 +55,8 @@ final class BridgeStore {
     /// apply or a preset. It runs once the change is stored and names the wallpaper, so whatever
     /// shows a copy of the draft (the preview window) can follow it.
     @ObservationIgnored var onPropertyDraftChanged: (@MainActor (_ wallpaperID: String) -> Void)?
+    @ObservationIgnored private var scenePosterRefreshPending = false
+    @ObservationIgnored var onSceneTextureCompressionChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onGlobalColorsChanged: (@MainActor () -> Void)?
     /// A slider or colour of the wallpaper is being dragged to a value nobody saved yet. Runs for
     /// every step the panel sends, so whatever shows the pending properties can follow the drag
@@ -1421,6 +1423,17 @@ final class BridgeStore {
         apply(bundle)
     }
 
+    /// ASTC 4x4 GPU compression for large uncompressed scene textures. Off by default and
+    /// experimental. Running scenes refresh static textures on their next draw without recompiling.
+    func setSceneTextureCompressionEnabledAsync(_ enabled: Bool) async throws {
+        let previous = settingsSnapshot.sceneTextureCompressionEnabled
+        let bundle = try await bridge.setSceneTextureCompressionEnabled(enabled: enabled)
+        if bundle.settings.sceneTextureCompressionEnabled != previous {
+            scenePosterRefreshPending = true
+        }
+        apply(bundle)
+    }
+
     func setGlobalColorAdjustmentsAsync(_ colors: GlobalColorAdjustments?) async throws {
         guard colors != settingsSnapshot.globalColorAdjustments else { return }
         let wasEnabled = settingsSnapshot.globalColorAdjustments?.colorEnabled == true
@@ -1811,7 +1824,8 @@ final class BridgeStore {
                 logs: BridgeLogStatus(logsRoot: "", activeSession: "", activeFile: "", activeFileSizeBytes: 0)),
             videoBackends: [], sceneOptimizationEnabled: true, sceneOnDemandEnabled: false,
             metalfxUpscalingEnabled: false, sceneVideoPlaneSamplingEnabled: false,
-            sceneDisplayFramingEnabled: false, sceneResolution: "display",
+            sceneDisplayFramingEnabled: false, sceneTextureCompressionEnabled: false,
+            sceneResolution: "display",
             sceneQuality: .wallpaperEngineDefault, sceneUpdateModes: [],
             sceneRenderers: [], userAssetsPath: "", renderScale: 1, preferredRenderScale: 1,
             frameRateCap: nil, batteryRenderScale: 0.75, batteryTargetFps: 30, onBatteryPower: false,
@@ -1867,6 +1881,10 @@ final class BridgeStore {
         syncUsage()
         snapshotRevision &+= 1
         onSnapshotApplied?()
+        if scenePosterRefreshPending && appSnapshot.playbackState == .playing {
+            scenePosterRefreshPending = false
+            onSceneTextureCompressionChanged?()
+        }
         if let newest = appSnapshot.errors.last, newest != latestBridgeErrorMessage {
             latestBridgeErrorMessage = newest
             latestBridgeErrorRevision &+= 1

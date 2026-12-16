@@ -275,6 +275,9 @@ void ShareDepthAttachments(std::vector<ScenePassDescription>& descriptions, bool
 /// A normalized lookup uses just one unmodified texel with this sampler.
 [[nodiscard]] bool FramebufferPointSampler(const TextureSample& sampler);
 
+/// The live cookie keeps the filtering of its source and a transparent border.
+[[nodiscard]] TextureSample LightCookieSample(const Scene& scene, const std::string& key);
+
 /// The two triangles tile the opposite halves of a planar, axis-aligned rectangle.
 [[nodiscard]] bool IsRectangleSplitOnDiagonal(const MetalQuad& quad);
 

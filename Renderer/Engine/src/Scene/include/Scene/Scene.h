@@ -133,7 +133,21 @@ public:
     std::string project_path;
     /// Shared layer-as-texture resolution. An error
     /// here leaves the scene undrawn.
-    std::unordered_set<int32_t> layer_texture_sources;
+    std::unordered_set<int32_t>                       layer_texture_sources;
+    /// Map from referenced source layer id -> consumer layer ids (0 for non-layer/unknown consumer).
+    std::unordered_map<int32_t, std::vector<int32_t>> layer_texture_consumers;
+    /// Subset of `layer_texture_sources` reachable from at least one consumer that is not
+    /// `hiddenForGood` in the current render graph. Written by `sceneToRenderGraph`.
+    std::unordered_set<int32_t> active_layer_texture_sources;
+    bool                        has_active_layer_texture_sources { false };
+
+    const std::unordered_set<int32_t>& ActiveLayerTextureSources() const {
+        return has_active_layer_texture_sources ? active_layer_texture_sources
+                                                : layer_texture_sources;
+    }
+    /// A spotlight can change between draws without rebuilding the graph.
+    /// These targets must survive every potential read through the live alias.
+    std::unordered_set<std::string> light_cookie_targets;
     std::string                 layer_texture_error;
     /// One sentence per shader of the scene that could not be compiled for Metal, naming the
     /// shader and the compiler's reason. Diagnostic only: the pass that wanted it is drawn with

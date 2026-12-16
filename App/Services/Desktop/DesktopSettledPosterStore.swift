@@ -137,6 +137,18 @@ final class DesktopSettledPosterStore {
 }
 
 extension DesktopPosterLook {
+    /// Optional switches only extend the key when active. Earlier posters
+    /// still match with both off, and ASTC only changes scene pixels.
+    private static func sceneSwitches(_ settings: BridgeSettingsSnapshot, kind: BridgeWallpaperKind?) -> String {
+        var switches = [
+            settings.metalfxUpscalingEnabled, settings.sceneOptimizationEnabled,
+            settings.sceneOnDemandEnabled, settings.sceneVideoPlaneSamplingEnabled,
+        ].map(String.init(describing:))
+        if settings.sceneDisplayFramingEnabled { switches.append("framed") }
+        if kind == .projectScene && settings.sceneTextureCompressionEnabled { switches.append("astc") }
+        return switches.joined(separator: " ")
+    }
+
     /// The look of `wallpaperID` on physical display `display`, from the engine's snapshots; nil
     /// unless the display shows that wallpaper on its own (enabled, not mirroring) and the
     /// wallpaper is drawing: a scene Native Metal draws without a failure, or a web page or video
@@ -182,13 +194,7 @@ extension DesktopPosterLook {
         inputs["sceneResolution"] = settings.sceneResolution
         inputs["sceneQuality"] =
             "\(quality.msaa) \(quality.shadows) \(quality.volumetrics) \(quality.reflections) \(quality.postProcessing)"
-        // Display framing joins the key only while it is on, so a key saved before the switch
-        // existed still matches with it off and no poster is captured again for it.
-        inputs["sceneSwitches"] = ([
-            settings.metalfxUpscalingEnabled, settings.sceneOptimizationEnabled,
-            settings.sceneOnDemandEnabled, settings.sceneVideoPlaneSamplingEnabled,
-        ].map(String.init(describing:)) + (settings.sceneDisplayFramingEnabled ? ["framed"] : []))
-            .joined(separator: " ")
+        inputs["sceneSwitches"] = sceneSwitches(settings, kind: kind)
         inputs["contentRevision"] = String(contentRevision)
         inputs["wallpaperSettings"] = wallpaperSettings.map { data in
             SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

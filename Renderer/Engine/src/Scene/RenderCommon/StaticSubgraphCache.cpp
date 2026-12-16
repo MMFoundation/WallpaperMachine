@@ -67,6 +67,7 @@ void StaticSubgraphCache::Reset()
     m_pending_delayed_inputs = false;
     m_has_delayed_inputs = false;
     m_has_feedback_cycles = false;
+    m_skip_unread_cacheable = false;
 }
 
 std::size_t StaticSubgraphCache::targetIndex(const std::string& key) const
@@ -100,23 +101,8 @@ void StaticSubgraphCache::Compile(std::span<const StaticPassDesc> passes)
 
     for (std::size_t pass = 0; pass < passes.size(); ++pass) {
         const auto target = m_pass_target[pass];
-        if (target == kNoTarget) continue;
-        const auto add_input = [&](const std::string& key, bool previous) {
-            const auto source = targetIndex(key);
-            // Imported images have no writer and remain immutable.
-            if (source == kNoTarget) return;
-            auto& inputs = m_targets[target].inputs;
-            auto found = std::find_if(inputs.begin(), inputs.end(),
-                                     [source](const auto& input) { return input.target == source; });
-            if (found == inputs.end()) {
-                inputs.push_back({ source });
-                found = inputs.end() - 1;
-            }
-            m_pass_inputs[pass].push_back({source,
-                static_cast<std::size_t>(found - inputs.begin()), previous});
-        };
-        for (const auto& input : passes[pass].inputs) add_input(input, false);
-        for (const auto& input : passes[pass].previous_inputs) add_input(input, true);
+        for (const auto& input : passes[pass].inputs) recordPassInput(pass, target, input, false);
+        for (const auto& input : passes[pass].previous_inputs) recordPassInput(pass, target, input, true);
     }
 
     // Reuse remains conservative over the full target graph. Signature groups
@@ -427,6 +413,74 @@ bool StaticSubgraphCache::reusable(const Target& target)
            target.frame_signature == target.last_signature;
 }
 
+void StaticSubgraphCache::recordPassInput(std::size_t pass, std::size_t target,
+                                          const std::string& key, bool previous)
+{
+    const auto source = targetIndex(key);
+    // Imported images have no writer and remain immutable.
+    if (source == kNoTarget) return;
+    auto& readers = m_targets[source].readers;
+    if (readers.empty() || readers.back() != pass) readers.push_back(pass);
+    if (target == kNoTarget) return;
+    auto& inputs = m_targets[target].inputs;
+    auto  found  = std::find_if(inputs.begin(), inputs.end(),
+                                [source](const auto& input) { return input.target == source; });
+    if (found == inputs.end()) {
+        inputs.push_back({ source });
+        found = inputs.end() - 1;
+    }
+    m_pass_inputs[pass].push_back(
+        { source, static_cast<std::size_t>(found - inputs.begin()), previous });
+}
+
+void StaticSubgraphCache::SetSkipUnreadCacheableTargets(
+    bool enabled, const std::unordered_set<std::string>& external_outputs)
+{
+    m_skip_unread_cacheable = enabled;
+    for (auto& target : m_targets)
+        target.external_output = external_outputs.contains(target.key);
+}
+
+bool StaticSubgraphCache::canOmitWrites(const Target& target, std::span<const uint8_t> out_skip)
+{
+    if (! target.cacheable || target.pinned) return false;
+    if (target.previous_input || target.readers.empty()) return false;
+    return ! target.external_output && allReadersSkipped(target, out_skip);
+}
+
+bool StaticSubgraphCache::allReadersSkipped(const Target&            target,
+                                            std::span<const uint8_t> out_skip)
+{
+    for (const std::size_t reader : target.readers) {
+        if (reader >= out_skip.size() || out_skip[reader] == 0) return false;
+    }
+    return true;
+}
+
+void StaticSubgraphCache::skipTargetWriters(const Target& target, std::span<uint8_t> out_skip,
+                                            uint64_t& skipped, uint64_t& executed)
+{
+    for (const auto w : target.writers) {
+        if (w >= out_skip.size() || out_skip[w] != 0) continue;
+        out_skip[w] = 1;
+        ++skipped;
+        if (executed > 0) --executed;
+    }
+}
+
+void StaticSubgraphCache::skipUnreadCacheableTargets(std::span<uint8_t> out_skip, uint64_t& skipped,
+                                                     uint64_t& executed) const
+{
+    if (! m_skip_unread_cacheable || skipped == 0) return;
+    for (auto it = m_plan_order.rbegin(); it != m_plan_order.rend(); ++it) {
+        for (const auto index : m_signature_groups[*it].targets) {
+            const auto& target = m_targets[index];
+            if (! canOmitWrites(target, out_skip)) continue;
+            skipTargetWriters(target, out_skip, skipped, executed);
+        }
+    }
+}
+
 void StaticSubgraphCache::decideSkips(std::span<uint8_t> out_skip)
 {
     uint64_t skipped = 0;
@@ -444,6 +498,7 @@ void StaticSubgraphCache::decideSkips(std::span<uint8_t> out_skip)
         else
             ++executed;
     }
+    skipUnreadCacheableTargets(out_skip, skipped, executed);
     m_stats.skipped_passes += skipped;
     m_stats.executed_passes += executed;
 }

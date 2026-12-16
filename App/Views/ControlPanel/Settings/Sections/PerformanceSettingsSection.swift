@@ -147,6 +147,12 @@ struct PerformanceSettingsSection: View {
     note:
       "Experimental. When your display crops part of a 2D scene because their shapes differ, draws only the part you see instead of the whole scene. This saves some GPU work and memory, most when much of the scene is cropped. Applies only with 2D scene resolution set to Display resolution, the wallpaper set to Fill or Original size, and MetalFX not upscaling the scene. A few pixels can look very slightly different, mostly along fine lines and at the edges of the screen. Turn it off if something looks wrong."
   )
+  static let textureCompression = SettingsItem(
+    id: "performance.texture-compression", section: .performance, group: experimental,
+    inside: advanced, title: "Compress scene textures (ASTC)",
+    note:
+      "Experimental. Compresses large uncompressed textures in scene wallpapers to Apple GPU ASTC 4×4 format and caches them on disk, cutting texture memory to about a quarter. Uses slight lossy compression, so very fine lines or saturated color edges may look faintly different up close. Turn it off for pixel-identical quality."
+  )
 
   static let items = [
     energyUse, energyMethod, preset, frameRateLimit, renderScale, metalFXUpscaling, renderScaleEffective,
@@ -154,7 +160,7 @@ struct PerformanceSettingsSection: View {
     videoDiagnostics, videoInUse, sceneOptimization, sceneOnDemand,
     sceneDiagnostics, sceneDrawnBy, sceneInForce, sceneQualityInForce, sceneUpdating,
     sceneSurfaceCounters, sceneCompatibility,
-    videoPlaneSampling, displayFraming,
+    videoPlaneSampling, displayFraming, textureCompression,
   ]
 
   /// The live rows this page leaves out while they have nothing to say, by the values its body
@@ -320,6 +326,9 @@ struct PerformanceSettingsSection: View {
       }
       SettingsRow(Self.displayFraming) {
         SettingsSwitchControl(key: .sceneDisplayFraming)
+      }
+      SettingsRow(Self.textureCompression) {
+        SettingsSwitchControl(key: .sceneTextureCompression)
       }
     }
   }

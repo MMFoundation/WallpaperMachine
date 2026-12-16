@@ -1,6 +1,7 @@
 // Clean-room implementation from the WallpaperMachine spec e1c-render-graph.md; written without access to the original source.
 #include "RenderCommon/SceneToRenderGraph.hpp"
 
+#include "RenderGraphPruning.hpp"
 #include "RenderCommon/ScenePass.hpp"
 #include "RenderGraph/RenderGraph.hpp"
 #include "Scene/Scene.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <memory>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -94,10 +96,12 @@ class GraphBuilder {
 public:
     explicit GraphBuilder(Scene& scene): m_scene(scene), m_graph(std::make_unique<rg::RenderGraph>()),
         m_custom_sort(scene.runtime && scene.runtime->CustomSortOrder()),
-        m_ordered_objects((scene.transparent_sorting && !m_custom_sort) ||
-                          !scene.layer_texture_sources.empty()) {}
+        m_ordered_objects(false) {}
 
     std::unique_ptr<rg::RenderGraph> build() {
+        m_prev_large_effect_final_draw.reset();
+        m_ordered_objects =
+            render::ComputeLiveLayerTextureSources(m_scene, m_custom_sort, m_live_layer_sources);
         const bool shadows_changed = m_scene.shadows.dirty;
         RefreshSceneShadows(m_scene);
         if (shadows_changed && m_scene.volumetric_cast_count) m_scene.volumetric_dirty=true;
@@ -107,7 +111,6 @@ public:
         m_ordered_objects = m_ordered_objects || m_scene.reflection.requested;
         for (const auto& weak : m_scene.transparent_order)
             if (const auto node = weak.lock()) node->SetTransparentSortTracking(false);
-        m_scene.render_excluded_nodes.clear();
         m_compose_enabled = m_scene.activeCamera != nullptr;
         if (m_compose_enabled) {
             for (const auto& [name, camera] : m_scene.cameras) {
@@ -120,7 +123,7 @@ public:
             // A later source may be sampled before its first write this frame.
             // Give each retained layer picture an explicit previous-frame version.
             rg::RenderGraphBuilder builder(*m_graph);
-            for (const i32 id : m_scene.layer_texture_sources) {
+            for (const i32 id : m_live_layer_sources) {
                 const auto key = LayerCompositeTargetKey(id);
                 ensureCompositeRecord(key);
                 auto* initial = builder.createTexNode(texDesc(key, true), false);
@@ -163,6 +166,7 @@ public:
         resolveLinks();
         sequenceSortedPasses();
         declareHistory();
+        render::PreserveLightCookieTargets(m_scene);
         applyLoadActions();
         return std::move(m_graph);
     }
@@ -175,24 +179,8 @@ private:
         return m_reflection_pass && key==SpecTex_Default ? std::string(kReflectionTarget) : key;
     }
     std::vector<SceneNode*>& sortedOwners() { return m_reflection_pass ? m_reflected_owners : m_sorted_owners; }
-    static bool samplesReflection(SceneNode* node) {
-        if (!node || !node->Mesh()) return false;
-        const auto& mesh=*node->Mesh();
-        for (const auto& part:mesh.Submeshes()) {
-            const auto* material=mesh.MaterialForSlot(part.material_slot);
-            if(material && std::find(material->textures.begin(),material->textures.end(),kReflectionTarget)!=material->textures.end()) return true;
-        }
-        return false;
-    }
-    bool reflectionRequested(SceneNode* node) {
-        if (!node) return false;
-        // WE's scene flag comes from object flag 8, which the model material
-        // loader sets for this sampler. An image sampler alone does not enable it.
-        if (node->PlanarReflectionKind() == SceneNode::ReflectionKind::Model &&
-            samplesReflection(node)) return true;
-        for(const auto& child:node->GetChildren()) if(reflectionRequested(child.get())) return true;
-        return false;
-    }
+    static bool samplesReflection(SceneNode* node) { return render::NodeSamplesReflection(node); }
+    bool reflectionRequested(SceneNode* node) { return render::SceneReflectionRequested(node); }
     bool reflected(SceneNode* node) const {
         while(node && node->Name().empty() && node->Parent()) node=node->Parent();
         // With transparent sorting, WE appends its global marked list to both
@@ -213,7 +201,7 @@ private:
         if (m_logged.insert(message).second) LOG_ERROR("render graph: %s", message.c_str());
     }
 
-    bool referenced(i32 id) const { return id != 0 && m_scene.layer_texture_sources.contains(id); }
+    bool referenced(i32 id) const { return id != 0 && m_live_layer_sources.contains(id); }
 
     SceneCamera* cameraOf(SceneNode* node) const {
         if (node == nullptr) return nullptr;
@@ -235,18 +223,13 @@ private:
     }
 
     // The node or an ancestor is hidden and nothing but a reload can change that.
-    static bool hiddenForGood(const SceneNode* node) {
-        for (; node != nullptr; node = node->Parent()) {
-            if (! node->Visible() && node->VisibilitySettled()) return true;
-        }
-        return false;
-    }
+    static bool hiddenForGood(const SceneNode* node) { return render::IsHiddenForGood(node); }
 
     // Must produce, is sampled by another layer, or has a descendant like that.
     bool producing(SceneNode* node) {
         const auto cached = m_producing.find(node);
         if (cached != m_producing.end()) return cached->second;
-        bool result = node->MustProduce() || referenced(node->ID());
+        bool result = render::IsDirectLayerProducer(m_scene, node, m_live_layer_sources);
         if (! result) {
             for (const auto& child : node->GetChildren()) {
                 if (child != nullptr && producing(child.get())) {
@@ -426,13 +409,24 @@ private:
             drawChain(node, layer);
         } else if (node->SkipRenderPass()) {
             children();
-            clearChainInput(layer);
-            drawChain(node, layer);
+            emitEffectChain(node, layer, true);
         } else {
-            drawCard(node, layer, false);
-            drawChain(node, layer);
+            emitEffectChain(node, layer, false);
             children();
         }
+    }
+
+    void emitEffectChain(SceneNode* node, SceneImageEffectLayer* layer, bool skip_card) {
+        const std::size_t first_idx = m_emitted_passes.size();
+        if (skip_card)
+            clearChainInput(layer);
+        else
+            drawCard(node, layer, false);
+        drawChain(node, layer);
+        render::MaybeSerializeLargeEffectPasses({
+            m_scene, *m_graph, resolve(layer->FirstTarget()), ScenePassMergeEnabled(),
+            m_reflection_pass, m_compose_depth, m_emitted_passes, first_idx,
+            m_prev_large_effect_final_draw });
     }
 
     void volumetricPasses() {
@@ -1255,6 +1249,8 @@ private:
     std::unordered_set<std::string> m_ordered_link_sources;
     std::vector<LinkConsumer> m_consumers;
     // The version of a layer's picture, by the rule that applies to the layer.
+    std::unordered_set<i32>           m_live_layer_sources;
+    std::optional<rg::NodeID>         m_prev_large_effect_final_draw;
     std::unordered_map<i32, TexNode*> m_picture_composite;
     std::unordered_map<i32, TexNode*> m_picture_scene;
     std::unordered_map<i32, TexNode*> m_picture_first_buffer;

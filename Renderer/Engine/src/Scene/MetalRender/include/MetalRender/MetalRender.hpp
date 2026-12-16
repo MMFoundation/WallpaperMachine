@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -181,6 +182,11 @@ public:
     /// Forgets the last presented composition, so the next frame presents
     /// whatever it would have presented anyway.
     void InvalidatePresentedFrame();
+
+    /// Marks transient GPU targets and shared textures purgeable when presentation is suspended.
+    void TrimForSuspension();
+    /// Restores purgeable GPU memory before resuming presentation; re-uploads any purged textures.
+    bool RestoreFromSuspension(Scene& scene);
 
     /// Serves a pending poster request outside the frame loop. Render thread
     /// only.
@@ -511,6 +517,13 @@ public:
     /// not open and hands the pipeline to it. False if the machine has no device
     /// or Metal refuses the pipeline.
     static bool BuildArchivedPipelineForTests(std::string_view archive_root, uint32_t variant);
+
+    /// Schedule one write, release the owner, and observe only the queue's lifetime.
+    static std::weak_ptr<void> QueueIsolatedArchiveWriteForTests(std::string_view root);
+
+    /// Forces volatile non-output scene targets to discard backing memory for suspension/restore tests.
+    bool PurgeNonOutputTargetsForTests() const;
+    bool PurgeStaticImagesForTests() const;
 #endif
 
 private:

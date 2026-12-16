@@ -3,8 +3,8 @@
 // The script-side library of the SceneScript host, part 1: the environment every
 // program shares (host values, timers, listeners, `shared`, `localStorage`,
 // `console`, the WE modules). It is evaluated once per execution context as the
-// first fragment of one function body; `ScriptLibraryScene.hpp` and
-// `ScriptLibraryPrograms.hpp` follow in the same scope. The fragment that closes
+// first fragment of one function body. `ScriptLibraryScene.hpp`,
+// `ScriptLibraryLayerCreation.hpp` and `ScriptLibraryPrograms.hpp` follow in the same scope. The fragment that closes
 // the function lives in the last of them.
 #pragma once
 

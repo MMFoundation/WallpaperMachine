@@ -2205,6 +2205,27 @@ impl WallpaperBridge {
             .await
     }
 
+    /// Compresses eligible large uncompressed RGBA8 scene textures to Apple GPU
+    /// ASTC 4x4 format and caches them on disk (`astc4x4-v2`).
+    ///
+    /// Off by default, experimental: reduces texture memory while introducing
+    /// slight lossy block compression that may show faintly on fine lines.
+    /// Running scenes refresh static textures at their next draw without
+    /// recompiling. `WALLPAPER_MACHINE_ASTC_TEXTURES=1` or `=0` overrides it
+    /// in the renderer for a measurement.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the setting cannot be saved or the renderer
+    /// rejects the call.
+    pub async fn set_scene_texture_compression_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<BridgeSnapshotBundle, BridgeError> {
+        self.set_renderer_switch(RendererSwitch::TextureCompression, enabled)
+            .await
+    }
+
     pub async fn set_global_color_adjustments(
         &self,
         colors: Option<crate::config::GlobalColorAdjustments>,

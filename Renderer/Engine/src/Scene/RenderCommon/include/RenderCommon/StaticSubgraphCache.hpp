@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace wallpaper
@@ -160,9 +161,15 @@ public:
     }
 
     /// Records that the caller secured an exclusive allocation for this target.
-    /// A cacheable target that is not pinned is never skipped, because the
-    /// render-target pool may hand its image to another key.
+    /// Unpinned targets cannot reuse pixels across frames because the pool
+    /// may hand the image to another key. Unread writes may still be omitted.
     void SetTargetPinned(std::size_t index, bool pinned, uint64_t bytes);
+
+    /// When enabled, an unpinned cacheable target that is not an external output and not
+    /// read from a previous frame is also skipped on frames where every pass that reads it
+    /// is already skipped (e.g., because a downstream frontier target was reused).
+    void SetSkipUnreadCacheableTargets(bool enabled,
+                                       const std::unordered_set<std::string>& external_outputs = {});
 
     /// Decides which passes may be skipped this frame. `out_skip` must have one
     /// byte per pass, 1 meaning skip; entries are overwritten, never
@@ -189,6 +196,7 @@ private:
     {
         std::string key;
         std::vector<std::size_t> writers;
+        std::vector<std::size_t> readers;
         struct Input
         {
             std::size_t target;
@@ -199,6 +207,7 @@ private:
         std::vector<Input> inputs;
         uint32_t dynamic_reasons { 0 };
         bool cacheable { false };
+        bool external_output { false };
         bool sampled { false };
         bool cyclic { false };
         bool previous_input { false };
@@ -231,6 +240,13 @@ private:
     void mixWriters(GroupSigning& signing, const Target& target) const;
     void mixInputs(GroupSigning& signing, const Target& target) const;
     static bool reusable(const Target& target);
+    void recordPassInput(std::size_t pass, std::size_t target, const std::string& key, bool previous);
+    static bool canOmitWrites(const Target& target, std::span<const uint8_t> out_skip);
+    static bool allReadersSkipped(const Target& target, std::span<const uint8_t> out_skip);
+    static void skipTargetWriters(const Target& target, std::span<uint8_t> out_skip,
+                                  uint64_t& skipped, uint64_t& executed);
+    void skipUnreadCacheableTargets(std::span<uint8_t> out_skip, uint64_t& skipped,
+                                    uint64_t& executed) const;
     void decideSkips(std::span<uint8_t> out_skip);
     bool previousInputChanged(const Target& target) const;
     bool delayedInputChanged() const;
@@ -264,6 +280,7 @@ private:
     bool m_pending_delayed_inputs { false };
     bool m_has_delayed_inputs { false };
     bool m_has_feedback_cycles { false };
+    bool m_skip_unread_cacheable { false };
 
     static constexpr std::size_t kNoTarget = static_cast<std::size_t>(-1);
 };

@@ -24,6 +24,7 @@ final class SettingsRecordingBridge: LayoutSnapshotBridge {
   var metalFXUpscalingCalls: [Bool] = []
   var sceneVideoPlaneSamplingCalls: [Bool] = []
   var sceneDisplayFramingCalls: [Bool] = []
+  var sceneTextureCompressionCalls: [Bool] = []
   var sceneResolutionCalls: [String] = []
   var sceneQualityCalls: [BridgeSceneQuality] = []
   var globalColorCalls: [GlobalColorAdjustments?] = []
@@ -80,6 +81,14 @@ final class SettingsRecordingBridge: LayoutSnapshotBridge {
   override func setSceneDisplayFramingEnabled(enabled: Bool) async throws -> BridgeSnapshotBundle {
     try await record({ $0.sceneDisplayFramingCalls.append(enabled) }) {
       $0.sceneDisplayFramingEnabled = enabled
+    }
+  }
+
+  override func setSceneTextureCompressionEnabled(enabled: Bool) async throws
+    -> BridgeSnapshotBundle
+  {
+    try await record({ $0.sceneTextureCompressionCalls.append(enabled) }) {
+      $0.sceneTextureCompressionEnabled = enabled
     }
   }
 

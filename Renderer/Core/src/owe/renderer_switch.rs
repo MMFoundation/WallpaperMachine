@@ -33,6 +33,15 @@ pub enum RendererSwitch {
     /// takes the change at its next frame, sizing its targets again in place;
     /// nothing is rebuilt. `WALLPAPER_MACHINE_SDR_FRAMING` overrides it.
     DisplayFraming,
+    /// ASTC 4x4 GPU compression for large uncompressed scene textures.
+    ///
+    /// Off by default. Compresses eligible static RGBA8 textures (at least
+    /// 256x256 and >= 512x512 pixels, excluding normal/mask/flow/LUT/etc.
+    /// maps) to Apple GPU hardware ASTC 4x4 format and caches encoded levels on
+    /// disk (`astc4x4-v2`). Running scenes pick up changes on their next draw by
+    /// refreshing static textures in place. `WALLPAPER_MACHINE_ASTC_TEXTURES`
+    /// overrides it.
+    TextureCompression,
     /// Bringing a scene drawn below full resolution back to full size with
     /// MetalFX instead of a bilinear stretch, for every scene.
     ///
@@ -44,11 +53,12 @@ pub enum RendererSwitch {
 impl RendererSwitch {
     /// Every switch, in the order a host pushes them before the first scene
     /// opens.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::SceneOptimization,
         Self::SceneOnDemand,
         Self::VideoPlaneSampling,
         Self::DisplayFraming,
+        Self::TextureCompression,
         Self::MetalFxUpscaling,
     ];
 }
@@ -67,6 +77,7 @@ mod tests {
                 RendererSwitch::SceneOnDemand => sys::owe_scene_on_demand_enabled(),
                 RendererSwitch::VideoPlaneSampling => sys::owe_scene_video_plane_sampling_enabled(),
                 RendererSwitch::DisplayFraming => sys::owe_scene_display_framing_enabled(),
+                RendererSwitch::TextureCompression => sys::owe_scene_texture_compression_enabled(),
                 RendererSwitch::MetalFxUpscaling => sys::owe_metalfx_upscaling_enabled(),
             }
         }

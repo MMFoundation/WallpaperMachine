@@ -993,6 +993,10 @@ pub struct BridgeSettingsSnapshot {
     /// cannot be framed (Fit, a zoom below 1, one MetalFX upscales) draws the
     /// whole layout whatever this says.
     pub scene_display_framing_enabled: bool,
+    /// The saved preference for ASTC 4x4 GPU texture compression in scene
+    /// wallpapers. Off by default, experimental. `WALLPAPER_MACHINE_ASTC_TEXTURES`
+    /// can override it for a measurement.
+    pub scene_texture_compression_enabled: bool,
     /// `"display"` or `"canvas"`: how many pixels a 2D scene is rasterized
     /// with before the render scale divides them. The saved preference, which
     /// every running 2D scene follows; perspective scenes and plain videos

@@ -1540,6 +1540,23 @@ now stops at that edge, as in Wallpaper Engine; near the edges the picture comes
 `WALLPAPER_MACHINE_SDR_FRAMING=1` or `=0` overrides the setting either way for a
 comparison in one build (power benchmark).
 
+### Compress scene textures (ASTC)
+
+With **Compress scene textures (ASTC)** on (`scene_texture_compression` under
+`[experimental]` in `config.toml`, off by default), Native Metal encodes eligible large
+uncompressed RGBA8 static color textures in scene wallpapers (at least 256×256 and
+512×512 pixels in area, excluding normal, flow, mask, lookup, LUT, noise, height,
+rough, metal, bump, depth, specular, light and emissive textures) on Apple Silicon
+(`MTLGPUFamilyApple2`) into hardware `ASTC 4×4` format at quality `1.0`, caching encoded
+levels under `<archive_root>/astc4x4-v2`. This cuts the GPU memory held by those
+textures to a quarter while keeping the display resolution and render targets untouched.
+Because `ASTC 4×4` is block-compressed lossy encoding, very fine lines or saturated
+color edges can differ slightly when inspected closely, which is why the setting ships
+off. Changing the setting wakes an idle scene once. Running scenes replace eligible
+textures in place without recompiling the graph. Paused scenes take the change
+when they resume. `WALLPAPER_MACHINE_ASTC_TEXTURES=1`
+or `=0` overrides the setting for a comparison in one build.
+
 ## Background work only while it has a consumer
 
 These change no setting, frame rate, render scale or sound; they stop work that

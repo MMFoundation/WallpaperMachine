@@ -186,6 +186,12 @@ public:
     /// the last one exactly.
     void InvalidatePresentedFrame() { OWE_FORWARD_VOID(InvalidatePresentedFrame()); }
 
+    void TrimForSuspension() { OWE_FORWARD_VOID(TrimForSuspension()); }
+    bool RestoreFromSuspension(Scene& scene) {
+        OWE_FORWARD(RestoreFromSuspension(scene));
+        return true;
+    }
+
     /// Completes a pending poster request without drawing anything new.
     ///
     /// It reads back the last finished composition, so an idle or user-paused

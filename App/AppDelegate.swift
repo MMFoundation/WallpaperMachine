@@ -485,13 +485,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             store.invalidateHostAsset = { [weak webHost] wallpaperID, propertyID in
                 webHost?.invalidateAsset(wallpaperID: wallpaperID, propertyID: propertyID)
             }
-            // Mission Control shows the desktop picture, so a wallpaper moved on a display needs
-            // it retaken; the sync coalesces requests that arrive close together.
-            store.onDisplayFramingChanged = { [weak self] _, _ in self?.schedulePosterRefresh() }
-            store.onGlobalColorsChanged = { [weak self] in
-                self?.previewWindow?.session.globalColorsDidChange()
-                self?.schedulePosterRefresh()
-            }
             store.sceneMediaAvailability = { [weak mediaSession] in
                 mediaSession?.availability ?? .unavailable(reason: String(localized: "Media integration has not been started."))
             }
@@ -1050,6 +1043,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func wireDesktopWallpaperFrames(for store: BridgeStore) {
+        store.onDisplayFramingChanged = { [weak self] _, _ in self?.schedulePosterRefresh() }
+        store.onGlobalColorsChanged = { [weak self] in
+            self?.previewWindow?.session.globalColorsDidChange()
+            self?.schedulePosterRefresh()
+        }
+        store.onSceneTextureCompressionChanged = { [weak self, weak store] in
+            guard let settings = store?.settingsSnapshot else { return }
+            let displays = Set(settings.sceneRenderers.map { String($0.displayId) })
+            self?.desktopWallpaperSync?.sceneTexturesChanged(on: displays)
+        }
         let settledPoster: @MainActor (UInt32) -> Data? = { [weak self] display in
             self?.desktopWallpaperSync?.settledPoster(display: String(display))
         }

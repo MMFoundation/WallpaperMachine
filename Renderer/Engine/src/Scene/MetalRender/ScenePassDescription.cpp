@@ -154,6 +154,19 @@ std::vector<std::optional<std::vector<std::size_t>>> PlanUnreadCopies(
     return plan;
 }
 
+TextureSample LightCookieSample(const Scene& scene, const std::string& key)
+{
+    TextureSample sample;
+    if (const auto* target = scene.FindRenderTarget(key)) {
+        sample = target->sample;
+    } else if (const auto file = scene.textures.find(key); file != scene.textures.end()) {
+        sample = file->second.sample;
+    }
+    sample.wrapS = sample.wrapT = TextureWrap::CLAMP_TO_BORDER;
+    sample.maxAnisotropy = 1;
+    return sample;
+}
+
 bool FramebufferPointSampler(const TextureSample& sampler)
 {
     return sampler.magFilter == TextureFilter::NEAREST && sampler.minFilter == TextureFilter::NEAREST &&
@@ -739,7 +752,7 @@ bool TileReadSchedulingApplies(const Scene& scene, bool tile_reads)
 {
     if (! tile_reads || ! ScenePassMergeEnabled()) return false;
     if (scene.transparent_sorting || scene.reflection.requested) return false;
-    return scene.layer_texture_sources.empty();
+    return scene.ActiveLayerTextureSources().empty();
 }
 
 // Only the scheduler's target preference changes. The ordinary graph order continues
@@ -878,18 +891,38 @@ void ResolveDrawLoad(const rg::DrawPass::Desc& src, ScenePassDescription& desc)
                                                     : MetalLoadAction::Load;
 }
 
-/// Marks the slots that name an `_alias_*` texture, and keeps a light cookie's slot on the
-/// alias, which the backend binds the live light's cookie through.
+struct BorderSlotRef
+{
+    std::string_view key;
+    std::size_t      slot { 0 };
+};
+
+bool IsTargetSnapshotKey(std::string_view key, std::string_view target_key)
+{
+    if (target_key.empty() || key.size() <= target_key.size()) return false;
+    if (! key.starts_with(target_key)) return false;
+    return key.substr(target_key.size()).starts_with("_snapshot_");
+}
+
+void MarkBorderSlot(const Scene& scene, ScenePassDescription& desc, BorderSlotRef ref)
+{
+    if (! ref.key.starts_with(WE_ALIAS_PREFIX)) return;
+    desc.border_slots.resize(desc.texture_keys.size());
+    desc.border_slots[ref.slot] = true;
+    if (!scene.shadows.cookie_features || ref.key != kLightCookieAlias) return;
+    if (ref.slot >= 32) return;
+    desc.light_cookie_slots |= 1u << ref.slot;
+    if (!IsTargetSnapshotKey(desc.texture_keys[ref.slot], desc.target_key))
+        desc.texture_keys[ref.slot] = kLightCookieAlias;
+}
+
+/// Keep the live cookie marker even when the graph needs a snapshot as a
+/// fallback. A different light can take over without a graph rebuild.
 void MarkBorderSlots(const Scene& scene, const SceneMaterial& material, ScenePassDescription& desc)
 {
     const auto slots = std::min(material.textures.size(), desc.texture_keys.size());
     for (std::size_t i = 0; i < slots; ++i) {
-        if (! std::string_view(material.textures[i]).starts_with(WE_ALIAS_PREFIX)) continue;
-        desc.border_slots.resize(desc.texture_keys.size());
-        desc.border_slots[i] = true;
-        if (! scene.shadows.cookie_features || material.textures[i] != kLightCookieAlias) continue;
-        desc.light_cookie_slots |= 1u << i;
-        desc.texture_keys[i] = kLightCookieAlias;
+        MarkBorderSlot(scene, desc, { material.textures[i], i });
     }
 }
 

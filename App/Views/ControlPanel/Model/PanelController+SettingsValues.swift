@@ -107,6 +107,7 @@ extension PanelController {
       sceneOnDemand: settings.sceneOnDemandEnabled,
       sceneVideoPlaneSampling: settings.sceneVideoPlaneSamplingEnabled,
       sceneDisplayFraming: settings.sceneDisplayFramingEnabled,
+      sceneTextureCompression: settings.sceneTextureCompressionEnabled,
       sceneUpdates: settings.sceneUpdateModes.map(SceneUpdateReport.init),
       sceneRenderers: settings.sceneRenderers.map(SceneRendererReport.init))
   }

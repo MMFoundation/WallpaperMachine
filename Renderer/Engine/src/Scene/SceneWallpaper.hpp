@@ -149,6 +149,9 @@ public:
     ~SceneWallpaper();
     bool init();
     bool inited() const;
+    /// Wake idle scenes after a process-wide rendering preference changes.
+    /// FrameTimer ignores stopped clocks, including manually paused wallpapers.
+    static void requestFramesForSettingsChange();
     void shutdown();
     /// Tags every line this scene's threads log with `scope`. Call before
     /// `init()`; see `SetWallpaperLogScope`.

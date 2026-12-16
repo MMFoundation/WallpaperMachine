@@ -88,7 +88,7 @@ final class DesktopSettledPosterStoreTests: XCTestCase {
         scaling: BridgeScalingMode = .fill, enabled: Bool = true, mode: BridgeDisplayMode = .standalone,
         fps: UInt32 = 30, renderScale: Float = 0.75, sceneResolution: String = "display",
         postProcessing: BridgePostProcessing = .enabled, metalFX: Bool = false,
-        displayFraming: Bool = false,
+        displayFraming: Bool = false, textureCompression: Bool = false,
         scene: (backend: String, failure: String?, wallpaper: String)? = ("native_metal", nil, "a")
     ) -> BridgeSettingsSnapshot {
         var quality = BridgeSceneQuality.wallpaperEngineDefault
@@ -99,6 +99,7 @@ final class DesktopSettledPosterStoreTests: XCTestCase {
                 mirrorTargets: [], selectedMirrorTarget: nil, scalingMode: scaling, scalingFactor: 1,
                 targetFps: fps, maxFps: 120, muted: false, volume: 1)],
             metalfxUpscalingEnabled: metalFX, sceneDisplayFramingEnabled: displayFraming,
+            sceneTextureCompressionEnabled: textureCompression,
             sceneResolution: sceneResolution, sceneQuality: quality,
             sceneRenderers: scene.map {
                 [BridgeSceneBackendReport(
@@ -128,6 +129,13 @@ final class DesktopSettledPosterStoreTests: XCTestCase {
             monitors: monitors ?? self.monitors(), hostPhase: hostPhase, screen: screen,
             contentRevision: contentRevision, wallpaperSettings: wallpaperSettings, extras: extras,
             physicalDisplay: { ResolvedDisplayTitles.liveDisplayID($0.displayId, title: $0.title).map(String.init) })
+    }
+
+    func testTextureCompressionLeavesVideoAndWebPostersAlone() throws {
+        for kind in [BridgeWallpaperKind.video, .webpage] {
+            let original = try XCTUnwrap(resolve(kind: kind, hostPhase: .ready))
+            XCTAssertEqual(resolve(kind: kind, settings: settings(textureCompression: true), hostPhase: .ready), original)
+        }
     }
 
     func testOnlyEnabledGlobalColorsChangeThePosterKey() throws {
@@ -162,6 +170,7 @@ final class DesktopSettledPosterStoreTests: XCTestCase {
             ("post-processing", resolve(settings: settings(postProcessing: .ultra))),
             ("MetalFX", resolve(settings: settings(metalFX: true))),
             ("display framing", resolve(settings: settings(displayFraming: true))),
+            ("texture compression", resolve(settings: settings(textureCompression: true))),
             ("appearance", resolve(extras: ["appearance": "dark"])),
         ]
         for (name, look) in changed {

@@ -391,6 +391,37 @@ impl BridgeActorState {
         )
     }
 
+    fn scene_backend_reports(
+        scene_reports: &[SceneRuntimeReport],
+        scene_labels: &BTreeMap<u32, SceneReportLabels>,
+    ) -> Vec<BridgeSceneBackendReport> {
+        scene_reports
+            .iter()
+            .map(|report| {
+                let labels = scene_labels.get(&report.display_id);
+                BridgeSceneBackendReport {
+                    display_id: report.display_id,
+                    display_name: labels.map(|l| l.display_name.clone()).unwrap_or_default(),
+                    wallpaper_id: labels.map(|l| l.wallpaper_id.clone()).unwrap_or_default(),
+                    wallpaper_title: labels.map(|l| l.wallpaper_title.clone()).unwrap_or_default(),
+                    // A backend the renderer could not name (a scene still
+                    // being read, or one held in a failure) is reported as
+                    // unknown rather than assumed to be drawing.
+                    backend: match report.backend {
+                        Some(SceneBackend::NativeMetal) => SCENE_BACKEND_NATIVE_METAL,
+                        None => SCENE_BACKEND_UNKNOWN,
+                    }
+                    .to_string(),
+                    failure_stage: report.failure.as_ref().map(|failure| failure.stage.as_str().to_string()),
+                    failure_reason: report.failure.as_ref().map(|failure| failure.reason.clone()),
+                    video_path: report.video_path.name().to_string(),
+                    optimization_applied: report.optimization_applied,
+                    quality_in_force: report.quality_in_force.map(Into::into),
+                }
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn operation_candidate_settings(
         &self,
@@ -471,31 +502,7 @@ impl BridgeActorState {
                 }
             })
             .collect();
-        let scene_renderers = scene_reports
-            .iter()
-            .map(|report| {
-                let labels = scene_labels.get(&report.display_id);
-                BridgeSceneBackendReport {
-                    display_id: report.display_id,
-                    display_name: labels.map(|l| l.display_name.clone()).unwrap_or_default(),
-                    wallpaper_id: labels.map(|l| l.wallpaper_id.clone()).unwrap_or_default(),
-                    wallpaper_title: labels.map(|l| l.wallpaper_title.clone()).unwrap_or_default(),
-                    // A backend the renderer could not name (a scene still
-                    // being read, or one held in a failure) is reported as
-                    // unknown rather than assumed to be drawing.
-                    backend: match report.backend {
-                        Some(SceneBackend::NativeMetal) => SCENE_BACKEND_NATIVE_METAL,
-                        None => SCENE_BACKEND_UNKNOWN,
-                    }
-                    .to_string(),
-                    failure_stage: report.failure.as_ref().map(|failure| failure.stage.as_str().to_string()),
-                    failure_reason: report.failure.as_ref().map(|failure| failure.reason.clone()),
-                    video_path: report.video_path.name().to_string(),
-                    optimization_applied: report.optimization_applied,
-                    quality_in_force: report.quality_in_force.map(Into::into),
-                }
-            })
-            .collect();
+        let scene_renderers = Self::scene_backend_reports(scene_reports, &scene_labels);
         let audio_tuning = candidate.effective_audio_response_tuning();
         let audio_target_app = candidate.effective_audio_response_target_app();
         BridgeSettingsSnapshot {
@@ -539,6 +546,7 @@ impl BridgeActorState {
                 .experimental
                 .scene_video_plane_sampling,
             scene_display_framing_enabled: candidate.experimental.scene_display_framing,
+            scene_texture_compression_enabled: candidate.experimental.scene_texture_compression,
             scene_resolution: match candidate.quality.scene_resolution {
                 SceneResolutionCfg::Canvas => SCENE_RESOLUTION_CANVAS.to_string(),
                 SceneResolutionCfg::Display => SCENE_RESOLUTION_DISPLAY.to_string(),
