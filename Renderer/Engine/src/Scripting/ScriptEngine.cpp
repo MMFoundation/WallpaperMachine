@@ -1230,11 +1230,12 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     ClearDisabledProgramCallbacks(const std::string& program_id);
     void     RecordUpdateError(ScriptGuard* guard);
     bool     ShouldDropCallback(const std::string& owner_id, double failures, int limit);
-    bool     RunCleanup(LibFn fn, JSValue* program = nullptr);
-    void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
+    enum class InterruptedPhase { Direct, Timer, Listener };
+    InterruptedPhase RunCleanup(LibFn fn, JSValue* program = nullptr);
+    void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms, bool reported_error);
     void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
     // One interrupted call or step: its error, and a strike against the program.
-    void     RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms);
+    void     RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms, bool reported_error = false);
     // Script code that ran in the open scope outside `Call` (an accessor the script
     // defined, a getter on the value it returned) ran out of its budget.
     bool     Overran(ScriptGuard* guard, const char* entry, double budget_ms);
@@ -1542,8 +1543,8 @@ void ScriptEngineContext::ClearDisabledProgramCallbacks(const std::string& progr
 
 // Cleanup can walk callback lists even after an interrupted factory. Give it a
 // fresh, bounded budget without resetting the caller's interrupt state.
-bool ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
-    if (JS_IsUndefined(lib[fn])) return false;
+ScriptEngineContext::InterruptedPhase ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
+    if (JS_IsUndefined(lib[fn])) return InterruptedPhase::Direct;
     const int64_t saved_deadline    = deadline_ns;
     const bool    saved_interrupted = interrupted;
     const double  budget_ms         = limits.call_budget_ms > 0.0 ? limits.call_budget_ms : 50.0;
@@ -1553,9 +1554,10 @@ bool ScriptEngineContext::RunCleanup(LibFn fn, JSValue* program) {
     deadline_ns = saved_deadline;
     interrupted = saved_interrupted;
     if (JS_IsException(res)) TakeException(nullptr);
-    const bool handled = JS_IsBool(res) && JS_ToBool(ctx, res) > 0;
+    int32_t phase = 0;
+    if (JS_IsNumber(res)) JS_ToInt32(ctx, &phase, res);
     JS_FreeValue(ctx, res);
-    return handled;
+    return static_cast<InterruptedPhase>(phase);
 }
 
 void ScriptEngineContext::DisableProgram(ScriptGuard* guard, const std::string& reason) {
@@ -1589,10 +1591,10 @@ bool ScriptEngineContext::ShouldDropCallback(const std::string& owner_id, double
 }
 
 void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* entry, bool expired,
-                                                double budget_ms) {
+                                                double budget_ms, bool reported_error) {
     if (expired) {
         if (JS_HasException(ctx)) TakeException(nullptr);
-        RecordInterrupt(guard, entry, budget_ms);
+        RecordInterrupt(guard, entry, budget_ms, reported_error);
         return;
     }
     std::string stack;
@@ -1613,12 +1615,19 @@ void ScriptEngineContext::HandleCallSuccess(ScriptGuard* guard, const char* entr
     }
 }
 
-void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms) {
+void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms,
+                                            bool reported_error) {
     // A call that borrowed the budget of the scope around it names that one.
     const double shown   = budget_ms > 0.0 ? budget_ms : limits.call_budget_ms;
     const auto   message = "interrupted after " + std::to_string(static_cast<long long>(shown)) + " ms";
     ReportError(entry, message, "");
-    if (RunCleanup(kLibResetTransient)) return;
+    const auto phase = RunCleanup(kLibResetTransient);
+    if (phase == InterruptedPhase::Timer) return;
+    if (phase == InterruptedPhase::Listener) {
+        // The direct update already returned or reported an ordinary error.
+        HandleCallSuccess(guard, entry, reported_error);
+        return;
+    }
     if (guard == nullptr || guard->disabled) return;
     if (++guard->interrupts < limits.max_consecutive_interrupts) return;
     DisableProgram(guard, "script " + guard->name + " was interrupted on " +
@@ -1665,7 +1674,7 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
     }
     for (int i = 0; i < argc; ++i) JS_FreeValue(ctx, argv[i]);
     if (JS_IsException(answer)) {
-        HandleCallException(guard, entry, expired, budget_ms);
+        HandleCallException(guard, entry, expired, budget_ms, reported_error);
         return false;
     }
     HandleCallSuccess(guard, entry, reported_error);
@@ -1975,12 +1984,12 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         // A shared callback may have inherited a nearly exhausted deadline.
         // On its next invocation, let one suspect per outer call demonstrate
         // that it fits a full budget before charging consecutive timeouts.
-        if (retry_budget_used || deadline_ns == 0) return JS_UNDEFINED;
-        if (limits.call_budget_ms <= 0) return JS_UNDEFINED;
+        if (retry_budget_used || deadline_ns == 0) return JS_FALSE;
+        if (limits.call_budget_ms <= 0) return JS_FALSE;
         retry_budget_used = true;
         deadline_ns = std::max(deadline_ns, NowNanoseconds() +
                                static_cast<int64_t>(limits.call_budget_ms * 1e6));
-        return JS_UNDEFINED;
+        return JS_TRUE;
     case kNative_callbackTimeout:
         return boolean(ShouldDropCallback(str(0), num(1), limits.max_consecutive_interrupts));
     case kNative_waiting:
@@ -2698,6 +2707,7 @@ struct ProgramCore {
     JSValue                                   prog { JS_UNDEFINED };
     JSValue                                   params { JS_UNDEFINED };
     ScriptGuard                               guard;
+    bool                                      dispatches_listeners { false };
     bool                                      valid { false };
     bool                                      started { false };
     bool                                      noticed { false };
@@ -2718,6 +2728,10 @@ struct ProgramCore {
     }
 
     bool Usable() const { return valid && ! guard.disabled && engine != nullptr; }
+    bool CanDeliverEvent() const {
+        if (destroyed || !valid) return false;
+        return dispatches_listeners || Usable();
+    }
     JSValue Prog() const { return JS_DupValue(engine->ctx, prog); }
 };
 
@@ -2794,13 +2808,14 @@ bool CreateProgram(ProgramCore& core, bool scene, const std::string& source, con
     JS_ToInt32(e.ctx, &bits, caps);
     JS_FreeValue(e.ctx, caps);
     capabilities = bits;
+    core.dispatches_listeners = scene;
     core.valid   = true;
     return true;
 }
 
 void DispatchCursor(ProgramCore& core, const ScriptProgramCapabilities& caps, ScriptCursorEvent event,
                     const ScriptHostContext& host, bool needs_capability) {
-    if (! core.Usable() || core.destroyed) return;
+    if (! core.CanDeliverEvent()) return;
     const int index = CursorIndex(event);
     if (needs_capability && (caps.cursor_handlers & static_cast<uint8_t>(event)) == 0) return;
     auto& e = *core.engine;
@@ -2823,7 +2838,7 @@ void DispatchAnimationMarker(ProgramCore& core, const ScriptProgramCapabilities&
 }
 
 void DispatchThumbnail(ProgramCore& core, const linalg::Vector3f& primary, const linalg::Vector3f& text) {
-    if (! core.Usable() || core.destroyed) return;
+    if (! core.CanDeliverEvent()) return;
     auto& e = *core.engine;
     CallScope scope(e, core.runtime, e.limits.call_budget_ms);
     e.Call(&core.guard, "mediaThumbnailChanged", kLibMediaThumbnail,
@@ -2834,7 +2849,7 @@ void DispatchThumbnail(ProgramCore& core, const linalg::Vector3f& primary, const
 }
 
 void DispatchMedia(ProgramCore& core, std::string_view json) {
-    if (! core.Usable() || core.destroyed || json.empty()) return;
+    if (! core.CanDeliverEvent() || json.empty()) return;
     auto& e = *core.engine;
     CallScope scope(e, core.runtime, e.limits.call_budget_ms);
     e.Call(&core.guard, "media dispatch", kLibMediaJson,

@@ -41,7 +41,7 @@ function callInProgram(program, fn, arg) {
   try { return fn(arg); }
   finally { activeProgram = previous; }
 }
-function captureCallback(fn) { return { fn: fn, program: activeProgram }; }
+function captureCallback(fn) { return { __proto__: null, fn: fn, program: activeProgram }; }
 function bindProgram(fn) {
   if (typeof fn !== 'function') return fn;
   var program = activeProgram;
@@ -157,6 +157,8 @@ function propertyFallback(name) {
 // ---- event listeners ------------------------------------------------------
 var listeners = Object.create(null);
 // Keep the host's callback records private when scripts customize built-ins.
+var setCallbackPrototype = Object.setPrototypeOf;
+function callbackList() { return setCallbackPrototype([], null); }
 var appendCallback = Function.prototype.call.bind(Array.prototype.push);
 var findCallback = Function.prototype.call.bind(Array.prototype.indexOf);
 var removeCallback = Function.prototype.call.bind(Array.prototype.splice);
@@ -166,9 +168,9 @@ var activeSharedCallback = null;
 function addListener(event, fn) {
   if (typeof event !== 'string' || typeof fn !== 'function') return;
   var list = listeners[event];
-  if (list === undefined) listeners[event] = list = [];
+  if (list === undefined) listeners[event] = list = callbackList();
   var callback = captureCallback(fn);
-  if (event === 'update') { callback.failures = 0; callback.timeouts = 0; }
+  if (event === 'update') { callback.failures = 0; callback.timeouts = 0; callback.timer = false; }
   if (callback.program && (event === 'cursorClick' || event === 'cursorDown' || event === 'cursorUp')) {
     var owner = callback.program;
     callback.fn = function (arg) { owner.handledButton = true; return fn(arg); };
@@ -198,13 +200,17 @@ function removeUpdateListener(cb) {
 function interruptSharedCallback() {
   var cb = activeSharedCallback;
   activeSharedCallback = null;
-  if (!cb) return false;
-  if (n.callbackTimeout(cb.program ? cb.program.id : '', ++cb.timeouts)) {
+  if (!cb) return 0;
+  // A callback denied a fresh budget ran on another callback's remainder.
+  // Only its first interruption or a granted retry can count against it.
+  var charge = !cb.timeouts || cb.retryGranted;
+  if (charge && n.callbackTimeout(cb.program ? cb.program.id : '', ++cb.timeouts)) {
     if (cb.timer) cb.dead = true;
     else removeUpdateListener(cb);
   }
   if (cb.timer && cb.dead) { compactTimers(); tellHost(); }
-  return true;
+  // Timers precede the direct update, listeners follow it (InterruptedPhase).
+  return cb.timer ? 1 : 2;
 }
 function runUpdateListeners() {
   var list = listeners.update;
@@ -215,7 +221,7 @@ function runUpdateListeners() {
     if (cb.program && cb.program.disabled) continue;
     // Listeners run on other programs' ticks too. Only a successful run
     // of this same callback ends its streak, independent of its owner's update.
-    if (cb.timeouts) n.retryCallback();
+    if (cb.timeouts) cb.retryGranted = n.retryCallback();
     activeSharedCallback = cb;
     try {
       callInProgram(cb.program, cb.fn, undefined);
@@ -223,10 +229,11 @@ function runUpdateListeners() {
       if (cb.timeouts) cb.timeouts = 0;
       if (cb.failures) cb.failures = 0;
     } catch (e) {
+      // Reading the thrown value can itself execute an accessor.
+      var message = describe(e), stack = stackOf(e);
       activeSharedCallback = null;
       cb.timeouts = 0;
-      ++cb.failures;
-      if (n.error('update', describe(e), stackOf(e), cb.program ? cb.program.id : '', cb.failures))
+      if (n.error('update', message, stack, cb.program ? cb.program.id : '', ++cb.failures))
         removeUpdateListener(cb);
       return;
     }
@@ -235,11 +242,11 @@ function runUpdateListeners() {
 engine.on = addListener;
 
 // ---- timers ---------------------------------------------------------------
-var timers = [];
+var timers = callbackList();
 var cancelers = new WeakMap();
 var runningTimers = false;
 function compactTimers() {
-  var kept = [];
+  var kept = callbackList();
   var k = 0;
   for (var j = 0; j < timers.length; ++j) {
     if (!timers[j].dead) kept[k++] = timers[j];
@@ -270,7 +277,8 @@ function addTimer(fn, delay, repeat) {
   var ms = Number(delay);
   if (!(ms > 0)) ms = 0;
   var seconds = ms / 1000;
-  var timer = { fn: fn, program: activeProgram, timer: true, timeouts: 0, due: sceneTime + seconds, period: seconds, repeat: repeat && ms > 0, dead: false };
+  var timer = { __proto__: null, fn: fn, program: activeProgram, timer: true, timeouts: 0,
+                due: sceneTime + seconds, period: seconds, repeat: repeat && ms > 0, dead: false };
   appendCallback(timers, timer);
   if (!(timer.due >= toldDue)) tellHost();
   var cancel = function () { timer.dead = true; };
@@ -301,7 +309,7 @@ function disableProgram(prog) {
   for (var ev in listeners) {
     var list = listeners[ev];
     if (list === undefined) continue;
-    var kept = [];
+    var kept = callbackList();
     var k = 0;
     for (var j = 0; j < list.length; ++j) {
       if (list[j].program !== prog) kept[k++] = list[j];
@@ -314,7 +322,7 @@ function runTimers() {
   var count = timers.length;
   if (count === 0) return;
   var now = sceneTime;
-  var failed = false, failure;
+  var failedTimer = null, failure;
   var anyDead = false, anyRan = false;
   runningTimers = true;
   try {
@@ -336,19 +344,24 @@ function runTimers() {
         anyDead = true;
       }
       if (typeof timer.fn !== 'function') continue;
-      if (timer.timeouts) n.retryCallback();
+      if (timer.timeouts) timer.retryGranted = n.retryCallback();
       activeSharedCallback = timer;
       try { callInProgram(timer.program, timer.fn); }
-      catch (e) { if (!failed) { failed = true; failure = e; } }
+      catch (e) { if (!failedTimer) { failedTimer = timer; failure = e; } }
       activeSharedCallback = null;
-      if (timer.timeouts) timer.timeouts = 0;
+      if (timer.timeouts && failedTimer !== timer) timer.timeouts = 0;
     }
   } finally {
     runningTimers = false;
   }
   if (anyDead || timers.length !== count) compactTimers();
   if (anyRan || anyDead || timers.length !== count) tellHost();
-  if (failed) reportError('timer pass', failure);
+  if (failedTimer) {
+    activeSharedCallback = failedTimer;
+    reportError('timer pass', failure);
+    activeSharedCallback = null;
+    failedTimer.timeouts = 0;
+  }
 }
 engine.setTimeout = function (fn, delay) { return addTimer(fn, delay, false); };
 engine.setInterval = function (fn, delay) { return addTimer(fn, delay, true); };

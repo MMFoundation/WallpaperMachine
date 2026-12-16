@@ -787,6 +787,87 @@ TEST(ScriptHost, AListenerThatFitsItsOwnBudgetSurvivesASlowPrecedingUpdate)
     EXPECT_TRUE(scene->Valid());
 }
 
+TEST(ScriptHost, ACallbackWithoutItsRequestedRetryBudgetDoesNotTakeASecondStrike)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 50;
+    limits.max_consecutive_interrupts = 2;
+    engine.SetLimits(limits);
+    auto timer = Start(engine, rt.get(), R"js(
+        var i = 0;
+        engine.setInterval(function () {
+            if (++i === 2) for (;;) {}
+            if (i === 3) { const end = Date.now() + 30; while (Date.now() < end) {} }
+        }, 1);
+    )js", "early");
+    auto listener = Start(engine, rt.get(), R"js(
+        var i = 0;
+        engine.on('update', function () {
+            if (++i === 1) for (;;) {}
+            const end = Date.now() + 30; while (Date.now() < end) {}
+        });
+    )js", "late");
+    auto scene = engine.CreateSceneScriptProgram(*rt, "export function update() {}", "ticker", {}, {});
+    ASSERT_NE(timer, nullptr);
+    ASSERT_NE(listener, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 1; i <= 4; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        scene->Tick(host);
+    }
+    EXPECT_TRUE(listener->Valid());
+    EXPECT_TRUE(timer->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+}
+
+TEST(ScriptHost, AnInterruptedListenerDoesNotHideASuccessfulDirectUpdate)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 10;
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
+        var tick = 0;
+        export function update() { if (++tick !== 2) throw new Error("transient"); }
+        engine.on('update', function () { if (tick === 2) for (;;) {} });
+    )js", "ticker", {}, {});
+    ASSERT_NE(scene, nullptr);
+    for (int i = 0; i < 3; ++i) scene->Tick({});
+    EXPECT_TRUE(scene->Valid());
+    EXPECT_EQ(rt->scriptErrorCount(), 3u);
+}
+
+TEST(ScriptHost, ARetiredTickerStillDeliversPeerCursorAndMediaListeners)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 1;
+    engine.SetLimits(limits);
+    auto owner = Start(engine, rt.get(), R"js(
+        shared.events = 0;
+        engine.on('cursorClick', function () { shared.events += 1; });
+        engine.on('mediaThumbnailChanged', function () { shared.events += 10; });
+        export function update() { return shared.events; }
+    )js");
+    auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
+        export function update() { throw new Error("stop"); }
+        export function cursorClick() { shared.events += 100; }
+    )js", "ticker", {}, {});
+    ASSERT_NE(owner, nullptr);
+    ASSERT_NE(scene, nullptr);
+    scene->Tick({});
+    ASSERT_FALSE(scene->Valid());
+    scene->DispatchCursorClick({});
+    scene->DispatchMediaEventJson(R"({"type":"mediaThumbnailChanged"})");
+    EXPECT_FLOAT_EQ(Frame(*owner, 1.0), 11.0f);
+}
+
 TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 {
     auto rt = MakeRuntime();
