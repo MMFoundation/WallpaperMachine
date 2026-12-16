@@ -1,6 +1,8 @@
 // Clean-room implementation from the WallpaperMachine spec p6-textures-packages.md; written without access to the original source.
 #include "WPTexImageParser.hpp"
 #include "ImageOrientation.hpp"
+#define WESCENE_USE_LARGE_MMAP_STB 1
+#include "LargeMmapAllocator.hpp"
 
 #include "Type.hpp"
 #include "Video/VideoContainerProbe.hpp"
@@ -8,8 +10,6 @@
 #include "WPCommon.hpp"
 #include "WPTextureFormats.hpp"
 #include <nlohmann/json.hpp>
-#include <unordered_map>
-#include <cstdint>
 #include <lz4.h>
 
 #include "SpriteAnimation.hpp"
@@ -490,13 +490,14 @@ u64 NextLevelLongest(fs::IBinaryStream& file, i32 payload)
     return longest;
 }
 
-using Bytes = std::unique_ptr<uint8_t[]>;
+using Bytes = wallpaper::LargeMmapBytes;
 
-Bytes MakeBytes(u64 size) { return Bytes(new (std::nothrow) uint8_t[size]); }
+Bytes MakeBytes(u64 size) { return wallpaper::MakeLargeMmapBytes(static_cast<usize>(size)); }
 
 ImageDataPtr OwnArray(Bytes bytes)
 {
-    return ImageDataPtr(bytes.release(), [](uint8_t* p) { delete[] p; });
+    const auto deleter = bytes.get_deleter();
+    return ImageDataPtr(bytes.release(), deleter);
 }
 
 // The bytes of one level, expanded when the level is compressed. The compressed

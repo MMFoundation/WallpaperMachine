@@ -346,6 +346,64 @@ void CaptureVideoPlaneInputs(Scene& scene, PendingMetalTranslation& request,
     program.video_plane_inputs = std::move(inputs);
 }
 
+bool MetalBindingsEqual(const SceneMetalBinding& a, const SceneMetalBinding& b) {
+    if (a.name != b.name || a.set != b.set) return false;
+    if (a.binding != b.binding || a.slot_kind != b.slot_kind) return false;
+    return a.slot == b.slot;
+}
+
+bool MetalStagesEqual(const SceneMetalStage& sa, const SceneMetalStage& sb) {
+    if (sa.kind != sb.kind || sa.entry_point != sb.entry_point) return false;
+    if (sa.language_version != sb.language_version || sa.source != sb.source) return false;
+    if (sa.bindings.size() != sb.bindings.size()) return false;
+    for (std::size_t j = 0; j < sa.bindings.size(); ++j) {
+        if (! MetalBindingsEqual(sa.bindings[j], sb.bindings[j])) return false;
+    }
+    return true;
+}
+
+bool MetalProgramsEqual(const SceneMetalProgram& a, const SceneMetalProgram& b) {
+    if (a.reflection_json != b.reflection_json || a.stages.size() != b.stages.size()) return false;
+    for (std::size_t i = 0; i < a.stages.size(); ++i) {
+        if (! MetalStagesEqual(a.stages[i], b.stages[i])) return false;
+    }
+    return true;
+}
+
+std::size_t HashMetalProgram(const SceneMetalProgram& p) {
+    std::size_t h = std::hash<std::string_view> {}(p.reflection_json);
+    const auto fold = [&h](std::size_t v) {
+        h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    };
+    for (const auto& s : p.stages) {
+        fold(static_cast<std::size_t>(s.kind));
+        fold(std::hash<std::string_view> {}(s.entry_point));
+        fold(std::hash<std::string_view> {}(s.source));
+        fold(s.bindings.size());
+    }
+    return h;
+}
+
+using MetalProgramDedupMap =
+    std::unordered_map<std::size_t, std::vector<std::shared_ptr<const SceneMetalProgram>>>;
+
+void AssignDeduplicatedMetalProgram(SceneShader& shader, std::shared_ptr<SceneMetalProgram> program,
+                                    MetalProgramDedupMap& dedup) {
+    if (! program->error.empty() || program->hasVideoPlaneCandidate()) {
+        shader.metal_program = std::move(program);
+        return;
+    }
+    auto& bucket = dedup[HashMetalProgram(*program)];
+    for (const auto& existing : bucket) {
+        if (MetalProgramsEqual(*existing, *program)) {
+            shader.metal_program = existing;
+            return;
+        }
+    }
+    bucket.push_back(program);
+    shader.metal_program = std::move(program);
+}
+
 /// Attaches the queued programs to their shaders, if the scene is still a
 /// candidate for this backend.
 ///
@@ -359,27 +417,23 @@ void FlushPendingMetalTranslations(Scene& scene) {
     if (pending.empty()) return;
     if (! metal::SceneMetalStructuralRejection(scene).empty()) return;
 
+    MetalProgramDedupMap dedup;
     for (auto& request : pending) {
         if (request.shader == nullptr) continue;
-        auto program = std::make_shared<SceneMetalProgram>();
-
+        auto program             = std::make_shared<SceneMetalProgram>();
         program->reflection_json = std::move(request.reflection_json);
-        for (const auto& stage : request.stages) program->stages.push_back(shader::ToSceneMetalStage(stage));
+        for (const auto& stage : request.stages) {
+            program->stages.push_back(shader::ToSceneMetalStage(stage));
+        }
         if (program->stages.empty() || program->reflection_json.empty()) {
             program->error = "metal translation produced no usable shader";
             LOG_ERROR("metal translation of '%s' failed: %s",
-                      request.shader_name.c_str(),
-                      program->error.c_str());
+                      request.shader_name.c_str(), program->error.c_str());
         } else {
             CaptureVideoPlaneInputs(scene, request, *program, std::move(request.includes));
-            if (program->hasVideoPlaneCandidate()) {
-                scene.metal_variant_candidates.push_back(program);
-            }
+            if (program->hasVideoPlaneCandidate()) scene.metal_variant_candidates.push_back(program);
         }
-        // Stored either way: a recorded failure is what distinguishes "tried
-        // and could not" from "never tried", and only the first is a fault in
-        // the shader.
-        request.shader->metal_program = std::move(program);
+        AssignDeduplicatedMetalProgram(*request.shader, std::move(program), dedup);
     }
 }
 
@@ -5876,9 +5930,16 @@ bool SpritePaddingUnused(const SceneMaterial& material, bool thick) {
     // A shadow variant may later replace this program with a different vertex interface.
     if (material.shadow_variants) return false;
     const auto& shader = material.customShader.shader;
-    if (!shader || !shader->rust_reflection_json) return false;
+    if (!shader) return false;
+    const std::string* reflection_json =
+        shader->rust_reflection_json
+            ? &*shader->rust_reflection_json
+            : (shader->metal_program && !shader->metal_program->reflection_json.empty()
+                   ? &shader->metal_program->reflection_json
+                   : nullptr);
+    if (reflection_json == nullptr) return false;
     metal::MetalShaderReflection reflection;
-    if (!metal::ParseMetalShaderReflection(*shader->rust_reflection_json, reflection, nullptr)) return false;
+    if (!metal::ParseMetalShaderReflection(*reflection_json, reflection, nullptr)) return false;
     return std::all_of(reflection.inputs.begin(), reflection.inputs.end(),
                        [&](const auto& input) { return SpriteAttributeFitsCompactLayout(input, thick); });
 }
@@ -8678,12 +8739,25 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
         });
         if (wanted) {
             scene->runtime->RequestInitialLayerConfig();
-            auto kept = std::make_shared<nlohmann::json>(objects);
+            struct FlatInitialConfigs {
+                std::string                                                     blob;
+                std::unordered_map<int32_t, std::pair<std::size_t, std::size_t>> spans;
+            };
+            auto kept = std::make_shared<FlatInitialConfigs>();
+            for (const auto& entry : objects) {
+                if (! entry.is_object()) continue;
+                const int32_t id = EntryId(entry);
+                if (kept->spans.contains(id)) continue;
+                const std::string dumped = entry.dump();
+                const std::size_t offset = kept->blob.size();
+                kept->blob.append(dumped);
+                kept->spans.emplace(id, std::pair<std::size_t, std::size_t> { offset, dumped.size() });
+            }
+            kept->blob.shrink_to_fit();
             scene->runtime->SetInitialLayerConfigProvider([kept](int32_t id) -> std::string {
-                for (const auto& entry : *kept) {
-                    if (entry.is_object() && EntryId(entry) == id) return entry.dump();
-                }
-                return {};
+                const auto it = kept->spans.find(id);
+                if (it == kept->spans.end()) return {};
+                return kept->blob.substr(it->second.first, it->second.second);
             });
         }
     }

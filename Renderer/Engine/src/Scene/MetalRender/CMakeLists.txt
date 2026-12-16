@@ -26,6 +26,7 @@ if(APPLE)
     MetalPosterCapture.mm
     MetalSharedImages.mm
     MetalTextureOptimize.mm
+    MetalTransientHeap.mm
     MetalUpscaler.mm
     MetalVideoTextures.mm)
 endif()

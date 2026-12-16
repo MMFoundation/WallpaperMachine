@@ -64,6 +64,19 @@ public:
     /// displays find). Imports of one key run one after another.
     id<MTLTexture> import(const SharedImageRequest& request, const Upload& upload);
 
+    /// Tracks active (non-suspended) renderer references for purgeable state transitions.
+    /// Marks the texture `MTLPurgeableStateVolatile` only once all active readers suspend, and
+    /// restores `MTLPurgeableStateNonVolatile` when the first reader resumes; if macOS reclaimed
+    /// the backing memory while volatile, `*purged_out` is set to true so the caller re-uploads.
+    void setReaderSuspended(id<MTLTexture> texture, bool suspended, bool* purged_out = nullptr);
+
+    /// Releases a renderer reference when tearing down a graph.
+    void releaseReader(id<MTLTexture> texture, bool was_suspended);
+
+    /// Re-uploads `slot` into an existing `texture` whose volatile backing store was reclaimed.
+    bool reuploadPurged(id<MTLTexture> texture, const Image::Slot& slot, uint32_t bytes_per_pixel,
+                        uint32_t block_bytes, id<MTLCommandQueue> queue);
+
 #ifdef WESCENE_BUILD_TESTS
     /// Source bytes of the pictures that are alive right now, each counted once however many
     /// displays show it.
