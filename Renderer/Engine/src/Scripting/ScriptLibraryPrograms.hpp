@@ -189,6 +189,7 @@ function startScene(prog) {
 }
 
 function tickScene(prog) {
+  if (prog.disabled) { runUpdateListeners(); return; }
   refreshAudio();
   runTimers();
   guard('update', prog, undefined);
@@ -273,7 +274,7 @@ function resetTransient() {
   activeProgram = null;
   runningTimers = false;
   if (interrupted && !interrupted.ready) disableProgram(interrupted);
-  return interruptUpdateListener();
+  return interruptSharedCallback();
 }
 
 // ---- the global environment scripts see -----------------------------------

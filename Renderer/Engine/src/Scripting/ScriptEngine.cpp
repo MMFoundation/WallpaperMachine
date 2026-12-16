@@ -1103,7 +1103,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(light) X(setLight) X(soundMember) X(setSoundMember) X(cameraTransforms) X(setCameraTransforms) \
     X(sceneGeneral) X(setSceneGeneral) X(hasParticles) X(particle) X(particleInstance) X(setParticleInstance) \
     X(modelDataCreate) X(modelDataUpdate) X(modelDataDestroy) X(modelDataLayer) X(cursorData) X(materialConstant) \
-    X(materialConstantNames) X(waiting) X(updateListeners) X(listenerTimeout)
+    X(materialConstantNames) X(waiting) X(updateListeners) X(callbackTimeout) X(retryCallback)
 
 enum NativeId : int
 {
@@ -1205,6 +1205,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     double                                    timer_due { std::numeric_limits<double>::infinity() };
     bool                                      audio_buffers { false };
     bool                                      has_update_listeners { false };
+    bool                                      retry_budget_used { false };
     struct LogRecord {
         int    logged { 0 };
         int    suppressed { 0 };
@@ -1226,7 +1227,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     DisableProgram(ScriptGuard* guard, const std::string& reason);
     void     ClearDisabledProgramCallbacks(const std::string& program_id);
     void     RecordUpdateError(ScriptGuard* guard);
-    bool     ShouldDropListener(const std::string& owner_id, double failures, int limit);
+    bool     ShouldDropCallback(const std::string& owner_id, double failures, int limit);
     bool     RunCleanup(LibFn fn, JSValue* program = nullptr);
     void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
     void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
@@ -1569,19 +1570,19 @@ void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
                               std::to_string(guard->consecutive_errors) + " consecutive updates");
 }
 
-bool ScriptEngineContext::ShouldDropListener(const std::string& owner_id, double failures, int limit) {
+bool ScriptEngineContext::ShouldDropCallback(const std::string& owner_id, double failures, int limit) {
     if (failures < limit) return false;
     const auto found = programs_by_id.find(owner_id);
     if (found == programs_by_id.end()) {
         // An async continuation can register a listener without an active
         // program. Retire just that listener, never the program ticking it.
-        ReportError("disabled", "update listener failed on " +
+        ReportError("disabled", "shared callback failed on " +
                                     std::to_string(limit) + " consecutive calls", "");
         return true;
     }
     auto* guard = found->second.guard;
     DisableProgram(guard, "script " + guard->name + " failed on " +
-                              std::to_string(limit) + " consecutive update callbacks");
+                              std::to_string(limit) + " consecutive shared callbacks");
     return false; // DisableProgram already retires all callbacks of the owner.
 }
 
@@ -1645,6 +1646,7 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
         CallScope         scope(*this, nullptr, budget_ms);
         const auto        previous_call = std::exchange(active_call, fn);
         const bool        previous_err  = std::exchange(call_error_reported, false);
+        if (previous_call == kLibFnCount) retry_budget_used = false;
         // Nested calls own their failures. Only the exported update being
         // invoked here can advance this guard's streak.
         ++g_call_counts.library_calls;
@@ -1959,7 +1961,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         const auto err_entry = str(0);
         ReportError(err_entry, str(1), str(2));
         if (err_entry == "update") {
-            if (argc > 4) return boolean(ShouldDropListener(str(3), num(4), limits.max_consecutive_errors));
+            if (argc > 4) return boolean(ShouldDropCallback(str(3), num(4), limits.max_consecutive_errors));
             call_error_reported = true;
         }
         return JS_UNDEFINED;
@@ -1967,8 +1969,18 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     case kNative_updateListeners:
         has_update_listeners = flag(0);
         return JS_UNDEFINED;
-    case kNative_listenerTimeout:
-        return boolean(ShouldDropListener(str(0), num(1), limits.max_consecutive_interrupts));
+    case kNative_retryCallback:
+        // A shared callback may have inherited a nearly exhausted deadline.
+        // On its next invocation, let one suspect per outer call demonstrate
+        // that it fits a full budget before charging consecutive timeouts.
+        if (!retry_budget_used && deadline_ns && limits.call_budget_ms > 0) {
+            retry_budget_used = true;
+            const auto fresh = NowNanoseconds() + static_cast<int64_t>(limits.call_budget_ms * 1e6);
+            deadline_ns = std::max(deadline_ns, fresh);
+        }
+        return JS_UNDEFINED;
+    case kNative_callbackTimeout:
+        return boolean(ShouldDropCallback(str(0), num(1), limits.max_consecutive_interrupts));
     case kNative_waiting:
         // A missing or unreadable time is "due now": the host then keeps calling.
         timer_due     = has(0) ? num(0) : -std::numeric_limits<double>::infinity();

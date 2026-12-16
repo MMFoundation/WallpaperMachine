@@ -421,8 +421,10 @@ JavaScript continuation already waiting at `await` can still resume. A successfu
 call resets that function's count.
 Listeners run during other scripts' ticks, so a failing listener belongs to the
 script that registered it. When an asynchronous continuation has no known
-owner, only its failing listener is removed. The time limit for runaway code
-is independent.
+owner, only its failing listener is removed. Timeouts are counted separately.
+If a timer or listener runs out of time after sharing a tick with earlier work,
+one such callback per host call can retry with a full budget on its next turn.
+The retry is bounded to one additional call budget.
 
 Script `localStorage` follows Wallpaper Engine's LocalStorageSet/Get (scenescript64.dll
 `sub_181658680`/`sub_181658A80`, wallpaper64.exe `sub_14018E3A0`): the key must be a string

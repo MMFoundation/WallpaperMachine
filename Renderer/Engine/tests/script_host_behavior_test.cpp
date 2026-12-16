@@ -624,6 +624,62 @@ TEST(ScriptHost, ASharedListenerTimeoutRetiresItsOwnerAndLeavesTheTickerAlone)
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, ARepeatingTimerCannotExhaustAnotherProgramsTickForever)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 10;
+    limits.max_consecutive_interrupts = 2;
+    engine.SetLimits(limits);
+    auto timer = Start(engine, rt.get(),
+        "engine.setInterval(function () { for (;;) {} }, 1);", "timer");
+    auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
+        shared.ticks = 0;
+        engine.on('update', function () { ++shared.ticks; });
+    )js", "ticker", {}, {});
+    ASSERT_NE(timer, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 1; i <= 5; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        scene->Tick(host);
+    }
+    EXPECT_FALSE(timer->Valid());
+    EXPECT_TRUE(scene->Valid());
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.ticks; }");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 3.0f);
+}
+
+TEST(ScriptHost, AListenerThatFitsItsOwnBudgetSurvivesASlowPrecedingUpdate)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 50;
+    limits.max_consecutive_interrupts = 2;
+    engine.SetLimits(limits);
+    auto listener = Start(engine, rt.get(), R"js(
+        engine.on('update', function () {
+            const end = Date.now() + 30;
+            while (Date.now() < end) {}
+        });
+    )js", "listener");
+    auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
+        export function update() {
+            const end = Date.now() + 30;
+            while (Date.now() < end) {}
+        }
+    )js", "ticker", {}, {});
+    ASSERT_NE(listener, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 0; i < 4; ++i) scene->Tick({});
+    EXPECT_GT(rt->scriptErrorCount(), 0u);
+    EXPECT_TRUE(listener->Valid());
+    EXPECT_TRUE(scene->Valid());
+}
+
 TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 {
     auto rt = MakeRuntime();
