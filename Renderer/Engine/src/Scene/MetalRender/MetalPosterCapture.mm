@@ -4,7 +4,11 @@
 
 #include <atomic>
 #include <cstddef>
+#include <memory>
 #include <mutex>
+#ifdef __APPLE__
+#include <sys/mman.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -158,8 +162,35 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
         }
         if (state->generation.load(std::memory_order_acquire) != generation) return;
 
-        std::vector<uint8_t> pixels(bytes);
-        [texture getBytes:pixels.data()
+        // Allocate large readback buffers via mmap so macOS returns the 20+ MB
+        // pages to the kernel immediately instead of caching them in Malloc Large (empty).
+        struct PosterBuffer {
+            uint8_t*    data { nullptr };
+            std::size_t size { 0 };
+            bool        mapped { false };
+            ~PosterBuffer() {
+                if (data == nullptr) return;
+#ifdef __APPLE__
+                if (mapped) {
+                    munmap(data, size);
+                    return;
+                }
+#endif
+                delete[] data;
+            }
+        } pixels;
+        pixels.size = bytes;
+#ifdef __APPLE__
+        if (bytes >= 256u * 1024u) {
+            void* raw = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (raw != MAP_FAILED) {
+                pixels.data   = static_cast<uint8_t*>(raw);
+                pixels.mapped = true;
+            }
+        }
+#endif
+        if (pixels.data == nullptr) pixels.data = new uint8_t[bytes];
+        [texture getBytes:pixels.data
               bytesPerRow:static_cast<NSUInteger>(width) * 4u
                fromRegion:MTLRegionMake2D(0, 0, width, height)
               mipmapLevel:0];
@@ -177,7 +208,7 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
         // conversion. The flag describes the bytes, and the host encodes them
         // accordingly, which is what keeps the poster's colours identical to
         // the frame that was presented.
-        if (ready) ready(std::span<const uint8_t>(pixels.data(), pixels.size()), width, height,
+        if (ready) ready(std::span<const uint8_t>(pixels.data, pixels.size), width, height,
                          IsBGRA(format));
         if (state->generation.load(std::memory_order_acquire) == generation) {
             state->in_flight.store(false, std::memory_order_release);

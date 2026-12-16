@@ -30,6 +30,10 @@
 #include "Interface/IShaderValueUpdater.h"
 
 #include <nlohmann/json.hpp>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#include <malloc/malloc.h>
+#endif
 
 #include "Fs/VFS.h"
 #include "Fs/PhysicalFs.h"
@@ -366,6 +370,7 @@ public:
         CMD_BEGIN_SURFACE_RECONFIGURE,
         CMD_FINISH_SURFACE_RECONFIGURE,
         CMD_POSTER_REQUEST,
+        CMD_TRIM_SUSPENDED,
 #ifdef WESCENE_BUILD_TESTS
         CMD_INJECT_FRAME_FAILURE,
 #endif
@@ -430,6 +435,7 @@ public:
                 CASE_CMD(BEGIN_SURFACE_RECONFIGURE);
                 CASE_CMD(FINISH_SURFACE_RECONFIGURE);
                 CASE_CMD(POSTER_REQUEST);
+                CASE_CMD(TRIM_SUSPENDED);
                 CASE_CMD(SET_RENDER_SCALE);
 #ifdef WESCENE_BUILD_TESTS
                 CASE_CMD(INJECT_FRAME_FAILURE);
@@ -457,7 +463,16 @@ public:
             // would make the blanket rule cost a frame per display added, per
             // wallpaper switched, per reconcile. Its handler requests a frame
             // when — and only when — the pixels actually moved.
-            if (cmd != CMD::CMD_DRAW && cmd != CMD::CMD_SYSTEM_MEDIA_ARTWORK) requestFrame();
+            if (commandRequestsFrame(cmd)) requestFrame();
+        }
+    }
+
+    static bool commandRequestsFrame(CMD cmd) {
+        switch (cmd) {
+        case CMD::CMD_DRAW:
+        case CMD::CMD_SYSTEM_MEDIA_ARTWORK:
+        case CMD::CMD_TRIM_SUSPENDED: return false;
+        default: return true;
         }
     }
 
@@ -1007,14 +1022,23 @@ private:
         // A graph is compiled under the optimisation setting that holds now.
         m_scene_optimization_applied.store(render::SceneOptimizationEnabled(),
                                            std::memory_order_relaxed);
+        ++m_suspend_trim_generation;
         clearRenderBlock();
         m_render->SetVideoPlaybackPaused(! frame_timer.Running() || m_render_blocked);
+        scheduleSuspendTrimIfPaused();
+#ifdef __APPLE__
+        malloc_zone_pressure_relief(nullptr, 0);
+#endif
         return true;
     }
 
     /// Records `json` as the latest event of its type, keeping the order the
     /// types first arrived so a replay reaches a script in the same sequence a
     /// live session would.
+    void scheduleSuspendTrimIfPaused() {
+        if (! m_clock_requested) scheduleSuspendTrim();
+    }
+
     void retainMediaEvent(const std::string& json) {
         const auto parsed = nlohmann::json::parse(json, nullptr, false);
         if (parsed.is_discarded() || ! parsed.is_object()) return;
@@ -1152,6 +1176,9 @@ private:
         if (! scene.first_frame_ok) {
             scene.first_frame_ok = true;
             if (! m_failure_first_frame_sent) main_handler.sendFirstFrameOk();
+#ifdef __APPLE__
+            malloc_zone_pressure_relief(nullptr, 0);
+#endif
         }
     }
 
@@ -1193,16 +1220,37 @@ private:
                             static_cast<float>(m_render_init_info->height)));
     }
 
-    MHANDLER_CMD(STOP) {
-        bool paused = false;
-        if (! msg->findBool("paused", &paused)) return;
+    bool canTrimSuspended(int32_t gen) const {
+        if (gen != m_suspend_trim_generation) return false;
+        if (m_clock_requested || frame_timer.Running()) return false;
+        return renderInited();
+    }
+
+    void handleTrimSuspended(const std::shared_ptr<looper::Message>& msg) {
+        int32_t gen = 0;
+        if (! msg->findInt32("gen", &gen)) return;
+        if (canTrimSuspended(gen)) m_render->TrimForSuspension();
+    }
+
+    void handleStopPauseState(bool paused) {
+        ++m_suspend_trim_generation;
         m_clock_requested = ! paused;
         // e1 R-R5: a resume forgets which frame was last presented.
-        if (! paused) m_render->InvalidatePresentedFrame();
+        if (! paused) {
+            m_render->InvalidatePresentedFrame();
+            if (m_scene != nullptr && renderInited()) m_render->RestoreFromSuspension(*m_scene);
+        }
         syncFrameClock();
         m_render->SetVideoPlaybackPaused(! frame_timer.Running() || m_render_blocked);
         refreshFrameDemand();
         publishPauseReasons();
+        if (paused) scheduleSuspendTrim();
+    }
+
+    MHANDLER_CMD(TRIM_SUSPENDED) { handleTrimSuspended(msg); }
+    MHANDLER_CMD(STOP) {
+        bool paused = false;
+        if (msg->findBool("paused", &paused)) handleStopPauseState(paused);
     }
     MHANDLER_CMD(SET_DISPLAY_ID) {
         int32_t value=0;
@@ -1773,6 +1821,28 @@ private:
     std::shared_ptr<void>                m_layer_state_observer;
     std::unique_ptr<rg::RenderGraph>      m_rg { nullptr };
     bool                                m_render_blocked { false };
+    int32_t                             m_suspend_trim_generation { 0 };
+    struct SuspendTrimCtx {
+        std::weak_ptr<looper::Handler> handler;
+        int32_t                        gen { 0 };
+    };
+    static void postSuspendTrim(void* raw) {
+        std::unique_ptr<SuspendTrimCtx> ctx(static_cast<SuspendTrimCtx*>(raw));
+        if (const auto self = ctx->handler.lock()) {
+            auto msg = CreateMsgWithCmd(self, CMD::CMD_TRIM_SUSPENDED);
+            msg->setInt32("gen", ctx->gen);
+            msg->post();
+        }
+    }
+    void scheduleSuspendTrim() {
+#ifdef __APPLE__
+        auto ctx = std::make_unique<SuspendTrimCtx>(
+            SuspendTrimCtx { weak_from_this(), m_suspend_trim_generation });
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 5LL * NSEC_PER_SEC),
+                         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ctx.release(),
+                         &postSuspendTrim);
+#endif
+    }
     /// Between `BEGIN_SURFACE_RECONFIGURE` and the surface that follows it: the layer the
     /// description names is the one the host gave up, so nothing may be created on it or drawn.
     bool                                m_surface_released { false };

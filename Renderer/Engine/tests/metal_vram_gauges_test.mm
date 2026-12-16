@@ -125,3 +125,86 @@ TEST(MetalVramGauges, TrackCompileResizeAndStayStableAcrossDraws)
 
     render.SetCounters(nullptr);
 }
+
+TEST(MetalVramGauges, TrimForSuspensionAndRestoreKeepRenderingAndVramIntact)
+{
+    WE_SKIP_WITHOUT_METAL();
+    ScenePackage package;
+    MakeSimpleScene(package);
+
+    GpuSceneOptions options;
+    options.width              = kWidth;
+    options.height             = kHeight;
+    options.render_scale       = 1.0;
+    options.scene_optimization = true;
+
+    GpuScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    auto& render = scene.renderer();
+    const uint64_t initial_targets = render.RenderTargetBytes();
+    EXPECT_GT(initial_targets, 0u);
+
+    ASSERT_TRUE(scene.Step(2));
+    const auto before = scene.Picture().rgba;
+    ASSERT_FALSE(before.empty());
+
+    render.TrimForSuspension();
+    ASSERT_TRUE(render.RestoreFromSuspension(scene.scene()));
+    ASSERT_TRUE(scene.Step(3));
+
+    EXPECT_EQ(render.RenderTargetBytes(), initial_targets);
+    EXPECT_EQ(scene.Picture().rgba, before);
+}
+
+TEST(MetalVramGauges, ForcedPurgeSuspensionAndRecompileWithPurgedLibrariesWorkCleanly)
+{
+    WE_SKIP_WITHOUT_METAL();
+    ScenePackage package;
+    constexpr uint32_t kLayerW = 256;
+    constexpr uint32_t kLayerH = 256;
+    Image              image { kLayerW, kLayerH, std::vector<uint8_t>(kLayerW * kLayerH * 4, 180) };
+    TexOptions         opts;
+    opts.point_sampling       = false;
+    const std::string texture = package.AddTexture("solid", image, opts);
+    ImageLayer        layer;
+    layer.model   = package.AddImageModel("solid", texture);
+    layer.origin  = { kWidth * 0.25f, kHeight * 0.5f, 0.0f };
+    layer.size    = { static_cast<float>(kLayerW), static_cast<float>(kLayerH) };
+    layer.effects = {
+        EffectUse(package.AddTintEffect("warm"), { { "tint", "1 0.5 0.25" } }, 1),
+        EffectUse(package.AddTintEffect("cool"), { { "tint", "0.5 0.8 1" } }, 2),
+    };
+    SceneGeneral general;
+    general.canvas_width  = static_cast<int>(kWidth);
+    general.canvas_height = static_cast<int>(kHeight);
+    package.SetProject();
+    package.SetScene(SceneJson(general, { ImageLayerJson(layer) }));
+
+    GpuSceneOptions options;
+    options.width              = kWidth;
+    options.height             = kHeight;
+    options.render_scale       = 1.0;
+    options.scene_optimization = true;
+
+    GpuScene scene(package, options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    ASSERT_TRUE(scene.Step(2));
+    const auto before = scene.Picture().rgba;
+    ASSERT_FALSE(before.empty());
+
+    auto& render = scene.renderer();
+    render.TrimForSuspension();
+    EXPECT_TRUE(render.PurgeNonOutputTargetsForTests());
+    ASSERT_TRUE(render.RestoreFromSuspension(scene.scene()));
+    ASSERT_TRUE(scene.Step(2));
+    EXPECT_EQ(scene.Picture().rgba, before);
+
+    // Second compile of the same scene reuses validated sources and cached pipelines without
+    // triggering fresh Metal compiler invocations even after purgeCompiledLibraries.
+    const uint64_t compiles_before = wallpaper::metal::MetalRender::ProgramCompilesForTests();
+    GpuScene       second(package, options);
+    ASSERT_TRUE(second.ok()) << second.error();
+    ASSERT_TRUE(second.Step(1));
+    EXPECT_EQ(wallpaper::metal::MetalRender::ProgramCompilesForTests(), compiles_before);
+    EXPECT_EQ(second.Picture().rgba, before);
+}

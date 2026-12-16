@@ -8,6 +8,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -56,13 +57,22 @@ struct Entry
     id<MTLCommandBuffer>        optimizing { nil };
 };
 
+struct ResidencyEntry
+{
+    __weak id<MTLTexture>       texture { nil };
+    std::shared_ptr<std::mutex> gate { std::make_shared<std::mutex>() };
+    uint32_t                    active_readers { 0 };
+    bool                        pending_reupload { false };
+};
+
 struct State
 {
-    std::mutex                                 mutex;
-    std::unordered_map<Key, Entry, KeyHash>    entries;
-    std::atomic<uint64_t>                      uploads { 0 };
-    std::atomic<uint64_t>                      levels_read_back { 0 };
-    std::atomic<uint64_t>                      optimized { 0 };
+    std::mutex                                        mutex;
+    std::unordered_map<Key, Entry, KeyHash>           entries;
+    std::unordered_map<const void*, ResidencyEntry>   residency;
+    std::atomic<uint64_t>                             uploads { 0 };
+    std::atomic<uint64_t>                             levels_read_back { 0 };
+    std::atomic<uint64_t>                             optimized { 0 };
 };
 
 State& StateOf()
@@ -196,6 +206,77 @@ bool PixelsEqual(id<MTLTexture> texture, const Image::Slot& slot, uint32_t bytes
     return true;
 }
 
+bool SlotMatchesTexture(id<MTLTexture> texture, const Image::Slot& slot)
+{
+    if (texture == nil || slot.width <= 0) return false;
+    if (slot.height <= 0) return false;
+    if (texture.width != static_cast<NSUInteger>(slot.width)) return false;
+    if (texture.height != static_cast<NSUInteger>(slot.height)) return false;
+    if (texture.depth != static_cast<NSUInteger>(std::max(slot.depth, 1))) return false;
+    if (slot.mipmaps.size() < texture.mipmapLevelCount) return false;
+    for (NSUInteger lvl = 0; lvl < texture.mipmapLevelCount; ++lvl) {
+        const auto& mip = slot.mipmaps[lvl];
+        if (mip.data == nullptr || mip.size <= 0) return false;
+        if (mip.width <= 0 || mip.height <= 0) return false;
+    }
+    return true;
+}
+
+template<typename Map>
+void ReapDeadWeakEntries(Map& map)
+{
+    for (auto it = map.begin(); it != map.end();) {
+        if (it->second.texture == nil && it->second.gate.use_count() == 1) {
+            it = map.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ReapDeadEntriesLocked(State& state)
+{
+    ReapDeadWeakEntries(state.entries);
+    ReapDeadWeakEntries(state.residency);
+}
+
+ResidencyEntry& EnsureResidencyLocked(State& state, id<MTLTexture> texture)
+{
+    auto& res = state.residency[(__bridge const void*)texture];
+    if (res.texture != texture) {
+        res.texture          = texture;
+        res.active_readers   = 0;
+        res.pending_reupload = false;
+    }
+    return res;
+}
+
+bool AcquireTempReaderLeaseLocked(State& state, Entry& entry, id<MTLTexture> held)
+{
+    if (held == nil) return false;
+    auto& res = EnsureResidencyLocked(state, held);
+    if (res.pending_reupload) {
+        entry.texture = nil;
+        return false;
+    }
+    if (res.active_readers++ > 0) return true;
+    if ([held setPurgeableState:MTLPurgeableStateNonVolatile] != MTLPurgeableStateEmpty) return true;
+    --res.active_readers;
+    res.pending_reupload = true;
+    entry.texture = nil;
+    return false;
+}
+
+void ReleaseReaderLeaseLocked(State& state, id<MTLTexture> held)
+{
+    if (held == nil) return;
+    const auto it = state.residency.find((__bridge const void*)held);
+    if (it == state.residency.end() || it->second.texture != held) return;
+    if (it->second.active_readers > 0 && --it->second.active_readers == 0) {
+        [held setPurgeableState:MTLPurgeableStateVolatile];
+    }
+}
+
 } // namespace
 
 SharedImageCache& SharedImageCache::shared()
@@ -213,14 +294,7 @@ id<MTLTexture> SharedImageCache::import(const SharedImageRequest& request, const
     std::shared_ptr<std::mutex> gate;
     {
         const std::lock_guard lock { state.mutex };
-        // Keys whose texture is gone, and that no import is working on, are dropped now.
-        for (auto it = state.entries.begin(); it != state.entries.end();) {
-            if (it->second.texture == nil && it->second.gate.use_count() == 1) {
-                it = state.entries.erase(it);
-            } else {
-                ++it;
-            }
-        }
+        ReapDeadEntriesLocked(state);
         gate = state.entries[key].gate;
     }
 
@@ -229,15 +303,20 @@ id<MTLTexture> SharedImageCache::import(const SharedImageRequest& request, const
     id<MTLCommandBuffer> optimizing = nil;
     {
         const std::lock_guard lock { state.mutex };
-        const auto& entry = state.entries[key];
-        held              = entry.texture;
-        optimizing        = entry.optimizing;
+        auto&          entry     = state.entries[key];
+        optimizing               = entry.optimizing;
+        id<MTLTexture> candidate = entry.texture;
+        if (AcquireTempReaderLeaseLocked(state, entry, candidate)) held = candidate;
     }
-    // The CPU reads the texture back only once the GPU has rearranged it, which is long done by
-    // the time another display loads, as a rule; the bytes read are the ones written.
+    // The CPU reads the texture back only once the GPU has rearranged it, while holding
+    // a temporary reader lease so a concurrent suspend on another display cannot purge it.
     if (held != nil && optimizing != nil) [optimizing waitUntilCompleted];
-    if (held != nil && PixelsEqual(held, *request.slot, request.bytes_per_pixel, request.block_bytes)) {
-        return held;
+    if (held != nil) {
+        if (PixelsEqual(held, *request.slot, request.bytes_per_pixel, request.block_bytes)) {
+            return held;
+        }
+        const std::lock_guard lock { state.mutex };
+        ReleaseReaderLeaseLocked(state, held);
     }
 
     id<MTLTexture> made = upload();
@@ -251,8 +330,85 @@ id<MTLTexture> SharedImageCache::import(const SharedImageRequest& request, const
         entry.texture    = made;
         entry.bytes      = SourceBytes(*request.slot);
         entry.optimizing = optimized;
+        auto& res        = state.residency[(__bridge const void*)made];
+        res.texture          = made;
+        res.active_readers   = 1;
+        res.pending_reupload = false;
     }
     return made;
+}
+
+void SharedImageCache::setReaderSuspended(id<MTLTexture> texture, bool suspended, bool* purged_out)
+{
+    if (purged_out != nullptr) *purged_out = false;
+    if (texture == nil) return;
+    State&                state = StateOf();
+    const std::lock_guard lock { state.mutex };
+    const auto            it = state.residency.find((__bridge const void*)texture);
+    if (it == state.residency.end() || it->second.texture != texture) {
+        const MTLPurgeableState prev = [texture
+            setPurgeableState:suspended ? MTLPurgeableStateVolatile : MTLPurgeableStateNonVolatile];
+        if (! suspended && purged_out != nullptr) *purged_out = (prev == MTLPurgeableStateEmpty);
+        return;
+    }
+    auto& res = it->second;
+    if (suspended) {
+        if (res.active_readers > 0 && --res.active_readers == 0) {
+            [texture setPurgeableState:MTLPurgeableStateVolatile];
+        }
+        return;
+    }
+    if (res.active_readers++ == 0) {
+        const MTLPurgeableState prev = [texture setPurgeableState:MTLPurgeableStateNonVolatile];
+        if (prev == MTLPurgeableStateEmpty) res.pending_reupload = true;
+    }
+    if (purged_out != nullptr) *purged_out = res.pending_reupload;
+}
+
+void SharedImageCache::releaseReader(id<MTLTexture> texture, bool was_suspended)
+{
+    if (texture == nil || was_suspended) return;
+    State&                state = StateOf();
+    const std::lock_guard lock { state.mutex };
+    ReleaseReaderLeaseLocked(state, texture);
+}
+
+bool SharedImageCache::reuploadPurged(id<MTLTexture> texture, const Image::Slot& slot,
+                                      uint32_t bytes_per_pixel, uint32_t block_bytes,
+                                      id<MTLCommandQueue> queue)
+{
+    (void)queue;
+    if (! SlotMatchesTexture(texture, slot)) return false;
+    std::shared_ptr<std::mutex> gate;
+    State&                      state = StateOf();
+    {
+        const std::lock_guard lock { state.mutex };
+        const auto            it = state.residency.find((__bridge const void*)texture);
+        if (it != state.residency.end() && it->second.texture == texture) gate = it->second.gate;
+    }
+    if (! gate) return UploadImageLevels(texture, slot, bytes_per_pixel, block_bytes);
+
+    const std::lock_guard serialised { *gate };
+    {
+        const std::lock_guard lock { state.mutex };
+        const auto            it = state.residency.find((__bridge const void*)texture);
+        if (it != state.residency.end() && it->second.texture == texture &&
+            ! it->second.pending_reupload) {
+            return true;
+        }
+    }
+    // Shared-storage uploads are immediately visible across all Metal queues without queuing
+    // a queue-local OptimizeForSampling blit.
+    if (! UploadImageLevels(texture, slot, bytes_per_pixel, block_bytes)) return false;
+    state.uploads.fetch_add(1, std::memory_order_relaxed);
+    {
+        const std::lock_guard lock { state.mutex };
+        const auto            it = state.residency.find((__bridge const void*)texture);
+        if (it != state.residency.end() && it->second.texture == texture) {
+            it->second.pending_reupload = false;
+        }
+    }
+    return true;
 }
 
 #ifdef WESCENE_BUILD_TESTS

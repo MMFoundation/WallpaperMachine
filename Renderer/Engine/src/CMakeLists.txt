@@ -64,6 +64,7 @@ set(WESCENE_CORE_SOURCES
   Scene/SceneLayerReference.cpp Scene/WPShaderValueUpdater.cpp
   Scene/Parse/WPParticleParser.cpp Scene/Parse/WPParticleRemap.cpp Scene/Parse/WPShaderParser.cpp Scene/Parse/WPSceneParser.cpp
   Scene/Parse/WPSceneLayerAssets.cpp
+  Scene/Parse/LargeMmapAllocator.cpp
   Scene/Parse/WPTexImageParser.cpp Scene/Parse/WPTextureFormats.cpp Scene/Parse/WPVideoCache.cpp Scene/Parse/WPSoundParser.cpp
   Scene/Parse/WPMdlParser.cpp Scene/Parse/WPPuppet.cpp Scene/Parse/WPPuppetPhysics.cpp Scene/Parse/WPPuppetIk.cpp
   Scene/Parse/WPPuppetMorph.cpp
