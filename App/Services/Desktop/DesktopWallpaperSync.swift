@@ -417,6 +417,25 @@ final class DesktopWallpaperSync {
         refresh(capture, settle: capture == .all)
     }
 
+    /// Only scene surfaces changed. A covered scene keeps its old poster until
+    /// presentation resumes, and its next frame can settle under the new look.
+    func sceneTexturesChanged(on displays: Set<String>) {
+        guard !stopped, !displays.isEmpty else { return }
+        var changed = Set<ObjectIdentifier>()
+        for surface in surfaces() where displays.contains(surface.display) {
+            let key = ObjectIdentifier(surface.layer)
+            capturedAt[key] = nil
+            reusedLooks[key] = nil
+            pendingLooks[key] = nil
+            lookBaselines[key] = nil
+            revisions[key, default: 0] &+= 1
+            changed.insert(key)
+        }
+        guard !changed.isEmpty else { return }
+        requestPresentingFrames(.only(changed))
+        scheduleSettleCaptures(staleOnly: true, adding: changed)
+    }
+
     /// An engine snapshot was applied. One that changes the layout since the last snapshot this
     /// sync saw, or the first one, takes every poster again as a new wallpaper does; any other
     /// keeps the posters already installed.

@@ -55,6 +55,7 @@ final class BridgeStore {
     /// apply or a preset. It runs once the change is stored and names the wallpaper, so whatever
     /// shows a copy of the draft (the preview window) can follow it.
     @ObservationIgnored var onPropertyDraftChanged: (@MainActor (_ wallpaperID: String) -> Void)?
+    @ObservationIgnored private var scenePosterRefreshPending = false
     @ObservationIgnored var onSceneTextureCompressionChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onGlobalColorsChanged: (@MainActor () -> Void)?
     /// A slider or colour of the wallpaper is being dragged to a value nobody saved yet. Runs for
@@ -1427,10 +1428,10 @@ final class BridgeStore {
     func setSceneTextureCompressionEnabledAsync(_ enabled: Bool) async throws {
         let previous = settingsSnapshot.sceneTextureCompressionEnabled
         let bundle = try await bridge.setSceneTextureCompressionEnabled(enabled: enabled)
-        apply(bundle)
-        if settingsSnapshot.sceneTextureCompressionEnabled != previous {
-            onSceneTextureCompressionChanged?()
+        if bundle.settings.sceneTextureCompressionEnabled != previous {
+            scenePosterRefreshPending = true
         }
+        apply(bundle)
     }
 
     func setGlobalColorAdjustmentsAsync(_ colors: GlobalColorAdjustments?) async throws {
@@ -1880,6 +1881,10 @@ final class BridgeStore {
         syncUsage()
         snapshotRevision &+= 1
         onSnapshotApplied?()
+        if scenePosterRefreshPending && appSnapshot.playbackState == .playing {
+            scenePosterRefreshPending = false
+            onSceneTextureCompressionChanged?()
+        }
         if let newest = appSnapshot.errors.last, newest != latestBridgeErrorMessage {
             latestBridgeErrorMessage = newest
             latestBridgeErrorRevision &+= 1

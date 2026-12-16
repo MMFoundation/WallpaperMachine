@@ -131,6 +131,13 @@ final class DesktopSettledPosterStoreTests: XCTestCase {
             physicalDisplay: { ResolvedDisplayTitles.liveDisplayID($0.displayId, title: $0.title).map(String.init) })
     }
 
+    func testTextureCompressionLeavesVideoAndWebPostersAlone() throws {
+        for kind in [BridgeWallpaperKind.video, .webpage] {
+            let original = try XCTUnwrap(resolve(kind: kind, hostPhase: .ready))
+            XCTAssertEqual(resolve(kind: kind, settings: settings(textureCompression: true), hostPhase: .ready), original)
+        }
+    }
+
     func testOnlyEnabledGlobalColorsChangeThePosterKey() throws {
         for kind in [BridgeWallpaperKind.projectScene, .webpage, .video] {
             var current = settings()

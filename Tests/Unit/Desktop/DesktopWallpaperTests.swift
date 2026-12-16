@@ -2172,6 +2172,15 @@ final class DesktopWallpaperTests: XCTestCase {
     }
 
     @MainActor
+    func testSceneTextureChangeOnlyRequestsTheAffectedPresentingScene() async throws {
+        let rig = try PosterRig(root: root, displays: 3)
+        defer { drain(rig.finish()) }
+        rig.sync.canCapture = { $0.display != "2" }
+        rig.sync.sceneTexturesChanged(on: ["1", "2"])
+        XCTAssertEqual(rig.requests, [1, 0, 0])
+    }
+
+    @MainActor
     func testResumeOfASettledPosterTakesNothingHoweverOld() async throws {
         let rig = try PosterRig(root: root, settleDelays: [.milliseconds(20), .milliseconds(50)])
         defer { drain(rig.finish()) }

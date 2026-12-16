@@ -268,6 +268,13 @@ TEST(MetalVramGauges, LiveCompressionToggleRestoresOriginalPixels)
         EXPECT_FALSE(live_scene.Picture().rgba.empty());
         const uint64_t on_bytes = wallpaper::metal::SharedImageCache::shared().liveBytes() - base_before;
         EXPECT_EQ(on_bytes, 262144u);
+        const auto compressed = live_scene.Picture().rgba;
+        auto& render = live_scene.renderer();
+        render.TrimForSuspension();
+        ASSERT_TRUE(render.PurgeStaticImagesForTests());
+        ASSERT_TRUE(render.RestoreFromSuspension(live_scene.scene()));
+        ASSERT_TRUE(live_scene.Step(1));
+        EXPECT_EQ(live_scene.Picture().rgba, compressed);
     }
 
     ASSERT_TRUE(live_scene.Step(1));
@@ -366,7 +373,9 @@ TEST(MetalVramGauges, ProjectedMipFootprintPreservesMipsForSmallCard)
 
     const uint64_t native_card_bytes = MeasureMipCardBytes(512.0f, false, "native512");
     const uint64_t small_card_bytes  = MeasureMipCardBytes(64.0f, false, "small64");
+    const uint64_t scripted_bytes = MeasureMipCardBytes(512.0f, true, "scripted");
     EXPECT_GT(native_card_bytes, 0u);
+    EXPECT_EQ(scripted_bytes, small_card_bytes);
     if (wallpaper::metal::Trim2DMipmapsEnabled()) {
         EXPECT_GT(small_card_bytes, native_card_bytes);
     } else {
@@ -423,21 +432,6 @@ TEST(MetalVramGauges, BorrowAndPrepareStaticSlotLeavesParsedSourceUntouched)
     EXPECT_EQ(source_slot.mipmaps[0].size, 2048 * 2048 * 4);
     EXPECT_EQ(source_slot.mipmaps[0].data.get()[0], 180u);
     EXPECT_EQ(source_slot.mipmaps[0].data.get()[source_slot.mipmaps[0].size - 1], 180u);
-}
-
-TEST(MetalVramGauges, DynamicScriptDemandRetainsFullMipChainForMinification)
-{
-    WE_SKIP_WITHOUT_METAL();
-    const RestoreDisplayResolution restore_resolution;
-
-    const uint64_t static_bytes = MeasureMipCardBytes(512.0f, false, "dyn_static");
-    const uint64_t script_bytes = MeasureMipCardBytes(512.0f, true, "dyn_script");
-    EXPECT_GT(static_bytes, 0u);
-    if (wallpaper::metal::Trim2DMipmapsEnabled()) {
-        EXPECT_GT(script_bytes, static_bytes);
-    } else {
-        EXPECT_EQ(script_bytes, static_bytes);
-    }
 }
 
 TEST(MetalVramGauges, TrimForSuspensionAndRestoreKeepRenderingAndVramIntact)

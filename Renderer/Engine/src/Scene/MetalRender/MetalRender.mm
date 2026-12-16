@@ -3111,6 +3111,7 @@ struct MetalRender::Impl
     StaticSlots loadStaticSlots(Scene& scene, const std::string& key,
                                 id<MTLSamplerState>* sampler_out, bool compress);
     void           clearImageCaches();
+    void           replaceStaticSlot(const std::string& key, StaticSlots& slots, StaticSlots replacement);
     void           refreshStaticImagesForCompressionChange(Scene& scene, bool enabled);
     void           refreshTargetMipLevels(Scene& scene) const;
     /// Names the replaceable images this graph binds. Called once per compiled
@@ -4002,16 +4003,38 @@ void MetalRender::Impl::clearImageCaches()
     samplers.clear();
 }
 
+void MetalRender::Impl::replaceStaticSlot(const std::string& key, StaticSlots& slots, StaticSlots replacement)
+{
+    if (replacement.size() != 1) {
+        for (auto texture : replacement) SharedImageCache::shared().releaseReader(texture, false);
+        return;
+    }
+    // The dormancy table holds the previous texture too. Only reset this
+    // entry, since unrelated dormant images may still be awaiting a reupload.
+    const bool dormant = dormant_volatile_textures.erase((__bridge const void*)slots.front()) != 0;
+    SharedImageCache::shared().releaseReader(slots.front(), dormant);
+    slots.swap(replacement);
+    for (auto& entry : dormant_images) {
+        if (entry.key != key) continue;
+        entry.slots = slots;
+        entry.pending_reupload_slots.clear();
+        entry.is_volatile = false;
+        entry.unused_frames = 0;
+        break;
+    }
+}
+
 void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bool enabled)
 {
+    // Dropping a display's last reader may make the old texture volatile.
+    drainQueue();
     // Never evict a valid texture until its replacement is available. In
     // particular, a sheet or a failed cookie import is not a compression target.
     for (auto& [key, slots] : images) {
         if (slots.size() != 1 || !metal::MayChangeCompression(key, slots.front())) continue;
         const auto found = scene.textures.find(key);
         if (found != scene.textures.end() && found->second.isSprite) continue;
-        auto replacement = loadStaticSlots(scene, key, nullptr, enabled);
-        if (replacement.size() == 1) slots.swap(replacement);
+        replaceStaticSlot(key, slots, loadStaticSlots(scene, key, nullptr, enabled));
     }
     texture_compression_applied = enabled;
     if (cookie_sources_ready) {
@@ -5614,7 +5637,21 @@ void MetalRender::Impl::resumeSuspendedImageSlots()
 bool MetalRender::Impl::reuploadSingleSlot(id<MTLTexture> texture, const Image::Slot& source,
                                            const ReuploadSlotFormat& format)
 {
-    if (texture == nil || texture.pixelFormat != format.fmt) return false;
+    if (texture == nil) return false;
+    if (texture.pixelFormat == MTLPixelFormatASTC_4x4_LDR ||
+        texture.pixelFormat == MTLPixelFormatASTC_4x4_sRGB) {
+        // Restore the representation that was actually allocated. The global
+        // preference may already have changed while this display was asleep.
+        if (source.mipmaps.size() < texture.mipmapLevelCount) return false;
+        auto slot = metal::BorrowImageSlot(source);
+        slot.mipmaps.resize(texture.mipmapLevelCount);
+        metal::StaticImagePrepResult result;
+        if (!metal::TryEncodeAstcSlot(device, slot, format.fmt, pipeline_archive_root, slot, result))
+            return false;
+        if (texture.pixelFormat != result.format) return false;
+        return SharedImageCache::shared().reuploadPurged(texture, slot, 0, result.block_bytes, queue);
+    }
+    if (texture.pixelFormat != format.fmt) return false;
     return SharedImageCache::shared().reuploadPurged(texture, source, format.bpp,
                                                      format.block_bytes, queue);
 }
@@ -11028,6 +11065,20 @@ void MetalRender::SuspendPipelineArchiveQueueForTests(bool suspended)
 bool MetalRender::BuildArchivedPipelineForTests(std::string_view archive_root, uint32_t variant)
 {
     return MetalProgramCache::shared().buildArchivedPipeline(archive_root, variant);
+}
+
+bool MetalRender::PurgeStaticImagesForTests() const
+{
+    if (!pImpl) return false;
+    bool purged = false;
+    for (const auto& [_, slots] : pImpl->images) {
+        for (id<MTLTexture> texture : slots) {
+            if ([texture setPurgeableState:MTLPurgeableStateKeepCurrent] != MTLPurgeableStateVolatile) continue;
+            [texture setPurgeableState:MTLPurgeableStateEmpty];
+            purged |= [texture setPurgeableState:MTLPurgeableStateKeepCurrent] == MTLPurgeableStateEmpty;
+        }
+    }
+    return purged;
 }
 
 bool MetalRender::PurgeNonOutputTargetsForTests() const

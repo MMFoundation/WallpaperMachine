@@ -280,6 +280,7 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
         "Lossy ASTC compression ships off")
       XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
 
+      panel.store.appSnapshot.playbackState = .playing
       var posterRefreshes = 0
       panel.store.onSceneTextureCompressionChanged = { posterRefreshes += 1 }
       try await controller.setSwitch(.sceneTextureCompression, to: true)
@@ -297,6 +298,21 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
       XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true, false])
       XCTAssertEqual(posterRefreshes, 2)
       XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
+    }
+  }
+
+  func testCompressionDefersPosterRefreshUntilPlaybackResumes() async throws {
+    try await withRecordingPanel { panel, _ in
+      var changes = 0
+      panel.store.onSceneTextureCompressionChanged = { changes += 1 }
+      panel.store.appSnapshot.playbackState = .paused
+      try await panel.controller.setSceneTextureCompression(true)
+      XCTAssertEqual(changes, 0)
+      panel.store.appSnapshot.playbackState = .playing
+      try await panel.controller.setSceneDisplayFraming(true)
+      XCTAssertEqual(changes, 1)
+      try await panel.controller.setSceneDisplayFraming(false)
+      XCTAssertEqual(changes, 1)
     }
   }
 

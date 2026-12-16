@@ -189,7 +189,7 @@ extension DesktopPosterLook {
             settings.sceneOnDemandEnabled, settings.sceneVideoPlaneSamplingEnabled,
         ].map(String.init(describing:))
             + (settings.sceneDisplayFramingEnabled ? ["framed"] : [])
-            + (settings.sceneTextureCompressionEnabled ? ["astc"] : []))
+            + (kind == .projectScene && settings.sceneTextureCompressionEnabled ? ["astc"] : []))
             .joined(separator: " ")
         inputs["contentRevision"] = String(contentRevision)
         inputs["wallpaperSettings"] = wallpaperSettings.map { data in
