@@ -418,7 +418,9 @@ If a SceneScript `update` function or an individual `update` listener throws on
 16 consecutive calls, the host disables the owning script and stops its callbacks
 for the rest of that load. A successful call resets that function's count.
 Listeners run during other scripts' ticks, so a failing listener belongs to the
-script that registered it. The time limit for runaway code is independent.
+script that registered it. When an asynchronous continuation has no known
+owner, only its failing listener is removed. The time limit for runaway code
+is independent.
 
 Script `localStorage` follows Wallpaper Engine's LocalStorageSet/Get (scenescript64.dll
 `sub_181658680`/`sub_181658A80`, wallpaper64.exe `sub_14018E3A0`): the key must be a string

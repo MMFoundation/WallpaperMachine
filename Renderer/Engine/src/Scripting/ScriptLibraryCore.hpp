@@ -194,7 +194,8 @@ function runUpdateListeners() {
       if (cb.failures) cb.failures = 0;
     } catch (e) {
       ++cb.failures;
-      n.error('update', describe(e), stackOf(e), cb.program ? cb.program.id : '', cb.failures);
+      if (n.error('update', describe(e), stackOf(e), cb.program ? cb.program.id : '', cb.failures))
+        list.splice(i, 1);
       return;
     }
   }

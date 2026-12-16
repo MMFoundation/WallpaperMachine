@@ -556,6 +556,32 @@ TEST(ScriptHost, SuccessfulPropertyUpdatesDoNotMaskARepeatingListenerFailure)
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, AThrowingListenerRegisteredAfterAwaitCannotBlockLaterListenersForever)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto owner = Start(engine, rt.get(), R"js(
+        (async function () {
+            await Promise.resolve();
+            engine.on('update', function () { throw new Error("after await"); });
+        })();
+    )js");
+    ASSERT_NE(owner, nullptr);
+    auto ticker = engine.CreateSceneScriptProgram(*rt, R"js(
+        shared.runs = 0;
+        engine.on('update', function () { ++shared.runs; });
+    )js", "ticker", {}, {});
+    ASSERT_NE(ticker, nullptr);
+    for (int i = 0; i < 5; ++i) ticker->Tick({});
+    EXPECT_TRUE(ticker->Valid());
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.runs; }");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 3.0f);
+}
+
 TEST(ScriptHost, FailedScriptLoadCleansUpRegisteredListenersAndTimers)
 {
     auto rt = MakeRuntime();

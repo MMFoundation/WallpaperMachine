@@ -1225,7 +1225,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     void     DisableProgram(ScriptGuard* guard, const std::string& reason);
     void     ClearDisabledProgramCallbacks(const std::string& program_id);
     void     RecordUpdateError(ScriptGuard* guard);
-    void     RecordListenerError(const std::string& owner_id, double failures);
+    bool     ShouldDropListener(const std::string& owner_id, double failures);
     void     RunCleanup(LibFn fn, JSValue* program = nullptr);
     void     HandleCallException(ScriptGuard* guard, const char* entry, bool expired, double budget_ms);
     void     HandleCallSuccess(ScriptGuard* guard, const char* entry, bool reported_error);
@@ -1566,13 +1566,20 @@ void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
                               std::to_string(guard->consecutive_errors) + " consecutive updates");
 }
 
-void ScriptEngineContext::RecordListenerError(const std::string& owner_id, double failures) {
-    if (failures < limits.max_consecutive_errors) return;
+bool ScriptEngineContext::ShouldDropListener(const std::string& owner_id, double failures) {
+    if (failures < limits.max_consecutive_errors) return false;
     const auto found = programs_by_id.find(owner_id);
-    if (found == programs_by_id.end()) return;
+    if (found == programs_by_id.end()) {
+        // An async continuation can register a listener without an active
+        // program. Retire just that listener, never the program ticking it.
+        ReportError("disabled", "update listener failed on " +
+                                    std::to_string(limits.max_consecutive_errors) + " consecutive calls", "");
+        return true;
+    }
     auto* guard = found->second.guard;
     DisableProgram(guard, "script " + guard->name + " failed on " +
                               std::to_string(limits.max_consecutive_errors) + " consecutive update callbacks");
+    return false; // DisableProgram already retires all callbacks of the owner.
 }
 
 void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* entry, bool expired,
@@ -1949,8 +1956,8 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         const auto err_entry = str(0);
         ReportError(err_entry, str(1), str(2));
         if (err_entry == "update") {
-            if (argc > 4) RecordListenerError(str(3), num(4));
-            else call_error_reported = true;
+            if (argc > 4) return boolean(ShouldDropListener(str(3), num(4)));
+            call_error_reported = true;
         }
         return JS_UNDEFINED;
     }
