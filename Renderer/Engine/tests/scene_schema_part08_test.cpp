@@ -515,6 +515,52 @@ TEST(ScriptMadeSolid, OrdinaryImageCopiesStayInPlaceOnAlignmentChange)
     EXPECT_FLOAT_EQ(card->Translate().x(), 100.0f);
 }
 
+TEST(ScriptMadeSolid, AnExplicitSolidUsesItsEdgeAndALateAlignmentReadSeesTheAuthoredValue)
+{
+    auto files = BasicAssets();
+    files["/flat.json"] = R"({"solidlayer":true,"width":32,"height":8,"material":"mat.json"})";
+    const auto owner = ScriptOwner(1, R"JS(
+        const early = thisLayer.alignment;
+        export function init() {
+            const card = thisScene.createLayer({image:'flat.json', name:'flat', origin:[100, 30, 0]});
+            card.alignment = thisLayer.alignment;
+        }
+    )JS", { { "alignment", "left" } });
+    Played run(Json::array({ owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto* card = run.Root(run.rt().ResolveLayerName("flat"));
+    ASSERT_NE(card, nullptr);
+    EXPECT_FLOAT_EQ(card->Translate().x(), 116.0f);
+}
+
+TEST(ScriptMadeSolid, ARejectedConfigurationNeverLeavesAPartialLayer)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() {
+            try {
+                thisScene.createLayer({color:'1 1 1', name:'partial', get size(){ throw new Error('bad size'); }});
+            } catch (_) {}
+        }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    EXPECT_EQ(run.rt().LayerCount(), 1u);
+    for (const auto& name : run.RootNames()) EXPECT_FALSE(name.starts_with("__generated_layer_")) << name;
+}
+
+TEST(ScriptMadeSolid, ADefaultCardRejectsANonSolidAssetBeforePublishingIt)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = files.at("/particle.json");
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() { try { thisScene.createLayer(); } catch (_) {} }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    for (const auto& name : run.RootNames()) EXPECT_FALSE(name.starts_with("__generated_layer_")) << name;
+}
+
 TEST(ScriptMadeSolid, ATexturedTemplateKeepsItsNaturalSize)
 {
     auto files = BasicAssets();

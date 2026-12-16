@@ -3226,11 +3226,13 @@ int SceneRuntimeContext::NodeSiblingIndex(std::string_view name) const {
 std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view requested_template_path,
                                                          std::string_view current_layer_name,
                                                          std::string_view script_workshop_id,
-                                                         const LayerPlacement& placement) {
+                                                         const LayerPlacement& placement, bool require_solid) {
     if (m_scene == nullptr || m_scene->sceneGraph == nullptr) return {};
     const auto* selected = ResolveLayerTemplate(requested_template_path, current_layer_name, script_workshop_id);
     if (!selected) return {};
     const auto& [found_path, entry] = *selected;
+    if (require_solid && (!entry.solid || !entry.node || !entry.node->Mesh() ||
+                          entry.size.x() <= 0 || entry.size.y() <= 0)) return {};
 
     SceneNode* parent = m_scene->sceneGraph.get();
     if (const auto caller = m_nodes.find(std::string(current_layer_name));
@@ -3289,6 +3291,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
 
     RegisterNode(key, copy.get());
     RegisterNodeSize(key, size);
+    m_node_alignment.at(key).solid_card = entry.solid;
     // The copied image keeps its alignment and authored child origin as well
     // as its drawn centre. Its later transform edits must not collapse the two.
     if (source.HasChildFrame() && !source.IgnoresParentTransform()) {
@@ -3639,12 +3642,12 @@ bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string al
     if (anchor.alignment == alignment) return true;
     const auto            before = AnchorDirection(anchor.alignment);
     if (before.x() == 0.0f && before.y() == 0.0f) {
-        // A layer with no anchor: where it stands now is the origin, and scaling it from
-        // here keeps the named edge in place.
+        // A solid uses the requested edge as its origin. Realigning a
+        // regular image keeps its centre until its scale changes.
         anchor.origin       = found->second->Translate();
         anchor.scale        = found->second->Scale();
         anchor.base_scale   = found->second->Scale();
-        anchor.size_anchor  = false;
+        anchor.size_anchor  = anchor.solid_card;
     }
     anchor.alignment       = std::move(alignment);
     anchor.transform_dirty = true;

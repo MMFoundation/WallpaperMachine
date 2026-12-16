@@ -1,7 +1,7 @@
 // Clean-room implementation from the WallpaperMachine spec e3-scripting.md; written without access to the original source.
 //
 // The script-side library of the SceneScript host, part 2: layer objects, the
-// scene API, animation / sprite-sheet / video objects, layer creation and the
+// scene API, animation / sprite-sheet / video objects and the
 // audio buffers. Same function scope as `ScriptLibraryCore.hpp`.
 #pragma once
 
@@ -316,10 +316,10 @@ accessor('text',
 accessor('alignment',
   function () {
     var st = this[KEY];
-    if (st.alignment === undefined) st.alignment = n.alignment(st.key);
-    return st.alignment;
+    // Top-level script code can run before the authored anchor is registered.
+    return st.alignment === undefined ? n.alignment(st.key) : st.alignment;
   },
-  function (v) { var st = this[KEY]; st.alignment = String(v); n.setAlignment(st.key, st.alignment, st.solid); });
+  function (v) { var st = this[KEY]; st.alignment = String(v); n.setAlignment(st.key, st.alignment); });
 accessor('parallaxDepth',
   function () { var a = n.parallax(this[KEY].key); return new Vec2(a[0], a[1]); },
   function (v) { var a = vec2Parts(v); n.setParallax(this[KEY].key, a[0], a[1]); });
@@ -996,202 +996,6 @@ function getLayer(x) {
     return layerFor(n.layerNameAt(x));
   }
   return layerFor(n.resolve(String(x)));
-}
-
-// What each forwarded text-layer key is converted to (R58, R129); order is not significant.
-var TEXT_KEY_KINDS = {
-  font: 'text', horizontalalign: 'text', verticalalign: 'text', anchor: 'text',
-  pointsize: 'number', padding: 'number', maxwidth: 'number', maxrows: 'number',
-  alpha: 'number', brightness: 'number',
-  limitwidth: 'flag', limitrows: 'flag', limituseellipsis: 'flag', perspective: 'flag',
-  color: 'vec3', size: 'vec2'
-};
-var TEXT_CONVERTERS = {
-  text: function (v) { return String(v); },
-  number: finiteNumber,
-  flag: function (v) { return !!v; },
-  vec3: function (v) { return vec3Parts(v).join(' '); },
-  vec2: function (v) { return vec2Parts(v).join(' '); }
-};
-// A `{ value }` wrapper stands for the value inside it.
-function unwrap(v) {
-  if (v !== null && typeof v === 'object' && !isVecLike(v) && !Array.isArray(v) && 'value' in v) return v.value;
-  return v;
-}
-// Scene files can supply a vector as an array or a wrapped value. Convert
-// at creation time, leaving ordinary per-frame vector writes on their fast path.
-function creationValue(value) {
-  var raw = unwrap(value);
-  if (!Array.isArray(raw)) return raw;
-  return { x: raw[0], y: raw[1], z: raw[2] };
-}
-function textConfig(cfg) {
-  var body = unwrap(cfg.text);
-  var out = { visible: true, text: body === undefined || body === null ? '' : String(body) };
-  Object.keys(TEXT_KEY_KINDS).forEach(function (key) {
-    var raw = creationValue(cfg[key]);
-    if (raw === undefined || raw === null) return;
-    var converted = TEXT_CONVERTERS[TEXT_KEY_KINDS[key]](raw);
-    if (converted !== undefined) out[key] = converted;
-  });
-  return JSON.stringify(out);
-}
-
-// The layer a `parent` option names (a layer object, its name, or an object with a
-// name), or undefined.
-function parentKeyOf(parent) {
-  if (typeof parent === 'string') return n.resolve(parent);
-  if (parent === null || typeof parent !== 'object') return undefined;
-  if (parent[KEY] !== undefined) return parent[KEY].key;
-  return typeof parent.name === 'string' ? n.resolve(parent.name) : undefined;
-}
-// Options that do not depend on one another: each is the layer member of that name.
-// `angles` is not: the configuration is read like an object in scene.json
-// (0x1401C1430), so its angles are radians, while the member is in degrees.
-var INDEPENDENT_OPTIONS = ['parallaxDepth', 'origin', 'scale', 'color', 'alpha', 'visible',
-                           'alignment'];
-var PLACED_OPTIONS = ['parallaxDepth', 'color', 'alpha', 'visible', 'alignment'];
-function applyCreateOptions(layer, cfg, placed) {
-  var st = layer[KEY];
-  // The parent comes first so placement options are relative to it.
-  var parentKey = placed ? undefined : parentKeyOf(cfg.parent);
-  if (parentKey !== undefined && parentKey !== st.key && n.hasNode(parentKey)) n.setParent(st.key, parentKey, -1, false);
-  if (cfg.name !== undefined && cfg.name !== null) {
-    n.renameLayer(st.key, String(cfg.name));
-  }
-  if (cfg.size !== undefined && cfg.size !== null) {
-    var extent = vec2Parts(creationValue(cfg.size));
-    n.setSize(st.key, extent[0], extent[1]);
-  }
-  (placed ? PLACED_OPTIONS : INDEPENDENT_OPTIONS).forEach(function (member) {
-    var value = creationValue(cfg[member]);
-    if (value != null) layer[member] = value;
-  });
-  var angles = placed ? undefined : creationValue(cfg.angles);
-  if (angles != null) {
-    var turn = vec3Parts(angles);
-    n.setRotation(st.key, turn[0], turn[1], turn[2]);
-  }
-  // Recorded once everything else has taken effect.
-  layer.originalOrigin = layer.origin;
-}
-
-var modelDataKeys = new WeakMap();
-var modelDataSecret = {};
-function applyModelData(configuration) {
-  var token = modelDataKeys.get(this);
-  if (token === undefined) throw new TypeError('Invalid ModelData receiver');
-  n.modelDataUpdate(token, configuration, false);
-}
-function replaceModelData(configuration) {
-  var token = modelDataKeys.get(this);
-  if (token === undefined) throw new TypeError('Invalid ModelData receiver');
-  n.modelDataUpdate(token, configuration, true);
-}
-class IModelData {
-  static POSITION = 'position';
-  static NORMAL = 'normal';
-  static TANGENT_SIGNED = 'tangentSigned';
-  static UV = 'uv';
-  static COLOR = 'color';
-  constructor(token, secret) {
-    if (secret !== modelDataSecret) return;
-    modelDataKeys.set(this, token);
-    Object.defineProperty(this, '__modelDataToken', {value:token});
-    Object.defineProperties(this, {
-      applyData: {value:applyModelData, enumerable:true, writable:true, configurable:true},
-      replaceData: {value:replaceModelData, enumerable:true, writable:true, configurable:true}
-    });
-  }
-  toConfigString() { return this.__modelDataToken; }
-}
-G.IModelData = IModelData;
-function createModelData(configuration) {
-  var token = n.modelDataCreate(configuration);
-  if (token === undefined) return undefined;
-  try { return new IModelData(token, modelDataSecret); }
-  catch (error) { n.modelDataDestroy(token); throw error; }
-}
-
-var solidLayerModel = 'models/util/solidlayer.json';
-function solidConfiguration(cfg) {
-  if (cfg.color == null) return false;
-  return !['particle', 'light', 'sprite', 'camera', 'sound'].some(function (key) {
-    return cfg[key] != null;
-  });
-}
-function createModelLayer(supplied, options, creatorKey) {
-  var token = supplied;
-  if (supplied && typeof supplied.toConfigString === 'function') token = supplied.toConfigString();
-  if (typeof token !== 'number') throw new Error('Unable to create model layer');
-  var key = n.modelDataLayer(token, creatorKey, !!options.perspective,
-    options.castshadow === undefined ? true : !!options.castshadow,
-    options.solid === undefined ? true : !!options.solid, !!options.disablepropagation,
-    options.reflected !== false);
-  if (!key) throw new Error('Unable to create model layer');
-  return key;
-}
-function templateLayer(template, creatorKey, workshopId, cfg, solid) {
-  var key = createTemplate(template, creatorKey, workshopId, cfg);
-  if (!key) throw new Error('Unable to create layer: ' + template);
-  var layer = layerFor(key);
-  if (solid) layer[KEY].solid = true;
-  layer.template = template;
-  applyCreateOptions(layer, typeof cfg === 'string' ? {} : cfg, true);
-  return layer;
-}
-function createLayer(cfg, creatorKey, workshopId) {
-  if (cfg === undefined) return templateLayer(solidLayerModel, creatorKey, workshopId, solidLayerModel, true);
-  if (typeof cfg === 'string') return templateLayer(cfg, creatorKey, workshopId, cfg, false);
-  if (cfg === null || typeof cfg !== 'object') throw new Error('Unable to create layer: ' + String(cfg));
-  var key;
-  if (modelDataKeys.has(cfg)) {
-    key = createModelLayer(modelDataKeys.get(cfg), {}, creatorKey);
-    cfg = {};
-  } else if (cfg.model != null) {
-    key = createModelLayer(cfg.model, cfg, creatorKey);
-  } else if (cfg.image != null) {
-    return templateLayer(String(cfg.image), creatorKey, workshopId, cfg, false);
-  } else if (cfg.text !== undefined) {
-    key = n.createText(textConfig(cfg), creatorKey);
-    if (!key) throw new Error('Unable to create text layer');
-  } else if (solidConfiguration(cfg)) {
-    return templateLayer(solidLayerModel, creatorKey, workshopId, cfg, true);
-  } else {
-    throw new Error('Unable to create layer: ');
-  }
-  var layer = layerFor(key);
-  applyCreateOptions(layer, cfg, false);
-  return layer;
-}
-
-function placementLanes(value) {
-  value = creationValue(value);
-  return value == null ? [undefined, undefined, undefined] : vec3Parts(value);
-}
-
-function createTemplate(template, creatorKey, workshopId, cfg) {
-  var item = workshopId === undefined ? '' : String(workshopId);
-  if (typeof cfg === 'string') return n.createFromTemplate(template, creatorKey, item);
-  return n.createFromTemplate(template, creatorKey, item, parentKeyOf(cfg.parent) || '',
-    ...placementLanes(cfg.origin), ...placementLanes(cfg.scale), ...placementLanes(cfg.angles));
-}
-
-function destroyLayer(x) {
-  var key = keyOf(x);
-  var result = n.destroyLayer(key);
-  if (!result[0]) return false;
-  for (var i = 1; i < result.length; ++i) {
-    var gone = result[i];
-    layerCache.delete(gone);
-    videoEndedListeners.delete(gone);
-    var ids = animationIds.get(gone);
-    if (ids !== undefined) {
-      for (var j = 0; j < ids.length; ++j) { animationLayers.delete(ids[j]); endedListeners.delete(ids[j]); }
-      animationIds.delete(gone);
-    }
-  }
-  return true;
 }
 
 var sceneApi = {

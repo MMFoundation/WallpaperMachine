@@ -5801,7 +5801,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     }
     // With no model extent or usable source texture, a solid at the origin
     // would otherwise have zero area and its copies could never be resized.
-    if (asset->solid && !entry.contains("size")) entry["size"] = { 1, 1 };
+    if (asset->solid && !asset->model_sized && !entry.contains("size")) entry["size"] = { 1, 1 };
     if (! LoadImageEntry(lazy, 0, entry, plan, inputs->general) || lazy.layers.empty()) {
         LOG_ERROR("createLayer: the template of '%s' could not be built", path.c_str());
         return false;
@@ -5809,7 +5809,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     FlushPendingMetalTranslations(*scene);
     auto node = lazy.layers.back().node;
     AddLiveSceneUniformMaterials(*scene, node.get());
-    scene->runtime->RegisterLayerTemplate(path, node, scene->runtime->NodeSize(plan.key));
+    scene->runtime->RegisterLayerTemplate(path, node, scene->runtime->NodeSize(plan.key), asset->solid);
     return true;
 }
 

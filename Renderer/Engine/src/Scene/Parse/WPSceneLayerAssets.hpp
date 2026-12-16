@@ -21,6 +21,7 @@ struct ScriptLayerAsset {
     Kind kind;
     std::optional<std::string> size_texture;
     bool solid { false };
+    bool model_sized { false };
 };
 
 std::optional<ScriptLayerAsset> ReadScriptLayerAsset(fs::VFS& vfs, const std::string& path);

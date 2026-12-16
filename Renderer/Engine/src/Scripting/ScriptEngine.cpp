@@ -4,6 +4,7 @@
 #include "Scripting/ScriptLibraryCore.hpp"
 #include "Scripting/ScriptLibraryPrograms.hpp"
 #include "Scripting/ScriptLibraryScene.hpp"
+#include "Scripting/ScriptLibraryLayerCreation.hpp"
 #include "Scripting/ScriptModuleSyntax.hpp"
 #include "Scripting/ScriptValueInput.hpp"
 
@@ -1139,9 +1140,10 @@ double MillisecondsSince(std::chrono::steady_clock::time_point start) {
 std::string CompleteLibraryText() {
     std::string text;
     text.reserve(sizeof(script_library::kCore) + sizeof(script_library::kScene) +
-                 sizeof(script_library::kPrograms));
+                 sizeof(script_library::kLayerCreation) + sizeof(script_library::kPrograms));
     text += script_library::kCore;
     text += script_library::kScene;
+    text += script_library::kLayerCreation;
     text += script_library::kPrograms;
     return text;
 }
@@ -2051,13 +2053,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         return JS_UNDEFINED;
     case kNative_alignment: return text(rt_ ? rt_->NodeAlignment(str(0)) : "center");
     case kNative_setAlignment:
-        if (rt_ == nullptr) return JS_UNDEFINED;
-        if (flag(2)) {
-            const auto key = str(0);
-            rt_->SetNodeAnchorAlignment(key, str(1), rt_->NodeTranslate(key));
-        } else {
-            rt_->SetNodeAlignment(str(0), str(1));
-        }
+        if (rt_ != nullptr) rt_->SetNodeAlignment(str(0), str(1));
         return JS_UNDEFINED;
     case kNative_textStyle: {
         if (rt_ == nullptr) return JS_UNDEFINED;
@@ -2188,7 +2184,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
             return has(i) ? std::optional(vec3(i)) : std::nullopt;
         };
         return text(rt_ ? rt_->CreateLayerFromTemplate(str(0), str(1), str(2),
-                    { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }) : std::string());
+                    { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }, flag(13)) : std::string());
     }
     case kNative_createText:
         return text(rt_ != nullptr ? rt_->CreateTextLayer(str(0), str(1)) : std::string());

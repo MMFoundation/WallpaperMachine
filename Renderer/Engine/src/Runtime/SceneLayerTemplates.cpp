@@ -71,9 +71,9 @@ void SceneRuntimeContext::LayerPlacement::Apply(SceneRuntimeContext& runtime, co
 
 void SceneRuntimeContext::RegisterLayerTemplate(std::string                template_path,
                                                 std::shared_ptr<SceneNode> node,
-                                                linalg::Vector2f            size) {
+                                                linalg::Vector2f            size, bool solid) {
     if (node == nullptr) return;
-    StoreLayerTemplate(NormalizeTemplatePath(template_path), { std::move(node), size, {} });
+    StoreLayerTemplate(NormalizeTemplatePath(template_path), { std::move(node), size, {}, solid });
 }
 
 void SceneRuntimeContext::RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory) {
