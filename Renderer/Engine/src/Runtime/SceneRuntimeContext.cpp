@@ -3231,8 +3231,9 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
     const auto* selected = ResolveLayerTemplate(requested_template_path, current_layer_name, script_workshop_id);
     if (!selected) return {};
     const auto& [found_path, entry] = *selected;
-    if (require_solid && (!entry.solid || !entry.node || !entry.node->Mesh() ||
-                          entry.size.x() <= 0 || entry.size.y() <= 0)) return {};
+    // Older solid models may omit the flag. They still have a fixed card
+    // that can take the requested colour and size, unlike particle factories.
+    if (require_solid && !entry.CanResizeCard()) return {};
 
     SceneNode* parent = m_scene->sceneGraph.get();
     if (const auto caller = m_nodes.find(std::string(current_layer_name));
@@ -3291,7 +3292,7 @@ std::string SceneRuntimeContext::CreateLayerFromTemplate(std::string_view reques
 
     RegisterNode(key, copy.get());
     RegisterNodeSize(key, size);
-    m_node_alignment.at(key).solid_card = entry.solid;
+    m_node_alignment.at(key).solid_card = require_solid || entry.solid;
     // The copied image keeps its alignment and authored child origin as well
     // as its drawn centre. Its later transform edits must not collapse the two.
     if (source.HasChildFrame() && !source.IgnoresParentTransform()) {

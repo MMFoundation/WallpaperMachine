@@ -5783,7 +5783,7 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     }
 
     const EntryPlan plan { .kind = EntryKind::Image, .admission = Admission::Object,
-                           .key = "__we_template_" + path };
+                           .key = "__template:" + path };
     nlohmann::json entry = { { "image", path },
                              { "name", plan.key },
                              { "visible", true },
@@ -5801,7 +5801,9 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
     }
     // With no model extent or usable source texture, a solid at the origin
     // would otherwise have zero area and its copies could never be resized.
-    if (asset->solid && !asset->model_sized && !entry.contains("size")) entry["size"] = { 1, 1 };
+    if (asset->solid && !asset->model_sized) {
+        if (!entry.contains("size")) entry["size"] = { 1, 1 };
+    }
     if (! LoadImageEntry(lazy, 0, entry, plan, inputs->general) || lazy.layers.empty()) {
         LOG_ERROR("createLayer: the template of '%s' could not be built", path.c_str());
         return false;

@@ -1,5 +1,6 @@
 #include "Runtime/SceneRuntimeContext.hpp"
 #include "Scene/SceneNode.h"
+#include "Scene/SceneMesh.h"
 #include "Utils/Logging.h"
 
 #include <algorithm>
@@ -106,6 +107,13 @@ void SceneRuntimeContext::ReportUnsupportedLayerTemplate(std::string_view templa
 bool SceneRuntimeContext::LayerTemplate::NeedsReload() const {
     if (!node) return false;
     return !node->Camera().empty() || !node->GetChildren().empty();
+}
+
+bool SceneRuntimeContext::LayerTemplate::CanResizeCard() const {
+    if (!node || !node->Mesh()) return false;
+    if (node->Mesh()->UpdateDriver() == MeshUpdate::PerFrame) return false;
+    if (node->Mesh()->Submeshes().empty()) return false;
+    return size.x() > 0 && size.y() > 0;
 }
 
 const SceneRuntimeContext::TemplateEntry* SceneRuntimeContext::FindLayerTemplate(const std::string& path) const {

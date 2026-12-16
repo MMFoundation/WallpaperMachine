@@ -518,7 +518,7 @@ TEST(ScriptMadeSolid, OrdinaryImageCopiesStayInPlaceOnAlignmentChange)
 TEST(ScriptMadeSolid, AnExplicitSolidUsesItsEdgeAndALateAlignmentReadSeesTheAuthoredValue)
 {
     auto files = BasicAssets();
-    files["/flat.json"] = R"({"solidlayer":true,"width":32,"height":8,"material":"mat.json"})";
+    files["/flat.json"] = R"({"solidlayer":{"value":true},"width":32,"height":8,"material":"mat.json"})";
     const auto owner = ScriptOwner(1, R"JS(
         const early = thisLayer.alignment;
         export function init() {
@@ -559,6 +559,39 @@ TEST(ScriptMadeSolid, ADefaultCardRejectsANonSolidAssetBeforePublishingIt)
     )JS") }), std::move(files));
     ASSERT_TRUE(run.ok());
     for (const auto& name : run.RootNames()) EXPECT_FALSE(name.starts_with("__generated_layer_")) << name;
+}
+
+TEST(ScriptMadeSolid, SizedCardsAcceptWrappedFlagsOrAPlainResizableModel)
+{
+    for (const auto* flag : { R"("solidlayer":{"value":true},)", "" }) {
+        SCOPED_TRACE(flag);
+        auto files = BasicAssets();
+        files["/models/util/solidlayer.json"] =
+            std::string("{") + flag + R"("width":24,"height":8,"material":"mat.json"})";
+        Played run(Json::array({ ScriptOwner(1, R"JS(
+            export function init() {
+                const card = thisScene.createLayer({color: '0 1 0', name:'created'});
+                card.alignment = 'left';
+            }
+        )JS") }), std::move(files));
+        ASSERT_TRUE(run.ok());
+        EXPECT_EQ(run.rt().scriptErrorCount(), 0u);
+        EXPECT_EQ(run.rt().LayerCount(), 2u) << "the detached template is not a scene layer";
+        const auto* card = run.Root(run.rt().ResolveLayerName("created"));
+        ASSERT_NE(card, nullptr);
+        EXPECT_FLOAT_EQ(card->Translate().x(), 12.0f);
+    }
+}
+
+TEST(ScriptMadeSolid, ATemplateWithNoUsableSizeStaysOutOfTheLayerList)
+{
+    auto files = BasicAssets();
+    files["/models/util/solidlayer.json"] = R"({"width":0,"height":0,"material":"mat.json"})";
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() { try { thisScene.createLayer(); } catch (_) {} }
+    )JS") }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    EXPECT_EQ(run.rt().LayerCount(), 1u);
 }
 
 TEST(ScriptMadeSolid, ATexturedTemplateKeepsItsNaturalSize)

@@ -1166,6 +1166,7 @@ private:
         LayerAssetFactory          create;
         bool                       solid { false };
         bool NeedsReload() const;
+        bool CanResizeCard() const;
     };
     using LayerTemplates = std::unordered_map<std::string, LayerTemplate>;
     using TemplateEntry = LayerTemplates::value_type;
