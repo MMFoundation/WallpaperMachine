@@ -58,6 +58,7 @@
 #endif
 #include <bit>
 #include <limits>
+#include <memory>
 #include <charconv>
 #include <chrono>
 #include <deque>
@@ -671,7 +672,7 @@ uint64_t ProgramContentId(const std::vector<SceneMetalStage>& stages)
 /// correctly built object, so a long session cannot grow this without limit.
 /// Nothing is evicted, because evicting one entry of a scene that is still
 /// drawing would simply make it compile again on the next graph build.
-class MetalProgramCache
+class MetalProgramCache : public std::enable_shared_from_this<MetalProgramCache>
 {
 public:
     static constexpr std::size_t kMaxLibraries        = 256;
@@ -680,11 +681,20 @@ public:
 
     static MetalProgramCache& shared()
     {
-        static MetalProgramCache cache;
-        return cache;
+        static const auto cache = std::shared_ptr<MetalProgramCache>(new MetalProgramCache);
+        return *cache;
     }
 
 #ifdef WESCENE_BUILD_TESTS
+    static std::weak_ptr<void> queueIsolatedWrite(std::string_view root)
+    {
+        auto cache = std::shared_ptr<MetalProgramCache>(new MetalProgramCache);
+        if (!cache->buildArchivedPipeline(root, 1)) return {};
+        // Let collection hand the last reference to the deferred writer.
+        dispatch_sync(cache->m_archive_queue, ^{});
+        return cache;
+    }
+
     /// Drops the open archives without changing where they live, so the next
     /// pipeline reads the published file exactly as a new launch would.
     void reopenArchives()
@@ -1258,6 +1268,9 @@ private:
         MTLRenderPipelineDescriptor* stored = [descriptor copy];
         stored.binaryArchives                = nil;
         m_archive_collected.fetch_add(1, std::memory_order_relaxed);
+        // The process can drop its cache while either block is queued.
+        // Collection hands ownership to the delayed write without blocking exit.
+        const auto cache = shared_from_this();
         dispatch_async(m_archive_queue, ^{
             NSError* failure = nil;
             if (! [collector addRenderPipelineFunctionsWithDescriptor:stored error:&failure]) {
@@ -1270,12 +1283,12 @@ private:
             }
             {
 #ifdef WESCENE_BUILD_TESTS
-                const std::lock_guard lock { m_mutex };
+                const std::lock_guard lock { cache->m_mutex };
                 // This completion belongs to the store it was captured for. If that
                 // store was let go meanwhile (and perhaps opened again under the same
                 // path) there is nothing left to tell.
-                const auto found = m_archives.find(archive_id);
-                if (found == m_archives.end() || found->second.identity != identity) return;
+                const auto found = cache->m_archives.find(archive_id);
+                if (found == cache->m_archives.end() || found->second.identity != identity) return;
                 auto& entry = found->second;
                 // Bounded on its own account: `keys` is emptied when the store
                 // is reopened, and this must not grow with every reopen.
@@ -1284,7 +1297,7 @@ private:
                 }
 #endif
             }
-            scheduleArchiveWrite(archive_id, identity);
+            cache->scheduleArchiveWrite(archive_id, identity);
         });
     }
 
@@ -1311,20 +1324,21 @@ private:
             generation = ++m_archive_write_generations[archive_id];
         }
         m_archive_writes_pending.fetch_add(1, std::memory_order_relaxed);
+        const auto cache = shared_from_this();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(2 * NSEC_PER_SEC)),
                        m_archive_queue,
                        ^{
                            bool current = false;
                            {
-                               const std::lock_guard lock { m_mutex };
-                               const auto found      = m_archives.find(archive_id);
-                               const auto generation_record = m_archive_write_generations.find(archive_id);
-                               current = found != m_archives.end() && found->second.identity == identity &&
-                                         generation_record != m_archive_write_generations.end() &&
+                               const std::lock_guard lock { cache->m_mutex };
+                               const auto found      = cache->m_archives.find(archive_id);
+                               const auto generation_record = cache->m_archive_write_generations.find(archive_id);
+                               current = found != cache->m_archives.end() && found->second.identity == identity &&
+                                         generation_record != cache->m_archive_write_generations.end() &&
                                          generation_record->second == generation;
                            }
-                           if (current) writeArchive(archive_id, identity);
-                           m_archive_writes_pending.fetch_sub(1, std::memory_order_relaxed);
+                           if (current) cache->writeArchive(archive_id, identity);
+                           cache->m_archive_writes_pending.fetch_sub(1, std::memory_order_relaxed);
                        });
     }
 
@@ -10967,6 +10981,11 @@ void MetalRender::SuspendPipelineArchiveQueueForTests(bool suspended)
 bool MetalRender::BuildArchivedPipelineForTests(std::string_view archive_root, uint32_t variant)
 {
     return MetalProgramCache::shared().buildArchivedPipeline(archive_root, variant);
+}
+
+std::weak_ptr<void> MetalRender::QueueIsolatedArchiveWriteForTests(std::string_view root)
+{
+    return MetalProgramCache::queueIsolatedWrite(root);
 }
 
 bool MetalRender::PurgeNonOutputTargetsForTests() const

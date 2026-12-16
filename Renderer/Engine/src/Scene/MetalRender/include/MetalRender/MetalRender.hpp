@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -516,6 +517,9 @@ public:
     /// not open and hands the pipeline to it. False if the machine has no device
     /// or Metal refuses the pipeline.
     static bool BuildArchivedPipelineForTests(std::string_view archive_root, uint32_t variant);
+
+    /// Schedule one write, release the owner, and observe only the queue's lifetime.
+    static std::weak_ptr<void> QueueIsolatedArchiveWriteForTests(std::string_view root);
 
     /// Forces volatile non-output scene targets to discard backing memory for suspension/restore tests.
     bool PurgeNonOutputTargetsForTests() const;
