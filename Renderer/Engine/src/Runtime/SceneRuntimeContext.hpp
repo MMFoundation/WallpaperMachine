@@ -785,6 +785,7 @@ public:
     std::optional<bool> ApplyLayerState(const SceneLayerState& state);
     bool            SetNodeTranslate(std::string_view name, const linalg::Vector3f& value);
     bool            SetNodeScale(std::string_view name, const linalg::Vector3f& value);
+    std::string     NodeAlignment(std::string_view name) const;
     bool            SetNodeAlignment(std::string_view name, std::string alignment);
     // Authored anchor alignment: the origin is the anchor point, so the runtime
     // re-derives the offset whenever a dynamic origin or scale replaces it.

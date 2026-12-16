@@ -5793,7 +5793,11 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
 
     ParseContext lazy = MakeLazyParseContext(scene, vfs, *inputs);
     LazyShaderParseScope scope(inputs->index);
-    if (asset->size_texture) {
+    // A solid has no source texture. A template at the origin would otherwise
+    // have zero area and its copies could never be resized by the script.
+    if (asset->solid) {
+        entry["size"] = { 1, 1 };
+    } else if (asset->size_texture) {
         const auto& header = TextureHeaderOf(lazy, *asset->size_texture);
         const int32_t width  = header.mapWidth > 0 ? header.mapWidth : header.width;
         const int32_t height = header.mapHeight > 0 ? header.mapHeight : header.height;

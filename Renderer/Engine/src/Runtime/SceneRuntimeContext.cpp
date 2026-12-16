@@ -3621,6 +3621,12 @@ bool SceneRuntimeContext::SetNodeScale(std::string_view name, const linalg::Vect
     return true;
 }
 
+std::string SceneRuntimeContext::NodeAlignment(std::string_view name) const {
+    const auto found = m_node_alignment.find(std::string(name));
+    if (found == m_node_alignment.end() || found->second.alignment.empty()) return "center";
+    return found->second.alignment;
+}
+
 bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string alignment) {
     const std::string key(name);
     const auto        found = m_nodes.find(key);
@@ -3633,12 +3639,13 @@ bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string al
     if (anchor.alignment == alignment) return true;
     const auto            before = AnchorDirection(anchor.alignment);
     if (before.x() == 0.0f && before.y() == 0.0f) {
-        // A layer with no anchor: where it stands now is the origin, and scaling it from
-        // here keeps the named edge in place.
+        // A newly created card takes an edge origin like an authored image.
+        // On an existing layer, changing alignment keeps its current edge in
+        // place and only subsequent changes in scale move the centre.
         anchor.origin       = found->second->Translate();
         anchor.scale        = found->second->Scale();
         anchor.base_scale   = found->second->Scale();
-        anchor.size_anchor  = false;
+        anchor.size_anchor  = m_script_created_layers.contains(key) && m_node_template_paths.contains(key);
     }
     anchor.alignment       = std::move(alignment);
     anchor.transform_dirty = true;

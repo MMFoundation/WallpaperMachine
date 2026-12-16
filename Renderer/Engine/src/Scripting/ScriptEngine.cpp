@@ -1087,7 +1087,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(error) X(resolve) X(hasNode) X(layerCount) X(layerNameAt) X(layerIndex) X(sortLayer)        \
     X(layerById) X(authoredName) X(requestConfig) X(initialConfig) X(visible) X(setVisible)       \
     X(origin) X(setOrigin) X(scale) X(setScale) X(rotation) X(setRotation) X(size) X(color)       \
-    X(setColor) X(alpha) X(setAlpha) X(text) X(setText) X(setAlignment) X(textStyle)              \
+    X(setColor) X(alpha) X(setAlpha) X(text) X(setText) X(alignment) X(setAlignment) X(textStyle)  \
     X(setTextStyle) X(parent) X(setParent) X(attachmentIndex) X(attachmentMatrix) X(attachmentTexture) \
     X(setSize) X(parallax) X(setParallax) X(matrix)                                             \
     X(createFromTemplate) X(createText) X(renameLayer) X(destroyLayer) X(hasSound) X(soundPlay)     \
@@ -2049,6 +2049,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     case kNative_setText:
         if (rt_ != nullptr) rt_->SetNodeText(str(0), str(1));
         return JS_UNDEFINED;
+    case kNative_alignment: return text(rt_ ? rt_->NodeAlignment(str(0)) : "center");
     case kNative_setAlignment:
         if (rt_ != nullptr) rt_->SetNodeAlignment(str(0), str(1));
         return JS_UNDEFINED;

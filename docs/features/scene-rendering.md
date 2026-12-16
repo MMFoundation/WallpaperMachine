@@ -175,7 +175,10 @@ unchanged pictures return to the normal idle path.
 
 `thisScene.createLayer` reads its configuration like an object in the scene file:
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
-and writes degrees.
+and writes degrees. Passing a color and size without a layer type creates a
+solid card. Calling `createLayer()` also creates a solid that can be resized.
+Scripts can read the authored `alignment` of an image when positioning a new
+background to match it.
 Passing a registered particle asset creates a particle system with its own emitters,
 children, playback and instance overrides. The requested parent, origin, scale and
 angles are in effect before the engine positions children and simulates the asset's

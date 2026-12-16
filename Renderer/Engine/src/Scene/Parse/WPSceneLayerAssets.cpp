@@ -100,7 +100,8 @@ std::optional<ScriptLayerAsset> ReadScriptLayerAsset(fs::VFS& vfs, const std::st
     if (!model) return std::nullopt;
     if (model->contains("emitter")) return ScriptLayerAsset { Kind::Particle, {} };
     if (!CanCopyImageModel(path, *model)) return ScriptLayerAsset { Kind::Unsupported, {} };
-    return ScriptLayerAsset { Kind::Image, TemplateSizeTexture(vfs, *model) };
+    return ScriptLayerAsset { Kind::Image, TemplateSizeTexture(vfs, *model),
+                              !model->contains("width") && Member(*model, "solidlayer") == true };
 }
 
 } // namespace wallpaper::layer_assets

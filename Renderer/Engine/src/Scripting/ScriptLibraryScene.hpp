@@ -85,7 +85,7 @@ function turnLayerToward(layer, target, up, yawOnly) {
 
 class Layer {
   constructor(key) {
-    var st = { key: key, alpha: 1, alignment: 'center', plain: Object.create(null),
+    var st = { key: key, alpha: 1, alignment: undefined, plain: Object.create(null),
                volume: 1, muted: false, timelines: null, sheet: null, video: null, particleInstance: null,
                listeners: null };
     Object.defineProperty(this, KEY, { value: st });
@@ -314,7 +314,11 @@ accessor('text',
   function () { return n.text(this[KEY].key); },
   function (v) { n.setText(this[KEY].key, String(v)); });
 accessor('alignment',
-  function () { return this[KEY].alignment; },
+  function () {
+    var st = this[KEY];
+    if (st.alignment === undefined) st.alignment = n.alignment(st.key);
+    return st.alignment;
+  },
   function (v) { var st = this[KEY]; st.alignment = String(v); n.setAlignment(st.key, st.alignment); });
 accessor('parallaxDepth',
   function () { var a = n.parallax(this[KEY].key); return new Vec2(a[0], a[1]); },
@@ -1101,7 +1105,9 @@ function createModelData(configuration) {
   catch (error) { n.modelDataDestroy(token); throw error; }
 }
 
+var solidLayerModel = 'models/util/solidlayer.json';
 function createLayer(cfg, creatorKey, workshopId) {
+  if (cfg === undefined) cfg = solidLayerModel;
   var template, key;
   var model;
   var options = {};
@@ -1117,7 +1123,12 @@ function createLayer(cfg, creatorKey, workshopId) {
         supplied && typeof supplied.toConfigString === 'function' ? supplied.toConfigString() : undefined;
       if (typeof model !== 'number') throw new Error('Unable to create model layer');
     } else if (cfg.image !== undefined && cfg.image !== null) template = String(cfg.image);
-    else if (cfg.text === undefined) throw new Error('Unable to create layer: ');
+    else if (cfg.text === undefined) {
+      if (cfg.color == null || cfg.particle != null || cfg.light != null ||
+          cfg.sprite != null || cfg.camera != null || cfg.sound != null)
+        throw new Error('Unable to create layer: ');
+      template = solidLayerModel;
+    }
   } else {
     throw new Error('Unable to create layer: ' + String(cfg));
   }
