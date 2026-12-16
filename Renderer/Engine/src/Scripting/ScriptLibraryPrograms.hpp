@@ -273,6 +273,8 @@ function resetTransient() {
   shortcutBudget = Infinity;
   activeProgram = null;
   runningTimers = false;
+  // An interrupt can land between notifying the host and editing the list.
+  n.updateListeners(!!(listeners.update && listeners.update.length));
   if (interrupted && !interrupted.ready) disableProgram(interrupted);
   return interruptSharedCallback();
 }

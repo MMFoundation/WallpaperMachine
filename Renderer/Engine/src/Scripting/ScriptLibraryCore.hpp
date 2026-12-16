@@ -167,8 +167,8 @@ function addListener(event, fn) {
     var owner = callback.program;
     callback.fn = function (arg) { owner.handledButton = true; return fn(arg); };
   }
+  if (event === 'update' && list.length === 0) n.updateListeners(true);
   list.push(callback);
-  if (event === 'update' && list.length === 1) n.updateListeners(true);
 }
 // A listener added while the list runs is first called by the next run; a
 // throwing listener ends this run (the caller reports it once).

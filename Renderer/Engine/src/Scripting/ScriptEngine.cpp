@@ -1973,11 +1973,11 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         // A shared callback may have inherited a nearly exhausted deadline.
         // On its next invocation, let one suspect per outer call demonstrate
         // that it fits a full budget before charging consecutive timeouts.
-        if (!retry_budget_used && deadline_ns && limits.call_budget_ms > 0) {
-            retry_budget_used = true;
-            const auto fresh = NowNanoseconds() + static_cast<int64_t>(limits.call_budget_ms * 1e6);
-            deadline_ns = std::max(deadline_ns, fresh);
-        }
+        if (retry_budget_used || deadline_ns == 0) return JS_UNDEFINED;
+        if (limits.call_budget_ms <= 0) return JS_UNDEFINED;
+        retry_budget_used = true;
+        deadline_ns = std::max(deadline_ns, NowNanoseconds() +
+                               static_cast<int64_t>(limits.call_budget_ms * 1e6));
         return JS_UNDEFINED;
     case kNative_callbackTimeout:
         return boolean(ShouldDropCallback(str(0), num(1), limits.max_consecutive_interrupts));
@@ -3132,7 +3132,8 @@ void SceneScriptProgram::ApplyProjectProperties(const ProjectProperties& project
 }
 
 void SceneScriptProgram::Tick(const ScriptHostContext& host_context) {
-    if (m_destroyed || ! m_state || ! m_state->valid) return;
+    if (m_destroyed || ! m_state) return;
+    if (! m_state->valid) return;
     // A scene tick also delivers property scripts' update listeners. A disabled
     // program's own handler is guarded in JS, but other owners still get their turn.
     if (m_state->guard.disabled && ! m_state->engine->has_update_listeners) return;
