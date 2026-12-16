@@ -364,6 +364,8 @@ G.clearInterval = clearTimer;
 function bindAsyncRegistrations(scope, scene, prog) {
   function owned(register) {
     return function (first, second) {
+      // A helper called by another live program belongs to the caller.
+      if (activeProgram) return register(first, second);
       if (prog.disabled) return;
       var previous = activeProgram;
       activeProgram = prog;
@@ -371,15 +373,25 @@ function bindAsyncRegistrations(scope, scene, prog) {
       finally { activeProgram = previous; }
     };
   }
-  var local = Object.create(engine);
-  local.setTimeout = scope.setTimeout = owned(engine.setTimeout);
-  local.setInterval = scope.setInterval = owned(engine.setInterval);
-  local.on = owned(addListener);
+  var local;
+  var on = owned(addListener);
+  scope.setTimeout = owned(engine.setTimeout);
+  scope.setInterval = owned(engine.setInterval);
+  // Synchronous calls see the original shared object. Only a continuation
+  // without an active caller needs its own registration functions. Defining
+  // own properties also works when an earlier script froze the shared engine.
+  Object.defineProperty(scope, 'engine', { get: function () {
+    if (activeProgram) return engine;
+    if (!local) local = Object.create(engine, {
+      setTimeout: { value: scope.setTimeout },
+      setInterval: { value: scope.setInterval },
+      on: { value: on }
+    });
+    return local;
+  } });
   // The scene proxy forwards assignments to the shared scene API. Keep this
   // binding on the program's own facade, like its createLayer method.
-  Object.defineProperty(scene, 'on', { value: local.on, configurable: true, writable: true });
-  scope.scene = scene;
-  scope.engine = local;
+  Object.defineProperty(scene, 'on', { value: on, configurable: true, writable: true });
 }
 
 // ---- shared, localStorage, console ----------------------------------------

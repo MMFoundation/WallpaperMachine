@@ -624,6 +624,47 @@ TEST(ScriptHost, ASharedListenerTimeoutRetiresItsOwnerAndLeavesTheTickerAlone)
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, ASharedRegistrationHelperPreservesTheActiveCaller)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto helper = Start(engine, rt.get(), R"js(
+        async function later() { await Promise.resolve(); }
+        shared.register = function () {
+            engine.on('update', function () { throw new Error("caller"); });
+        };
+    )js", "helper");
+    auto caller = engine.CreateSceneScriptProgram(*rt,
+        "export function init() { shared.register(); }", "caller", {}, {});
+    ASSERT_NE(helper, nullptr);
+    ASSERT_NE(caller, nullptr);
+    caller->Tick({});
+    caller->Tick({});
+    EXPECT_TRUE(helper->Valid());
+    EXPECT_FALSE(caller->Valid());
+}
+
+TEST(ScriptHost, AsyncRegistrationKeepsTheSharedSceneAndWorksWithFrozenEngineMethods)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto first = Start(engine, rt.get(), "shared.original = scene; Object.freeze(engine);");
+    ASSERT_NE(first, nullptr);
+    auto next = Start(engine, rt.get(), R"js(
+        shared.fired = 0;
+        (async function () {
+            await Promise.resolve();
+            engine.setTimeout(function () { ++shared.fired; }, 1);
+        })();
+        export function update() { return scene === shared.original ? shared.fired : -1; }
+    )js");
+    ASSERT_NE(next, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*next, 1.0), 1.0f);
+}
+
 TEST(ScriptHost, IntervalsRegisteredAfterAwaitRetireWithTheirProgram)
 {
     auto rt = MakeRuntime();
