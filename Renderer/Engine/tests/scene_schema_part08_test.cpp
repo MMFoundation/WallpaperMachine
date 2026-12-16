@@ -484,7 +484,8 @@ TEST(ScriptMadeSolid, DefaultCardsResizeIndependentlyAndLeaveTheTemplateUsable)
             const first = thisScene.createLayer();
             first.name = 'first';
             first.size = new Vec2(80, 20);
-            thisScene.createLayer({name: 'second', color: '1 0 0', size: '20 10'});
+            thisScene.createLayer({name: 'second', color: [1, 0.5, 0], size: [20, 10],
+                                   origin: {value: [3, 7, 0]}, alpha: {value: 0.25}});
         }
     )JS");
     Played run(Json::array({ owner }), std::move(files));
@@ -492,7 +493,46 @@ TEST(ScriptMadeSolid, DefaultCardsResizeIndependentlyAndLeaveTheTemplateUsable)
     auto& rt = run.rt();
     ASSERT_EQ(rt.scriptErrorCount(), 0u);
     EXPECT_FLOAT_EQ(rt.NodeSize(rt.ResolveLayerName("first")).x(), 80.0f);
-    EXPECT_FLOAT_EQ(rt.NodeSize(rt.ResolveLayerName("second")).x(), 20.0f);
+    const auto second = rt.ResolveLayerName("second");
+    EXPECT_FLOAT_EQ(rt.NodeSize(second).x(), 20.0f);
+    EXPECT_FLOAT_EQ(rt.NodeColor(second).y(), 0.5f);
+    EXPECT_FLOAT_EQ(rt.NodeTranslate(second).y(), 7.0f);
+    EXPECT_FLOAT_EQ(rt.NodeAlpha(second).value_or(-1), 0.25f);
+}
+
+TEST(ScriptMadeSolid, OrdinaryImageCopiesStayInPlaceOnAlignmentChange)
+{
+    Played run(Json::array({ ScriptOwner(1, R"JS(
+        export function init() {
+            const card = thisScene.createLayer({image: 'image.json', name: 'copy', origin: '100 30 0'});
+            card.alignment = 'left';
+        }
+    )JS") }));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto* card = run.Root(run.rt().ResolveLayerName("copy"));
+    ASSERT_NE(card, nullptr);
+    EXPECT_FLOAT_EQ(card->Translate().x(), 100.0f);
+}
+
+TEST(ScriptMadeSolid, ATexturedTemplateKeepsItsNaturalSize)
+{
+    auto files = BasicAssets();
+    files["/tinted.json"] = R"({"solidlayer":true,"material":"mat.json"})";
+    ByteWriter header;
+    header.Stamp("TEXV", 5).Stamp("TEXI", 1).I32(9).U32(0);
+    header.I32(48).I32(36).I32(48).I32(36).I32(0);
+    header.Stamp("TEXB", 3).I32(1).I32(-1).I32(0);
+    files["/materials/a.tex.tex"] = header.Take();
+    const auto owner = ScriptOwner(1, R"JS(
+        export function init() { thisScene.createLayer({image: 'tinted.json', name: 'tinted'}); }
+    )JS");
+    Played run(Json::array({ owner }), std::move(files));
+    ASSERT_TRUE(run.ok());
+    ASSERT_EQ(run.rt().scriptErrorCount(), 0u);
+    const auto size = run.rt().NodeSize(run.rt().ResolveLayerName("tinted"));
+    EXPECT_FLOAT_EQ(size.x(), 48.0f);
+    EXPECT_FLOAT_EQ(size.y(), 36.0f);
 }
 
 TEST(ScriptMadeSolid, AColorAndSizeCreateAnIndependentCardBehindAStyledLabel)

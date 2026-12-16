@@ -319,7 +319,7 @@ accessor('alignment',
     if (st.alignment === undefined) st.alignment = n.alignment(st.key);
     return st.alignment;
   },
-  function (v) { var st = this[KEY]; st.alignment = String(v); n.setAlignment(st.key, st.alignment); });
+  function (v) { var st = this[KEY]; st.alignment = String(v); n.setAlignment(st.key, st.alignment, st.solid); });
 accessor('parallaxDepth',
   function () { var a = n.parallax(this[KEY].key); return new Vec2(a[0], a[1]); },
   function (v) { var a = vec2Parts(v); n.setParallax(this[KEY].key, a[0], a[1]); });
@@ -1018,11 +1018,18 @@ function unwrap(v) {
   if (v !== null && typeof v === 'object' && !isVecLike(v) && !Array.isArray(v) && 'value' in v) return v.value;
   return v;
 }
+// Scene files can supply a vector as an array or a wrapped value. Convert
+// at creation time, leaving ordinary per-frame vector writes on their fast path.
+function creationValue(value) {
+  var raw = unwrap(value);
+  if (!Array.isArray(raw)) return raw;
+  return { x: raw[0], y: raw[1], z: raw[2] };
+}
 function textConfig(cfg) {
   var body = unwrap(cfg.text);
   var out = { visible: true, text: body === undefined || body === null ? '' : String(body) };
   Object.keys(TEXT_KEY_KINDS).forEach(function (key) {
-    var raw = unwrap(cfg[key]);
+    var raw = creationValue(cfg[key]);
     if (raw === undefined || raw === null) return;
     var converted = TEXT_CONVERTERS[TEXT_KEY_KINDS[key]](raw);
     if (converted !== undefined) out[key] = converted;
@@ -1053,13 +1060,14 @@ function applyCreateOptions(layer, cfg, placed) {
     n.renameLayer(st.key, String(cfg.name));
   }
   if (cfg.size !== undefined && cfg.size !== null) {
-    var extent = vec2Parts(cfg.size);
+    var extent = vec2Parts(creationValue(cfg.size));
     n.setSize(st.key, extent[0], extent[1]);
   }
   (placed ? PLACED_OPTIONS : INDEPENDENT_OPTIONS).forEach(function (member) {
-    if (cfg[member] !== undefined && cfg[member] !== null) layer[member] = cfg[member];
+    var value = creationValue(cfg[member]);
+    if (value != null) layer[member] = value;
   });
-  var angles = placed ? undefined : cfg.angles;
+  var angles = placed ? undefined : creationValue(cfg.angles);
   if (angles != null) {
     var turn = vec3Parts(angles);
     n.setRotation(st.key, turn[0], turn[1], turn[2]);
@@ -1106,52 +1114,59 @@ function createModelData(configuration) {
 }
 
 var solidLayerModel = 'models/util/solidlayer.json';
+function solidConfiguration(cfg) {
+  if (cfg.color == null) return false;
+  return !['particle', 'light', 'sprite', 'camera', 'sound'].some(function (key) {
+    return cfg[key] != null;
+  });
+}
+function createModelLayer(supplied, options, creatorKey) {
+  var token = supplied;
+  if (supplied && typeof supplied.toConfigString === 'function') token = supplied.toConfigString();
+  if (typeof token !== 'number') throw new Error('Unable to create model layer');
+  var key = n.modelDataLayer(token, creatorKey, !!options.perspective,
+    options.castshadow === undefined ? true : !!options.castshadow,
+    options.solid === undefined ? true : !!options.solid, !!options.disablepropagation,
+    options.reflected !== false);
+  if (!key) throw new Error('Unable to create model layer');
+  return key;
+}
+function templateLayer(template, creatorKey, workshopId, cfg, solid) {
+  var key = createTemplate(template, creatorKey, workshopId, cfg);
+  if (!key) throw new Error('Unable to create layer: ' + template);
+  var layer = layerFor(key);
+  if (solid) layer[KEY].solid = true;
+  layer.template = template;
+  applyCreateOptions(layer, typeof cfg === 'string' ? {} : cfg, true);
+  return layer;
+}
 function createLayer(cfg, creatorKey, workshopId) {
-  if (cfg === undefined) cfg = solidLayerModel;
-  var template, key;
-  var model;
-  var options = {};
-  if (cfg !== null && typeof cfg === 'object' && modelDataKeys.has(cfg)) {
-    model = modelDataKeys.get(cfg);
-  } else if (typeof cfg === 'string') {
-    template = cfg;
-  } else if (cfg !== null && typeof cfg === 'object') {
-    options = cfg;
-    if (cfg.model !== undefined && cfg.model !== null) {
-      var supplied = cfg.model;
-      model = typeof supplied === 'number' ? supplied :
-        supplied && typeof supplied.toConfigString === 'function' ? supplied.toConfigString() : undefined;
-      if (typeof model !== 'number') throw new Error('Unable to create model layer');
-    } else if (cfg.image !== undefined && cfg.image !== null) template = String(cfg.image);
-    else if (cfg.text === undefined) {
-      if (cfg.color == null || cfg.particle != null || cfg.light != null ||
-          cfg.sprite != null || cfg.camera != null || cfg.sound != null)
-        throw new Error('Unable to create layer: ');
-      template = solidLayerModel;
-    }
-  } else {
-    throw new Error('Unable to create layer: ' + String(cfg));
-  }
-  if (model !== undefined) {
-    key = n.modelDataLayer(model, creatorKey, !!options.perspective,
-      options.castshadow === undefined ? true : !!options.castshadow,
-      options.solid === undefined ? true : !!options.solid, !!options.disablepropagation,
-      options.reflected !== false);
-    if (!key) throw new Error('Unable to create model layer');
-  } else if (template !== undefined) {
-    key = createTemplate(template, creatorKey, workshopId, cfg);
-    if (!key) throw new Error('Unable to create layer: ' + template);
-  } else {
-    key = n.createText(textConfig(options), creatorKey);
+  if (cfg === undefined) return templateLayer(solidLayerModel, creatorKey, workshopId, solidLayerModel, true);
+  if (typeof cfg === 'string') return templateLayer(cfg, creatorKey, workshopId, cfg, false);
+  if (cfg === null || typeof cfg !== 'object') throw new Error('Unable to create layer: ' + String(cfg));
+  var key;
+  if (modelDataKeys.has(cfg)) {
+    key = createModelLayer(modelDataKeys.get(cfg), {}, creatorKey);
+    cfg = {};
+  } else if (cfg.model != null) {
+    key = createModelLayer(cfg.model, cfg, creatorKey);
+  } else if (cfg.image != null) {
+    return templateLayer(String(cfg.image), creatorKey, workshopId, cfg, false);
+  } else if (cfg.text !== undefined) {
+    key = n.createText(textConfig(cfg), creatorKey);
     if (!key) throw new Error('Unable to create text layer');
+  } else if (solidConfiguration(cfg)) {
+    return templateLayer(solidLayerModel, creatorKey, workshopId, cfg, true);
+  } else {
+    throw new Error('Unable to create layer: ');
   }
   var layer = layerFor(key);
-  if (template !== undefined) layer.template = template;
-  applyCreateOptions(layer, options, template !== undefined);
+  applyCreateOptions(layer, cfg, false);
   return layer;
 }
 
 function placementLanes(value) {
+  value = creationValue(value);
   return value == null ? [undefined, undefined, undefined] : vec3Parts(value);
 }
 

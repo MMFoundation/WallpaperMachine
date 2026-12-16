@@ -2051,7 +2051,13 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         return JS_UNDEFINED;
     case kNative_alignment: return text(rt_ ? rt_->NodeAlignment(str(0)) : "center");
     case kNative_setAlignment:
-        if (rt_ != nullptr) rt_->SetNodeAlignment(str(0), str(1));
+        if (rt_ == nullptr) return JS_UNDEFINED;
+        if (flag(2)) {
+            const auto key = str(0);
+            rt_->SetNodeAnchorAlignment(key, str(1), rt_->NodeTranslate(key));
+        } else {
+            rt_->SetNodeAlignment(str(0), str(1));
+        }
         return JS_UNDEFINED;
     case kNative_textStyle: {
         if (rt_ == nullptr) return JS_UNDEFINED;

@@ -5793,16 +5793,15 @@ bool LoadLayerTemplate(const std::shared_ptr<Scene>& scene, fs::VFS& vfs,
 
     ParseContext lazy = MakeLazyParseContext(scene, vfs, *inputs);
     LazyShaderParseScope scope(inputs->index);
-    // A solid has no source texture. A template at the origin would otherwise
-    // have zero area and its copies could never be resized by the script.
-    if (asset->solid) {
-        entry["size"] = { 1, 1 };
-    } else if (asset->size_texture) {
+    if (asset->size_texture) {
         const auto& header = TextureHeaderOf(lazy, *asset->size_texture);
         const int32_t width  = header.mapWidth > 0 ? header.mapWidth : header.width;
         const int32_t height = header.mapHeight > 0 ? header.mapHeight : header.height;
         if (width > 0 && height > 0) entry["size"] = { width, height };
     }
+    // With no model extent or usable source texture, a solid at the origin
+    // would otherwise have zero area and its copies could never be resized.
+    if (asset->solid && !entry.contains("size")) entry["size"] = { 1, 1 };
     if (! LoadImageEntry(lazy, 0, entry, plan, inputs->general) || lazy.layers.empty()) {
         LOG_ERROR("createLayer: the template of '%s' could not be built", path.c_str());
         return false;

@@ -3639,13 +3639,12 @@ bool SceneRuntimeContext::SetNodeAlignment(std::string_view name, std::string al
     if (anchor.alignment == alignment) return true;
     const auto            before = AnchorDirection(anchor.alignment);
     if (before.x() == 0.0f && before.y() == 0.0f) {
-        // A newly created card takes an edge origin like an authored image.
-        // On an existing layer, changing alignment keeps its current edge in
-        // place and only subsequent changes in scale move the centre.
+        // A layer with no anchor: where it stands now is the origin, and scaling it from
+        // here keeps the named edge in place.
         anchor.origin       = found->second->Translate();
         anchor.scale        = found->second->Scale();
         anchor.base_scale   = found->second->Scale();
-        anchor.size_anchor  = m_script_created_layers.contains(key) && m_node_template_paths.contains(key);
+        anchor.size_anchor  = false;
     }
     anchor.alignment       = std::move(alignment);
     anchor.transform_dirty = true;
