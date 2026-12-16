@@ -1020,3 +1020,23 @@ TEST(StaticSubgraphCache, UnpinnedInteriorTargetIsSkippedWhenPinnedFrontierIsReu
     skip = RunFrame(cache, { moved, kStable, kStable });
     EXPECT_EQ(skip, (std::vector<uint8_t> { 1, 1, 0 }));
 }
+
+TEST(StaticSubgraphCache, UnreadSkippingHonorsExternalOutputsAndReadersWithoutTargets)
+{
+    StaticSubgraphCache cache;
+    cache.Compile(std::vector {
+        Pass("source"),
+        Pass("interior", { "source" }),
+        Pass("frontier", { "interior" }),
+        Pass("", { "source" }),
+    });
+    cache.SetTargetPinned(2, true, 1024);
+    cache.SetSkipUnreadCacheableTargets(true, { "interior" });
+    const auto frame = [&] { return RunFrame(cache, { kStable, kStable, kStable, kStable }); };
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 0, 0 }));
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 1, 0 }));
+    cache.SetSkipUnreadCacheableTargets(true);
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 1, 1, 0 }));
+    cache.SetSkipUnreadCacheableTargets(false);
+    EXPECT_EQ(frame(), (std::vector<uint8_t> { 0, 0, 1, 0 }));
+}

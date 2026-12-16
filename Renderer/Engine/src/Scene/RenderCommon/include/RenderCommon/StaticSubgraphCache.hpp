@@ -161,15 +161,15 @@ public:
     }
 
     /// Records that the caller secured an exclusive allocation for this target.
-    /// A cacheable target that is not pinned is never skipped, because the
-    /// render-target pool may hand its image to another key.
+    /// Unpinned targets cannot reuse pixels across frames because the pool
+    /// may hand the image to another key. Unread writes may still be omitted.
     void SetTargetPinned(std::size_t index, bool pinned, uint64_t bytes);
 
     /// When enabled, an unpinned cacheable target that is not an external output and not
     /// read from a previous frame is also skipped on frames where every pass that reads it
     /// is already skipped (e.g., because a downstream frontier target was reused).
     void SetSkipUnreadCacheableTargets(bool enabled,
-                                       std::unordered_set<std::string> external_outputs = {});
+                                       const std::unordered_set<std::string>& external_outputs = {});
 
     /// Decides which passes may be skipped this frame. `out_skip` must have one
     /// byte per pass, 1 meaning skip; entries are overwritten, never
@@ -207,6 +207,7 @@ private:
         std::vector<Input> inputs;
         uint32_t dynamic_reasons { 0 };
         bool cacheable { false };
+        bool external_output { false };
         bool sampled { false };
         bool cyclic { false };
         bool previous_input { false };
@@ -280,7 +281,6 @@ private:
     bool m_has_delayed_inputs { false };
     bool m_has_feedback_cycles { false };
     bool m_skip_unread_cacheable { false };
-    std::unordered_set<std::string> m_external_outputs;
 
     static constexpr std::size_t kNoTarget = static_cast<std::size_t>(-1);
 };

@@ -2829,7 +2829,6 @@ struct MetalRender::Impl
         const std::vector<uint8_t>& eligible, const std::vector<uint64_t>& target_bytes,
         const std::vector<uint8_t>& has_non_eligible_consumer,
         const std::vector<std::vector<std::size_t>>& upstream_by_writer);
-    void recordStaticSkippedPooledCopies();
     void releaseSceneOptimization();
     /// Rebuilds the copy plan, the target table and the reuse table for the
     /// current setting, at a frame boundary. Clears for targets that regain an
@@ -7139,7 +7138,7 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
         if (texture != nil) ++keys_per_image[(__bridge const void*)texture];
     }
 
-    auto                                        external_outputs = collectStaticExternalOutputs(scene);
+    const auto                                  external_outputs = collectStaticExternalOutputs(scene);
     const std::size_t                           target_count     = static_cache.TargetCount();
     std::vector<uint8_t>                        eligible(target_count, uint8_t { 0 });
     std::vector<uint64_t>                       target_bytes(target_count, 0);
@@ -7155,7 +7154,7 @@ void MetalRender::Impl::compileStaticCache(Scene& scene)
                                   has_non_eligible_consumer, upstream_by_writer);
 
     static_cache.SetSkipUnreadCacheableTargets(render::SceneOptimizationEnabled(),
-                                               std::move(external_outputs));
+                                               external_outputs);
     if (static_pinned_bytes != 0) {
         render::AdjustSceneOptimizationPinnedBytes(static_cast<int64_t>(static_pinned_bytes));
     }
@@ -7283,14 +7282,6 @@ void MetalRender::Impl::pinStaticTargetsFrontierFirst(
     }
 }
 
-void MetalRender::Impl::recordStaticSkippedPooledCopies()
-{
-    for (std::size_t i = 0; i < static_skip.size() && i < pooled_copy_at.size(); ++i) {
-        if (static_skip[i] == 0) continue;
-        if (pooled_copy_at[i].first < 0) continue;
-        pooled_skipped.push_back(pooled_copy_at[i]);
-    }
-}
 
 render::StaticPassSample MetalRender::Impl::frameSample(Scene& scene, std::size_t index) const
 {
@@ -7474,6 +7465,7 @@ bool MetalRender::Impl::planStaticSkips(Scene& scene, const uint8_t* uniform_bas
     if (static_skip.size() != descriptions.size()) {
         static_skip.assign(descriptions.size(), uint8_t { 0 });
     }
+    pooled_skipped.clear();
     std::fill(static_skip.begin(), static_skip.end(), uint8_t { 0 });
     if (! optimization_compiled || (!render::SceneOptimizationEnabled() && !static_cache.HasDelayedInputs()) ||
         static_cache.TargetCount() == 0) {
@@ -7529,10 +7521,15 @@ bool MetalRender::Impl::planStaticSkips(Scene& scene, const uint8_t* uniform_bas
     uint64_t executed = 0;
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
         if (descriptions[i].kind == MetalPassKind::Virtual) continue;
-        if (static_skip[i] != 0)
-            ++skipped;
-        else
+        if (static_skip[i] == 0) {
             ++executed;
+            continue;
+        }
+        ++skipped;
+        // A skipped copy never acquired its destination. Its last reader
+        // must not return that image to the pool a second time.
+        if (i < pooled_copy_at.size() && pooled_copy_at[i].first >= 0)
+            pooled_skipped.push_back(pooled_copy_at[i]);
     }
     render::RecordSceneOptimizationFrame(executed, skipped);
     return skipped != 0;
@@ -8756,8 +8753,6 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
             impl.forgetHiddenStale(texture);
         }
         impl.beginPooledTrades();
-        impl.pooled_skipped.clear();
-        impl.recordStaticSkippedPooledCopies();
         const auto abandon_frame = [&impl, &scene](std::string message) {
             // Its command buffer never runs, so every texture still holds what
             // it held when the frame began, and every name has to point back at
