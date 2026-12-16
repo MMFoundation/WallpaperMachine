@@ -85,7 +85,7 @@ function scriptObjectOf(layer, layerKey, animIndex, effectRef, animRef) {
   return animRef ? settingObjectOf(object, layer, animRef) : object;
 }
 
-function make(factory, kind, layerName, animIndex, effectRef, animRef, programId) {
+function make(factory, kind, layerName, animIndex, effectRef, animRef, programId, canSuspend) {
   var sp = {};
   var builder = makeBuilder(sp);
   // The layer the script belongs to: its key, or (a test's) name.
@@ -106,6 +106,7 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef, programId
                layerKey: layerKey, layer: layer, object: object, h: null, sp: sp, started: false,
                caps: 0, handledButton: false };
   hooks.scope = Object.create(null);
+  if (canSuspend) bindAsyncRegistrations(hooks.scope, scene, prog);
   Object.defineProperties(hooks.scope, {
     thisLayer: { get: function () { return (activeProgram || prog).layer; } },
     thisObject: { get: function () { return (activeProgram || prog).object; } }

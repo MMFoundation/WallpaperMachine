@@ -624,6 +624,41 @@ TEST(ScriptHost, ASharedListenerTimeoutRetiresItsOwnerAndLeavesTheTickerAlone)
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, IntervalsRegisteredAfterAwaitRetireWithTheirProgram)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto scene = engine.CreateSceneScriptProgram(*rt, R"js(
+        shared.calls = 0;
+        (async function () {
+            await Promise.resolve();
+            engine.setInterval(function () { shared.calls++; }, 1);
+            setInterval(function () { shared.calls++; }, 1);
+        })();
+        export function update() { throw new Error("retire"); }
+    )js", "owner", {}, {});
+    ASSERT_NE(scene, nullptr);
+    auto other = Start(engine, rt.get(), R"js(
+        shared.peerTicks = 0;
+        thisScene.on('update', function () { ++shared.peerTicks; });
+        export function update() { return shared.peerTicks; }
+    )js");
+    ASSERT_NE(other, nullptr);
+    for (int i = 1; i <= 5; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        scene->Tick(host);
+    }
+    ASSERT_FALSE(scene->Valid());
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.calls; }");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 4.0f);
+    EXPECT_FLOAT_EQ(Frame(*other, 1.0), 5.0f);
+}
+
 TEST(ScriptHost, ADisabledSceneStillDeliversAnotherProgramsDueTimer)
 {
     auto rt = MakeRuntime();

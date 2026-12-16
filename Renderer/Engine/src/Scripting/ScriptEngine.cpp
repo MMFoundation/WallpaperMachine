@@ -2776,7 +2776,8 @@ bool CreateProgram(ProgramCore& core, bool scene, const std::string& source, con
                    JS_NewInt32(e.ctx, animation_layer_index),
                    JS_NewStringLen(e.ctx, effect_reference.data(), effect_reference.size()),
                    JS_NewStringLen(e.ctx, animation_reference.data(), animation_reference.size()),
-                   JS_NewStringLen(e.ctx, core.guard.program_id.data(), core.guard.program_id.size()) },
+                   JS_NewStringLen(e.ctx, core.guard.program_id.data(), core.guard.program_id.size()),
+                   JS_NewBool(e.ctx, source.find("await") != std::string::npos) },
                  e.limits.creation_budget_ms, &record)) {
         return false;
     }

@@ -359,6 +359,29 @@ G.setInterval = engine.setInterval;
 G.clearTimeout = clearTimer;
 G.clearInterval = clearTimer;
 
+// Native await continuations do not go through Promise.prototype.then.
+// Keep registration scoped to the author even after its call has returned.
+function bindAsyncRegistrations(scope, scene, prog) {
+  function owned(register) {
+    return function (first, second) {
+      if (prog.disabled) return;
+      var previous = activeProgram;
+      activeProgram = prog;
+      try { return register(first, second); }
+      finally { activeProgram = previous; }
+    };
+  }
+  var local = Object.create(engine);
+  local.setTimeout = scope.setTimeout = owned(engine.setTimeout);
+  local.setInterval = scope.setInterval = owned(engine.setInterval);
+  local.on = owned(addListener);
+  // The scene proxy forwards assignments to the shared scene API. Keep this
+  // binding on the program's own facade, like its createLayer method.
+  Object.defineProperty(scene, 'on', { value: local.on, configurable: true, writable: true });
+  scope.scene = scene;
+  scope.engine = local;
+}
+
 // ---- shared, localStorage, console ----------------------------------------
 var shared = {
   STARTS_WITH: 0,
