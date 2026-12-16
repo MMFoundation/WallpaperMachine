@@ -392,6 +392,17 @@ function bindAsyncRegistrations(scope, scene, prog) {
   // The scene proxy forwards assignments to the shared scene API. Keep this
   // binding on the program's own facade, like its createLayer method.
   Object.defineProperty(scene, 'on', { value: on, configurable: true, writable: true });
+  // Bare scene.createLayer must still use the global placement rules, even
+  // after await. Only the registration method needs the suspended owner.
+  var sharedScene;
+  Object.defineProperty(scope, 'scene', {
+    get: function () {
+      if (activeProgram || G.scene !== sceneProxy) return G.scene;
+      if (!sharedScene) sharedScene = Object.create(sceneProxy, { on: { value: on } });
+      return sharedScene;
+    },
+    set: function (value) { G.scene = value; }
+  });
 }
 
 // ---- shared, localStorage, console ----------------------------------------

@@ -665,7 +665,7 @@ TEST(ScriptHost, AsyncRegistrationKeepsTheSharedSceneAndWorksWithFrozenEngineMet
     EXPECT_FLOAT_EQ(Frame(*next, 1.0), 1.0f);
 }
 
-TEST(ScriptHost, IntervalsRegisteredAfterAwaitRetireWithTheirProgram)
+TEST(ScriptHost, TimersAndListenersRegisteredAfterAwaitRetireWithTheirProgram)
 {
     auto rt = MakeRuntime();
     auto& engine = rt->scriptEngine();
@@ -678,6 +678,10 @@ TEST(ScriptHost, IntervalsRegisteredAfterAwaitRetireWithTheirProgram)
             await Promise.resolve();
             engine.setInterval(function () { shared.calls++; }, 1);
             setInterval(function () { shared.calls++; }, 1);
+            engine.on('update', function () { shared.calls++; });
+            thisScene.on('update', function () { shared.calls++; });
+            scene.on('update', function () { shared.calls++; });
+            shared.sameFactory = scene.createLayer === globalThis.scene.createLayer;
         })();
         export function update() { throw new Error("retire"); }
     )js", "owner", {}, {});
@@ -694,9 +698,9 @@ TEST(ScriptHost, IntervalsRegisteredAfterAwaitRetireWithTheirProgram)
         scene->Tick(host);
     }
     ASSERT_FALSE(scene->Valid());
-    auto probe = Start(engine, rt.get(), "export function update() { return shared.calls; }");
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.sameFactory ? shared.calls : -1; }");
     ASSERT_NE(probe, nullptr);
-    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 4.0f);
+    EXPECT_FLOAT_EQ(Frame(*probe, 1.0), 10.0f);
     EXPECT_FLOAT_EQ(Frame(*other, 1.0), 5.0f);
 }
 
