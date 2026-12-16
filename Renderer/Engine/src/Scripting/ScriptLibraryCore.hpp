@@ -156,6 +156,12 @@ function propertyFallback(name) {
 
 // ---- event listeners ------------------------------------------------------
 var listeners = Object.create(null);
+// Keep the host's callback records private when scripts customize built-ins.
+var appendCallback = Function.prototype.call.bind(Array.prototype.push);
+var findCallback = Function.prototype.call.bind(Array.prototype.indexOf);
+var removeCallback = Function.prototype.call.bind(Array.prototype.splice);
+var rememberTimer = Function.prototype.call.bind(WeakMap.prototype.set);
+var timerFor = Function.prototype.call.bind(WeakMap.prototype.get);
 var activeSharedCallback = null;
 function addListener(event, fn) {
   if (typeof event !== 'string' || typeof fn !== 'function') return;
@@ -168,7 +174,7 @@ function addListener(event, fn) {
     callback.fn = function (arg) { owner.handledButton = true; return fn(arg); };
   }
   if (event === 'update' && list.length === 0) n.updateListeners(true);
-  list.push(callback);
+  appendCallback(list, callback);
 }
 // A listener added while the list runs is first called by the next run; a
 // throwing listener ends this run (the caller reports it once).
@@ -184,8 +190,8 @@ function runListeners(event, arg) {
 }
 function removeUpdateListener(cb) {
   var list = listeners.update;
-  var index = list.indexOf(cb);
-  if (index >= 0) list.splice(index, 1);
+  var index = findCallback(list, cb);
+  if (index >= 0) removeCallback(list, index, 1);
   if (!list.length) n.updateListeners(false);
 }
 // A QuickJS budget interrupt skips the JS catch and finally handlers.
@@ -265,15 +271,15 @@ function addTimer(fn, delay, repeat) {
   if (!(ms > 0)) ms = 0;
   var seconds = ms / 1000;
   var timer = { fn: fn, program: activeProgram, timer: true, timeouts: 0, due: sceneTime + seconds, period: seconds, repeat: repeat && ms > 0, dead: false };
-  timers.push(timer);
+  appendCallback(timers, timer);
   if (!(timer.due >= toldDue)) tellHost();
   var cancel = function () { timer.dead = true; };
-  cancelers.set(cancel, timer);
+  rememberTimer(cancelers, cancel, timer);
   return cancel;
 }
 function clearTimer(handle) {
   if (typeof handle !== 'function') return;
-  var timer = cancelers.get(handle);
+  var timer = timerFor(cancelers, handle);
   if (timer !== undefined) timer.dead = true;
 }
 function disableProgram(prog) {

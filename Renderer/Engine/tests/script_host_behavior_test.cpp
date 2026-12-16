@@ -624,6 +624,33 @@ TEST(ScriptHost, ASharedListenerTimeoutRetiresItsOwnerAndLeavesTheTickerAlone)
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, ADisabledSceneStillDeliversAnotherProgramsDueTimer)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    auto limits = engine.Limits();
+    limits.max_consecutive_errors = 2;
+    engine.SetLimits(limits);
+    auto owner = Start(engine, rt.get(), R"js(
+        shared.timer = 0;
+        engine.setTimeout(function () { ++shared.timer; }, 200);
+    )js");
+    auto scene = engine.CreateSceneScriptProgram(*rt,
+        "export function update() { throw new Error('broken'); }", "ticker", {}, {});
+    ASSERT_NE(owner, nullptr);
+    ASSERT_NE(scene, nullptr);
+    scene->Tick({});
+    scene->Tick({});
+    ASSERT_FALSE(scene->Valid());
+    ScriptHostContext later {};
+    later.runtime_seconds = 0.5;
+    scene->Tick(later);
+    // Read at an earlier clock so the probe itself cannot deliver the timer.
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.timer; }");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_FLOAT_EQ(Frame(*probe, 0.0), 1.0f);
+}
+
 TEST(ScriptHost, ARepeatingTimerCannotExhaustAnotherProgramsTickForever)
 {
     auto rt = MakeRuntime();

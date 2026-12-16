@@ -189,7 +189,6 @@ function startScene(prog) {
 }
 
 function tickScene(prog) {
-  if (prog.disabled) { runUpdateListeners(); return; }
   refreshAudio();
   runTimers();
   guard('update', prog, undefined);

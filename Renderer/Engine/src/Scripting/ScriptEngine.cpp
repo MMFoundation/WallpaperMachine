@@ -3136,9 +3136,11 @@ void SceneScriptProgram::Tick(const ScriptHostContext& host_context) {
     if (! m_state->valid) return;
     // A scene tick also delivers property scripts' update listeners. A disabled
     // program's own handler is guarded in JS, but other owners still get their turn.
-    if (m_state->guard.disabled && ! m_state->engine->has_update_listeners) return;
     auto&     core = *m_state;
     auto&     e    = *core.engine;
+    if (core.guard.disabled) {
+        if (!e.has_update_listeners && host_context.runtime_seconds < e.timer_due) return;
+    }
     CallScope scope(e, core.runtime, e.limits.call_budget_ms);
     e.RefreshHost(host_context);
     e.Call(&core.guard, "update", kLibTickScene, { core.Prog() }, e.limits.call_budget_ms);
