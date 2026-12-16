@@ -835,6 +835,60 @@ TEST(ScriptHost, ACallbackWithoutItsRequestedRetryBudgetDoesNotTakeASecondStrike
     EXPECT_EQ(rt->scriptErrorCount(), 3u);
 }
 
+TEST(ScriptHost, AnAlternatingIntervalCannotStarveALaterRetry)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    ASSERT_NO_FATAL_FAILURE(InstallSharedBudgetWork(*rt));
+    auto early = Start(engine, rt.get(), R"js(
+        let n = 0;
+        engine.setInterval(function () { shared.spend(++n % 2 ? 0 : 3); }, 1);
+    )js", "early");
+    auto late = Start(engine, rt.get(),
+        "engine.setInterval(function () { shared.spend(3); }, 1);", "late");
+    auto scene = engine.CreateSceneScriptProgram(*rt,
+        "shared.steps = 0; export function update() { ++shared.steps; }", "ticker", {}, {});
+    ASSERT_NE(early, nullptr);
+    ASSERT_NE(late, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 1; i <= 12; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        scene->Tick(host);
+    }
+    EXPECT_TRUE(early->Valid());
+    EXPECT_FALSE(late->Valid());
+    auto probe = Start(engine, rt.get(), "export function update() { return shared.steps; }");
+    ASSERT_NE(probe, nullptr);
+    EXPECT_GT(Frame(*probe, 0.0), 0.0f);
+}
+
+TEST(ScriptHost, AThrowingTimerFormatsItsErrorBeforeAnotherTimerSpendsTheBudget)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    ASSERT_NO_FATAL_FAILURE(InstallSharedBudgetWork(*rt));
+    auto early = Start(engine, rt.get(), R"js(
+        engine.setInterval(function () {
+            throw {get message() { shared.spend(0.5); return "early"; }};
+        }, 1);
+    )js", "early");
+    auto late = Start(engine, rt.get(),
+        "engine.setInterval(function () { shared.spend(1); }, 1);", "late");
+    auto scene = engine.CreateSceneScriptProgram(*rt, "export function update() {}", "ticker", {}, {});
+    ASSERT_NE(early, nullptr);
+    ASSERT_NE(late, nullptr);
+    ASSERT_NE(scene, nullptr);
+    for (int i = 1; i <= 4; ++i) {
+        ScriptHostContext host {};
+        host.runtime_seconds = i * kFrame;
+        scene->Tick(host);
+    }
+    EXPECT_TRUE(early->Valid());
+    EXPECT_TRUE(late->Valid());
+    EXPECT_TRUE(scene->Valid());
+}
+
 TEST(ScriptHost, AnInterruptedListenerDoesNotHideASuccessfulDirectUpdate)
 {
     auto rt = MakeRuntime();

@@ -191,7 +191,7 @@ function startScene(prog) {
 
 function tickScene(prog) {
   refreshAudio();
-  runTimers();
+  runTimers(true);
   guard('update', prog, undefined);
   runUpdateListeners();
 }
