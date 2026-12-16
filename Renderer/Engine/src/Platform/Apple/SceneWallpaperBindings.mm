@@ -1453,7 +1453,9 @@ extern "C" bool owe_scene_display_framing_enabled(void)
 
 extern "C" void owe_set_scene_texture_compression_enabled(bool enabled)
 {
+    if (wallpaper::metal::MetalSceneTextureCompressionEnabled() == enabled) return;
     wallpaper::metal::SetMetalSceneTextureCompressionEnabled(enabled);
+    wallpaper::SceneWallpaper::requestFramesForSettingsChange();
 }
 
 extern "C" bool owe_scene_texture_compression_enabled(void)

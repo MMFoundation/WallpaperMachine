@@ -3,7 +3,7 @@ import XCTest
 @testable import WallpaperMachine
 
 /// The energy readout compares the figure before a quality change with the one after it, so each of
-/// the sixteen settings that change how much rendering work runs restarts the monitor's window once
+/// the settings that change how much rendering work runs restarts the monitor's window once
 /// the engine accepted it, and nothing else does. Replaces `WebPanelEnergyUsageTests` (the
 /// visibility half of it is `PanelControllerTests.testEnergySamplingRunsOnlyWhileSettingsIsVisible`).
 @MainActor
@@ -43,9 +43,9 @@ final class PanelEnergyRestartTests: PanelTestCase {
     case .globalColorAdjustments: try await controller.setSwitch(.globalColorAdjustments, to: true)
     case .sceneOptimization: try await controller.setSceneOptimization(false)
     case .sceneOnDemand: try await controller.setSceneOnDemand(true)
-    case .sceneVideoPlaneSampling: try await controller.setSceneVideoPlaneSampling(true)
-    case .sceneDisplayFraming: try await controller.setSceneDisplayFraming(true)
-    case .sceneTextureCompression: try await controller.setSceneTextureCompression(true)
+    case .sceneVideoPlaneSampling, .sceneDisplayFraming, .sceneTextureCompression:
+      let key = try XCTUnwrap(SettingsSwitchKey(rawValue: setting.rawValue))
+      try await controller.setSwitch(key, to: true)
     case .sceneResolution: try await controller.setSceneResolution(.canvas)
     case .sceneMSAA: try await controller.setSceneMSAA(.x4)
     case .sceneShadows: try await controller.setSceneShadows(.ultra)

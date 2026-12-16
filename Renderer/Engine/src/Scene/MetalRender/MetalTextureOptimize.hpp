@@ -31,6 +31,7 @@ struct StaticImagePrepContext
     uint32_t                                 output_height { 0 };
     bool                                     is_sprite { false };
     std::string_view                         cache_root;
+    bool                                     compress { false };
 };
 
 struct StaticImagePrepResult
@@ -41,8 +42,10 @@ struct StaticImagePrepResult
 };
 
 bool EffectiveSceneTextureCompressionEnabled();
+bool Trim2DMipmapsEnabled();
 
 bool IsAstcCandidateKey(std::string_view key);
+bool MayChangeCompression(std::string_view key, id<MTLTexture> texture);
 
 std::filesystem::path AstcDiskCachePath(const Image::Slot& slot, std::string_view cache_root);
 

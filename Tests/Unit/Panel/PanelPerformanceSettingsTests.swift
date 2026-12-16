@@ -280,7 +280,10 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
         "Lossy ASTC compression ships off")
       XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
 
+      var posterRefreshes = 0
+      panel.store.onSceneTextureCompressionChanged = { posterRefreshes += 1 }
       try await controller.setSwitch(.sceneTextureCompression, to: true)
+      XCTAssertEqual(posterRefreshes, 1)
       XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true])
       XCTAssertTrue(
         controller.isSwitchOn(.sceneTextureCompression),
@@ -292,6 +295,7 @@ final class PanelPerformanceSettingsTests: PanelTestCase {
 
       try await controller.setSwitch(.sceneTextureCompression, to: false)
       XCTAssertEqual(bridge.sceneTextureCompressionCalls, [true, false])
+      XCTAssertEqual(posterRefreshes, 2)
       XCTAssertFalse(controller.isSwitchOn(.sceneTextureCompression))
     }
   }

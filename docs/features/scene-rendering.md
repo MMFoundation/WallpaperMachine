@@ -2750,10 +2750,11 @@ limit, and loose images, videos, sprite atlases, multi-slot images and unknown
 encoded containers keep their original loading behavior. It is a texture-residency
 reduction, not a fixed ceiling on total process memory.
 
-When **Display** resolution mode (`SceneResolution::Display`) runs on Native Metal,
-plain 2D orthographic textures whose world-to-pixel scale keeps them near or above
-native size automatically trim unused lower mip levels without altering rendered output
-(`WALLPAPER_MACHINE_TRIM_2D_MIPMAPS=0` disables).
+Native Metal keeps all authored mip levels by default. For measurements,
+`WALLPAPER_MACHINE_TRIM_2D_MIPMAPS=1` estimates the footprint of static orthographic
+cards at **Display** resolution. It retains both levels used for linear filtering
+at fractional scales. A custom shader can sample a smaller region or choose its
+own LOD, so this experimental estimate can change the image.
 
 When **Compress scene textures (ASTC)** (`experimental.scene_texture_compression` in
 `config.toml`, off by default) is enabled on Apple Silicon (`MTLGPUFamilyApple2`),

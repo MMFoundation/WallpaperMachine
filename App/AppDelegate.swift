@@ -488,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Mission Control shows the desktop picture, so a wallpaper moved on a display needs
             // it retaken; the sync coalesces requests that arrive close together.
             store.onDisplayFramingChanged = { [weak self] _, _ in self?.schedulePosterRefresh() }
+            store.onSceneTextureCompressionChanged = { [weak self] in self?.schedulePosterRefresh() }
             store.onGlobalColorsChanged = { [weak self] in
                 self?.previewWindow?.session.globalColorsDidChange()
                 self?.schedulePosterRefresh()

@@ -1294,85 +1294,45 @@ async fn display_framing_defaults_off_and_survives_a_restart() {
 async fn texture_compression_defaults_off_and_survives_a_restart() {
     let temp = tempfile::tempdir().unwrap();
     let store = crate::config::ConfigStore::open(temp.path().to_path_buf());
+    let open = |engine: &FakeEngineFacade| {
+        BridgeBuilder::new(engine.clone()).with_config_store(store.clone()).build().unwrap()
+    };
     let engine = FakeEngineFacade::default();
-    let bridge = BridgeBuilder::new(engine.clone())
-        .with_config_store(store.clone())
-        .build()
-        .unwrap();
-
-    assert!(
-        !bridge
-            .settings_snapshot()
-            .await
-            .unwrap()
-            .scene_texture_compression_enabled,
-        "lossy texture compression is opted into"
-    );
+    let bridge = open(&engine);
+    assert!(!bridge.settings_snapshot().await.unwrap().scene_texture_compression_enabled);
     bridge.bootstrap().await.unwrap();
-    assert_eq!(
-        engine.scene_texture_compression_calls().last().copied(),
-        Some(false),
-        "the renderer is told the saved default before anything opens"
-    );
+    assert_eq!(engine.scene_texture_compression_calls().last(), Some(&false));
 
-    let rendered = engine.rendered_scenes().len();
-    let snapshot = bridge
-        .set_scene_texture_compression_enabled(true)
-        .await
-        .unwrap()
-        .settings;
+    let snapshot = bridge.set_scene_texture_compression_enabled(true).await.unwrap().settings;
     assert!(snapshot.scene_texture_compression_enabled);
-    assert!(
-        !snapshot.scene_video_plane_sampling_enabled && !snapshot.scene_display_framing_enabled,
-        "one experimental switch does not turn another on"
-    );
-    assert_eq!(
-        engine.scene_texture_compression_calls().last().copied(),
-        Some(true),
-        "the renderer is told directly; a running scene refreshes static textures on its next draw"
-    );
-    assert_eq!(
-        engine.rendered_scenes().len(),
-        rendered,
-        "changing it must not reopen, reparse or restart anything"
-    );
-
+    assert!(!snapshot.scene_video_plane_sampling_enabled && !snapshot.scene_display_framing_enabled);
+    assert_eq!(engine.scene_texture_compression_calls().last(), Some(&true));
     drop(bridge);
-    let restarted_engine = FakeEngineFacade::default();
-    let restarted = BridgeBuilder::new(restarted_engine.clone())
-        .with_config_store(store)
-        .build()
-        .unwrap();
-    assert!(
-        restarted
-            .settings_snapshot()
-            .await
-            .unwrap()
-            .scene_texture_compression_enabled
-    );
-    restarted.bootstrap().await.unwrap();
-    assert_eq!(
-        restarted_engine
-            .scene_texture_compression_calls()
-            .last()
-            .copied(),
-        Some(true),
-        "a process-wide renderer switch lives in C, so a saved opt-in has to be pushed back in"
-    );
 
-    let snapshot = restarted
-        .set_scene_texture_compression_enabled(false)
-        .await
-        .unwrap()
-        .settings;
-    assert!(!snapshot.scene_texture_compression_enabled);
-    assert_eq!(
-        restarted_engine
-            .scene_texture_compression_calls()
-            .last()
-            .copied(),
-        Some(false)
-    );
+    let next = FakeEngineFacade::default();
+    let reopened = open(&next);
+    assert!(reopened.settings_snapshot().await.unwrap().scene_texture_compression_enabled);
+    reopened.bootstrap().await.unwrap();
+    assert_eq!(next.scene_texture_compression_calls().last(), Some(&true));
+}
+
+#[tokio::test]
+async fn texture_compression_changes_never_reopen_the_running_scene() {
+    let engine = FakeEngineFacade::default();
+    engine.set_snapshot(vec![display_snapshot(7)]);
+    let bridge = BridgeBuilder::new(engine.clone())
+        .with_state(crate::actor::state::BridgeActorState::default()).build().unwrap();
+    bridge.inject_scene_wallpaper_config_for_test("100", "Scene").await;
+    bridge.set_display_config_enabled("100".into(), "7".into(), true).await.unwrap();
+    bridge.apply_wallpaper_options("100".into(), true).await.unwrap();
+    assert_eq!(engine.rendered_scenes().len(), 1);
+    let reconciles = engine.reconcile_call_count();
+    for enabled in [true, false] {
+        let snapshot = bridge.set_scene_texture_compression_enabled(enabled).await.unwrap().settings;
+        assert_eq!(snapshot.scene_texture_compression_enabled, enabled);
+        assert_eq!(engine.scene_texture_compression_calls().last(), Some(&enabled));
+        assert_eq!(engine.reconcile_call_count(), reconciles);
+    }
 }
 
 #[tokio::test]

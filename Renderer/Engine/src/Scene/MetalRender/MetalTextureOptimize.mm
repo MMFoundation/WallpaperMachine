@@ -47,18 +47,6 @@ struct Extent2DFloat
     double height { 0.0 };
 };
 
-bool EnvEnabled(const char* name)
-{
-    const char* value = std::getenv(name);
-    return value == nullptr || std::string_view(value) != "0";
-}
-
-bool Trim2DMipmapsEnabled()
-{
-    static const bool enabled = EnvEnabled("WALLPAPER_MACHINE_TRIM_2D_MIPMAPS");
-    return enabled;
-}
-
 std::atomic<bool> g_scene_texture_compression { false };
 
 int EnvTriState(const char* name)
@@ -91,15 +79,22 @@ ImageDataPtr AllocateTextureStagingBytes(std::size_t bytes)
     return ImageDataPtr(new (std::nothrow) uint8_t[bytes], [](uint8_t* ptr) { delete[] ptr; });
 }
 
-bool HasValidRgba8Base(const Image::Slot& slot)
+bool HasValidRgba8Mips(const Image::Slot& slot)
 {
     if (slot.depth > 1 || slot.mipmaps.empty()) return false;
     if (slot.width <= 0 || slot.height <= 0) return false;
-    const auto& base = slot.mipmaps[0];
-    if (base.data == nullptr || base.width != slot.width) return false;
-    if (base.height != slot.height) return false;
-    const std::size_t min_bytes = static_cast<std::size_t>(slot.width) * slot.height * 4u;
-    return base.size >= static_cast<isize>(min_bytes);
+    auto width = slot.width;
+    auto height = slot.height;
+    for (const auto& level : slot.mipmaps) {
+        if (!level.data || level.depth > 1) return false;
+        if (level.width != width || level.height != height) return false;
+        const auto bytes = static_cast<std::size_t>(width) * height * 4u;
+        if (level.size < 0 || static_cast<std::size_t>(level.size) < bytes) return false;
+        if (width == 1 && height == 1) return &level == &slot.mipmaps.back();
+        width = std::max(1, width / 2);
+        height = std::max(1, height / 2);
+    }
+    return true;
 }
 
 #ifdef __APPLE__
@@ -356,6 +351,7 @@ bool WriteAstcTempFile(const std::filesystem::path& tmp, const Image::Slot& astc
         out.write(reinterpret_cast<const char*>(lvl.data.get()),
                   static_cast<std::streamsize>(lvl.size));
     }
+    out.close();
     return out.good();
 }
 
@@ -365,8 +361,11 @@ void WriteAstcDiskCache(const std::filesystem::path& path, const Image::Slot& as
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     if (ec) return;
-    const auto tmp =
-        path.parent_path() / (path.filename().string() + ".tmp." + std::to_string(getpid()));
+    // Different display queues may encode the same source concurrently.
+    static std::atomic<uint64_t> serial { 0 };
+    auto tmp = path;
+    tmp += ".tmp." + std::to_string(getpid()) + "." +
+           std::to_string(serial.fetch_add(1, std::memory_order_relaxed));
     if (! WriteAstcTempFile(tmp, astc_slot)) {
         std::filesystem::remove(tmp, ec);
         return;
@@ -386,7 +385,7 @@ bool EncodeAllMipsToAstc(const std::vector<ImageData>& src, std::vector<ImageDat
 
 bool CompressRgba8SlotToAstc4x4(Image::Slot& slot, std::string_view cache_root)
 {
-    if (! HasValidRgba8Base(slot)) return false;
+    if (! HasValidRgba8Mips(slot)) return false;
     const auto             cache_path = AstcDiskCachePath(slot, cache_root);
     std::vector<ImageData> encoded;
     if (TryReadAstcDiskCache(cache_path, slot, encoded)) {
@@ -519,9 +518,9 @@ std::optional<double> PassProjectedTexelRatio(const StaticImagePrepContext& ctx,
 
 std::size_t MipCountForProjectedRatio(double min_ratio, std::size_t current_levels)
 {
-    if (min_ratio >= 0.85) return 1u;
-    if (min_ratio >= 0.45) return std::min<std::size_t>(current_levels, 2u);
-    if (min_ratio >= 0.22) return std::min<std::size_t>(current_levels, 3u);
+    if (min_ratio >= 1.0) return 1u;
+    if (min_ratio >= 0.5) return std::min<std::size_t>(current_levels, 2u);
+    if (min_ratio >= 0.25) return std::min<std::size_t>(current_levels, 3u);
     return current_levels;
 }
 
@@ -534,18 +533,18 @@ bool PassSamplesKey(const ScenePassDescription& desc, std::string_view key)
 
 bool AstcEnvironmentAllows(const StaticImagePrepContext& ctx)
 {
-    if (! EffectiveSceneTextureCompressionEnabled()) return false;
+    if (! ctx.compress) return false;
     return ctx.device != nil && [ctx.device supportsFamily:MTLGPUFamilyApple2];
 }
 
-bool AstcFormatAndSizeAllows(std::string_view key, const Image::Slot& slot,
+bool AstcFormatAndSizeAllows(std::string_view key, int64_t width, int64_t height,
                              MTLPixelFormat format)
 {
     if (format != MTLPixelFormatRGBA8Unorm && format != MTLPixelFormatRGBA8Unorm_sRGB) {
         return false;
     }
-    if (slot.width < 256 || slot.height < 256) return false;
-    const int64_t area = static_cast<int64_t>(slot.width) * static_cast<int64_t>(slot.height);
+    if (width < 256 || height < 256) return false;
+    const int64_t area = width * height;
     return area >= 512LL * 512LL && IsAstcCandidateKey(key);
 }
 
@@ -567,11 +566,19 @@ void TryAstcCompressSlot(const StaticImagePrepContext& ctx, Image::Slot& slot,
                          StaticImagePrepResult& result)
 {
     if (! AstcEnvironmentAllows(ctx)) return;
-    if (! AstcFormatAndSizeAllows(ctx.key, slot, result.format)) return;
+    if (! AstcFormatAndSizeAllows(ctx.key, slot.width, slot.height, result.format)) return;
     (void)TryEncodeAstcSlot(ctx.device, slot, result.format, ctx.cache_root, slot, result);
 }
 
 } // namespace
+
+bool Trim2DMipmapsEnabled()
+{
+    // Geometry alone cannot guarantee the LOD of authored shaders, or how
+    // large the original texture will be after a surface resize.
+    static const bool enabled = EnvTriState("WALLPAPER_MACHINE_TRIM_2D_MIPMAPS") == 1;
+    return enabled;
+}
 
 void SetMetalSceneTextureCompressionEnabled(bool enabled)
 {
@@ -587,6 +594,14 @@ bool EffectiveSceneTextureCompressionEnabled()
 {
     const int forced = AstcOverrideSwitch().load(std::memory_order_relaxed);
     return forced >= 0 ? forced == 1 : g_scene_texture_compression.load(std::memory_order_relaxed);
+}
+
+bool MayChangeCompression(std::string_view key, id<MTLTexture> texture)
+{
+    if (texture == nil || texture.textureType != MTLTextureType2D) return false;
+    if (texture.pixelFormat == MTLPixelFormatASTC_4x4_LDR ||
+        texture.pixelFormat == MTLPixelFormatASTC_4x4_sRGB) return true;
+    return AstcFormatAndSizeAllows(key, texture.width, texture.height, texture.pixelFormat);
 }
 
 bool IsAstcCandidateKey(std::string_view key)

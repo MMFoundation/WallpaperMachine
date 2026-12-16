@@ -57,12 +57,22 @@ extension PanelController {
     case .metalFXUpscaling: store.settingsSnapshot.metalfxUpscalingEnabled
     case .sceneOptimization: store.settingsSnapshot.sceneOptimizationEnabled
     case .sceneOnDemand: store.settingsSnapshot.sceneOnDemandEnabled
-    case .sceneVideoPlaneSampling: store.settingsSnapshot.sceneVideoPlaneSamplingEnabled
-    case .sceneDisplayFraming: store.settingsSnapshot.sceneDisplayFramingEnabled
-    case .sceneTextureCompression: store.settingsSnapshot.sceneTextureCompressionEnabled
+    case .sceneVideoPlaneSampling, .sceneDisplayFraming, .sceneTextureCompression:
+      sceneExperiment(key).enabled
     case .sceneReflections: store.settingsSnapshot.sceneQuality.reflections
     case .desktopWallpapers: automationState(for: targetDisplayID).usesSpaces
     case .translateWorkshopSearches: searchTranslation.isEnabled
+    }
+  }
+
+  /// Keep each experimental renderer switch paired with the setter of the same preference.
+  private func sceneExperiment(_ key: SettingsSwitchKey) -> (enabled: Bool, set: (Bool) async throws -> Void) {
+    let settings = store.settingsSnapshot
+    switch key {
+    case .sceneVideoPlaneSampling: return (settings.sceneVideoPlaneSamplingEnabled, setSceneVideoPlaneSampling)
+    case .sceneDisplayFraming: return (settings.sceneDisplayFramingEnabled, setSceneDisplayFraming)
+    case .sceneTextureCompression: return (settings.sceneTextureCompressionEnabled, setSceneTextureCompression)
+    default: preconditionFailure("Expected a scene experiment")
     }
   }
 
@@ -116,9 +126,8 @@ extension PanelController {
     case .sceneOptimization: try await setSceneOptimization(on)
     case .sceneOnDemand: try await setSceneOnDemand(on)
     case .desktopWallpapers: try await setDesktopWallpapers(on, display: targetDisplayID)
-    case .sceneVideoPlaneSampling: try await setSceneVideoPlaneSampling(on)
-    case .sceneDisplayFraming: try await setSceneDisplayFraming(on)
-    case .sceneTextureCompression: try await setSceneTextureCompression(on)
+    case .sceneVideoPlaneSampling, .sceneDisplayFraming, .sceneTextureCompression:
+      try await sceneExperiment(key).set(on)
     case .sceneReflections: try await setSceneReflections(on)
     case .translateWorkshopSearches: try await setTranslatesWorkshopSearches(on)
     }

@@ -1552,8 +1552,9 @@ levels under `<archive_root>/astc4x4-v2`. This cuts the GPU memory held by those
 textures to a quarter while keeping the display resolution and render targets untouched.
 Because `ASTC 4×4` is block-compressed lossy encoding, very fine lines or saturated
 color edges can differ slightly when inspected closely, which is why the setting ships
-off. Running scenes refresh their static textures in place at the next draw when the
-switch is toggled, without recompiling the scene graph. `WALLPAPER_MACHINE_ASTC_TEXTURES=1`
+off. Changing the setting wakes an idle scene once. Running scenes replace eligible
+textures in place without recompiling the graph. Paused scenes take the change
+when they resume. `WALLPAPER_MACHINE_ASTC_TEXTURES=1`
 or `=0` overrides the setting for a comparison in one build.
 
 ## Background work only while it has a consumer

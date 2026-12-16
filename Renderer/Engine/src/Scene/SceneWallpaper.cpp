@@ -62,6 +62,7 @@
 #include <future>
 #include <limits>
 #include <mutex>
+#include <unordered_set>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -171,6 +172,26 @@ void UnpackPointer(uint64_t bits, float& x, float& y) {
 namespace wallpaper
 {
 class RenderHandler;
+
+namespace {
+struct SceneClocks {
+    std::mutex mutex;
+    std::unordered_set<FrameTimer*> active;
+};
+
+SceneClocks& RegisteredClocks() {
+    static SceneClocks clocks;
+    return clocks;
+}
+}
+
+void SceneWallpaper::requestFramesForSettingsChange() {
+    auto& clocks = RegisteredClocks();
+    // The same lock guards removal before a timer is destroyed. RequestFrame
+    // only posts a wake, so no scene callbacks run under this lock.
+    std::scoped_lock lock(clocks.mutex);
+    for (auto* timer : clocks.active) timer->RequestFrame();
+}
 
 class MainHandler : public looper::Handler {
 public:
@@ -384,8 +405,16 @@ public:
             m_content_wake->timer = &frame_timer;
         }
         publishPauseReasons();
+        auto& clocks = RegisteredClocks();
+        std::scoped_lock lock(clocks.mutex);
+        clocks.active.insert(&frame_timer);
     }
     virtual ~RenderHandler() {
+        {
+            auto& clocks = RegisteredClocks();
+            std::scoped_lock lock(clocks.mutex);
+            clocks.active.erase(&frame_timer);
+        }
         // Before anything else: the host's poster hook can post to this
         // handler from a notification thread, and it must stop being able to
         // while the members it would reach are still alive. A scene's text

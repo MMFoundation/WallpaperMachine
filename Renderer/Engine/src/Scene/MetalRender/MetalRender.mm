@@ -2893,6 +2893,9 @@ struct MetalRender::Impl
                                   id<MTLSamplerState>* sampler_out, int image_slot = -1);
     id<MTLTexture> importStaticImage(Scene& scene, const std::string& key,
                                      id<MTLSamplerState>* sampler_out, int image_slot);
+    using StaticSlots = std::vector<id<MTLTexture>>;
+    StaticSlots loadStaticSlots(Scene& scene, const std::string& key,
+                                id<MTLSamplerState>* sampler_out, bool compress);
     void           clearImageCaches();
     void           refreshStaticImagesForCompressionChange(Scene& scene, bool enabled);
     void           refreshTargetMipLevels(Scene& scene) const;
@@ -3778,13 +3781,20 @@ void MetalRender::Impl::clearImageCaches()
 
 void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bool enabled)
 {
+    // Never evict a valid texture until its replacement is available. In
+    // particular, a sheet or a failed cookie import is not a compression target.
+    for (auto& [key, slots] : images) {
+        if (slots.size() != 1 || !metal::MayChangeCompression(key, slots.front())) continue;
+        const auto found = scene.textures.find(key);
+        if (found != scene.textures.end() && found->second.isSprite) continue;
+        auto replacement = loadStaticSlots(scene, key, nullptr, enabled);
+        if (replacement.size() == 1) slots.swap(replacement);
+    }
     texture_compression_applied = enabled;
-    images.clear();
-    cookie_sources_ready = cookie_binding_ready = false;
-    bound_cookie_light = nullptr;
-    light_cookie_texture = nil;
-    light_cookie_sampler = nil;
-    if (! scene.lights.empty()) prepareLightCookies(scene);
+    if (cookie_sources_ready) {
+        cookie_binding_ready = false;
+        refreshLightCookie(scene);
+    }
     static_cache.InvalidateAll();
     present_gate.Invalidate();
 }
@@ -3793,16 +3803,29 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
                                                     id<MTLSamplerState>* sampler_out,
                                                     int                  image_slot)
 {
+    auto loaded = loadStaticSlots(scene, key, sampler_out, texture_compression_applied);
+    if (loaded.empty()) return nil;
+    const auto& slots = images.emplace(key, std::move(loaded)).first->second;
+    if (image_slot < 0 || static_cast<std::size_t>(image_slot) >= slots.size()) {
+        return slots.front();
+    }
+    return slots[static_cast<std::size_t>(image_slot)];
+}
+
+MetalRender::Impl::StaticSlots MetalRender::Impl::loadStaticSlots(
+    Scene& scene, const std::string& key, id<MTLSamplerState>* sampler_out, bool compress)
+{
+    if (!scene.imageParser) return {};
     auto parsed = scene.imageParser->Parse(key);
-    if (parsed == nullptr || parsed->slots.empty()) return nil;
-    if (parsed->slots.front().mipmaps.empty()) return nil;
+    if (parsed == nullptr || parsed->slots.empty()) return {};
+    if (parsed->slots.front().mipmaps.empty()) return {};
 
     MTLPixelFormat format {};
     uint32_t       bytes_per_pixel = 0;
     uint32_t       block_bytes     = 0;
     if (! ToMetalImageFormat(parsed->header.format, device.supportsBCTextureCompression, format,
                              bytes_per_pixel, block_bytes)) {
-        return nil;
+        return {};
     }
     const auto        scene_texture = scene.textures.find(key);
     const bool        is_sprite =
@@ -3812,16 +3835,20 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
     std::vector<id<MTLTexture>> slot_textures;
     slot_textures.reserve(wanted);
     for (std::size_t slot_index = 0; slot_index < wanted; ++slot_index) {
-        Image::Slot slot = metal::BorrowImageSlot(parsed->slots[slot_index]);
+        const auto& source = parsed->slots[slot_index];
+        Image::Slot prepared_slot;
+        const bool prepare = !is_sprite && (compress || metal::Trim2DMipmapsEnabled());
+        if (prepare) prepared_slot = metal::BorrowImageSlot(source);
+        const auto& slot = prepare ? prepared_slot : source;
         if (slot.mipmaps.empty() || slot.width <= 0) break;
         if (slot.height <= 0) break;
         if (slot.depth > 1 && block_bytes > 0) break;
         metal::StaticImagePrepContext prep_ctx {
             scene, key, descriptions, device, *parsed,
-            output_width, output_height, is_sprite, pipeline_archive_root,
+            output_width, output_height, is_sprite, pipeline_archive_root, compress,
         };
         metal::StaticImagePrepResult prep_res { format, bytes_per_pixel, block_bytes };
-        metal::PrepareStaticImageSlot(prep_ctx, slot, prep_res);
+        if (prepare) metal::PrepareStaticImageSlot(prep_ctx, prepared_slot, prep_res);
         SharedImageRequest request;
         request.device          = device;
         request.name            = key;
@@ -3839,17 +3866,11 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
         if (texture == nil) break;
         slot_textures.push_back(texture);
     }
-    if (slot_textures.empty()) return nil;
-    const auto inserted = images.emplace(key, std::move(slot_textures)).first;
     if (sampler_out != nullptr) {
         *sampler_out = samplerFor(scene_texture != scene.textures.end() ? scene_texture->second.sample
                                                                         : parsed->header.sample);
     }
-    const auto& slots = inserted->second;
-    if (image_slot < 0 || static_cast<std::size_t>(image_slot) >= slots.size()) {
-        return slots.front();
-    }
-    return slots[static_cast<std::size_t>(image_slot)];
+    return slot_textures;
 }
 
 id<MTLRenderPipelineState> MetalRender::Impl::pipelineFor(

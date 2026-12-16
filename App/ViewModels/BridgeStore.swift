@@ -55,6 +55,7 @@ final class BridgeStore {
     /// apply or a preset. It runs once the change is stored and names the wallpaper, so whatever
     /// shows a copy of the draft (the preview window) can follow it.
     @ObservationIgnored var onPropertyDraftChanged: (@MainActor (_ wallpaperID: String) -> Void)?
+    @ObservationIgnored var onSceneTextureCompressionChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onGlobalColorsChanged: (@MainActor () -> Void)?
     /// A slider or colour of the wallpaper is being dragged to a value nobody saved yet. Runs for
     /// every step the panel sends, so whatever shows the pending properties can follow the drag
@@ -1424,8 +1425,12 @@ final class BridgeStore {
     /// ASTC 4x4 GPU compression for large uncompressed scene textures. Off by default and
     /// experimental. Running scenes refresh static textures on their next draw without recompiling.
     func setSceneTextureCompressionEnabledAsync(_ enabled: Bool) async throws {
+        let previous = settingsSnapshot.sceneTextureCompressionEnabled
         let bundle = try await bridge.setSceneTextureCompressionEnabled(enabled: enabled)
         apply(bundle)
+        if settingsSnapshot.sceneTextureCompressionEnabled != previous {
+            onSceneTextureCompressionChanged?()
+        }
     }
 
     func setGlobalColorAdjustmentsAsync(_ colors: GlobalColorAdjustments?) async throws {
