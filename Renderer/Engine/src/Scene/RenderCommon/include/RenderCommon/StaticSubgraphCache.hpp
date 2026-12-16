@@ -241,7 +241,7 @@ private:
     void mixInputs(GroupSigning& signing, const Target& target) const;
     static bool reusable(const Target& target);
     void recordPassInput(std::size_t pass, std::size_t target, const std::string& key, bool previous);
-    bool isEligibleUnreadSkipTarget(const Target& target) const;
+    static bool canOmitWrites(const Target& target, std::span<const uint8_t> out_skip);
     static bool allReadersSkipped(const Target& target, std::span<const uint8_t> out_skip);
     static void skipTargetWriters(const Target& target, std::span<uint8_t> out_skip,
                                   uint64_t& skipped, uint64_t& executed);

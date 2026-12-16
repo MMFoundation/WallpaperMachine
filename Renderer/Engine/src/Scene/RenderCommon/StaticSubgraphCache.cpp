@@ -441,11 +441,11 @@ void StaticSubgraphCache::SetSkipUnreadCacheableTargets(
         target.external_output = external_outputs.contains(target.key);
 }
 
-bool StaticSubgraphCache::isEligibleUnreadSkipTarget(const Target& target) const
+bool StaticSubgraphCache::canOmitWrites(const Target& target, std::span<const uint8_t> out_skip)
 {
     if (! target.cacheable || target.pinned) return false;
     if (target.previous_input || target.readers.empty()) return false;
-    return ! target.external_output;
+    return ! target.external_output && allReadersSkipped(target, out_skip);
 }
 
 bool StaticSubgraphCache::allReadersSkipped(const Target&            target,
@@ -475,8 +475,7 @@ void StaticSubgraphCache::skipUnreadCacheableTargets(std::span<uint8_t> out_skip
     for (auto it = m_plan_order.rbegin(); it != m_plan_order.rend(); ++it) {
         for (const auto index : m_signature_groups[*it].targets) {
             const auto& target = m_targets[index];
-            if (! isEligibleUnreadSkipTarget(target)) continue;
-            if (! allReadersSkipped(target, out_skip)) continue;
+            if (! canOmitWrites(target, out_skip)) continue;
             skipTargetWriters(target, out_skip, skipped, executed);
         }
     }
