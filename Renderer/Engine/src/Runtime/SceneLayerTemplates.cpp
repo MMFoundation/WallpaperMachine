@@ -109,11 +109,15 @@ bool SceneRuntimeContext::LayerTemplate::NeedsReload() const {
     return !node->Camera().empty() || !node->GetChildren().empty();
 }
 
+static bool HasFixedGeometry(SceneNode& node) {
+    const auto* mesh = node.Mesh();
+    if (!mesh || mesh->Submeshes().empty()) return false;
+    return mesh->UpdateDriver() != MeshUpdate::PerFrame;
+}
+
 bool SceneRuntimeContext::LayerTemplate::CanResizeCard() const {
-    if (!node || !node->Mesh()) return false;
-    if (node->Mesh()->UpdateDriver() == MeshUpdate::PerFrame) return false;
-    if (node->Mesh()->Submeshes().empty()) return false;
-    return size.x() > 0 && size.y() > 0;
+    if (!node || !HasFixedGeometry(*node)) return false;
+    return std::min(size.x(), size.y()) > 0;
 }
 
 const SceneRuntimeContext::TemplateEntry* SceneRuntimeContext::FindLayerTemplate(const std::string& path) const {
