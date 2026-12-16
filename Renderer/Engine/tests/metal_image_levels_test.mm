@@ -341,6 +341,8 @@ TEST_F(MetalImageLevels, SharedPictureSuspendsVolatileOnlyWhenAllReadersSuspendA
     EXPECT_TRUE(AllEqual(Pixels(tex_a, 0), 19));
 
     SharedImageCache::shared().releaseReader(tex_a, false);
+    // The only reader left is suspended, just as if A had paused too.
+    EXPECT_EQ([tex_b setPurgeableState:MTLPurgeableStateKeepCurrent], MTLPurgeableStateVolatile);
     SharedImageCache::shared().releaseReader(tex_b, true);
 }
 

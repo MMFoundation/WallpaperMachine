@@ -267,7 +267,7 @@ bool AcquireTempReaderLeaseLocked(State& state, Entry& entry, id<MTLTexture> hel
     return false;
 }
 
-void ReleaseTempReaderLeaseLocked(State& state, id<MTLTexture> held)
+void ReleaseReaderLeaseLocked(State& state, id<MTLTexture> held)
 {
     if (held == nil) return;
     const auto it = state.residency.find((__bridge const void*)held);
@@ -316,7 +316,7 @@ id<MTLTexture> SharedImageCache::import(const SharedImageRequest& request, const
             return held;
         }
         const std::lock_guard lock { state.mutex };
-        ReleaseTempReaderLeaseLocked(state, held);
+        ReleaseReaderLeaseLocked(state, held);
     }
 
     id<MTLTexture> made = upload();
@@ -370,9 +370,7 @@ void SharedImageCache::releaseReader(id<MTLTexture> texture, bool was_suspended)
     if (texture == nil || was_suspended) return;
     State&                state = StateOf();
     const std::lock_guard lock { state.mutex };
-    const auto            it = state.residency.find((__bridge const void*)texture);
-    if (it == state.residency.end() || it->second.texture != texture) return;
-    if (it->second.active_readers > 0) --it->second.active_readers;
+    ReleaseReaderLeaseLocked(state, texture);
 }
 
 bool SharedImageCache::reuploadPurged(id<MTLTexture> texture, const Image::Slot& slot,

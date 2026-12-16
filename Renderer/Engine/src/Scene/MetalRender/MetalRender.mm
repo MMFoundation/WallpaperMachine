@@ -3017,7 +3017,8 @@ struct MetalRender::Impl
     bool                            isDormantOutputPassActive(std::size_t p) const;
     bool                            isDormantInputPassActive(std::size_t p) const;
     bool                            dormantTargetNeeded(const DormantTargetEntry& entry) const;
-    bool                            wakeVolatileDormantTargets(Scene& scene);
+    bool                            wakeDormantTarget(const Scene& scene, DormantTargetEntry& entry);
+    void                            ageDormantTarget(DormantTargetEntry& entry);
     void                            restoreVolatileDormantTargets(const Scene& scene);
     void                            updateDormantTargets(Scene& scene);
     bool                            allocateOptimizationTarget(
@@ -5861,61 +5862,56 @@ bool MetalRender::Impl::dormantTargetNeeded(const DormantTargetEntry& entry) con
     return false;
 }
 
-bool MetalRender::Impl::wakeVolatileDormantTargets(Scene& scene)
+bool MetalRender::Impl::wakeDormantTarget(const Scene& scene, DormantTargetEntry& entry)
 {
-    bool any_purged = false;
-    for (auto& entry : dormant_targets) {
-        if (! dormantTargetNeeded(entry)) continue;
-        entry.unused_frames = 0;
-        if (! entry.is_volatile) continue;
-        const MTLPurgeableState prev =
-            [entry.texture setPurgeableState:MTLPurgeableStateNonVolatile];
-        dormant_volatile_targets.erase((__bridge const void*)entry.texture);
-        entry.is_volatile = false;
-        if (prev == MTLPurgeableStateEmpty) {
-            pending_target_clears.emplace_back(
-                entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
-            forgetHiddenStale(entry.texture);
-            any_purged = true;
-        }
-    }
-    return any_purged;
+    entry.unused_frames = 0;
+    if (! entry.is_volatile) return false;
+    const auto previous = [entry.texture setPurgeableState:MTLPurgeableStateNonVolatile];
+    dormant_volatile_targets.erase((__bridge const void*)entry.texture);
+    entry.is_volatile = false;
+    if (previous != MTLPurgeableStateEmpty) return false;
+    pending_target_clears.emplace_back(entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
+    forgetHiddenStale(entry.texture);
+    return true;
+}
+
+void MetalRender::Impl::ageDormantTarget(DormantTargetEntry& entry)
+{
+    constexpr uint32_t kDormantFrames = 60;
+    if (entry.is_volatile || ++entry.unused_frames < kDormantFrames) return;
+    [entry.texture setPurgeableState:MTLPurgeableStateVolatile];
+    dormant_volatile_targets.insert((__bridge const void*)entry.texture);
+    entry.is_volatile = true;
 }
 
 void MetalRender::Impl::restoreVolatileDormantTargets(const Scene& scene)
 {
     for (auto& entry : dormant_targets) {
-        if (! entry.is_volatile || entry.texture == nil) continue;
-        const MTLPurgeableState prev =
-            [entry.texture setPurgeableState:MTLPurgeableStateNonVolatile];
-        dormant_volatile_targets.erase((__bridge const void*)entry.texture);
-        entry.is_volatile = false;
-        if (prev == MTLPurgeableStateEmpty) {
-            pending_target_clears.emplace_back(
-                entry.texture, SceneTargetInitialClear(scene, entry.canonical_key));
-            forgetHiddenStale(entry.texture);
-        }
+        if (entry.is_volatile) wakeDormantTarget(scene, entry);
     }
 }
 
 void MetalRender::Impl::updateDormantTargets(Scene& scene)
 {
-    if (dormant_targets.empty() || ! DormantTargetPurgeSwitch().load(std::memory_order_relaxed)) {
-        return;
-    }
-    for (int iter = 0; iter < 2; ++iter) {
-        if (! wakeVolatileDormantTargets(scene)) break;
-        static_cache.InvalidateAll();
-        std::fill(static_skip.begin(), static_skip.end(), uint8_t { 0 });
-        present_gate.Invalidate();
-    }
-    constexpr uint32_t kDormantFrames = 60;
+    if (dormant_targets.empty() || ! DormantTargetPurgeSwitch().load(std::memory_order_relaxed)) return;
+    bool purged = false;
     for (auto& entry : dormant_targets) {
-        if (dormantTargetNeeded(entry) || entry.is_volatile) continue;
-        if (++entry.unused_frames < kDormantFrames) continue;
-        [entry.texture setPurgeableState:MTLPurgeableStateVolatile];
-        dormant_volatile_targets.insert((__bridge const void*)entry.texture);
-        entry.is_volatile = true;
+        if (dormantTargetNeeded(entry)) {
+            purged |= wakeDormantTarget(scene, entry);
+        } else {
+            ageDormantTarget(entry);
+        }
+    }
+    if (! purged) return;
+
+    // The frame now executes even the copies and draws the cache skipped.
+    // Only a purge needs a second pass over the newly active targets.
+    static_cache.InvalidateAll();
+    std::fill(static_skip.begin(), static_skip.end(), uint8_t { 0 });
+    pooled_skipped.clear();
+    present_gate.Invalidate();
+    for (auto& entry : dormant_targets) {
+        if (dormantTargetNeeded(entry)) wakeDormantTarget(scene, entry);
     }
 }
 
@@ -9705,6 +9701,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
         impl.updateDormantTargets(scene);
         if (! impl.encodeClearTargetList(command, clears_encoded, gpu_labels,
                                          "a dormant render target could not be cleared")) {
+            impl.static_cache.InvalidateAll();
             dispatch_semaphore_signal(impl.inflight);
             return false;
         }
