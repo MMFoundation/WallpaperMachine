@@ -12,6 +12,98 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.22.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.21.0...v1.22.0) (2026-12-17)
+
+### English
+
+This release keeps scene colors closer to the creator’s preset and gives you more control over texture memory
+
+#### Highlights
+
+- Scene wallpapers keep their preset colors when shared color effects are missing (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- Web wallpapers can play supported local VP9 overlays with transparent backgrounds (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- Try experimental ASTC compression to reduce memory use on scenes with large textures ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### Features
+
+- In Settings → Performance, the experimental Compress scene textures (ASTC) option is off by default because fine lines and vivid edges can look slightly different ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### Improvements
+
+- Scenes skip work for layers that cannot affect the picture and reuse memory across effects ([bc76306](https://github.com/MMFoundation/WallpaperMachine/commit/bc763061d78edf5b3b87f4c79012e8a64e0fd13e), [5dfab16](https://github.com/MMFoundation/WallpaperMachine/commit/5dfab16a503716a8809a96c3208916e4d71c0d3a))
+- If a wallpaper script keeps failing, WallpaperMachine stops retrying the failing part so other scripts can keep running ([025ff1d](https://github.com/MMFoundation/WallpaperMachine/commit/025ff1d4830511d40447068334a0dd860deacb78))
+- The option to hide desktop icons now explains how to restore the ability to reveal the desktop by clicking the wallpaper (closes [#392](https://github.com/MMFoundation/WallpaperMachine/issues/392)) ([58695c3](https://github.com/MMFoundation/WallpaperMachine/commit/58695c3fc386af4f46344b8a3bb4f35ab76ec135))
+
+#### Bug Fixes
+
+- Refreshing the library now restores updated preset colors on the desktop without interrupting other scenes ([25b1fdc](https://github.com/MMFoundation/WallpaperMachine/commit/25b1fdcd15fd83cf569e5916c2cfc57ca00af183))
+- Missing color effects or a damaged filter no longer prevent a scene from applying brightness, contrast, saturation and hue adjustments (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- Where WebKit loses transparency, WallpaperMachine prepares a compatible local copy of supported VP9 overlays so the wallpaper stays visible behind them (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- Scene scripts can create and resize solid color layers, and images keep the alignment set by the creator (closes [#386](https://github.com/MMFoundation/WallpaperMachine/issues/386)) ([dd9c745](https://github.com/MMFoundation/WallpaperMachine/commit/dd9c745eceb201c602b072aafd287049a0e5256d))
+- Quitting WallpaperMachine while it saves cached shaders no longer causes a crash ([145b6bf](https://github.com/MMFoundation/WallpaperMachine/commit/145b6bf08aa2bc4321a4449ea66509c4607a1783))
+
+Thanks to [@Thexiaohao](https://github.com/Thexiaohao) for contributing to this release.
+
+### 简体中文
+
+这个版本让场景壁纸更好地还原创作者的预设颜色，你也可以自行选择是否压缩纹理来节省显存
+
+#### 亮点
+
+- 即使共享调色资源缺失，场景壁纸也能保留预设颜色 (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- 网页壁纸中受支持的本地 VP9 叠加视频可以保留透明背景 (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- 带有大型纹理的场景可以试用实验性 ASTC 压缩，减少显存占用 ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### 新功能
+
+- 设置 → 性能中的实验性「场景纹理显存压缩（ASTC）」默认关闭，开启后细线和高饱和度色彩的边缘可能略有变化 ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### 改进
+
+- 场景会跳过不影响画面的图层，并在多个特效之间复用显存 ([bc76306](https://github.com/MMFoundation/WallpaperMachine/commit/bc763061d78edf5b3b87f4c79012e8a64e0fd13e), [5dfab16](https://github.com/MMFoundation/WallpaperMachine/commit/5dfab16a503716a8809a96c3208916e4d71c0d3a))
+- 壁纸脚本反复报错时，WallpaperMachine 会停止重试出错的部分，让其他脚本继续运行 ([025ff1d](https://github.com/MMFoundation/WallpaperMachine/commit/025ff1d4830511d40447068334a0dd860deacb78))
+- 「隐藏桌面图标」选项旁新增了说明，告诉你如何恢复点按墙纸显示桌面的功能 (closes [#392](https://github.com/MMFoundation/WallpaperMachine/issues/392)) ([58695c3](https://github.com/MMFoundation/WallpaperMachine/commit/58695c3fc386af4f46344b8a3bb4f35ab76ec135))
+
+#### 问题修复
+
+- 刷新壁纸库后，桌面会应用更新后的预设颜色，其他场景的播放不受影响 ([25b1fdc](https://github.com/MMFoundation/WallpaperMachine/commit/25b1fdcd15fd83cf569e5916c2cfc57ca00af183))
+- 调色资源缺失或滤镜损坏时，场景仍能应用亮度、对比度、饱和度和色相调整 (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- 当 WebKit 丢失透明度时，WallpaperMachine 会为受支持的本地 VP9 叠加视频生成兼容副本，让下方的壁纸正常透出 (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- 场景脚本可以创建纯色图层并调整其大小，图片也会保持创作者设定的对齐方式 (closes [#386](https://github.com/MMFoundation/WallpaperMachine/issues/386)) ([dd9c745](https://github.com/MMFoundation/WallpaperMachine/commit/dd9c745eceb201c602b072aafd287049a0e5256d))
+- 修复了保存着色器缓存期间退出 WallpaperMachine 可能引发的崩溃 ([145b6bf](https://github.com/MMFoundation/WallpaperMachine/commit/145b6bf08aa2bc4321a4449ea66509c4607a1783))
+
+感谢 [@Thexiaohao](https://github.com/Thexiaohao) 为本版本做出的贡献。
+
+### 한국어
+
+이번 버전에서는 장면 배경화면에 제작자가 설정한 색상이 더 충실하게 반영되며, 메모리를 절약하도록 텍스처 압축을 선택할 수 있습니다
+
+#### 주요 변경 사항
+
+- 공용 색상 보정 리소스가 없어도 장면 배경화면에 프리셋 색상이 적용됩니다 (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- 웹 배경화면에서 지원되는 로컬 VP9 오버레이 동영상의 배경이 투명하게 표시됩니다 (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- 큰 텍스처가 많은 장면에서는 실험적 ASTC 압축 기능으로 메모리 사용량을 줄일 수 있습니다 ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### 새로운 기능
+
+- 설정 → 성능의 실험적 기능인 ‘장면 텍스처 메모리 압축(ASTC)’은 가는 선과 선명한 색상 경계가 조금 달라질 수 있어 기본적으로 꺼져 있습니다 ([5209a92](https://github.com/MMFoundation/WallpaperMachine/commit/5209a928cfd291c9e6b078b003f6422571ba4269))
+
+#### 개선 사항
+
+- 장면을 그릴 때 화면에 영향을 주지 않는 레이어는 건너뛰고 여러 효과가 메모리를 재사용합니다 ([bc76306](https://github.com/MMFoundation/WallpaperMachine/commit/bc763061d78edf5b3b87f4c79012e8a64e0fd13e), [5dfab16](https://github.com/MMFoundation/WallpaperMachine/commit/5dfab16a503716a8809a96c3208916e4d71c0d3a))
+- 배경화면 스크립트에서 오류가 반복되면 WallpaperMachine이 해당 부분의 재시도를 중단하여 다른 스크립트가 계속 실행됩니다 ([025ff1d](https://github.com/MMFoundation/WallpaperMachine/commit/025ff1d4830511d40447068334a0dd860deacb78))
+- 데스크탑 아이콘 숨기기 옵션 옆에 배경화면을 클릭해 데스크탑을 표시하는 기능을 복원하는 방법이 안내됩니다 (closes [#392](https://github.com/MMFoundation/WallpaperMachine/issues/392)) ([58695c3](https://github.com/MMFoundation/WallpaperMachine/commit/58695c3fc386af4f46344b8a3bb4f35ab76ec135))
+
+#### 버그 수정
+
+- 보관함을 새로 고치면 다른 장면의 재생을 방해하지 않고 변경된 프리셋 색상이 데스크탑에 적용됩니다 ([25b1fdc](https://github.com/MMFoundation/WallpaperMachine/commit/25b1fdcd15fd83cf569e5916c2cfc57ca00af183))
+- 색상 보정 리소스가 없거나 필터가 손상되어도 장면에 밝기, 대비, 채도 및 색조 조정이 적용됩니다 (closes [#364](https://github.com/MMFoundation/WallpaperMachine/issues/364)) ([b03c8f8](https://github.com/MMFoundation/WallpaperMachine/commit/b03c8f8e0eb04a85578c10e3af523b0159ec81e4))
+- WebKit에서 투명도가 사라지면 WallpaperMachine이 지원되는 로컬 VP9 오버레이 동영상의 호환 사본을 만들어 뒤쪽 배경화면이 보이도록 합니다 (closes [#391](https://github.com/MMFoundation/WallpaperMachine/issues/391)) ([8801260](https://github.com/MMFoundation/WallpaperMachine/commit/88012601d3484692199cc22ec55cd3abd06792c6))
+- 장면 스크립트로 단색 레이어를 만들고 크기를 조절할 수 있으며 이미지는 제작자가 설정한 정렬을 유지합니다 (closes [#386](https://github.com/MMFoundation/WallpaperMachine/issues/386)) ([dd9c745](https://github.com/MMFoundation/WallpaperMachine/commit/dd9c745eceb201c602b072aafd287049a0e5256d))
+- 셰이더 캐시를 저장하는 도중 WallpaperMachine을 종료할 때 발생할 수 있던 충돌을 해결했습니다 ([145b6bf](https://github.com/MMFoundation/WallpaperMachine/commit/145b6bf08aa2bc4321a4449ea66509c4607a1783))
+
+이번 릴리스에 기여해 주신 [@Thexiaohao](https://github.com/Thexiaohao) 님께 감사드립니다.
+
 ## [1.21.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.20.0...v1.21.0) (2026-12-14)
 
 ### English
