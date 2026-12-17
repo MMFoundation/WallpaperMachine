@@ -9,11 +9,17 @@ enum WebVP9AlphaMovie {
 
     static func write(from source: URL, to destination: URL, progress: @escaping @Sendable () -> Void = {}) async throws {
         try Task.checkCancellation()
-        guard WebMFile.isVP9Alpha(at: source) else { throw Failure.unsupported }
-        let file = try WebMFile.open(at: source)
-        try validate(file)
+        // Both indexes only read the source. A timeout here can give the
+        // slot to another movie without ever running a second encoder.
+        let (file, mask) = try await WebAlphaMovieDeadline.read {
+            guard WebMFile.isVP9Alpha(at: source) else { throw Failure.unsupported }
+            let file = try WebMFile.open(at: source)
+            try validate(file)
+            try Task.checkCancellation()
+            return (file, try file.alphaVideo())
+        }
         let writer = try AVAssetWriter(outputURL: destination, fileType: .mov)
-        let picture = try Picture(file, writer: writer, progress: progress)
+        let picture = try Picture(file, mask: mask, writer: writer, progress: progress)
         let sound = try Sound(file, writer: writer)
         try writer.checkOverlayWrite(writer.startWriting())
         defer { if writer.status == .writing { writer.cancelWriting() } }
@@ -79,10 +85,10 @@ enum WebVP9AlphaMovie {
         private var frames = 0
         var finished: Bool { frames == file.frameCount }
 
-        init(_ file: WebMFile, writer: AVAssetWriter, progress: @escaping @Sendable () -> Void) throws {
+        init(_ file: WebMFile, mask: WebMFile, writer: AVAssetWriter, progress: @escaping @Sendable () -> Void) throws {
             self.file = file
             self.progress = progress
-            decoder = try WebAlphaFrameDecoder(file)
+            decoder = try WebAlphaFrameDecoder(file, mask: mask)
             let size = file.codedSize
             let settings = Self.settings(for: size)
             guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw Failure.unsupported }

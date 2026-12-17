@@ -13,8 +13,7 @@ final class WebAlphaFrameDecoder {
     private let alpha: Plane
     private var last = CMTime.negativeInfinity
 
-    init(_ file: WebMFile) throws {
-        let mask = try file.alphaVideo()
+    init(_ file: WebMFile, mask: WebMFile) throws {
         guard mask.bitDepth == 8 else { throw Failure.unsupported }
         self.file = file
         color = try Plane(file, format: kCVPixelFormatType_32BGRA)

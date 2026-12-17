@@ -6,6 +6,26 @@ import os
 /// an independent deadline, including time in the shared encoder queue.
 /// Let the cache retain the encoder slot until its worker actually finishes.
 enum WebAlphaMovieDeadline {
+    // A volume may ignore cancellation. Bound abandoned reads as well as
+    // their wait time. Never start a writer or touch the cache in a read.
+    private static let inputSlots = DispatchSemaphore(value: 4)
+
+    static func read<Value: Sendable>(
+        within timeout: Duration = .seconds(30), _ body: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        let answer = await wait(for: timeout) {
+            Result {
+                guard inputSlots.wait(timeout: .now()) == .success else { throw URLError(.resourceUnavailable) }
+                defer { inputSlots.signal() }
+                try Task.checkCancellation()
+                return try body()
+            }
+        }
+        try Task.checkCancellation()
+        guard let answer else { throw URLError(.timedOut) }
+        return try answer.get()
+    }
+
     static func wait<Value: Sendable>(
         for timeout: Duration,
         lastProgress: @escaping @Sendable () -> ContinuousClock.Instant? = { nil },
@@ -122,9 +142,11 @@ actor WebAlphaMovieCache {
     }
     private var readers: [String: Reader] = [:]
     private var jobs: [String: Job] = [:]
-    // Cancellation can arrive while AVAssetWriter is still finalizing its file.
-    // Keep the serialization barrier until the worker itself has unwound.
-    private var tail: (id: UUID, worker: Task<WebAlphaMovieFile, Error>)?
+    var pendingConversionCount: Int { jobs.count }
+    // Wait for the encoder slot, without holding on to the previous task's
+    // movie. A released movie must be evictable when the next copy is ready.
+    private var encoderBusy = false
+    private var waiting: [(key: String, ready: CheckedContinuation<Void, Error>)] = []
     private var activeScratch: String?
     // There is only one active encoder. Its progress can be read without
     // waiting for the cache actor, which may itself be inside a file read.
@@ -149,9 +171,14 @@ actor WebAlphaMovieCache {
         }
     }
 
-    func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
+    nonisolated func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
         try Task.checkCancellation()
         try source.validate()
+        return try await cachedMovie(for: source)
+    }
+
+    private func cachedMovie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
+        try Task.checkCancellation()
         let key = source.key
         let target = directory.appendingPathComponent(key + ".mov")
         if let live = readers[key]?.file { return live }
@@ -166,16 +193,11 @@ actor WebAlphaMovieCache {
             task = running.task
             jobs[key]?.clients.insert(id)
         } else {
-            guard jobs.count < 12 else { throw WebVP9AlphaMovie.Failure.unsupported }
-            let predecessor = tail?.worker
+            guard pendingConversionCount < 12 else { throw WebVP9AlphaMovie.Failure.unsupported }
             task = Task(priority: .utility) {
-                defer { if tail?.id == id { tail = nil } }
-                _ = await predecessor?.result
-                try Task.checkCancellation()
-                return try await self.prepare(source, at: target)
+                try await self.prepareInOrder(source, key: key, at: target)
             }
             jobs[key] = Job(task: task, clients: [id])
-            tail = (id, task)
         }
         defer { release(id, for: key) }
         return try await withTaskCancellationHandler {
@@ -190,10 +212,30 @@ actor WebAlphaMovieCache {
     private func release(_ id: UUID, for key: String) {
         guard jobs[key]?.clients.remove(id) != nil, jobs[key]?.clients.isEmpty == true else { return }
         jobs.removeValue(forKey: key)?.task.cancel()
+        if let index = waiting.firstIndex(where: { $0.key == key }) {
+            waiting.remove(at: index).ready.resume(throwing: CancellationError())
+        }
+    }
+
+    private func prepareInOrder(_ source: WebAlphaSource, key: String, at target: URL) async throws -> WebAlphaMovieFile {
+        try Task.checkCancellation()
+        if encoderBusy {
+            try await withCheckedThrowingContinuation { waiting.append((key, $0)) }
+        } else {
+            encoderBusy = true
+        }
+        // AVAssetWriter may still be finalizing after cancellation. Only
+        // the worker that owns this slot may pass it to the next caller.
+        defer {
+            if waiting.isEmpty { encoderBusy = false }
+            else { waiting.removeFirst().ready.resume() }
+        }
+        try Task.checkCancellation()
+        return try await prepare(source, at: target)
     }
 
     private func prepare(_ source: WebAlphaSource, at target: URL) async throws -> WebAlphaMovieFile {
-        try source.validate()
+        try await WebAlphaMovieDeadline.read { try source.validate() }
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = trim(keeping: budget)
@@ -213,7 +255,7 @@ actor WebAlphaMovieCache {
         advanced()
         try await convert(source.url, scratch, advanced)
         try Task.checkCancellation()
-        try source.validate()
+        try await WebAlphaMovieDeadline.read { try source.validate() }
         let movie = try WebAlphaMovieFile(url: scratch)
         guard movie.length <= budget else { throw CocoaError(.fileWriteOutOfSpace) }
         let remaining = budget - movie.length

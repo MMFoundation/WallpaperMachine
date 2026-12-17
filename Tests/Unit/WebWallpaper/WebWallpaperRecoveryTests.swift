@@ -288,6 +288,24 @@ final class WebWallpaperRecoveryTests: XCTestCase {
 
   // MARK: - W01-c: restart budget
 
+  func testTerminationDuringDiscoveryCannotLoadAfterTheRestartBudgetRunsOut() async throws {
+    let page = WebWallpaperPage(
+      projectURL: project, entryFile: "index.html", recovery: .init(maximumRestarts: 0))
+    defer { page.stop() }
+    var failures = 0
+    page.onFailure = { _ in failures += 1 }
+    page.load()
+    // Terminate in the same main-actor turn, before discovery can commit.
+    page.webViewWebContentProcessDidTerminate(page.webView)
+    XCTAssertEqual(failures, 1)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertNil(page.webView.url)
+    XCTAssertFalse(page.isLoaded)
+    page.load()
+    _ = try await waitForDelivery(page) { _ in true }
+    XCTAssertTrue(page.isLoaded, "an explicit retry must still work")
+  }
+
   func testRepeatedCrashesAfterASuccessfulLoadExhaustTheBudget() async throws {
     let counters = RuntimeCounters()
     counters.startSession(duration: .seconds(60))

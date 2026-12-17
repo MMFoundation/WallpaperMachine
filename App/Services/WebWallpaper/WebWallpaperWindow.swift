@@ -458,12 +458,16 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         webView.isInspectable = enabled
     }
 
-    func load() {
+    private func cancelPendingLoad() {
         movieScan?.cancel()
         movieScan = nil
-        alphaMovies.reset()
         restartTask?.cancel()
         restartTask = nil
+    }
+
+    func load() {
+        cancelPendingLoad()
+        alphaMovies.reset()
         isLoaded = false
         documentGeneration += 1
         lastLoadFinished = nil
@@ -505,11 +509,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func stop() {
-        movieScan?.cancel()
-        movieScan = nil
+        cancelPendingLoad()
         alphaMovies.reset()
-        restartTask?.cancel()
-        restartTask = nil
         resetFirstFrameWindow()
         lastLoadFinished = nil
         // Invalidate any host call still in flight for the document being torn
@@ -1316,6 +1317,9 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // Neither an earlier scan nor a scheduled restart may bypass
+        // the new backoff or the decision to wait for an explicit retry.
+        cancelPendingLoad()
         alphaMovies.endDocument()
         isLoaded = false
         onLoading?()
@@ -1355,7 +1359,6 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
             web wallpaper \(projectURL.lastPathComponent): content process terminated; \
             restart \(attempt + 1) of \(recovery.maximumRestarts) in \(delay)
             """, load: logLoad)
-        restartTask?.cancel()
         restartTask = Task { @MainActor [weak self, wait] in
             try? await wait(delay)
             guard let self, !Task.isCancelled else { return }

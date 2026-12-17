@@ -258,6 +258,65 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertTrue(live === retained)
     }
 
+    func testQueuedJobCanEvictItsPredecessorAfterThePlayerReleasesIt() async throws {
+        let first = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        try FileManager.default.copyItem(at: clip, to: project.appendingPathComponent("other.webm"))
+        let second = try XCTUnwrap(WebAlphaSource.discover(in: project).first { $0.url != first.url })
+        let (a, releaseA) = AsyncStream<Void>.makeStream()
+        let (b, releaseB) = AsyncStream<Void>.makeStream()
+        defer { releaseA.finish(); releaseB.finish() }
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), budget: first.stamp.size,
+                                       capacity: { _ in .max }) { source, output, _ in
+            let gate = source == first.url ? a : b
+            for await _ in gate {}
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let firstPlayer = Task { _ = try await cache.movie(for: first) }
+        try await waitForJobs(1, in: cache)
+        let nextPlayer = Task { try await cache.movie(for: second) }
+        try await waitForJobs(2, in: cache)
+        releaseA.finish()
+        try await firstPlayer.value
+        releaseB.finish()
+        let movie = try await nextPlayer.value
+        XCTAssertEqual(movie.length, second.stamp.size)
+    }
+
+    func testAnUnresponsiveInputCanTimeOutWithoutHoldingTheNextMovie() async throws {
+        let stalled = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        try FileManager.default.copyItem(at: clip, to: project.appendingPathComponent("ready.webm"))
+        let ready = try XCTUnwrap(WebAlphaSource.discover(in: project).first { $0.url != stalled.url })
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let directory = root.appendingPathComponent("cache")
+        let cache = WebAlphaMovieCache(directory: directory, capacity: { _ in .max }) {
+            source, output, _ in
+            if source == stalled.url {
+                try await WebAlphaMovieDeadline.read(within: .milliseconds(50)) {
+                    _ = gate.wait(timeout: .now() + 5)
+                }
+            }
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        do {
+            _ = try await cache.movie(for: stalled)
+            XCTFail("the input never became readable")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .timedOut)
+        }
+        let movie = try await cache.movie(for: ready)
+        XCTAssertEqual(movie.length, ready.stamp.size)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [ready.key + ".mov"])
+    }
+
+    private func waitForJobs(_ count: Int, in cache: WebAlphaMovieCache) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await cache.pendingConversionCount != count {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     @MainActor
     func testMovieIsProtectedBetweenRangesUntilAllPlayersReleaseIt() async throws {
         let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
