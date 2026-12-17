@@ -698,3 +698,44 @@ async fn a_running_scene_takes_the_defaults_of_a_manifest_rewritten_under_it() {
     assert_eq!((shown.lut.as_str(), shown.lut_strength), ("amber", 100.0));
     assert!(h.options(id).await.unwrap().rows.iter().all(|row| !row.modified && !row.staged));
 }
+
+#[tokio::test]
+async fn a_returning_preset_replaces_the_colours_of_the_scene_that_kept_drawing() {
+    let engine = FakeEngineFacade::default();
+    let h = harness(&engine);
+    let id = "100";
+    h.running_on_display(id, SCENE).await;
+    std::fs::create_dir_all(h.paths.steam_workshop_root()).unwrap();
+    // A scan between the old installation leaving and the new one arriving
+    // no longer has the previous model, but the renderer still has the scene.
+    let before = engine.reconcile_call_count();
+    h.bridge.refresh_library().await.unwrap();
+    assert_eq!(engine.reconcile_call_count(), before);
+    install_preset(&h.paths, id, SCENE, serde_json::json!({"wec_e": true, "wec_hue": 0}));
+    h.bridge.refresh_library().await.unwrap();
+    let request = h.bridge.wallpaper_preview(id.into(), "7".into(), vec![], vec![]).await.unwrap();
+    let preview = request.engine_options.unwrap();
+    assert_eq!((preview.color_enabled, preview.hue_shift), (true, 0.0));
+    let shown = &engine.rendered_scenes()[0].user_options;
+    assert_eq!((shown.color_enabled, shown.hue), (true, 0.0));
+}
+
+#[tokio::test]
+async fn a_failed_preset_refresh_retries_on_the_next_scan_and_then_stops() {
+    let engine = FakeEngineFacade::default();
+    let h = harness(&engine);
+    let id = "100";
+    h.running_on_display(id, SCENE).await;
+    install_preset(&h.paths, id, SCENE, serde_json::json!({"wec_e": true, "wec_hue": 0}));
+    engine.fail_reconcile_with("display change while installing");
+    h.bridge.refresh_library().await.unwrap();
+    engine.clear_reconcile_failure();
+    let calls = engine.reconcile_call_count();
+    h.bridge.refresh_library().await.unwrap();
+    assert_eq!(engine.reconcile_call_count(), calls + 1);
+    let shown = &engine.rendered_scenes()[0].user_options;
+    assert_eq!((shown.color_enabled, shown.hue), (true, 0.0));
+    engine.set_snapshot(running(&engine.rendered_scenes()));
+    h.bridge.refresh_library().await.unwrap();
+    assert_eq!(engine.reconcile_call_count(), calls + 1);
+}
