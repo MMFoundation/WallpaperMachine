@@ -7643,11 +7643,16 @@ bool IsColorLut(const ImageHeader& header) {
 }
 
 std::shared_ptr<Image> ReadColorLut(ParseContext& context, const std::string& name) {
-    if (! IsColorLut(TextureHeaderOf(context, name))) return nullptr;
+    const auto& header = TextureHeaderOf(context, name);
+    if (header.depth <= 1) return nullptr;
     auto image = context.scene->imageParser->Parse(name);
     if (! image || image->slots.empty()) return nullptr;
+    // A compressed level can contain an embedded picture. Only the decoder
+    // knows the format of the pixels Metal will receive.
+    if (! IsColorLut(image->header)) return nullptr;
     auto& slot = image->slots.front();
     if (! slot || slot.depth <= 1) return nullptr;
+    if (header.formatCode != image->header.formatCode) context.texture_headers.at(name) = image->header;
     return image;
 }
 

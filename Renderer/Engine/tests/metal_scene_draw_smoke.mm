@@ -64,6 +64,7 @@
 #include "scene_probe_controls.hpp"
 #include "scene_graph_changes.hpp"
 #include "mdl_fixtures.hpp"
+#include "tex_fixtures.hpp"
 
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -1322,6 +1323,38 @@ TEST_F(MetalSceneDraw, BuiltInColourCorrectionUsesLiveParametersAndTheHdrFilter)
         ExpectColourRadiance(render, scene, { 0.75f, 0.25f, 0.0f });
         render.destroy();
     }
+}
+
+TEST_F(MetalSceneDraw, PackedImageFilterUsesItsDecodedPixelFormat)
+{
+    const auto directory = root_ / "packed-colour-volume";
+    const auto project = WriteColourOptionsFixture(directory);
+    ASSERT_TRUE(std::filesystem::remove(directory / "materials/util/ccsimple.json"));
+    // TEXB3 can carry an unlabelled PNG inside LZ4. Its container reports
+    // BC1, but the two stacked slices decode to an uploadable RGBA8 volume.
+    textest::Blob rgba;
+    for (int voxel = 0; voxel < 8; ++voxel) rgba.insert(rgba.end(), { 0, 255, 0, 255 });
+    auto level = textest::lz4Level(2, 2, textest::pngRgba(2, 4, rgba));
+    level.depth = 2;
+    textest::Container volume(3, { level });
+    volume.format = 7;
+    volume.flags = textest::kClamp | textest::kVolume;
+    volume.width = volume.height = volume.mapWidth = volume.mapHeight = volume.depth = 2;
+    const auto bytes = textest::build(volume);
+    std::ofstream(directory / "materials/lut/green.tex", std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+
+    WeUserOptions options;
+    options.lut = "green";
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+    EXPECT_TRUE(loaded.scene->ccsimple_shape.lut);
+    const auto pixel = CentreAfterOneFrame(*loaded.scene, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_NEAR(pixel[0], 0, 1);
+    EXPECT_NEAR(pixel[1], 255, 1);
+    EXPECT_NEAR(pixel[2], 0, 1);
 }
 
 TEST_F(MetalSceneDraw, TruncatedImageFilterLeavesTheBuiltInColourPassUsable)

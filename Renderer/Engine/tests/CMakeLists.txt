@@ -923,7 +923,7 @@ if(APPLE)
       wpParticle wpAudio wpFs nlohmann_json::nlohmann_json GTest::gtest_main
       # The video-layer case needs a real decodable file, which the fixture
       # encodes rather than shipping one.
-      wescene_testing_media scene_test_support)
+      wescene_testing_media scene_test_support PkgConfig::TEST_LZ4)
   target_include_directories(metal_scene_draw_smoke PRIVATE
       . ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/Scene/MetalRender/include)
   target_compile_features(metal_scene_draw_smoke PRIVATE cxx_std_20)
