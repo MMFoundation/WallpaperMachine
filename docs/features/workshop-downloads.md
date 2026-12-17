@@ -1601,6 +1601,14 @@ meanwhile is never replaced by this reload: it gives way, and the new files load
 at the next update or launch. Moving a wallpaper to Trash forgets its update
 and install record.
 
+A library refresh also checks the projects assigned to displays. If an
+externally replaced folder or manifest was briefly unavailable, the running
+scene keeps its last picture and settings while the files are missing. When
+the project returns, a refresh picks up its preset colors without requiring
+another edit. A failed display update is retried on the next refresh. A scan
+can update one display while another and its mirror keep their running
+scene. It does not open a missing project on a new display.
+
 ### Reinstall from Workshop
 
 An installed wallpaper whose id is a Workshop number can be downloaded again

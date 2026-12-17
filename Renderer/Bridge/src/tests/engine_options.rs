@@ -745,3 +745,62 @@ async fn a_failed_preset_refresh_retries_on_the_next_scan_and_then_stops() {
     h.bridge.refresh_library().await.unwrap();
     assert_eq!(engine.reconcile_call_count(), calls + 1);
 }
+
+#[tokio::test]
+async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror() {
+    use crate::BridgeDisplayMode;
+
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    engine.set_snapshot(vec![identified_display(7), identified_display(8), identified_display(9)]);
+    for id in ["100", "200"] {
+        install_preset(&h.paths, id, SCENE, serde_json::json!({"wec_e": true, "wec_hue": 72}));
+    }
+    h.bridge.refresh_library().await.unwrap();
+    for (id, display) in [("100", "7"), ("200", "8")] {
+        h.bridge.set_display_config_enabled(id.into(), display.into(), true).await.unwrap();
+        h.bridge.apply_wallpaper_options(id.into(), true).await.unwrap();
+    }
+    h.bridge.set_display_mode("9".into(), BridgeDisplayMode::Mirror).await.unwrap();
+    h.bridge.set_mirror_target("9".into(), "8".into()).await.unwrap();
+    let before = engine.rendered_scenes();
+    assert_eq!(before.len(), 3);
+    engine.set_snapshot(running(&before));
+    for id in ["100", "200"] {
+        std::fs::remove_file(h.paths.project_json(id)).unwrap();
+    }
+    h.bridge.refresh_library().await.unwrap();
+    install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_e": true, "wec_hue": 0}));
+    h.bridge.refresh_library().await.unwrap();
+    let after = engine.rendered_scenes();
+    assert_eq!(after.len(), 3, "the second scene and its mirror are still drawing");
+    for scene in &after {
+        if scene.display.display_id == 7 {
+            assert_eq!(scene.user_options.hue, 0.0);
+        } else {
+            assert!(before.contains(scene), "a missing project retains the exact live settings");
+        }
+    }
+
+    // A later scan cannot create a missing scene from scratch. A live
+    // handle on a different project is not a match either.
+    let mut inventory = running(&after);
+    for display in &mut inventory {
+        match display.desc.display_id {
+            8 => display.handle = None,
+            9 => {
+                if let Some(wallpaper_core::WallpaperAssignment::Direct(template)) = &mut display.assignment {
+                    template.scene_path = "/library/other/project.json".into();
+                }
+            }
+            _ => {}
+        }
+    }
+    engine.set_snapshot(inventory);
+    install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_e": true, "wec_hue": 33}));
+    h.bridge.refresh_library().await.unwrap();
+    let refreshed = engine.rendered_scenes();
+    assert_eq!(refreshed.len(), 1);
+    assert_eq!(refreshed[0].display.display_id, 7);
+    assert_eq!(refreshed[0].user_options.hue, 33.0);
+}
