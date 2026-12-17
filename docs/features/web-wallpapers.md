@@ -80,6 +80,12 @@ volume and looping. The original project is unchanged. Different displays
 can share the same copy. **Clear unused caches** removes copies no longer
 in use.
 
+For a paused overlay, WebKit can report `loadeddata` before the first
+frame can be drawn. If creating a `VideoFrame` reports that no frame is
+available, the player waits once for presentation, for up to 150 ms,
+and redispatches the withheld readiness events in order. Those events
+have `isTrusted` set to false. Other media events keep their native delivery.
+
 Only local video files identified in the project's main document are
 eligible. The host checks the track headers off the main thread and converts
 only clips the page requests. A private URL scheme serves byte ranges from

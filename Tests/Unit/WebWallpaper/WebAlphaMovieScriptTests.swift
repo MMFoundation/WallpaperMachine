@@ -49,7 +49,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         };
         """
 
-    private func run(_ scenario: String) async throws -> [String] {
+    private func run(_ scenario: String, setup: String = "") async throws -> [String] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -61,6 +61,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         let script = try XCTUnwrap(WebAlphaMovieScript.make(pairs: [[candidate, overlay]]))
         let result = try await web.callAsyncJavaScript("""
         \(Self.player)
+        \(setup)
         \(script.source)
         \(scenario)
         return log;
@@ -80,6 +81,82 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             await playing;
             """)
         XCTAssertEqual(events, ["play ordinary.webm", "prepare", "waiting", "play test.mov#t=1"])
+    }
+
+    // Feed the capture listener native readiness notifications in a fixed
+    // order, with a first frame whose availability the test controls.
+    private static let firstPicture = """
+        const listeners = new Map();
+        const register = window.addEventListener.bind(window);
+        window.addEventListener = function(name, callback, capture) {
+          listeners.set(name, callback);
+          register(name, callback, capture);
+        };
+        let available = false, present;
+        window.VideoFrame = class {
+          constructor() { if (!available) throw new DOMException("Not yet", "InvalidStateError"); }
+          close() { log.push("closed"); }
+        };
+        HTMLVideoElement.prototype.requestVideoFrameCallback = fn => { present = fn; return 1; };
+        HTMLVideoElement.prototype.cancelVideoFrameCallback = () => {};
+        Object.defineProperty(v, "currentSrc", {get:()=>raw.get.call(v)});
+        Object.defineProperty(v, "readyState", {get:()=>4});
+        v.dispatchEvent = event => { log.push("delivered " + event.type); };
+        function fire(type) {
+          listeners.get(type)({type, target:v, currentTarget:window, isTrusted:true,
+            stopImmediatePropagation(){ log.push("held " + type); }});
+        }
+        """
+
+    func testMissingPausedPictureDelaysReadinessInOrderUntilTheFrameArrives() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            fire("loadeddata"); fire("canplay"); fire("canplaythrough");
+            available=true; present(); present();
+            """, setup: Self.firstPicture)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "held loadeddata", "held canplay", "held canplaythrough",
+                                "delivered loadeddata", "delivered canplay", "delivered canplaythrough"])
+    }
+
+    func testAReadyPictureAndAnOrdinaryMovieKeepTheirNativeEvents() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            available=true; fire("loadeddata");
+            v.src="normal.mov"; available=false; fire("loadeddata");
+            """, setup: Self.firstPicture)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "closed"])
+    }
+
+    func testReplacingASourceDropsItsOutstandingFirstPictureEvents() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            fire("loadeddata"); fire("canplay"); v.src="normal.mov"; present();
+            """, setup: Self.firstPicture)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "held loadeddata", "held canplay"])
+    }
+
+    func testStartingPlaybackFlushesReadinessBeforeTheNativePlayingEvent() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            fire("loadeddata"); fire("canplay"); fire("playing"); present();
+            """, setup: Self.firstPicture)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "held loadeddata", "held canplay",
+                                "delivered loadeddata", "delivered canplay"])
+    }
+
+    func testIfTheFrameCallbackIsUnavailableTheNativeEventContinues() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            fire("loadeddata"); fire("canplay");
+            """, setup: Self.firstPicture + """
+            HTMLVideoElement.prototype.requestVideoFrameCallback = () => { throw new Error("unavailable"); };
+            """)
+        XCTAssertEqual(events, ["prepare", "play test.mov"])
     }
 
     func testAFailedPreparationPlaysTheOriginalOnce() async throws {

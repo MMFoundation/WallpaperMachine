@@ -1,7 +1,7 @@
 import WebKit
 
 /// Installed only in a local main document with known VP9 alpha sources.
-/// There is no polling, frame callback or replacement player.
+/// No polling or replacement player. Only a missing first frame needs a callback.
 enum WebAlphaMovieScript {
     // A silent 96×64, three-frame libvpx-vp9 clip generated from solid colour
     // with three vertical alpha bands (0, 128, 255). Also used in decoder tests.
@@ -27,6 +27,7 @@ enum WebAlphaMovieScript {
           if (location.protocol !== "file:") return;
           const routes = new Map(\(String(decoding: data, as: UTF8.self)));
           \(decoderCheck)
+          \(frameReadiness)
           \(deferredSource)
           \(mediaControls)
           \(markupAndErrors)
@@ -89,6 +90,56 @@ enum WebAlphaMovieScript {
         }
         """
 
+    // WebKit can fire loadeddata for a range-backed movie before a paused
+    // video's first frame can be drawn. Check availability without reading
+    // pixels. Only defer notifications when the frame really is missing.
+    private static let frameReadiness = """
+        const Frame = window.VideoFrame;
+        const firstFrame = video.requestVideoFrameCallback;
+        const cancelFrame = video.cancelVideoFrameCallback;
+        function watchReadiness(target) {
+          if (!Frame || !firstFrame || !cancelFrame) return;
+          for (const type of ["loadeddata", "canplay", "canplaythrough", "playing"]) {
+            target.addEventListener(type, checkReadiness, true);
+          }
+        }
+        function checkReadiness(event) {
+          const v = event.target, request = original.get(v);
+          if (!event.isTrusted || !request || v.currentSrc !== request.target) return;
+          // Detached elements and shadow trees do not reach the window.
+          if (event.currentTarget === v && v.getRootNode() === document) return;
+          if (request.first) {
+            if (event.type === "playing") return request.first.finish(true);
+            event.stopImmediatePropagation();
+            request.first.events.push(event);
+            return;
+          }
+          if (event.type !== "loadeddata" || !v.paused) return;
+          try { new Frame(v).close(); return; }
+          catch (error) { if (error.name !== "InvalidStateError") return; }
+          const events = [event];
+          function finish(deliver) {
+            if (request.first?.events !== events) return;
+            request.first = null;
+            clearTimeout(timer);
+            cancelFrame.call(v, callback);
+            if (!deliver) return;
+            for (const item of events) {
+              if (original.get(v) !== request || v.currentSrc !== request.target || v.readyState < 2) break;
+              v.dispatchEvent(item);
+            }
+          }
+          let callback;
+          try { callback = firstFrame.call(v, () => finish(true)); }
+          catch { return; }
+          // A detached or hidden video may never be presented.
+          const timer = setTimeout(() => finish(true), 150);
+          request.first = {events, finish};
+          event.stopImmediatePropagation();
+        }
+        watchReadiness(window);
+        """
+
     private static let deferredSource = """
         // A WebM type hint would reject a QuickTime replacement. Restore
         // both authored attributes once WebKit has selected the stream.
@@ -134,6 +185,7 @@ enum WebAlphaMovieScript {
             restoreClock(v, request);
           }
           const old = original.get(v);
+          old?.first?.finish(false);
           restoreChild(old);
           original.delete(v);
           const owner = (request || old)?.owner;
@@ -201,6 +253,7 @@ enum WebAlphaMovieScript {
                 pending.delete(v);
                 restoreClock(v, request);
                 original.set(v, request);
+                if (v.getRootNode() !== document) watchReadiness(v);
               } else {
                 fallback.set(v, route);
                 forget(v, false);
@@ -252,6 +305,7 @@ enum WebAlphaMovieScript {
           interrupt(this);
           fallback.delete(this);
           const request = pending.get(this) || original.get(this);
+          request?.first?.finish(false);
           if (request?.child) forget(this);
           if (pending.has(this)) {
             request.seek = 0;
