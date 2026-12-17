@@ -1296,6 +1296,49 @@ TEST_F(MetalSceneDraw, BuiltInColourCorrectionUsesLiveParametersAndTheHdrFilter)
     for (int channel = 0; channel < 3; ++channel) EXPECT_NEAR(black[channel], 0, 1);
 }
 
+TEST_F(MetalSceneDraw, MissingImageFilterLeavesColourAdjustmentsOnBothMaterialPaths)
+{
+    for (const bool shared : { true, false }) {
+        SCOPED_TRACE(shared);
+        const auto directory = root_ / (shared ? "shared-without-lut" : "builtin-without-lut");
+        const auto project = WriteColourOptionsFixture(directory);
+        ASSERT_TRUE(std::filesystem::remove(directory / "materials/lut/green.tex"));
+        if (! shared) ASSERT_TRUE(std::filesystem::remove(directory / "materials/util/ccsimple.json"));
+        WeUserOptions options;
+        options.color_enabled = true;
+        options.hue = 0.0f;
+        options.lut = "green";
+        LoadedScene loaded;
+        std::string error;
+        ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+        auto& scene = *loaded.scene;
+        EXPECT_TRUE(scene.ccsimple_shape.col);
+        EXPECT_FALSE(scene.ccsimple_shape.lut);
+        EXPECT_TRUE(scene.ccsimple_shape.lut_name.empty());
+        EXPECT_FALSE(scene.textures.contains("lut/green"));
+        const auto pixel = CentreAfterOneFrame(scene, error);
+        ASSERT_TRUE(error.empty()) << error;
+        EXPECT_NEAR(pixel[0], 64, 1);
+        EXPECT_NEAR(pixel[1], 128, 1);
+        EXPECT_NEAR(pixel[2], 128, 1);
+    }
+}
+
+TEST_F(MetalSceneDraw, UnavailableFilterAloneAddsNoColourPass)
+{
+    const auto directory = root_ / "filter-only-missing";
+    const auto project = WriteColourOptionsFixture(directory);
+    ASSERT_TRUE(std::filesystem::remove(directory / "materials/util/ccsimple.json"));
+    WeUserOptions options;
+    options.lut = "missing";
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+    EXPECT_EQ(loaded.scene->color_correction_material, nullptr);
+    EXPECT_EQ(loaded.scene->FindRenderTarget("_rt_ccsimple"), nullptr);
+    EXPECT_FALSE(loaded.scene->ccsimple_shape.lut);
+}
+
 // At the identity WE builds no `ccsimple` pass (sub_140181F30 clears it): sliders at 50,
 // a filter of strength 0, or no filter, add nothing.
 TEST_F(MetalSceneDraw, UserColourOptionsAtIdentityAddNoPass)

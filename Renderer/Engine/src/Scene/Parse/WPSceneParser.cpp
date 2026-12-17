@@ -7632,15 +7632,28 @@ bool BuildBloom(ParseContext& context, const wpscene::WPSceneGeneral& authored, 
     return built;
 }
 
+// A saved image filter can outlive its volume texture. Resolve it before
+// choosing the shader or allocating targets. LoadMaterial reuses this header.
+CcsimpleShape AvailableColorCorrection(ParseContext& context, const WeUserOptions& options) {
+    auto shape = CcsimpleShapeOf(options);
+    if (! shape.lut) return shape;
+    const auto& header = TextureHeaderOf(context, "lut/" + shape.lut_name);
+    if (header.depth > 1 && header.count > 0) return shape;
+    LOG_INFO("image filter '%s' is unavailable, skipping the LUT", shape.lut_name.c_str());
+    shape.lut = false;
+    shape.lut_name.clear();
+    return shape;
+}
+
 /// Wallpaper Engine's per-wallpaper colour options and image filter
 /// (wallpaper64.exe sub_140181F30): `materials/util/ccsimple.json` with `COL`
 /// and/or `LUT`, drawn after bloom and its combine (sub_14017FA70), reading the
 /// frame and writing it back. At the identity nothing is added, as in WE.
 /// Recorded in artifacts/we-parity/decompiles/D-14.md.
 void BuildColorCorrection(ParseContext& context, const WeUserOptions& options) {
-    auto& scene         = *context.scene;
-    scene.ccsimple_shape = CcsimpleShapeOf(options);
-    const auto shape    = scene.ccsimple_shape;
+    auto& scene          = *context.scene;
+    scene.ccsimple_shape = AvailableColorCorrection(context, options);
+    const auto& shape    = scene.ccsimple_shape;
     if (! shape.col && ! shape.lut) return;
     UndoList          undo;
     const std::string frame(SpecTex_Default);
