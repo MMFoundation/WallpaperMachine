@@ -8,7 +8,6 @@ import WebKit
 final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "wm-alpha-video"
     private var sources: [String: WebAlphaSource] = [:]
-    private var files: [String: WebAlphaMovieFile] = [:]
     private var transfers: [ObjectIdentifier: Task<Void, Never>] = [:]
     private let cache: WebAlphaMovieCache
     private(set) var script: WKUserScript?
@@ -35,7 +34,6 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler {
         for task in transfers.values { task.cancel() }
         transfers.removeAll()
         sources.removeAll()
-        files.removeAll()
         script = nil
     }
 
@@ -50,16 +48,9 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler {
         transfers[id] = Task { [weak self, cache] in
             defer { self?.transfers[id] = nil }
             do {
-                let file: WebAlphaMovieFile
-                let key = url.lastPathComponent
-                if let opened = self?.files[key] {
-                    file = opened
-                } else {
-                    file = try await cache.movie(for: source)
-                    guard let self, !Task.isCancelled else { return }
-                    if files.count >= 4 { files.removeAll() }
-                    files[key] = file
-                }
+                // Hold the reader only for the transfer. Keeping every movie
+                // the page has played would pin unused copies in the cache.
+                let file = try await cache.movie(for: source, touch: job.request.httpMethod == "HEAD")
                 try await Self.send(file, for: job, url: url)
             } catch {
                 if !Task.isCancelled { job.didFailWithError(error) }

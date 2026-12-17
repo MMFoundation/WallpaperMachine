@@ -417,6 +417,7 @@
 		4B6CB9EFE64DCF6C5FD9FC3C /* WallpaperDeletionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA469BB9367836FDB769066 /* WallpaperDeletionService.swift */; };
 		4BB240CE8EE918E65D44EF13 /* ResultPagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44025E752645AF4AAC2213BF /* ResultPagerTests.swift */; };
 		4BCB401F0A4F60BDE9D085E0 /* NativeVideoLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA37CDE575DCF50CB6082C3 /* NativeVideoLayout.swift */; };
+		4BE2A5AC5B668ED3F117F688 /* WebAlphaFrameDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BAE551774E75A004AF98A56 /* WebAlphaFrameDecoder.swift */; };
 		4C6866DB119A76AC01E2A208 /* WebWallpaperPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB971B62174C5F9F826731BB /* WebWallpaperPageTests.swift */; };
 		4C749274E93534D3F9F2525E /* LockScreenAcquireRepliesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85C610756EE3FC2774934B31 /* LockScreenAcquireRepliesTests.swift */; };
 		4C761EFC6701637FD38FC8A0 /* StrictJSONValueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 930AA246BF8FBE9757478F57 /* StrictJSONValueTests.swift */; };
@@ -1783,6 +1784,7 @@
 		3B36492D920F54AE6A713CC4 /* PanelPropertyDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPropertyDraftTests.swift; sourceTree = "<group>"; };
 		3B40C2CFABCCEBE995B6F770 /* LockScreenRendererWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenRendererWatch.swift; sourceTree = "<group>"; };
 		3BA100B0B7872C61FD1923AD /* DesktopWindowObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopWindowObservation.swift; sourceTree = "<group>"; };
+		3BAE551774E75A004AF98A56 /* WebAlphaFrameDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAlphaFrameDecoder.swift; sourceTree = "<group>"; };
 		3BEA4432BBC8137C24259699 /* FeatureIntroductionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureIntroductionTests.swift; sourceTree = "<group>"; };
 		3BF334E75BC43C66F8401792 /* helpers.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = helpers.m; sourceTree = "<group>"; };
 		3C156E2E76B745753E75C248 /* OtherAudioVolumeSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherAudioVolumeSettingsTests.swift; sourceTree = "<group>"; };
@@ -4459,6 +4461,7 @@
 		B1AC72CB3829072CED340FA3 /* WebWallpaper */ = {
 			isa = PBXGroup;
 			children = (
+				3BAE551774E75A004AF98A56 /* WebAlphaFrameDecoder.swift */,
 				084FED11B9EB7453C71F612F /* WebAlphaMovieCache.swift */,
 				6373B6D28E75262161542AD5 /* WebAlphaMovieHandler.swift */,
 				909320F52C8FECED6C580866 /* WebAlphaMovieScript.swift */,
@@ -6443,6 +6446,7 @@
 				0C6E3AA273F4D11BFD9AD936 /* WallpaperTile.swift in Sources */,
 				D44E62D5CA2E9BC57F5250E1 /* WallpaperUsageStore.swift in Sources */,
 				3A4CD5D4C7424C3444E0F265 /* WallpaperWindowAuditor.swift in Sources */,
+				4BE2A5AC5B668ED3F117F688 /* WebAlphaFrameDecoder.swift in Sources */,
 				DF92228F6EC013A768256E5C /* WebAlphaMovieCache.swift in Sources */,
 				78BA15381C1EB3CBF906644F /* WebAlphaMovieHandler.swift in Sources */,
 				17790391CD43AF680AA79BBD /* WebAlphaMovieScript.swift in Sources */,

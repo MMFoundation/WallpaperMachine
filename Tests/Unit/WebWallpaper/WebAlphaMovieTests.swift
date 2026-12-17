@@ -174,6 +174,72 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertTrue(live === retained)
     }
 
+    private actor Work {
+        enum Phase { case idle, working, stopping, finished }
+        var phase = Phase.idle
+        var overlapped = false
+        func encode() async throws {
+            if phase != .idle {
+                overlapped = phase != .finished
+                return
+            }
+            phase = .working
+            defer { phase = .finished }
+            do { try await Task.sleep(for: .seconds(5)) } catch {
+                phase = .stopping
+                // A system encoder can finish asynchronously after cancellation.
+                await Task.detached { try? await Task.sleep(for: .milliseconds(220)) }.value
+                throw error
+            }
+        }
+
+        func wait(until target: Phase) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while phase != target {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    func testCancellationKeepsTheEncoderSlotUntilTheWorkerFinishes() async throws {
+        let work = Work()
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+            try await work.encode()
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let first = Task { try await cache.movie(for: source) }
+        try await work.wait(until: .working)
+        first.cancel()
+        try await work.wait(until: .stopping)
+        _ = try await cache.movie(for: source)
+        _ = await first.result
+        let overlap = await work.overlapped
+        XCTAssertFalse(overlap)
+    }
+
+    func testAbandonedPartialsAreCleanedButALiveConversionIsKept() async throws {
+        let folder = root.appendingPathComponent("cache", isDirectory: true)
+        let work = Work()
+        let cache = WebAlphaMovieCache(directory: folder) { source, output in
+            try FileManager.default.copyItem(at: source, to: output)
+            try await work.encode()
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let active = Task { try await cache.movie(for: source) }
+        try await work.wait(until: .working)
+        let abandoned = folder.appendingPathComponent(UUID().uuidString + ".partial.mov")
+        try Data([1,2,3]).write(to: abandoned)
+        let released = await cache.removeUnused()
+        XCTAssertEqual(released, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: abandoned.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 1)
+        active.cancel()
+        _ = await active.result
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
     // Two seconds of the three alpha bands at 96×64, 12 fps, generated
     // with libvpx-vp9 and a 48 kHz stereo silent Opus track.
     private static let bandsWithSound = """

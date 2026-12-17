@@ -81,7 +81,10 @@ actor WebAlphaMovieCache {
     }
     private var readers: [String: Reader] = [:]
     private var jobs: [String: Job] = [:]
-    private var tail: Task<WebAlphaMovieFile, Error>?
+    // Cancellation can arrive while AVAssetWriter is still finalizing its file.
+    // Keep the serialization barrier until the worker itself has unwound.
+    private var tail: (id: UUID, worker: Task<WebAlphaMovieFile, Error>)?
+    private var activeScratch: String?
 
     init(directory: URL = ClientPaths.cacheURL.appendingPathComponent("WebAlphaMovies-v1", isDirectory: true),
          budget: Int = 512 << 20, convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1) }) {
@@ -90,14 +93,16 @@ actor WebAlphaMovieCache {
         self.convert = convert
     }
 
-    func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
+    func movie(for source: WebAlphaSource, touch: Bool = true) async throws -> WebAlphaMovieFile {
         try Task.checkCancellation()
         try source.validate()
         let key = source.key
         let target = directory.appendingPathComponent(key + ".mov")
         if let live = readers[key]?.file { return live }
         if let cached = try? WebAlphaMovieFile(url: target) {
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+            if touch {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+            }
             readers[key] = Reader(file: cached)
             return cached
         }
@@ -108,14 +113,15 @@ actor WebAlphaMovieCache {
             jobs[key]?.clients.insert(id)
         } else {
             guard jobs.count < 12 else { throw WebVP9AlphaMovie.Failure.unsupported }
-            let predecessor = tail
+            let predecessor = tail?.worker
             task = Task(priority: .utility) {
+                defer { if tail?.id == id { tail = nil } }
                 _ = await predecessor?.result
                 try Task.checkCancellation()
                 return try await self.prepare(source, at: target)
             }
             jobs[key] = Job(task: task, clients: [id])
-            tail = task
+            tail = (id, task)
         }
         defer { release(id, for: key) }
         return try await withTaskCancellationHandler {
@@ -130,18 +136,22 @@ actor WebAlphaMovieCache {
     private func release(_ id: UUID, for key: String) {
         guard jobs[key]?.clients.remove(id) != nil, jobs[key]?.clients.isEmpty == true else { return }
         jobs.removeValue(forKey: key)?.task.cancel()
-        if jobs.isEmpty { tail = nil }
     }
 
     private func prepare(_ source: WebAlphaSource, at target: URL) async throws -> WebAlphaMovieFile {
         try source.validate()
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        _ = trim(keeping: budget)
         guard let free = DerivedVideoCache.availableCapacity(directory), free >= Int64(budget) + (512 << 20) else {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         let scratch = directory.appendingPathComponent(UUID().uuidString + ".partial.mov")
-        defer { try? files.removeItem(at: scratch) }
+        activeScratch = scratch.lastPathComponent
+        defer {
+            activeScratch = nil
+            try? files.removeItem(at: scratch)
+        }
         try await convert(source.url, scratch)
         try Task.checkCancellation()
         try source.validate()
@@ -160,13 +170,14 @@ actor WebAlphaMovieCache {
         let url: URL
         let modified: Date
         let size: Int
+        var interrupted: Bool { url.lastPathComponent.hasSuffix(".partial.mov") }
     }
 
     private func copies() -> [Copy] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
         return urls.compactMap { url in
-            guard url.pathExtension == "mov", !url.lastPathComponent.hasSuffix(".partial.mov"),
+            guard url.pathExtension == "mov", url.lastPathComponent != activeScratch,
                   let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   let size = values.fileSize else { return nil }
             return Copy(url: url, modified: values.contentModificationDate ?? .distantPast, size: size)
@@ -179,7 +190,7 @@ actor WebAlphaMovieCache {
         var used = copies.reduce(Int64(0)) { $0 + Int64($1.size) }
         let initial = used
         for copy in copies.sorted(by: { $0.modified < $1.modified }) {
-            if used <= limit { break }
+            if !copy.interrupted && used <= limit { continue }
             let key = copy.url.deletingPathExtension().lastPathComponent
             guard readers[key]?.file == nil else { continue }
             if (try? FileManager.default.removeItem(at: copy.url)) != nil { used -= Int64(copy.size) }

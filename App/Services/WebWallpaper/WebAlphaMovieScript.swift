@@ -86,12 +86,28 @@ enum WebAlphaMovieScript {
             pending.delete(v);
             request.controller.abort();
           }
+          const old = original.get(v);
+          if (old?.child && old.child.src === old.target) set.call(old.child, "src", old.attribute);
           original.delete(v);
+        }
+
+        // Preserve native source selection. An injected video.src would hide
+        // all source elements on the next load, even after an author edit.
+        function prepareMarkup(v) {
+          if (pending.has(v) || original.has(v)) return false;
+          if (v.hasAttribute("src")) return prepare(v, src.get.call(v));
+          for (const child of v.children) {
+            if (!(child instanceof HTMLSourceElement) || !child.src) continue;
+            if (child.media && !matchMedia(child.media).matches) continue;
+            if (child.type && !v.canPlayType(child.type)) continue;
+            return prepare(v, child.src, child);
+          }
+          return false;
         }
 
         // WebKit cancels a media range request after roughly ten seconds.
         // Prepare with a HEAD request first, then let WebKit handle the video.
-        function prepare(v, value) {
+        function prepare(v, value, child = null) {
           if (value instanceof URL) value = value.href;
           if (typeof value !== "string" || v.srcObject) return false;
           let url;
@@ -102,12 +118,15 @@ enum WebAlphaMovieScript {
           const route = routes.get(url.href);
           if (!route || denied.has(route)) return false;
           forget(v);
-          const request = {href, route, controller:new AbortController(), revision:0};
+          const request = {href, route, child, target:route + fragment, attribute:child?.getAttribute("src"),
+                           controller:new AbortController(), revision:0};
           pending.set(v, request);
           if (v.hasAttribute("src") || v.currentSrc) {
             pause.call(v);
-            remove.call(v, "src");
-            if (!v.querySelector("source")) load.call(v);
+            if (!child) {
+              remove.call(v, "src");
+              if (!v.querySelector("source")) load.call(v);
+            }
           }
           support ??= testDecoder();
           request.ready = support.then(async native => {
@@ -121,10 +140,17 @@ enum WebAlphaMovieScript {
               if (pending.get(v) !== request) return false;
               pending.delete(v);
               if (v.srcObject) return false;
-              const seek = v.currentTime;
+              if (child && (child.parentElement !== v || child.src !== href || v.hasAttribute("src"))) return false;
+              const seek = v.currentTime, rate = v.playbackRate;
               if (ok) original.set(v, request);
               else denied.add(route);
-              src.set.call(v, ok ? route + fragment : href);
+              if (child) {
+                if (ok) set.call(child, "src", request.target);
+                load.call(v);
+              } else {
+                src.set.call(v, ok ? request.target : href);
+              }
+              if (v.playbackRate !== rate) v.playbackRate = rate;
               if (seek > 0) v.currentTime = seek;
               return true;
             });
@@ -136,7 +162,10 @@ enum WebAlphaMovieScript {
         // Script-created overlays may play before they enter the DOM.
         Object.defineProperty(video, "src", {
           configurable:true, enumerable:src.enumerable,
-          get() { return pending.get(this)?.href ?? original.get(this)?.href ?? src.get.call(this); },
+          get() {
+            const request = pending.get(this) || original.get(this);
+            return request && !request.child ? request.href : src.get.call(this);
+          },
           set(value) {
             if (!prepare(this, value)) { forget(this); src.set.call(this, value); }
           }
@@ -152,7 +181,14 @@ enum WebAlphaMovieScript {
           if (typeof name === "string" && name.toLowerCase() === "src") forget(this);
           return remove.apply(this, arguments);
         };
+        video.load = function() {
+          const request = pending.get(this) || original.get(this);
+          if (request?.child) forget(this);
+          if (!pending.has(this) && !prepareMarkup(this)) return load.call(this);
+        };
         video.play = function() {
+          // A page can call play before the first loadstart event.
+          prepareMarkup(this);
           const request = pending.get(this);
           if (!request) return play.call(this);
           const revision = request.revision;
@@ -174,17 +210,23 @@ enum WebAlphaMovieScript {
           const v = event.target;
           if (!(v instanceof HTMLVideoElement) || pending.has(v) || original.has(v)) return;
           const resume = !v.paused;
-          const value = v.src || v.currentSrc || v.querySelector("source[src]")?.src;
-          if (prepare(v, value) && resume) v.play().catch(() => {});
+          if (prepareMarkup(v) && resume) v.play().catch(() => {});
         }, true);
         document.addEventListener("error", event => {
-          const v = event.target, request = original.get(v);
-          if (!request || !src.get.call(v).startsWith(request.route)) return;
+          const node = event.target;
+          const v = node instanceof HTMLSourceElement ? node.parentElement : node;
+          const request = original.get(v);
+          if (!request) return;
+          const failed = request.child ? request.child.src : src.get.call(v);
+          if (failed !== request.target) return;
           event.stopImmediatePropagation();
-          const resume = !v.paused;
+          const resume = !v.paused, rate = v.playbackRate, seek = v.currentTime;
           denied.add(request.route);
           forget(v);
-          src.set.call(v, request.href);
+          if (request.child) load.call(v);
+          else src.set.call(v, request.href);
+          if (v.playbackRate !== rate) v.playbackRate = rate;
+          if (seek > 0) v.currentTime = seek;
           if (resume) play.call(v).catch(() => {});
         }, true);
         """

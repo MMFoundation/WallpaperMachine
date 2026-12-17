@@ -37,7 +37,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
           return new Promise(accept => { answer = ok => accept({ok}); });
         };
         const raw = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-        const chosen = v => raw.get.call(v).split('/').pop();
+        const chosen = v => (raw.get.call(v) || v.querySelector("source")?.src || "").split('/').pop();
         HTMLMediaElement.prototype.play = function() { log.push('play ' + chosen(this)); return Promise.resolve(); };
         // Simulate a WebKit build that drops alpha, independent of the test Mac.
         const create = document.createElement.bind(document);
@@ -87,29 +87,67 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         XCTAssertEqual(events, ["HEAD", "play a%20b.webm"])
     }
 
-    func testReplacingTheSourceCancelsLatePlayback() async throws {
-        let events = try await run("""
+    private func interruptWhilePreparing(_ action: String) async throws -> [String] {
+        try await run("""
             v.src="a b.webm";
             const playing=v.play().catch(err=>log.push(err.name));
             await ready();
-            v.src="new.webm";
+            \(action)
             answer(true);
             await playing;
             log.push(chosen(v));
             """)
+    }
+
+    func testReplacingTheSourceCancelsLatePlayback() async throws {
+        let events = try await interruptWhilePreparing(#"v.src="new.webm";"#)
         XCTAssertEqual(events, ["HEAD", "AbortError", "new.webm"])
     }
 
     func testPauseWhilePreparingDoesNotStartPlayback() async throws {
+        let events = try await interruptWhilePreparing("v.pause();")
+        XCTAssertEqual(events, ["HEAD", "AbortError", "test.mov"])
+    }
+
+    func testAStartupPlayWaitsForAMarkupSourceBeforeCallingNativePlay() async throws {
         let events = try await run("""
-            v.src="a b.webm";
-            const playing=v.play().catch(err=>log.push(err.name));
+            v.innerHTML = '<source src="a%20b.webm" type="video/webm">';
+            const playing = v.play();
+            v.dispatchEvent(new Event("loadstart"));
             await ready();
-            v.pause();
             answer(true);
             await playing;
-            log.push(chosen(v));
+            log.push(v.hasAttribute("src") ? "shadowed" : "child");
             """)
-        XCTAssertEqual(events, ["HEAD", "AbortError", "test.mov"])
+        XCTAssertEqual(events, ["HEAD", "play test.mov", "child"])
+    }
+
+    func testReplacingAChildAndLoadingSelectsTheNewVideo() async throws {
+        let events = try await run("""
+            v.preload = "none";
+            v.innerHTML = '<source src="a%20b.webm">';
+            document.body.append(v);
+            v.dispatchEvent(new Event("loadstart"));
+            await ready();
+            answer(true);
+            await v.play();
+            v.firstElementChild.src = "second.webm";
+            v.load();
+            await v.play();
+            """)
+        XCTAssertEqual(events, ["HEAD", "play test.mov", "play second.webm"])
+    }
+
+    func testEditsToTheRateDuringPreparationSurviveTheDeferredLoad() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const playing=v.play();
+            v.playbackRate=1.75;
+            await ready();
+            answer(true);
+            await playing;
+            log.push(String(v.playbackRate));
+            """)
+        XCTAssertEqual(events, ["HEAD", "play test.mov", "1.75"])
     }
 }

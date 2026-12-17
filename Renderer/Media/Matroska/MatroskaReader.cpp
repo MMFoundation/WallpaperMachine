@@ -4,6 +4,7 @@
 #include "Media/Checked.hpp"
 #include "Media/CodecConfig.hpp"
 #include "Media/Matroska/Ebml.hpp"
+#include "Media/Matroska/Vp9Alpha.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,8 +75,6 @@ constexpr std::uint32_t kBlockGroup        = 0xA0;
 constexpr std::uint32_t kBlock             = 0xA1;
 constexpr std::uint32_t kBlockAdditions    = 0x75A1;
 constexpr std::uint32_t kBlockMore         = 0xA6;
-constexpr std::uint32_t kBlockAddId        = 0xEE;
-constexpr std::uint32_t kBlockAdditional   = 0xA5;
 constexpr std::uint32_t kBlockDuration     = 0x9B;
 constexpr std::uint32_t kReferenceBlock    = 0xFB;
 constexpr std::uint32_t kDiscardPadding    = 0x75A2;
@@ -635,6 +634,11 @@ private:
             return fail(ErrorKind::Unsupported, "no supported VP9 alpha track");
         }
         if (track.pixelWidth == 0 || track.pixelHeight == 0) return fail(ErrorKind::Corrupt, "the video track has no PixelWidth or PixelHeight");
+        return validateCodecPrivate(track);
+    }
+
+    bool validateCodecPrivate(const MatroskaTrack& track)
+    {
         std::uint8_t depth = 0;
         ColourDescription ignored;
         switch (track.codec) {
@@ -774,66 +778,23 @@ private:
         return true;
     }
 
-    struct BlockMore {
-        Header data;
-        std::optional<std::uint64_t> id;
-    };
-
-    bool readAdditionField(const Header& field, BlockMore& more)
-    {
-        if (field.id == kBlockAdditional) {
-            if (more.data.id) return fail(ErrorKind::Corrupt, "duplicate BlockAdditional", field.offset);
-            more.data = field;
-        }
-        if (field.id != kBlockAddId) return true;
-        std::uint8_t bytes[8];
-        if (more.id || field.size > sizeof(bytes)) return fail(ErrorKind::Corrupt, "invalid BlockAddID", field.offset);
-        if (! ReadExact(m_source, field.dataOffset, bytes, field.size)) return fail(ErrorKind::Io, "cannot read BlockAddID", field.offset);
-        return Uint(ByteReader(bytes, field.size), &more.id.emplace());
-    }
-
-    bool findAlpha(const Header& child, Header& alpha)
-    {
-        if (child.id != kBlockMore) return true;
-        BlockMore more;
-        if (! visitAdditions(child, [&](const Header& field) { return readAdditionField(field, more); })) return false;
-        if (more.id.value_or(1) != 1) return true;
-        if (alpha.id || ! more.data.size) return fail(ErrorKind::Corrupt, "missing or duplicate VP9 alpha data", child.offset);
-        alpha = more.data;
-        return true;
-    }
-
-    // A BlockGroup's ReferenceBlock describes the colour frame only. The
-    // alpha plane can have an entirely different key frame interval.
     bool selectAlpha(const GroupInfo* group, bool laced, MatroskaPacket& packet)
     {
         if (! group || laced) {
             return fail(ErrorKind::Unsupported, "expected one alpha plane per VP9 block", packet.offset);
         }
-        Header alpha;
-        if (! visitAdditions(group->additions, [&](const Header& more) { return findAlpha(more, alpha); })) return false;
-        if (! alpha.size || alpha.size > maximumFrameSize(m_reader->videoTrack())) {
-            return fail(ErrorKind::Corrupt, "missing or oversized VP9 alpha plane", packet.offset);
-        }
-        return setAlphaSample(alpha, packet);
-    }
-
-    bool setAlphaSample(const Header& alpha, MatroskaPacket& packet)
-    {
-        std::uint8_t head[24];
-        const auto count = std::min<std::uint64_t>(sizeof(head), alpha.size);
-        if (! ReadExact(m_source, alpha.dataOffset, head, count)) return fail(ErrorKind::Io, "cannot read VP9 alpha header", alpha.dataOffset);
-        Vp9FrameHeader header;
-        if (! ParseVp9UncompressedHeader(head, count, &header, m_error)) return false;
+        Vp9AlphaBlock alpha(m_source, m_error);
+        const auto read = [&](const Header& more) {
+            if (more.id != kBlockMore) return true;
+            Vp9AlphaBlock::Addition addition;
+            if (! visitAdditions(more, [&](const Header& field) {
+                return alpha.readField(addition, field.id, { field.dataOffset, field.size });
+            })) return false;
+            return alpha.accept(addition, more.offset);
+        };
+        if (! visitAdditions(group->additions, read)) return false;
         const auto& track = m_reader->videoTrack();
-        const bool sameSize = header.width == track.pixelWidth && header.height == track.pixelHeight;
-        if (header.keyFrame && ! sameSize) {
-            return fail(ErrorKind::Unsupported, "VP9 alpha dimensions differ from colour", alpha.dataOffset);
-        }
-        packet.offset   = alpha.dataOffset;
-        packet.size     = static_cast<std::uint32_t>(alpha.size);
-        packet.keyframe = header.keyFrame;
-        return true;
+        return alpha.select(track, maximumFrameSize(track), packet);
     }
 
     bool recordAdditions(const Header& header, GroupInfo& info)
@@ -909,6 +870,19 @@ private:
         return std::min(limit, std::max<std::uint64_t>(65536, pixels * 4));
     }
 
+    const MatroskaTrack* blockTrack(std::uint64_t number, std::size_t& trackIndex)
+    {
+        const auto& tracks = m_reader->m_tracks;
+        for (std::size_t i = 0; i < tracks.size(); ++i) {
+            if (tracks[i].number != number) continue;
+            trackIndex = i;
+            return &tracks[i];
+        }
+        if (! m_warnedUnknownTrack) warn("a block names track " + std::to_string(number) + ", which the file does not define; such blocks are skipped");
+        m_warnedUnknownTrack = true;
+        return nullptr;
+    }
+
     bool handleBlock(const Header& block, std::int64_t clusterTimecode, const GroupInfo* group = nullptr)
     {
         const auto dataOffset = block.dataOffset;
@@ -932,20 +906,9 @@ private:
         if (! reader.ok()) return scanProblem(ErrorKind::Corrupt, "a block is too short to hold its header", elementOffset);
         const std::uint64_t headerLength = reader.position();
 
-        const MatroskaTrack* track = nullptr;
-        std::size_t          trackIndex = 0;
-        for (std::size_t index = 0; index < m_reader->m_tracks.size(); ++index) {
-            if (m_reader->m_tracks[index].number == trackNumber) {
-                track = &m_reader->m_tracks[index];
-                trackIndex = index;
-                break;
-            }
-        }
-        if (track == nullptr) {
-            if (! m_warnedUnknownTrack) warn("a block names track " + std::to_string(trackNumber) + ", which the file does not define; such blocks are skipped");
-            m_warnedUnknownTrack = true;
-            return true;
-        }
+        std::size_t trackIndex = 0;
+        const auto* track = blockTrack(trackNumber, trackIndex);
+        if (! track) return true;
         if (track->type == MatroskaTrackType::Other || ! track->supported) return true;
         const bool video = track->type == MatroskaTrackType::Video;
 

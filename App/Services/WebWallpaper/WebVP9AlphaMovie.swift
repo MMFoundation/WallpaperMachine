@@ -1,8 +1,6 @@
-import Accelerate
 import AVFoundation
 import VideoToolbox
 import WallpaperMedia
-import os
 
 /// A one-time conversion of a VP9 overlay, preserving its optional sound track. WebKit plays the resulting
 /// HEVC movie itself, including seeks, loops and playback-rate changes.
@@ -17,13 +15,13 @@ enum WebVP9AlphaMovie {
         let writer = try AVAssetWriter(outputURL: destination, fileType: .mov)
         let picture = try Picture(file, writer: writer)
         let sound = file.hasPlayableAudio ? try Sound(file, writer: writer) : nil
-        guard writer.startWriting() else { throw writer.error ?? Failure.encode }
+        try writer.checkOverlayWrite(writer.startWriting())
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
         try await encode(picture, sound, writer: writer)
         writer.endSession(atSourceTime: file.duration)
         await writer.finishWriting()
-        guard writer.status == .completed else { throw writer.error ?? Failure.encode }
+        try writer.checkOverlayWrite(writer.status == .completed)
     }
 
     private static func validate(_ file: WebMFile) throws {
@@ -41,7 +39,7 @@ enum WebVP9AlphaMovie {
         var deadline = ContinuousClock.now + .seconds(10)
         while !picture.finished || sound?.finished == false {
             try Task.checkCancellation()
-            guard writer.status == .writing else { throw writer.error ?? Failure.encode }
+            try writer.checkOverlayWrite(writer.status == .writing)
             let pictureAdvanced = try autoreleasepool { try picture.advance(writer: writer) }
             let soundAdvanced = try autoreleasepool { try sound?.advance(writer: writer) ?? false }
             if pictureAdvanced || soundAdvanced {
@@ -55,22 +53,29 @@ enum WebVP9AlphaMovie {
 
     private final class Picture {
         private let file: WebMFile
-        private let color: Plane
-        private let alpha: Plane
+        private let decoder: WebAlphaFrameDecoder
         private let input: AVAssetWriterInput
         private let adaptor: AVAssetWriterInputPixelBufferAdaptor
         private var frames = 0
-        private var last = CMTime.negativeInfinity
         var finished: Bool { frames == file.frameCount }
 
         init(_ file: WebMFile, writer: AVAssetWriter) throws {
-            let mask = try file.alphaVideo()
-            guard mask.bitDepth == 8 else { throw Failure.unsupported }
             self.file = file
-            color = try Plane(file, format: kCVPixelFormatType_32BGRA)
-            alpha = try Plane(mask, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+            decoder = try WebAlphaFrameDecoder(file)
             let size = file.codedSize
-            let settings: [String: Any] = [
+            let settings = Self.settings(for: size)
+            guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw Failure.unsupported }
+            input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+            adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(size.width),
+                kCVPixelBufferHeightKey as String: Int(size.height)
+            ])
+            try writer.addOverlayInput(input)
+        }
+
+        private static func settings(for size: CGSize) -> [String: Any] {
+            [
                 AVVideoCodecKey: AVVideoCodecType.hevcWithAlpha,
                 AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
                 AVVideoCompressionPropertiesKey: [
@@ -79,29 +84,13 @@ enum WebVP9AlphaMovie {
                     kVTCompressionPropertyKey_TargetQualityForAlpha as String: 0.95
                 ] as [String: Any]
             ]
-            guard writer.canApply(outputSettings: settings, forMediaType: .video) else { throw Failure.unsupported }
-            input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-            adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(size.width),
-                kCVPixelBufferHeightKey as String: Int(size.height)
-            ])
-            guard writer.canAdd(input) else { throw Failure.unsupported }
-            writer.add(input)
         }
 
         func advance(writer: AVAssetWriter) throws -> Bool {
             guard !finished, input.isReadyForMoreMediaData else { return false }
             guard let pool = adaptor.pixelBufferPool else { throw Failure.encode }
-            let (rgb, time) = try color.next()
-            let (mask, alphaTime) = try alpha.next()
-            let pts = time - file.firstPresentationTime
-            guard time == alphaTime, pts.isNumeric, pts >= .zero, pts > last, pts < file.duration else {
-                throw Failure.unsupported
-            }
-            let output = try combine(color: rgb, mask: mask, pool: pool)
-            guard adaptor.append(output, withPresentationTime: pts) else { throw writer.error ?? Failure.encode }
-            last = pts
+            let (output, pts) = try decoder.next(pool: pool)
+            try writer.checkOverlayWrite(adaptor.append(output, withPresentationTime: pts))
             frames += 1
             if frames.isMultiple(of: 60) {
                 let size = try writer.outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -125,8 +114,7 @@ enum WebVP9AlphaMovie {
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: samples.sampleRate,
                 AVNumberOfChannelsKey: samples.channelCount, AVEncoderBitRateKey: 128_000
             ], sourceFormatHint: samples.formatDescription)
-            guard writer.canAdd(input) else { throw Failure.unsupported }
-            writer.add(input)
+            try writer.addOverlayInput(input)
         }
 
         func advance(writer: AVAssetWriter) throws -> Bool {
@@ -137,80 +125,19 @@ enum WebVP9AlphaMovie {
                 finished = true
                 return true
             }
-            guard input.append(buffer) else { throw writer.error ?? Failure.encode }
+            try writer.checkOverlayWrite(input.append(buffer))
             return true
         }
     }
+}
 
-    /// Decode the two streams separately. Their presentation times agree but the
-    /// codec reference frames and sync samples need not.
-    private final class Plane {
-        private let samples: WebMVideoReader
-        private let decoder: VTDecompressionSession
-        private let image = OSAllocatedUnfairLock<CVPixelBuffer?>(uncheckedState: nil)
-
-        init(_ file: WebMFile, format: OSType) throws {
-            samples = file.makeVideoReader()
-            var session: VTDecompressionSession?
-            let attributes = [kCVPixelBufferPixelFormatTypeKey as String: format] as CFDictionary
-            let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: file.videoFormatDescription,
-                decoderSpecification: nil, imageBufferAttributes: attributes, outputCallback: nil,
-                decompressionSessionOut: &session)
-            guard status == noErr, let session else { throw Failure.decode }
-            decoder = session
-        }
-
-        deinit { VTDecompressionSessionInvalidate(decoder) }
-
-        func next() throws -> (CVPixelBuffer, CMTime) {
-            guard let sample = samples.copyNextSampleBuffer() else { throw Failure.decode }
-            let flags = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
-            guard flags?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool != true else { throw Failure.unsupported }
-            let result = image
-            // With no asynchronous or temporal flags the callback runs before return.
-            let status = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
-                status, _, pixel, _, _ in
-                if status == noErr { result.withLockUnchecked { $0 = pixel } }
-            }
-            let buffer = result.withLockUnchecked { value in
-                defer { value = nil }
-                return value
-            }
-            guard status == noErr, let buffer else { throw Failure.decode }
-            return (buffer, sample.presentationTimeStamp)
-        }
+private extension AVAssetWriter {
+    func addOverlayInput(_ input: AVAssetWriterInput) throws {
+        guard canAdd(input) else { throw WebVP9AlphaMovie.Failure.unsupported }
+        add(input)
     }
 
-    /// BlockAdditional carries coverage as raw 0...255 luma. Colour conversion of
-    /// the mask would expand video range and lose the soft edges. In BGRA the
-    /// last byte is the alpha component. HEVC expects premultiplied colour.
-    private static func combine(color: CVPixelBuffer, mask: CVPixelBuffer, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
-        var target: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target) == kCVReturnSuccess, let target,
-              CVPixelBufferGetPixelFormatType(color) == kCVPixelFormatType_32BGRA,
-              CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-              CVPixelBufferGetPlaneCount(mask) == 2 else { throw Failure.decode }
-        let width = CVPixelBufferGetWidth(target), height = CVPixelBufferGetHeight(target)
-        guard CVPixelBufferGetWidth(color) == width, CVPixelBufferGetHeight(color) == height,
-              CVPixelBufferGetWidthOfPlane(mask, 0) == width, CVPixelBufferGetHeightOfPlane(mask, 0) == height else {
-            throw Failure.unsupported
-        }
-        guard CVPixelBufferLockBaseAddress(color, .readOnly) == 0 else { throw Failure.decode }
-        defer { CVPixelBufferUnlockBaseAddress(color, .readOnly) }
-        guard CVPixelBufferLockBaseAddress(mask, .readOnly) == 0 else { throw Failure.decode }
-        defer { CVPixelBufferUnlockBaseAddress(mask, .readOnly) }
-        guard CVPixelBufferLockBaseAddress(target, []) == 0 else { throw Failure.encode }
-        defer { CVPixelBufferUnlockBaseAddress(target, []) }
-        func view(_ base: UnsafeMutableRawPointer?, _ stride: Int) throws -> vImage_Buffer {
-            guard let base else { throw Failure.decode }
-            return vImage_Buffer(data: base, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: stride)
-        }
-        var rgb = try view(CVPixelBufferGetBaseAddress(color), CVPixelBufferGetBytesPerRow(color))
-        var alpha = try view(CVPixelBufferGetBaseAddressOfPlane(mask, 0), CVPixelBufferGetBytesPerRowOfPlane(mask, 0))
-        var out = try view(CVPixelBufferGetBaseAddress(target), CVPixelBufferGetBytesPerRow(target))
-        var same = out
-        guard vImageOverwriteChannels_ARGB8888(&alpha, &rgb, &out, 1, 0) == 0,
-              vImagePremultiplyData_RGBA8888(&out, &same, 0) == 0 else { throw Failure.encode }
-        return target
+    func checkOverlayWrite(_ succeeded: Bool) throws {
+        guard succeeded else { throw error ?? WebVP9AlphaMovie.Failure.encode }
     }
 }
