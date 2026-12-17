@@ -86,9 +86,7 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
         guard parts[0] == "prepare", preparing[player] == nil, playing[player] == nil,
               preparing.count + playing.count < 128 else { return false }
         let task = Task { [cache, preparationTimeout] in
-            await WebAlphaMovieDeadline.wait(for: preparationTimeout) {
-                try? await cache.movie(for: source)
-            }
+            await cache.movieForPlayback(source, idleTimeout: preparationTimeout)
         }
         preparing[player] = task
         let result = await task.value

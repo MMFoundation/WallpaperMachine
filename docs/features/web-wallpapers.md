@@ -90,9 +90,10 @@ most 9 megapixels per frame, 18,000 frames, five minutes and 512 MiB of
 source data. Audio including pre-roll is limited to ten minutes. Discovery
 checks up to 16,384 entries or 512 matching clips. It skips hidden files,
 packages and symbolic links. If the scan takes longer than one second,
-the page opens with the original files, even if a read is stuck. Each
-player waits up to a minute for a copy, including time in the queue. If
-a clip is outside those limits or preparation fails, the page can still
+the page opens with the original files, even if a read is stuck. A player
+falls back after a minute in the queue or a minute without progress on
+its own clip. Longer conversions can finish while they keep producing
+frames. If a clip is outside those limits or preparation fails, the page can still
 play the original, which may appear opaque. Offline library stills use
 the authored media so their fixed capture time never waits for conversion.
 Remote streams, blob URLs and the separate screen-saver player also use

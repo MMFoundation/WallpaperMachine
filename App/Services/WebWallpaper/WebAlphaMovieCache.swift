@@ -1,12 +1,15 @@
 import Foundation
 import WallpaperMedia
+import os
 
 /// Cancelling a synchronous file read cannot make it return. Give each page
 /// an independent deadline, including time in the shared encoder queue.
 /// Let the cache retain the encoder slot until its worker actually finishes.
 enum WebAlphaMovieDeadline {
     static func wait<Value: Sendable>(
-        for timeout: Duration, operation: @escaping @Sendable () async -> Value?
+        for timeout: Duration,
+        lastProgress: @escaping @Sendable () -> ContinuousClock.Instant? = { nil },
+        operation: @escaping @Sendable () async -> Value?
     ) async -> Value? {
         guard !Task.isCancelled else { return nil }
         let (results, sink) = AsyncStream<Value>.makeStream()
@@ -15,7 +18,12 @@ enum WebAlphaMovieDeadline {
             sink.finish()
         }
         let timer = Task {
-            try await Task.sleep(for: timeout)
+            var deadline = ContinuousClock.now + timeout
+            while true {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                guard let update = lastProgress(), update + timeout > .now else { break }
+                deadline = update + timeout
+            }
             sink.finish()
         }
         defer { timer.cancel(); worker.cancel(); sink.finish() }
@@ -100,7 +108,7 @@ actor WebAlphaMovieFile {
 /// of the same clip share the work. Rendered movies never enter the project.
 actor WebAlphaMovieCache {
     static let shared = WebAlphaMovieCache()
-    typealias Convert = @Sendable (URL, URL) async throws -> Void
+    typealias Convert = @Sendable (URL, URL, @escaping @Sendable () -> Void) async throws -> Void
     private let directory: URL
     private let convert: Convert
     private let budget: Int
@@ -118,15 +126,27 @@ actor WebAlphaMovieCache {
     // Keep the serialization barrier until the worker itself has unwound.
     private var tail: (id: UUID, worker: Task<WebAlphaMovieFile, Error>)?
     private var activeScratch: String?
+    // There is only one active encoder. Its progress can be read without
+    // waiting for the cache actor, which may itself be inside a file read.
+    private let progress = OSAllocatedUnfairLock<(key: String, time: ContinuousClock.Instant)?>(initialState: nil)
 
     init(directory: URL = ClientPaths.cacheURL.appendingPathComponent("WebAlphaMovies-v1", isDirectory: true),
          budget: Int = 512 << 20,
          capacity: @escaping @Sendable (URL) -> Int64? = DerivedVideoCache.availableCapacity,
-         convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1) }) {
+         convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1, progress: $2) }) {
         self.directory = directory
         self.budget = budget
         self.capacity = capacity
         self.convert = convert
+    }
+
+    nonisolated func movieForPlayback(_ source: WebAlphaSource, idleTimeout: Duration) async -> WebAlphaMovieFile? {
+        let key = source.key
+        return await WebAlphaMovieDeadline.wait(for: idleTimeout, lastProgress: { [progress] in
+            progress.withLock { $0?.key == key ? $0?.time : nil }
+        }) {
+            try? await self.movie(for: source)
+        }
     }
 
     func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
@@ -186,7 +206,12 @@ actor WebAlphaMovieCache {
             activeScratch = nil
             try? files.removeItem(at: scratch)
         }
-        try await convert(source.url, scratch)
+        let key = source.key
+        let advanced: @Sendable () -> Void = { [progress] in
+            progress.withLock { $0 = (key, .now) }
+        }
+        advanced()
+        try await convert(source.url, scratch, advanced)
         try Task.checkCancellation()
         try source.validate()
         let movie = try WebAlphaMovieFile(url: scratch)
@@ -194,7 +219,7 @@ actor WebAlphaMovieCache {
         let remaining = budget - movie.length
         guard trim(keeping: remaining).fits else { throw CocoaError(.fileWriteOutOfSpace) }
         try files.moveItem(at: scratch, to: target)
-        readers[source.key] = Reader(file: movie)
+        readers[key] = Reader(file: movie)
         return movie
     }
 

@@ -7,13 +7,13 @@ import WallpaperMedia
 enum WebVP9AlphaMovie {
     enum Failure: Error { case unsupported, decode, encode, timeout }
 
-    static func write(from source: URL, to destination: URL) async throws {
+    static func write(from source: URL, to destination: URL, progress: @escaping @Sendable () -> Void = {}) async throws {
         try Task.checkCancellation()
         guard WebMFile.isVP9Alpha(at: source) else { throw Failure.unsupported }
         let file = try WebMFile.open(at: source)
         try validate(file)
         let writer = try AVAssetWriter(outputURL: destination, fileType: .mov)
-        let picture = try Picture(file, writer: writer)
+        let picture = try Picture(file, writer: writer, progress: progress)
         let sound = try Sound(file, writer: writer)
         try writer.checkOverlayWrite(writer.startWriting())
         defer { if writer.status == .writing { writer.cancelWriting() } }
@@ -75,11 +75,13 @@ enum WebVP9AlphaMovie {
         private let decoder: WebAlphaFrameDecoder
         private let input: AVAssetWriterInput
         private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+        private let progress: @Sendable () -> Void
         private var frames = 0
         var finished: Bool { frames == file.frameCount }
 
-        init(_ file: WebMFile, writer: AVAssetWriter) throws {
+        init(_ file: WebMFile, writer: AVAssetWriter, progress: @escaping @Sendable () -> Void) throws {
             self.file = file
+            self.progress = progress
             decoder = try WebAlphaFrameDecoder(file)
             let size = file.codedSize
             let settings = Self.settings(for: size)
@@ -115,6 +117,7 @@ enum WebVP9AlphaMovie {
             if frames.isMultiple(of: 60) {
                 let size = try writer.outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 guard size <= 512 << 20 else { throw CocoaError(.fileWriteOutOfSpace) }
+                progress()
             }
             if finished { input.markAsFinished() }
             return true

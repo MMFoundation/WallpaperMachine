@@ -205,7 +205,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     func testConcurrentRequestsShareACopyAndReplacementsInvalidateIt() async throws {
         let calls = Count()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             await calls.add()
             try await Task.sleep(for: .milliseconds(30))
             try FileManager.default.copyItem(at: source, to: output)
@@ -239,7 +239,7 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertEqual(files.count, 2)
         let first = try XCTUnwrap(files.first)
         let second = try XCTUnwrap(files.last)
-        let cache = WebAlphaMovieCache(directory: cacheDir, budget: first.stamp.size, capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: cacheDir, budget: first.stamp.size, capacity: { _ in .max }) { source, output, _ in
             try FileManager.default.copyItem(at: source, to: output)
         }
         let live = try await cache.movie(for: first)
@@ -260,7 +260,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     @MainActor
     func testMovieIsProtectedBetweenRangesUntilAllPlayersReleaseIt() async throws {
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             try FileManager.default.copyItem(at: source, to: output)
         }
         let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
@@ -284,7 +284,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     @MainActor
     func testReloadReleasesOldPlayersAndKeepsDocumentRoutes() async throws {
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             try FileManager.default.copyItem(at: source, to: output)
         }
         let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
@@ -334,7 +334,7 @@ final class WebAlphaMovieTests: XCTestCase {
     @MainActor
     func testReloadDiscardsLateRepliesFromThePreviousDocument() async throws {
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             try await work.encode()
             try FileManager.default.copyItem(at: source, to: output)
         }
@@ -353,9 +353,34 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     @MainActor
+    func testConversionMakingProgressSurvivesTheIdleDeadlineAndIsReused() async throws {
+        let count = Count()
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) {
+            source, output, progress in
+            await count.add()
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(40))
+                progress()
+            }
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let handler = WebAlphaMovieHandler(cache: cache, preparationTimeout: .milliseconds(250))
+        handler.configure([source])
+        let ready = await handler.handle(["prepare", source.token, "a"])
+        XCTAssertTrue(ready)
+        handler.endDocument()
+        let again = await handler.handle(["prepare", source.token, "b"])
+        XCTAssertTrue(again)
+        let runs = await count.value
+        XCTAssertEqual(runs, 1)
+        handler.reset()
+    }
+
+    @MainActor
     func testAQueuedPlayerCanFallBackWhileAnUnrelatedEncoderIsStalled() async throws {
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             try await work.encode()
             try FileManager.default.copyItem(at: source, to: output)
         }
@@ -381,7 +406,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     func testCancellationKeepsTheEncoderSlotUntilTheWorkerFinishes() async throws {
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output, _ in
             try await work.encode()
             try FileManager.default.copyItem(at: source, to: output)
         }
@@ -399,7 +424,7 @@ final class WebAlphaMovieTests: XCTestCase {
     func testAbandonedPartialsAreCleanedButALiveConversionIsKept() async throws {
         let folder = root.appendingPathComponent("cache", isDirectory: true)
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: folder, capacity: { _ in .max }) { source, output in
+        let cache = WebAlphaMovieCache(directory: folder, capacity: { _ in .max }) { source, output, _ in
             try FileManager.default.copyItem(at: source, to: output)
             try await work.encode()
         }
@@ -467,7 +492,7 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     func testAnOutOfSpaceVolumeNeverStartsAConversion() async throws {
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in 0 }) { _, _ in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in 0 }) { _, _, _ in
             XCTFail("no space to prepare the movie")
         }
         let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
