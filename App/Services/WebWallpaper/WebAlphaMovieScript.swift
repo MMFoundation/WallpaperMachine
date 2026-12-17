@@ -253,7 +253,9 @@ enum WebAlphaMovieScript {
                 pending.delete(v);
                 restoreClock(v, request);
                 original.set(v, request);
-                if (v.getRootNode() !== document) watchReadiness(v);
+                // It can leave the document between loadeddata and canplay.
+                // Re-registering the same capture listener is idempotent.
+                watchReadiness(v);
               } else {
                 fallback.set(v, route);
                 forget(v, false);

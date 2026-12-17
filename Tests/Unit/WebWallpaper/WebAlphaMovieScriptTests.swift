@@ -138,6 +138,29 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         XCTAssertEqual(events, ["prepare", "play test.mov", "held loadeddata", "held canplay"])
     }
 
+    func testDetachingAfterLoadedDataKeepsCanPlayBehindTheFirstPicture() async throws {
+        let events = try await run("""
+            document.body.append(v);
+            v.preload="none";
+            // Exercise the detached element's real event path. As in
+            // firstPicture, the fixture supplies the media notification.
+            const add=v.addEventListener.bind(v);
+            v.addEventListener=(name,handler,options)=>add(name,event=>handler({
+              type:name,target:event.target,currentTarget:event.currentTarget,isTrusted:true,
+              stopImmediatePropagation(){ event.stopImmediatePropagation(); log.push("held " + name); }
+            }),options);
+            add("canplay",()=>log.push("bypassed"));
+            v.src="a b.webm";
+            await ready(); answer(true); await v.play(); v.pause();
+            fire("loadeddata");
+            v.remove();
+            EventTarget.prototype.dispatchEvent.call(v, new Event("canplay"));
+            present();
+            """, setup: Self.firstPicture)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "held loadeddata", "held canplay",
+                                "delivered loadeddata", "delivered canplay"])
+    }
+
     func testStartingPlaybackFlushesReadinessBeforeTheNativePlayingEvent() async throws {
         let events = try await run("""
             v.src="a b.webm";
