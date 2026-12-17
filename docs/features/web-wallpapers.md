@@ -86,8 +86,10 @@ the cache without extending the page's file access. The cache holds up to
 512 MiB. The converter accepts unrotated 8-bit VP9 overlays with matching
 colour and alpha frames. Each dimension must be 16 to 4096 pixels, with at
 most 9 megapixels per frame, 18,000 frames, five minutes and 512 MiB of
-source data. Discovery stops after 16,384 entries, 512 matching clips or
-one second. It skips hidden files, packages and symbolic links. If a clip
+source data. Audio including pre-roll is limited to ten minutes. Discovery
+checks up to 16,384 entries or 512 matching clips. It skips hidden files,
+packages and symbolic links. If the scan takes longer than one second,
+the page opens with the original files, even if a read is stuck. If a clip
 is outside those limits or preparation fails, the page can still play the
 original, which may appear opaque.
 Remote streams, blob URLs and the separate screen-saver player do not use

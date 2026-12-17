@@ -18,7 +18,12 @@ final class WebAlphaFrameDecoder {
         guard mask.bitDepth == 8 else { throw Failure.unsupported }
         self.file = file
         color = try Plane(file, format: kCVPixelFormatType_32BGRA)
-        alpha = try Plane(mask, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        // Match the decoder's declared range so it returns the stored mask
+        // bytes unchanged. A full-to-video conversion turns 0...255 into 16...235.
+        let fullRange = CMFormatDescriptionGetExtension(mask.videoFormatDescription,
+            extensionKey: kCMFormatDescriptionExtension_FullRangeVideo) as? Bool == true
+        alpha = try Plane(mask, format: fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                                                : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
     }
 
     func next(pool: CVPixelBufferPool) throws -> (CVPixelBuffer, CMTime)? {
@@ -87,7 +92,7 @@ final class WebAlphaFrameDecoder {
         var target: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target) == kCVReturnSuccess, let target,
               CVPixelBufferGetPixelFormatType(color) == kCVPixelFormatType_32BGRA,
-              CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+              isMaskFormat(CVPixelBufferGetPixelFormatType(mask)),
               CVPixelBufferGetPlaneCount(mask) == 2 else { throw Failure.decode }
         let width = CVPixelBufferGetWidth(target), height = CVPixelBufferGetHeight(target)
         guard CVPixelBufferGetWidth(color) == width, CVPixelBufferGetHeight(color) == height,
@@ -111,5 +116,9 @@ final class WebAlphaFrameDecoder {
         guard vImageOverwriteChannels_ARGB8888(&alpha, &rgb, &out, 1, 0) == 0,
               vImagePremultiplyData_RGBA8888(&out, &same, 0) == 0 else { throw Failure.encode }
         return target
+    }
+
+    private static func isMaskFormat(_ type: OSType) -> Bool {
+        type == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || type == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     }
 }

@@ -129,7 +129,12 @@ enum WebVP9AlphaMovie {
 
         init(_ file: WebMFile, writer: AVAssetWriter) throws {
             samples = try file.makeAudioReader()
-            samples.rewind(withTimeOffset: .zero - file.firstPresentationTime, limit: file.duration)
+            // The reader limits decoded samples from the audio start. The
+            // writer clips any pre-roll before the first displayed picture.
+            // Bound the whole decode, including that pre-roll, to ten minutes.
+            let span = file.firstPresentationTime + file.duration - samples.startTime
+            guard span.isNumeric, span > .zero, span.seconds <= 600 else { throw Failure.unsupported }
+            samples.rewind(withTimeOffset: .zero - file.firstPresentationTime, limit: span)
             input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: samples.sampleRate,
                 AVNumberOfChannelsKey: samples.channelCount, AVEncoderBitRateKey: 128_000

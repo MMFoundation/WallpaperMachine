@@ -29,7 +29,11 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         }}}};
         const raw = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
         const chosen = v => (raw.get.call(v) || v.querySelector("source")?.src || "").split('/').pop();
-        HTMLMediaElement.prototype.play = function() { log.push('play ' + chosen(this)); return Promise.resolve(); };
+        HTMLMediaElement.prototype.play = function() {
+          if (this.dataset.interrupt) return Promise.reject(new DOMException("Interrupted", "AbortError"));
+          log.push('play ' + chosen(this));
+          return Promise.resolve();
+        };
         // Simulate a WebKit build that drops alpha, independent of the test Mac.
         const create = document.createElement.bind(document);
         document.createElement = function(tag, ...options) {
@@ -238,5 +242,20 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         XCTAssertEqual(events.first, "false")
         XCTAssertTrue(events.contains("prepare"))
         XCTAssertEqual(events.last, "test.mov")
+    }
+
+    func testAnEarlierFallbackCannotResolveALaterAbortedPlay() async throws {
+        let events = try await run("""
+            v.preload="none";
+            v.innerHTML='<source src="missing.webm"><source src="a%20b.webm">';
+            document.body.append(v);
+            v.firstElementChild.dispatchEvent(new Event("error"));
+            const first=v.play();
+            await ready(); answer(true); await first;
+            v.pause();
+            v.dataset.interrupt="true";
+            log.push(await v.play().then(()=>"played",err=>err.name));
+            """)
+        XCTAssertEqual(events.last, "AbortError")
     }
 }

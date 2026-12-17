@@ -262,7 +262,7 @@ enum WebAlphaMovieScript {
           const request = pending.get(this);
           if (!request) {
             const started = play.call(this);
-            if (this.hasAttribute("src") || !this.querySelector("source")) return started;
+            if (original.has(this) || this.hasAttribute("src") || !this.querySelector("source")) return started;
             return started.catch(error => {
               const next = pending.get(this) || original.get(this);
               if (error.name === "AbortError" && next?.afterFailure && next.playing) return next.playing;

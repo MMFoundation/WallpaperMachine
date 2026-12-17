@@ -373,6 +373,26 @@ final class WebWallpaperAuthorAPITests: XCTestCase {
 
   // MARK: - random file
 
+  func testStartupRandomFileReplyIsDeliveredWhenAReloadFinishes() async throws {
+    let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
+    defer { page.stop() }
+    page.load()
+    try await waitUntilLoaded(page)
+    // Hold the delegate between commit and finish while the document
+    // requests a file and receives an immediate host reply.
+    page.webView(page.webView, didCommit: nil)
+    var answered = false
+    page.onRandomFileRequest = { [weak page] token, property in
+      page?.deliverRandomFile(requestId: token, property: property, path: "tmp/start.png")
+      answered = true
+    }
+    try await requestRandomFile(page, property: "gallery")
+    try await poll { answered }
+    page.webView(page.webView, didFinish: nil)
+    let result = try await pollState(page) { ($0["random"] as? [[Any]])?.count == 1 }
+    XCTAssertEqual((result["random"] as? [[Any]])?.first?[1] as? String, "tmp/start.png")
+  }
+
   func testARandomFileAnswerForAnOldDocumentIsDropped() async throws {
     let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
     var requests: [(token: String, property: String)] = []

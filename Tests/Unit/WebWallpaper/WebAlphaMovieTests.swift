@@ -10,6 +10,7 @@ final class WebAlphaMovieTests: XCTestCase {
     private var clip: URL!
 
     override func setUpWithError() throws {
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         project = root.appendingPathComponent("web project", isDirectory: true)
         let folder = project.appendingPathComponent("movies", isDirectory: true)
@@ -37,6 +38,18 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertThrowsError(try files.first?.validate())
     }
 
+    func testAnUnresponsiveHeaderReadCannotBlockThePage() async throws {
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let timedOut = await WebAlphaSource.scan(in: project, timeout: .milliseconds(15)) { _ in
+            // A file read may ignore cancellation and produce results late.
+            await Task.detached { try? await Task.sleep(for: .milliseconds(250)) }.value
+            return [source]
+        }
+        XCTAssertTrue(timedOut.isEmpty)
+        let retry = await WebAlphaSource.scan(in: project)
+        XCTAssertEqual(retry.map(\.url), [clip])
+    }
+
     func testAlphaIsPairedWithEachColourSample() throws {
         let color = try WebMFile.open(at: clip)
         let mask = try color.alphaVideo()
@@ -55,6 +68,19 @@ final class WebAlphaMovieTests: XCTestCase {
 
     /// Exercises only off-line decoders. No player, screen or output device.
     func testConvertingKeepsTransparentHalfAndOpaqueBandsAndTiming() async throws {
+        try await checkBands()
+    }
+
+    func testFullRangeColourDoesNotCompressTheCoverageToVideoRange() async throws {
+        var data = try Data(contentsOf: clip)
+        // Set the Matroska Colour/Range element to full range.
+        let range = try XCTUnwrap(data.range(of: Data([0x55, 0xb9, 0x81, 0x01])))
+        data[range.upperBound - 1] = 2
+        try data.write(to: clip)
+        try await checkBands()
+    }
+
+    private func checkBands() async throws {
         guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
         let movie = root.appendingPathComponent("sample.mov")
         try await WebVP9AlphaMovie.write(from: clip, to: movie)
@@ -88,8 +114,23 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     func testConversionFinishesBothTracksWhenTheInputAlsoHasOpus() async throws {
-        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
         let data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
+        try await checkTrackDurations(data, expected: 2)
+    }
+
+    func testAudioBeforeTheFirstPictureDoesNotShortenTheEndOfTheMovie() async throws {
+        var data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
+        // Delay the first two video blocks to 113 and 140 ms. The third
+        // still starts at 167 ms, and the audio runs from 0 to 2 seconds.
+        for (header, time) in [([0xa1, 0xae, 0x81, 0, 0, 0] as [UInt8], 113), ([0xa1, 0x93, 0x81, 0, 83, 0], 140)] {
+            let block = try XCTUnwrap(data.range(of: Data(header)))
+            data[block.lowerBound + 4] = UInt8(time)
+        }
+        try await checkTrackDurations(data, expected: 1.887)
+    }
+
+    private func checkTrackDurations(_ data: Data, expected: Double) async throws {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
         try data.write(to: clip, options: .atomic)
         let movie = root.appendingPathComponent("overlay.mov")
         try await WebVP9AlphaMovie.write(from: clip, to: movie)
@@ -97,7 +138,7 @@ final class WebAlphaMovieTests: XCTestCase {
         for kind: AVMediaType in [.audio, .video] {
             let tracks = try await asset.loadTracks(withMediaType: kind)
             let span = try await XCTUnwrap(tracks.first).load(.timeRange)
-            XCTAssertEqual(span.duration.seconds, 2, accuracy: 0.05)
+            XCTAssertEqual(span.duration.seconds, expected, accuracy: 0.025)
         }
         XCTAssertEqual(try Data(contentsOf: clip), data)
     }

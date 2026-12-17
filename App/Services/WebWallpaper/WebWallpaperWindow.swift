@@ -177,7 +177,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// were issued for, so a late completion cannot write into a newer document.
     private(set) var documentGeneration: UInt64 = 0
     private let alphaMovies = WebAlphaMovieHandler()
-    private var movieScan: Task<[WebAlphaSource], Never>?
+    private var movieScan: Task<Void, Never>?
     private var committed = CommittedState()
     private(set) var audioOutputCapabilities: WebWallpaperAudioOutput.Capabilities?
     /// The effective WebAudio gain and host media-volume scaling mode baked into the current
@@ -476,13 +476,9 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         deliverAudioOutput()
         // The routes must be present before the page's first script sets a
         // video source. Never walk the project on the AppKit thread.
-        let scan = Task.detached(priority: .userInitiated) { [projectURL] in
-            WebAlphaSource.discover(in: projectURL)
-        }
-        movieScan = scan
-        Task { [weak self] in
-            let files = await scan.value
-            guard let self, !scan.isCancelled, self.documentGeneration == generation else { return }
+        movieScan = Task { [weak self, projectURL] in
+            let files = await WebAlphaSource.scan(in: projectURL)
+            guard let self, !Task.isCancelled, self.documentGeneration == generation else { return }
             self.movieScan = nil
             self.alphaMovies.configure(files)
             self.loadDocument()
@@ -1289,6 +1285,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         // A document that already registered its listeners during load only
         // becomes deliverable now.
         refreshDemand()
+        flushDeferredDeliveries()
         onLoaded?()
     }
 

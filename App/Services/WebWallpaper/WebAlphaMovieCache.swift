@@ -18,16 +18,36 @@ struct WebAlphaSource: Sendable {
         }
     }
 
+    /// A synchronous file read can outlive its cancellation. Start the page
+    /// without routes on timeout and never wait for a stuck probe to unwind.
+    static func scan(
+        in project: URL, timeout: Duration = .seconds(1),
+        inspect: @escaping @Sendable (URL) async -> [WebAlphaSource] = { discover(in: $0) }
+    ) async -> [WebAlphaSource] {
+        guard !Task.isCancelled else { return [] }
+        let (results, sink) = AsyncStream<[WebAlphaSource]>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            sink.yield(await inspect(project))
+            sink.finish()
+        }
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish()
+        }
+        defer { timer.cancel(); worker.cancel(); sink.finish() }
+        var next = results.makeAsyncIterator()
+        return await next.next() ?? []
+    }
+
     static func discover(in project: URL) -> [WebAlphaSource] {
         let root = project.resolvingSymlinksInPath().standardizedFileURL
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey]
         guard let children = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var result: [WebAlphaSource] = []
-        let deadline = ContinuousClock.now + .seconds(1)
         for case let file as URL in children.prefix(16_384) {
             if Task.isCancelled { return [] }
-            if ContinuousClock.now >= deadline || result.count >= 512 { break }
+            if result.count >= 512 { break }
             guard file.pathExtension.lowercased() == "webm" else { continue }
             let resolved = file.resolvingSymlinksInPath().standardizedFileURL
             guard resolved.pathComponents.starts(with: root.pathComponents),
