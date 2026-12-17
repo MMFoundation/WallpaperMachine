@@ -581,6 +581,42 @@ impl RealEngineFacade {
     }
 }
 
+/// The descriptor that actually reached this display. A rebuild can fail
+/// after the assignment changed, leaving the previous renderer in place.
+pub(super) fn live_renderer(
+    display: &DisplaySnapshotEntry,
+    windows: &[SceneWindowEntry],
+) -> Option<SceneDesc> {
+    let handle = display.handle?;
+    let window = windows.iter().find(|window| {
+        !window.parked && window.handle == handle && window.display_id == display.desc.display_id
+    })?;
+    let mut scene = window.desc.clone();
+    // Any one-shot shader refresh was consumed when this renderer opened.
+    scene.force_shader_refresh = false;
+    Some(scene)
+}
+
+fn already_showing(
+    entry: &DisplaySnapshotEntry,
+    windows: &[SceneWindowEntry],
+    scene: &SceneDesc,
+) -> bool {
+    if entry.desc.display_id != scene.display.display_id || entry.handle.is_none() {
+        return false;
+    }
+    if let Some(running) = live_renderer(entry, windows) {
+        return running.same_wallpaper(scene);
+    }
+    // Some facades only publish the display inventory.
+    let Some(WallpaperAssignment::Direct(template)) = &entry.assignment else {
+        return false;
+    };
+    let mut running = template.for_display(scene.display.clone());
+    running.force_shader_refresh = false;
+    running.same_wallpaper(scene)
+}
+
 /// The displays on which `scenes` open or replace a scene: the only ones
 /// that announce a first frame again.
 ///
@@ -616,18 +652,7 @@ pub(crate) fn displays_awaiting_first_frame(
                     }
             })
         })
-        .filter(|scene| {
-            !live.iter().any(|entry| {
-                entry.desc.display_id == scene.display.display_id
-                    && entry.handle.is_some()
-                    && matches!(&entry.assignment, Some(WallpaperAssignment::Direct(template)) if {
-                        let mut running = template.for_display(scene.display.clone());
-                        // Opening a scene consumes its shader refresh.
-                        running.force_shader_refresh = false;
-                        running.same_wallpaper(scene)
-                    })
-            })
-        })
+        .filter(|scene| !live.iter().any(|entry| already_showing(entry, windows, scene)))
         .map(|scene| scene.display.display_id)
         .collect()
 }
@@ -3097,6 +3122,21 @@ mod first_frame_tests {
             parked,
             ready: true,
         }
+    }
+
+    #[test]
+    fn a_failed_assignment_does_not_count_the_retained_renderer_as_an_opening() {
+        let shown = forest(DisplayDesc::new(7, 0, 0, 1920, 1080, 1.0));
+        let mut requested = shown.clone();
+        requested.user_options.color_enabled = true;
+        requested.user_options.hue = 0.0;
+        let published = [live(&requested)];
+        let mut renderer = kept(&shown, false);
+        renderer.handle = published[0].handle.unwrap();
+        let windows = [renderer];
+        let openings = |scene| displays_awaiting_first_frame(&published, &windows, &[scene]);
+        assert!(openings(shown).is_empty(), "the old scene keeps drawing");
+        assert_eq!(openings(requested), vec![7], "the replacement still needs its first frame");
     }
 
     // A desktop the person comes back to runs its kept scene again; that scene drew long ago,

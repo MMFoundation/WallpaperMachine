@@ -319,9 +319,9 @@ impl ActivationInputs<'_> {
 
     fn retained_scene(&self, scene: &SceneDesc, windows: &[SceneWindowEntry]) -> Option<SceneDesc> {
         let display = scene.display.display_id;
-        let handle = self.displays.iter().find(|d| d.desc.display_id == display)?.handle?;
-        let live = windows.iter().find(|w| !w.parked && w.display_id == display && w.handle == handle)?;
-        (live.desc.scene_path == scene.scene_path).then(|| live.desc.clone())
+        let entry = self.displays.iter().find(|d| d.desc.display_id == display)?;
+        let live = super::facade::live_renderer(entry, windows)?;
+        (live.scene_path == scene.scene_path).then_some(live)
     }
 
     /// The lock-screen and screen-saver export: [`Self::build`] plus a description of every plain
