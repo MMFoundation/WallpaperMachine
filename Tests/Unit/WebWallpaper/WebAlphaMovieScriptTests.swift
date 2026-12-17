@@ -221,6 +221,43 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         XCTAssertEqual(events, ["prepare", "AbortError", "test.mov"])
     }
 
+    private static let recordPause = """
+        HTMLMediaElement.prototype.pause = function() { log.push("pause " + chosen(this)); };
+        v.autoplay = true;
+        v.preload = "none";
+        """
+
+    func testPausingAutoplaySurvivesBothReplacementAndFallback() async throws {
+        for markup in [false, true] {
+            for prepared in [false, true] {
+                let events = try await run("""
+                    if (\(markup)) {
+                      v.innerHTML = '<source src="a%20b.webm" type="video/webm">';
+                      v.load();
+                    } else { v.src="a b.webm"; }
+                    await ready();
+                    v.pause();
+                    answer(\(prepared));
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                    """, setup: Self.recordPause)
+                XCTAssertEqual(events.last, prepared ? "pause test.mov" : "pause a%20b.webm")
+                XCTAssertEqual(events.filter { $0.hasPrefix("pause ") }.count, 2)
+            }
+        }
+    }
+
+    func testLaterPlayOverridesAPauseDuringAutoplayPreparation() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            await ready();
+            v.pause();
+            const playing = v.play();
+            answer(true);
+            await playing;
+            """, setup: Self.recordPause)
+        XCTAssertEqual(events, ["prepare", "pause ", "play test.mov"])
+    }
+
     func testPauseOnSourceSelectionStillCancelsTheDeferredPlay() async throws {
         for prepared in [true, false] {
             let events = try await run("""

@@ -270,6 +270,9 @@ enum WebAlphaMovieScript {
               } else {
                 src.set.call(v, ok ? request.target : href);
               }
+              // Native source selection resets the autoplay flag. Reapply
+              // a pause the author issued while the movie was preparing.
+              if (request.explicitPause) pause.call(v);
               if (v.playbackRate !== rate) v.playbackRate = rate;
               if (seek > 0 || (!fragment && clock.get.call(v) > 0)) v.currentTime = seek;
               return true;
@@ -308,6 +311,7 @@ enum WebAlphaMovieScript {
           fallback.delete(this);
           const request = pending.get(this) || original.get(this);
           request?.first?.finish(false);
+          if (request) request.explicitPause = false;
           if (request?.child) forget(this);
           if (pending.has(this)) {
             request.seek = 0;
@@ -321,6 +325,8 @@ enum WebAlphaMovieScript {
           // A page can call play before the first loadstart event.
           prepareMarkup(this);
           const request = pending.get(this);
+          const selected = request || original.get(this);
+          if (selected) selected.explicitPause = false;
           if (!request) {
             const started = play.call(this);
             if (original.has(this) || this.hasAttribute("src") || !this.querySelector("source")) return started;
@@ -348,6 +354,8 @@ enum WebAlphaMovieScript {
           return attempt.promise;
         };
         video.pause = function() {
+          const request = pending.get(this) || original.get(this);
+          if (request) request.explicitPause = true;
           interrupt(this);
           return pause.call(this);
         };
@@ -386,7 +394,8 @@ enum WebAlphaMovieScript {
           else src.set.call(v, request.href);
           if (v.playbackRate !== rate) v.playbackRate = rate;
           if (seek > 0) v.currentTime = seek;
-          if (resume) play.call(v).catch(() => {});
+          if (request.explicitPause) pause.call(v);
+          else if (resume) play.call(v).catch(() => {});
         }, true);
         """
 }
