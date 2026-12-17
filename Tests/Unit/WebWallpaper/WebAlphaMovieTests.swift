@@ -142,8 +142,10 @@ final class WebAlphaMovieTests: XCTestCase {
         var data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
         // All Block and SimpleBlock headers in this fixture have one-byte
         // sizes and track IDs. Shift one track by 10 × 256 milliseconds.
+        let blockIDs: Set<UInt8> = [0xa1, 0xa3]
         var shifted = 0
-        for i in 0..<(data.count - 5) where (data[i] == 0xa1 || data[i] == 0xa3) && data[i + 2] == track {
+        for i in 0..<(data.count - 5) where blockIDs.contains(data[i]) {
+            guard data[i + 2] == track else { continue }
             data[i + 3] += 10
             shifted += 1
         }
