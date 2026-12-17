@@ -121,6 +121,24 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         XCTAssertEqual(events, ["prepare", "AbortError", "test.mov"])
     }
 
+    func testPauseOnSourceSelectionStillCancelsTheDeferredPlay() async throws {
+        for prepared in [true, false] {
+            let events = try await run("""
+                const observer = new MutationObserver(() => {
+                  observer.disconnect();
+                  v.pause();
+                  log.push("paused");
+                });
+                observer.observe(v, {attributes:true, attributeFilter:["src"]});
+                v.src="a b.webm";
+                const started = v.play().then(()=>"played",err=>err.name);
+                await ready(); answer(\(prepared));
+                log.push(await started);
+                """)
+            XCTAssertEqual(events, ["prepare", "paused", "AbortError"])
+        }
+    }
+
     func testAStartupPlayWaitsForAMarkupSourceBeforeCallingNativePlay() async throws {
         let events = try await run("""
             v.innerHTML = '<source src="a%20b.webm" type="video/webm">';

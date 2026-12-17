@@ -129,6 +129,35 @@ final class WebAlphaMovieTests: XCTestCase {
         try await checkTrackDurations(data, expected: 1.887)
     }
 
+    func testSoundStartingAfterTheLastPictureLeavesASilentOverlay() async throws {
+        try await checkNonOverlappingTracks(delaying: 0x82)
+    }
+
+    func testSoundEndingBeforeTheFirstPictureLeavesASilentOverlay() async throws {
+        try await checkNonOverlappingTracks(delaying: 0x81)
+    }
+
+    private func checkNonOverlappingTracks(delaying track: UInt8) async throws {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        var data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
+        // All Block and SimpleBlock headers in this fixture have one-byte
+        // sizes and track IDs. Shift one track by 10 × 256 milliseconds.
+        var shifted = 0
+        for i in 0..<(data.count - 5) where (data[i] == 0xa1 || data[i] == 0xa3) && data[i + 2] == track {
+            data[i + 3] += 10
+            shifted += 1
+        }
+        XCTAssertEqual(shifted, track == 0x81 ? 24 : 34)
+        try data.write(to: clip)
+        let movie = root.appendingPathComponent("silent.mov")
+        try await WebVP9AlphaMovie.write(from: clip, to: movie)
+        let asset = AVURLAsset(url: movie)
+        let video = try await asset.loadTracks(withMediaType: .video)
+        let sound = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(video.count, 1)
+        XCTAssertTrue(sound.isEmpty)
+    }
+
     private func checkTrackDurations(_ data: Data, expected: Double) async throws {
         guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
         try data.write(to: clip, options: .atomic)

@@ -49,6 +49,9 @@ enum WebAlphaMovieScript {
         let nextPlayer = 0;
         const pending = new WeakMap();
         const original = new WeakMap();
+        // A source mutation observer can pause the video after selection
+        // but before the play promise runs, including on native fallback.
+        const deferred = new WeakMap();
         // Suppress only the loadstart caused by this video's own fallback.
         // A fresh assignment must be allowed to retry a transient refusal.
         const fallback = new WeakMap();
@@ -115,19 +118,19 @@ enum WebAlphaMovieScript {
             delete v.currentTime;
           }
         }
-        function interrupt(request) {
-          request.revision++;
-          request.rejectPlay?.(new DOMException("Playback interrupted", "AbortError"));
-          request.rejectPlay = null;
-          request.playing = null;
+        function interrupt(v) {
+          const attempt = deferred.get(v);
+          if (!attempt) return;
+          deferred.delete(v);
+          attempt.reject(new DOMException("Playback interrupted", "AbortError"));
         }
 
         function forget(v, abort = true) {
+          if (abort) interrupt(v);
           const request = pending.get(v);
           if (request) {
             pending.delete(v);
             request.cancelled = true;
-            if (abort) interrupt(request);
             restoreClock(v, request);
           }
           const old = original.get(v);
@@ -172,7 +175,7 @@ enum WebAlphaMovieScript {
           if (!route || fallback.get(v) === route) return false;
           forget(v);
           const request = {href, route, child, type:child?.type, target:route + fragment, attribute:child?.getAttribute("src"),
-                           revision:0, seek:reset ? 0 : v.currentTime};
+                           seek:reset ? 0 : v.currentTime};
           pending.set(v, request);
           trackSeek(v, request);
           if (v.hasAttribute("src") || v.currentSrc) {
@@ -246,17 +249,19 @@ enum WebAlphaMovieScript {
           return remove.apply(this, arguments);
         };
         video.load = function() {
+          interrupt(this);
           fallback.delete(this);
           const request = pending.get(this) || original.get(this);
           if (request?.child) forget(this);
           if (pending.has(this)) {
-            interrupt(request);
             request.seek = 0;
             return;
           }
           if (!prepareMarkup(this, true)) return load.call(this);
         };
         video.play = function() {
+          const waiting = deferred.get(this);
+          if (waiting) return waiting.promise;
           // A page can call play before the first loadstart event.
           prepareMarkup(this);
           const request = pending.get(this);
@@ -269,19 +274,25 @@ enum WebAlphaMovieScript {
               throw error;
             });
           }
-          const revision = request.revision;
-          return request.playing ??= new Promise((resolve, reject) => {
-            request.rejectPlay = reject;
+          const attempt = {};
+          deferred.set(this, attempt);
+          attempt.promise = new Promise((resolve, reject) => {
+            attempt.reject = reject;
             request.ready.then(active => {
-              if (!active || revision !== request.revision) throw new DOMException("Playback interrupted", "AbortError");
-              request.rejectPlay = null;
+              if (deferred.get(this) !== attempt) return;
+              deferred.delete(this);
+              if (!active) throw new DOMException("Playback interrupted", "AbortError");
               return play.call(this);
-            }).then(resolve, reject);
+            }).then(resolve, error => {
+              if (deferred.get(this) === attempt) deferred.delete(this);
+              reject(error);
+            });
           });
+          if (request.afterFailure) request.playing = attempt.promise;
+          return attempt.promise;
         };
         video.pause = function() {
-          const request = pending.get(this);
-          if (request) interrupt(request);
+          interrupt(this);
           return pause.call(this);
         };
         """

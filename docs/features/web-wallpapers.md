@@ -73,8 +73,9 @@ correctly, the page keeps using its original files.
 
 On affected systems the first play can take several seconds. WallpaperMachine
 reads the colour and alpha streams separately and prepares a local HEVC
-movie with premultiplied alpha. It carries the optional audio track over as
-AAC. WebKit plays that copy, so the page still controls playback, seeking,
+movie with premultiplied alpha. It keeps the part of the optional audio
+track that overlaps the video and encodes it as AAC. WebKit plays that
+copy, so the page still controls playback, seeking,
 volume and looping. The original project is unchanged. Different displays
 can share the same copy. **Clear unused caches** removes copies no longer
 in use.

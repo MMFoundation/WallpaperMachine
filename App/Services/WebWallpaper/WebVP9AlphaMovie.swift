@@ -14,7 +14,7 @@ enum WebVP9AlphaMovie {
         try validate(file)
         let writer = try AVAssetWriter(outputURL: destination, fileType: .mov)
         let picture = try Picture(file, writer: writer)
-        let sound = file.hasPlayableAudio ? try Sound(file, writer: writer) : nil
+        let sound = try Sound(file, writer: writer)
         try writer.checkOverlayWrite(writer.startWriting())
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
@@ -125,16 +125,22 @@ enum WebVP9AlphaMovie {
     private final class Sound {
         private let input: AVAssetWriterInput
         private let samples: WebMAudioReader
+        private var first: CMSampleBuffer?
         private(set) var finished = false
 
-        init(_ file: WebMFile, writer: AVAssetWriter) throws {
-            samples = try file.makeAudioReader()
-            // The reader limits decoded samples from the audio start. The
-            // writer clips any pre-roll before the first displayed picture.
-            // Bound the whole decode, including that pre-roll, to ten minutes.
+        init?(_ file: WebMFile, writer: AVAssetWriter) throws {
+            guard file.hasPlayableAudio else { return nil }
+            let samples = try file.makeAudioReader()
+            // Limit from the audio start to the final picture, including
+            // pre-roll. An audio track outside the picture has no samples
+            // to play and needs no writer input.
             let span = file.firstPresentationTime + file.duration - samples.startTime
-            guard span.isNumeric, span > .zero, span.seconds <= 600 else { throw Failure.unsupported }
+            guard span.isNumeric, span.seconds <= 600 else { throw Failure.unsupported }
+            guard span > .zero else { return nil }
             samples.rewind(withTimeOffset: .zero - file.firstPresentationTime, limit: span)
+            guard let first = try Self.firstSample(in: samples) else { return nil }
+            self.first = first
+            self.samples = samples
             input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: samples.sampleRate,
                 AVNumberOfChannelsKey: samples.channelCount, AVEncoderBitRateKey: 128_000
@@ -142,15 +148,37 @@ enum WebVP9AlphaMovie {
             try writer.addOverlayInput(input)
         }
 
+        private static func firstSample(in samples: WebMAudioReader) throws -> CMSampleBuffer? {
+            while let buffer = try read(samples) {
+                try Task.checkCancellation()
+                let start = buffer.presentationTimeStamp
+                guard start < .zero else { return buffer }
+                // PCM buffers can straddle time zero. Drop only samples
+                // before the first picture, retaining the remaining timing.
+                let skip = CMTimeConvertScale(.zero - start, timescale: CMTimeScale(samples.sampleRate),
+                                              method: .roundTowardPositiveInfinity).value
+                if skip < buffer.numSamples {
+                    return try CMSampleBuffer(copying: buffer, forRange: Int(skip)..<buffer.numSamples)
+                }
+            }
+            return nil
+        }
+
+        private static func read(_ samples: WebMAudioReader) throws -> CMSampleBuffer? {
+            if let buffer = samples.copyNextSampleBuffer() { return buffer }
+            if let error = samples.error { throw error }
+            guard samples.atEnd else { throw Failure.decode }
+            return nil
+        }
+
         func advance(writer: AVAssetWriter) throws -> Bool {
             guard !finished, input.isReadyForMoreMediaData else { return false }
-            guard let buffer = samples.copyNextSampleBuffer() else {
-                if let error = samples.error { throw error }
-                guard samples.atEnd else { throw Failure.decode }
+            guard let buffer = try first ?? Self.read(samples) else {
                 input.markAsFinished()
                 finished = true
                 return true
             }
+            first = nil
             try writer.checkOverlayWrite(input.append(buffer))
             return true
         }
