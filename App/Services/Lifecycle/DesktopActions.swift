@@ -23,6 +23,8 @@ struct DesktopActions {
   /// Ends a running Finder so it starts again and reads its preferences anew, and starts none that
   /// was not running; false when a running Finder could not be ended.
   var restartFinder: () -> Bool
+  /// Toggle Show Desktop when the system action is available.
+  var toggleShowDesktop: (() -> Void)?
 
   static let live = DesktopActions(
     open: { NSWorkspace.shared.open($0) },
@@ -31,7 +33,8 @@ struct DesktopActions {
     hideApplication: { NSApp.hide(nil) },
     finderDesktopPreference: { FinderDesktopIcons.readSystemPreference() },
     setFinderDesktopPreference: { FinderDesktopIcons.writeSystemPreference(shown: $0) },
-    restartFinder: { FinderDesktopIcons.restartSystemFinder() })
+    restartFinder: { FinderDesktopIcons.restartSystemFinder() },
+    toggleShowDesktop: DesktopClickRevealMonitor.systemToggle)
 
   /// The actions the app takes on the desktop; see the type's comment for why tests replace it.
   static var current = live

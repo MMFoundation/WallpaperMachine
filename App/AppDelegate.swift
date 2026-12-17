@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var windowAuditor: WallpaperWindowAuditor?
     /// Settings › Desktop & Lock Screen › Hide the notch.
     private var notchMask: NotchMaskController?
+    private let desktopClickReveal = DesktopClickRevealMonitor()
     /// Settings › Desktop Widgets: the clocks, dates and other widgets drawn on the desktop.
     private var desktopWidgets: DesktopWidgetController?
     /// Temporarily hides desktop widgets via automation/Presentation Mode without editing individual widget settings.
@@ -331,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let notchMask = NotchMaskController()
         self.notchMask = notchMask
         notchMask.start()
+        desktopClickReveal.start()
         // Keeps no window and no timer until a widget is added.
         let desktopWidgets = DesktopWidgetController()
         self.desktopWidgets = desktopWidgets
@@ -1734,6 +1736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         presentationPolicy = nil
         windowAuditor?.stop()
         windowAuditor = nil
+        desktopClickReveal.stop()
         notchMask?.stop()
         notchMask = nil
         wakeRevalidator?.stop()

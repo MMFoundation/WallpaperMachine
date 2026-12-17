@@ -102,11 +102,22 @@ show it, and Finder applies it the next time it starts. The app never changes it
 leaves it as it is, as it leaves macOS's "Click wallpaper to reveal desktop". Every read,
 write and restart goes through `DesktopActions`, so the unit tests use a stand-in Finder.
 
-On some macOS versions, hiding the icons also removes the Finder desktop window
-that receives wallpaper clicks. Even with **Keep windows in place when clicking the
-wallpaper** off and **Click wallpaper to reveal desktop** set to **Always**, a click
-may then leave windows in place. Show the icons again to restore click-to-reveal.
-Changing icon visibility leaves the macOS click preference alone.
+When hiding icons removes Finder's desktop window, a wallpaper click has no
+recipient. With **Click wallpaper to reveal desktop** set to **Always**,
+WallpaperMachine asks the Dock to toggle Show Desktop when you click an empty
+spot on the wallpaper. Click once to move windows aside and again to bring
+them back. A double-click toggles only once, on the first release. Icons stay
+hidden. **Keep windows in place when clicking the wallpaper** disables this
+fallback.
+
+`DesktopClickRevealMonitor` checks Finder's preference at startup and when
+Finder launches. It observes mouse events only while icons are hidden. Both
+press and release must land on a confirmed desktop on the clicked display
+with no target window. The monitor ignores drags, modified clicks, full-screen
+Spaces and clicks where Space information is missing. It leaves
+events available to interactive wallpapers. The Dock request uses the optional
+private `CoreDockSendNotification` symbol. If it is unavailable or the app is
+closed, show the icons again to restore Finder's click handling.
 
 **Hide the notch** (Settings › Desktop & Lock Screen › Desktop, off by default,
 `WallpaperMachine.hideNotch`) puts an opaque black window behind the menu bar of every
