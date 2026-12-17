@@ -72,28 +72,43 @@ final class DesktopClickRevealMonitorTests: XCTestCase {
         XCTAssertEqual(hits, 2)
     }
 
-    func testTwoIndependentSingleClicksToggleOutAndBack() throws {
-        let clicks = Clicks()
-        try clicks.send(.leftMouseDown)
-        XCTAssertEqual(clicks.requests, 0)
-        try clicks.send(.leftMouseUp)
-        XCTAssertEqual(clicks.requests, 1)
-        try clicks.send(.leftMouseDown)
-        XCTAssertEqual(clicks.requests, 1)
-        try clicks.send(.leftMouseUp)
-        XCTAssertEqual(clicks.requests, 2)
+    func testDesktopMonitoringTracksSpacesWithoutAnOpenLibrary() throws {
+        let app = AppDelegate()
+        XCTAssertNil(app.store)
+        let workspace = NotificationCenter()
+        var desktop = WallpaperDisplaySpaces(displayUUID: "first", spaces: [.init(id: "desk", number: 1)], current: "desk")
+        let spaces = WallpaperSpaceMonitor(provider: { ["1": desktop] }, workspaceCenter: workspace,
+                                           displayConfiguration: { .init(displays: []) })
+        app.startDesktopMonitoring(spaces: spaces)
+        defer { app.stopDesktopMonitoring() }
+        let active = try XCTUnwrap(app.desktopSpaces)
+        XCTAssertTrue(DesktopClickRevealMonitor.isEmptyDesktop(displayID: 1, in: active) { 0 })
+        app.startDesktopMonitoring(spaces: WallpaperSpaceMonitor())
+        XCTAssertTrue(app.desktopSpaces === active, "A second start must keep the original monitor")
+
+        desktop.current = nil
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertFalse(DesktopClickRevealMonitor.isEmptyDesktop(displayID: 1, in: active) { 0 })
+
+        app.stopDesktopMonitoring()
+        desktop.current = "desk"
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertNil(active.displays["1"]?.current, "After shutdown, Space changes no longer reach the monitor")
     }
 
-    func testDoubleClickTogglesImmediatelyOnTheFirstReleaseOnly() throws {
-        let clicks = Clicks()
-        try clicks.send(.leftMouseDown, count: 1)
-        XCTAssertEqual(clicks.requests, 0)
-        try clicks.send(.leftMouseUp, count: 1)
-        XCTAssertEqual(clicks.requests, 1)
-        try clicks.send(.leftMouseDown, count: 2)
-        XCTAssertEqual(clicks.requests, 1)
-        try clicks.send(.leftMouseUp, count: 2)
-        XCTAssertEqual(clicks.requests, 1)
+    func testFirstReleaseTogglesImmediatelyAndOnlyAnIndependentClickTogglesBack() throws {
+        let cases: [(secondCount: Int64, expected: Int)] = [(1, 2), (2, 1)]
+        for (secondCount, expected) in cases {
+            let clicks = Clicks()
+            try clicks.send(.leftMouseDown)
+            XCTAssertEqual(clicks.requests, 0)
+            try clicks.send(.leftMouseUp)
+            XCTAssertEqual(clicks.requests, 1, "No delay while waiting for a possible double-click")
+            try clicks.send(.leftMouseDown, count: secondCount)
+            XCTAssertEqual(clicks.requests, 1)
+            try clicks.send(.leftMouseUp, count: secondCount)
+            XCTAssertEqual(clicks.requests, expected, "Second click count: \(secondCount)")
+        }
     }
 
     func testFinderAndTheClickPreferenceMustAllowBothEnds() throws {

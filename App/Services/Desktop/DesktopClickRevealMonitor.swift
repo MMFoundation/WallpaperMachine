@@ -9,7 +9,7 @@ final class DesktopClickRevealMonitor {
     private var monitor: Any?
     private var press: NSPoint?
 
-    func start() {
+    func start(spaces: WallpaperSpaceMonitor) {
         guard launchObserver == nil, DesktopActions.current.toggleShowDesktop != nil else { return }
         // Finder reads CreateDesktop on launch, including after a change made outside the app.
         launchObserver = workspace.addObserver(
@@ -17,10 +17,10 @@ final class DesktopClickRevealMonitor {
         ) { [weak self] notification in
             MainActor.assumeIsolated {
                 let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                if app?.bundleIdentifier == FinderDesktopIcons.bundleIdentifier { self?.sync() }
+                if app?.bundleIdentifier == FinderDesktopIcons.bundleIdentifier { self?.sync(spaces: spaces) }
             }
         }
-        sync()
+        sync(spaces: spaces)
     }
 
     func stop() {
@@ -29,14 +29,15 @@ final class DesktopClickRevealMonitor {
         stopMonitoring()
     }
 
-    private func sync() {
+    private func sync(spaces: WallpaperSpaceMonitor) {
         stopMonitoring()
         guard !FinderDesktopIcons().areShown else { return }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
             [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.monitor != nil else { return }
-                self.handle(event, isEmptyDesktop: Self.isEmptyDesktop, revealEnabled: DesktopClickRevealPreference.isEnabled)
+                self.handle(event, isEmptyDesktop: { Self.isEmptyDesktop($0, in: spaces) },
+                            revealEnabled: DesktopClickRevealPreference.isEnabled)
             }
         }
     }
@@ -70,9 +71,9 @@ final class DesktopClickRevealMonitor {
 
     /// Global events use screen coordinates. A zero recorded target can also mean a
     /// missing field, so confirm it with AppKit before treating the point as empty.
-    private static func isEmptyDesktop(_ point: NSPoint) -> Bool {
+    private static func isEmptyDesktop(_ point: NSPoint, in spaces: WallpaperSpaceMonitor) -> Bool {
         let screen = NSScreen.screens.first { $0.frame.contains(point) }
-        return isEmptyDesktop(displayID: screen.flatMap(SystemDisplays.id(of:)), in: .shared) {
+        return isEmptyDesktop(displayID: screen.flatMap(SystemDisplays.id(of:)), in: spaces) {
             NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
         }
     }
