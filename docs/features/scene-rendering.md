@@ -1996,6 +1996,12 @@ renderer takes them through `owe_scene_wallpaper_set_user_options`:
   Engine the pass is not built at all while every slider is at 50 or the colour switch is
   off, and while no filter is chosen or its strength is 0, so an untouched wallpaper costs
   nothing. A LUT is a volume `.tex`, sampled in three dimensions.
+  If the utility material or either shader source is missing, or the shader
+  cannot be translated, the renderer uses its built-in colour pass. It applies
+  the same slider values and then the available LUT, in the same place after
+  bloom. Live edits update the same uniforms. This choice is made when the
+  scene loads and adds no extra pass. A missing LUT still leaves the sliders
+  in effect.
 - **Flip horizontally** mirrors the presented picture and the pointer through the same
   path as the `horizontal_flip` property.
 - **Mouse parallax** off holds cursor-driven camera parallax in the centre

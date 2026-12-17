@@ -1154,6 +1154,7 @@ TEST_F(MetalSceneDraw, UserColourOptionsRunAfterBloom)
     EXPECT_EQ(scene.post_processes[0]->name, "__bloom");
     EXPECT_EQ(scene.post_processes[1]->name, "__ccsimple") << "the colour pass follows bloom";
     ASSERT_NE(scene.color_correction_material, nullptr);
+    EXPECT_EQ(scene.color_correction_material->name, "ccsimple_standin");
 
     const auto pixel = CentreAfterOneFrame(scene, error);
     ASSERT_TRUE(error.empty()) << error;
@@ -1183,6 +1184,116 @@ TEST_F(MetalSceneDraw, UserImageFilterMixesItsVolumeLutByItsStrength)
     EXPECT_NEAR(pixel[0], 64, 1);
     EXPECT_NEAR(pixel[1], 159, 1);
     EXPECT_NEAR(pixel[2], 32, 1);
+}
+
+// A preset can depend on colour correction even if the shared resources
+// installed on this Mac only have the basic drawing materials.
+TEST_F(MetalSceneDraw, MissingColourResourcesStillApplyThePresetHue)
+{
+    for (const auto* file : { "materials/util/ccsimple.json", "shaders/ccsimple_standin.vert",
+                              "shaders/ccsimple_standin.frag" }) {
+        SCOPED_TRACE(file);
+        const auto directory = root_ / std::filesystem::path(file).filename();
+        const auto project = WriteColourOptionsFixture(directory);
+        ASSERT_TRUE(std::filesystem::remove(directory / file));
+        std::ofstream(directory / "shaders/metal_probe.frag")
+            << "varying vec2 v_TexCoord;\nvoid main(){ gl_FragColor=vec4(0.25,0.5,0.25,1.0); }\n";
+        // Contrast 1.2 gives (0.2, 0.5, 0.2). A half turn, half saturation
+        // and brightness 1.44 then give (0.72, 0.504, 0.72).
+        WeUserOptions options;
+        options.color_enabled = true;
+        options.contrast      = 72.0f;
+        options.brightness    = 60.0f;
+        options.saturation    = 12.5f;
+        options.hue           = 0.0f;
+        LoadedScene loaded;
+        std::string error;
+        ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+        auto& scene = *loaded.scene;
+        const auto pixel = CentreAfterOneFrame(scene, error);
+        ASSERT_TRUE(error.empty()) << error;
+        EXPECT_NEAR(pixel[0], 184, 1);
+        EXPECT_NEAR(pixel[1], 129, 1);
+        EXPECT_NEAR(pixel[2], 184, 1);
+        ASSERT_NE(scene.color_correction_material, nullptr);
+        ASSERT_EQ(scene.post_processes.size(), 2u);
+        EXPECT_EQ(scene.post_processes.back()->name, "__ccsimple");
+    }
+}
+
+TEST_F(MetalSceneDraw, UnusableColourShaderKeepsTheFilterAfterHueRotation)
+{
+    const auto directory = root_ / "broken-colour-shader";
+    const auto project = WriteColourOptionsFixture(directory);
+    std::ofstream(directory / "shaders/ccsimple_standin.frag") << "void main(){ not_a_function(); }\n";
+    WeUserOptions options;
+    options.color_enabled = true;
+    options.hue = 0.0f;
+    options.lut = "green";
+    options.lut_strength = 50.0f;
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+    EXPECT_FALSE(loaded.scene->shader_fallbacks.empty());
+    const auto pixel = CentreAfterOneFrame(*loaded.scene, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_NEAR(pixel[0], 32, 1);
+    EXPECT_NEAR(pixel[1], 191, 1);
+    EXPECT_NEAR(pixel[2], 64, 1);
+}
+
+TEST_F(MetalSceneDraw, InvalidColourMaterialStillAppliesAFilterWithoutColourSliders)
+{
+    const auto directory = root_ / "filter-without-colour-sliders";
+    const auto project = WriteColourOptionsFixture(directory);
+    std::ofstream(directory / "materials/util/ccsimple.json") << R"({"passes":[]})";
+    WeUserOptions options;
+    options.lut = "green";
+    options.lut_strength = 50.0f;
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+    ASSERT_NE(loaded.scene->color_correction_material, nullptr);
+    EXPECT_FALSE(loaded.scene->ccsimple_shape.col);
+    const auto pixel = CentreAfterOneFrame(*loaded.scene, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_NEAR(pixel[0], 64, 1);
+    EXPECT_NEAR(pixel[1], 159, 1);
+    EXPECT_NEAR(pixel[2], 32, 1);
+}
+
+TEST_F(MetalSceneDraw, BuiltInColourCorrectionUsesLiveParametersAndTheHdrFilter)
+{
+    const auto directory = root_ / "hdr-colour-options";
+    const auto project = WriteColourOptionsFixture(directory);
+    ASSERT_TRUE(std::filesystem::remove(directory / "materials/util/ccsimple.json"));
+    std::ifstream source(directory / "layout.json");
+    auto layout = nlohmann::json::parse(source);
+    layout["general"]["hdr"] = true;
+    layout["general"]["bloomhdriterations"] = 2;
+    layout["general"]["bloomhdrstrength"] = 0.0;
+    std::ofstream(directory / "layout.json") << layout;
+    WeUserOptions options;
+    options.color_enabled = true;
+    options.brightness = 60.0f;
+    options.lut = "green";
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, directory / "cache", loaded, error, options)) << error;
+    auto& scene = *loaded.scene;
+    ASSERT_TRUE(scene.hdr);
+    ASSERT_NE(scene.color_correction_material, nullptr);
+    const auto green = CentreAfterOneFrame(scene, error);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_NEAR(green[0], 0, 1);
+    EXPECT_NEAR(green[1], 255, 1);
+    EXPECT_NEAR(green[2], 0, 1);
+    auto& uniforms = scene.color_correction_material->customShader.constValues;
+    uniforms.at("g_LutParams")[0] = 0.0f;
+    uniforms.at("g_Params")[0] = 0.0f;
+    const auto black = CentreAfterOneFrame(scene, error);
+    ASSERT_TRUE(error.empty()) << error;
+    for (int channel = 0; channel < 3; ++channel) EXPECT_NEAR(black[channel], 0, 1);
 }
 
 // At the identity WE builds no `ccsimple` pass (sub_140181F30 clears it): sliders at 50,

@@ -51,6 +51,7 @@
 #include "MetalRender/MetalVideoSupport.hpp"
 #include "MetalRender/SceneMetalProgram.hpp"
 #include "Scene/SceneBackendSelection.hpp"
+#include "Shader/ColorCorrectionProgram.hpp"
 #include "Shader/FallbackProgram.hpp"
 #include "Shader/RustShaderBridge.hpp"
 
@@ -215,12 +216,13 @@ void NoteShaderFailure(std::string_view shader_name, std::string detail) {
 /// failing that it tries its own stages without it (`GS_ENABLED` 0, the author's
 /// vertex-only path) before the fallback stages, and `shader_info` then says so.
 bool CompileAndQueueMetalProgram(const std::shared_ptr<SceneShader>& shader,
-                                 std::string_view scene_id, std::string_view shader_name,
+                                 std::string_view scene_id, bool require_original_stages,
                                  std::span<WPShaderUnit> units, fs::VFS& vfs,
                                  WPShaderInfo* shader_info,
                                  std::span<const WPShaderTexInfo> texinfos,
                                  std::vector<std::string> texture_keys,
                                  std::string* reflection_json) {
+    const std::string_view shader_name = shader->name;
     PendingMetalTranslation pending;
     pending.shader       = shader;
     pending.shader_name  = std::string(shader_name);
@@ -241,7 +243,12 @@ bool CompileAndQueueMetalProgram(const std::shared_ptr<SceneShader>& shader,
     const bool replaces = ! g_pending_metal_translations.empty() &&
                           g_pending_metal_translations.back().shader == shader;
     if (! compile()) {
-        const std::string               error = shader::LastRustShaderError();
+        const std::string error = shader::LastRustShaderError();
+        if (require_original_stages) {
+            if (replaces) g_pending_metal_translations.pop_back();
+            NoteShaderFailure(shader_name, error);
+            return false;
+        }
         const std::vector<WPShaderUnit> authored(units.begin(), units.end());
         const auto authored_geometry = shader_info->point_geometry;
         const auto authored_combos   = shader_info->combos;
@@ -1738,6 +1745,9 @@ std::vector<WPShaderTexInfo> SlotInfos(ParseContext& context, const std::vector<
 
 /// What a loaded material leaves to its caller.
 struct MaterialLoadOptions {
+    // A full-screen pass with its own recovery must not substitute the
+    // ordinary solid-colour error shader for the whole scene.
+    bool require_original_stages { false };
     /// The pass is drawn where the scene's fog does not belong (the card of a
     /// layer composited through effects): fog stays out of it and `fog_deferred`
     /// of the shader info says the pass would have taken it.
@@ -1935,7 +1945,7 @@ bool LoadMaterial(ParseContext& context, const wpscene::WPMaterial& wpmat, Scene
             shader::ApplyTextureFormatCombo(info.combos, slot, code);
         }
         const auto texinfos = SlotInfos(context, slots, author_supplied);
-        return CompileAndQueueMetalProgram(shader, scene.scene_id, wpmat.shader, units, *context.vfs,
+        return CompileAndQueueMetalProgram(shader, scene.scene_id, options.require_original_stages, units, *context.vfs,
                                            &info, texinfos, texture_keys_of(), reflection);
     };
 
@@ -7025,8 +7035,42 @@ SceneRenderTarget BloomTarget(const Scene& scene, double fraction,
     return target;
 }
 
-/// One pass of the chain: a shipped utility material read from the asset tree, its
-/// first textures set by the chain, drawn through the effect camera on the 2 by 2 card.
+struct UtilityMaterial {
+    SceneMaterial  material;
+    LoadedMaterial bindings;
+
+    // Only the engine colour pass has a built-in equivalent. Other effects
+    // keep their existing material and shader failure behaviour.
+    bool load(ParseContext& context, const std::string& name, std::vector<std::string> textures,
+              const std::unordered_map<std::string, int32_t>& combos) {
+        const bool color_correction = name == "ccsimple";
+        MaterialLoadOptions options;
+        options.require_original_stages = color_correction;
+        nlohmann::json json;
+        wpscene::WPMaterial source;
+        if (PARSE_JSON(fs::GetFileContent(*context.vfs, "/assets/materials/util/" + name + ".json"), json)
+            && source.FromJson(json)) {
+            source.textures = std::move(textures);
+            for (const auto& [key, value] : combos) source.combos[key] = value;
+            if (LoadMaterial(context, source, material, bindings, options)) return true;
+            textures = std::move(source.textures);
+        }
+        if (! color_correction) return false;
+
+        LOG_INFO("shared colour correction is unavailable, using the built-in colour pass");
+        wpscene::WPMaterial builtin;
+        builtin.shader   = "builtin_color_correction";
+        builtin.textures = std::move(textures);
+        builtin.combos   = combos;
+        options.vertex_source   = shader::kColorCorrectionVertex;
+        options.fragment_source = shader::kColorCorrectionFragment;
+        material = SceneMaterial {};
+        bindings = LoadedMaterial {};
+        return LoadMaterial(context, builtin, material, bindings, options);
+    }
+};
+
+/// One pass of the chain, drawn through the effect camera on the 2 by 2 card.
 std::optional<ScenePostProcessPass> BuildBloomPass(
     ParseContext& context, const std::string& material_name, std::vector<std::string> textures,
     std::string output, float source_texel_radius,
@@ -7034,25 +7078,15 @@ std::optional<ScenePostProcessPass> BuildBloomPass(
     std::shared_ptr<SceneMaterial>*                          out_material = nullptr,
     const std::unordered_map<std::string, int32_t>&          combos = {},
     UndoList*                                               undo = nullptr) {
-    nlohmann::json json;
-    wpscene::WPMaterial material;
-    if (! PARSE_JSON(fs::GetFileContent(*context.vfs, "/assets/materials/util/" + material_name + ".json"),
-                     json) ||
-        ! material.FromJson(json)) {
-        LOG_ERROR("cannot load bloom material %s", material_name.c_str());
+    UtilityMaterial pass;
+    if (! pass.load(context, material_name, std::move(textures), combos)) {
+        LOG_ERROR("cannot load utility material %s", material_name.c_str());
         return std::nullopt;
     }
-    material.textures = std::move(textures);
-    for (const auto& [name, value] : combos) material.combos[name] = value;
-    SceneMaterial  scene_material;
-    LoadedMaterial loaded;
-    if (! LoadMaterial(context, material, scene_material, loaded)) {
-        LOG_ERROR("cannot load bloom material %s", material_name.c_str());
-        return std::nullopt;
-    }
+    auto& [scene_material, loaded] = pass;
     for (const auto& [name, value] : constants) scene_material.customShader.constValues[name] = value;
     auto mesh = MakeCardMesh(2.0f, 2.0f, 1.0f, 1.0f);
-    const auto shader_name = material.shader;
+    const auto shader_name = scene_material.name;
     mesh->AddMaterial(std::move(scene_material));
     auto node = std::make_shared<SceneNode>();
     node->SetName("__bloom_" + shader_name);
