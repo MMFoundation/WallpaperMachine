@@ -105,6 +105,14 @@ impl DisplayRuntimeRecord {
         }
     }
 
+    /// A retained scene is already drawing. Even a pending resize must
+    /// wait until its missing source files are back.
+    pub(super) fn is_retained(&self, retained: &[(SceneHandle, u64)]) -> bool {
+        if retained.is_empty() { return false; }
+        self.handle.zip(self.runtime.as_ref())
+            .is_some_and(|(handle, runtime)| retained.contains(&(handle, runtime.load_id())))
+    }
+
     /// Remembers the live scene's state and descriptor; with no live scene the
     /// earlier memory stays as it was.
     pub fn store_runtime_snapshot(&mut self) {
@@ -325,6 +333,24 @@ impl EngineState {
                 key.key_label()
             ))
         })
+    }
+
+    pub(super) fn validate_retained_scene(
+        &self, handle: SceneHandle, load: u64, scenes: &mut [crate::project::SceneDesc],
+    ) -> Result<(), EngineError> {
+        let record = &self.display_records[self.slot_of(handle)?];
+        if record.handle != Some(handle) { return Err(Self::not_active(handle)); }
+        let live = record.runtime.as_ref().ok_or_else(|| Self::not_active(handle))?;
+        let display = record.model.live_display.as_ref().ok_or_else(|| Self::not_active(handle))?;
+        let scene = scenes.iter_mut().find(|s| s.display.display_id == display.display_id)
+            .ok_or_else(|| Self::not_active(handle))?;
+        let mut running = live.desc.clone();
+        running.force_shader_refresh = false;
+        if live.load_id() != load || !running.same_wallpaper(scene) {
+            return Err(EngineError::InvalidInput("retained scene has changed".into()));
+        }
+        scene.display = display.clone();
+        Ok(())
     }
 
     fn not_active(handle: SceneHandle) -> EngineError {

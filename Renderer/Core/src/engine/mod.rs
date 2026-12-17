@@ -541,7 +541,18 @@ impl WallpaperEngine {
         &self,
         scenes: Vec<SceneDesc>,
     ) -> Result<Vec<SceneResult>, EngineError> {
-        self.ask_actor(messages::ReconcileScenes { scenes }).await
+        self.reconcile_retaining(scenes, Vec::new()).await
+    }
+
+    /// Refresh assignments while preserving the specified live renderer
+    /// generations. Only for projects temporarily absent during a scan.
+    /// A stale handle or load id fails before changing the display model.
+    pub async fn reconcile_retaining(
+        &self,
+        scenes: Vec<SceneDesc>,
+        retained: Vec<(SceneHandle, u64)>,
+    ) -> Result<Vec<SceneResult>, EngineError> {
+        self.ask_actor(messages::ReconcileScenes { scenes, retained }).await
     }
 
     pub async fn close_all_scenes(&self) -> Result<(), EngineError> {

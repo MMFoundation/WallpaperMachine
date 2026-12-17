@@ -804,6 +804,15 @@ impl EngineFacade for ArcEngineFacade {
         self.0.reconcile_scenes(scenes)
     }
 
+    fn reconcile_retaining(
+        &self,
+        scenes: Vec<wallpaper_core::project::SceneDesc>,
+        retained: Vec<(SceneHandle, u64)>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<SceneResult>, wallpaper_core::EngineError>> + Send>>
+    {
+        self.0.reconcile_retaining(scenes, retained)
+    }
+
     fn refresh_displays(
         &self,
     ) -> Pin<Box<dyn Future<Output = Result<(), wallpaper_core::EngineError>> + Send>> {

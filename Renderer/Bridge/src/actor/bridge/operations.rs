@@ -113,6 +113,21 @@ impl<E: EngineFacade> ReconcileWork<E> {
             .unzip())
     }
 
+    fn retained_windows(
+        &self,
+        scenes: &[SceneDesc],
+        owners: &[String],
+        windows: &[wallpaper_core::SceneWindowEntry],
+    ) -> Vec<(SceneHandle, u64)> {
+        scenes.iter().zip(owners)
+            .filter(|(_, owner)| !self.models.contains_key(*owner))
+            .filter_map(|(scene, _)| windows.iter().find(|window| {
+                !window.parked && window.display_id == scene.display.display_id
+            }))
+            .map(|window| (window.handle, window.load_id))
+            .collect()
+    }
+
     async fn run(self) -> Result<Vec<SceneDesc>, BridgeError> {
         self.run_with_inventory(false).await
     }
@@ -123,6 +138,11 @@ impl<E: EngineFacade> ReconcileWork<E> {
         let displays = self.engine.display_snapshot();
         let windows = self.engine.scene_windows();
         let (scenes, owners) = self.planned_scenes(&displays, &windows, library_refresh)?;
+        let retain = if library_refresh {
+            self.retained_windows(&scenes, &owners, &windows)
+        } else {
+            Vec::new()
+        };
         let awaiting = displays_awaiting_first_frame(&displays, &windows, &scenes);
         drop(windows);
         let openings = owners
@@ -145,7 +165,7 @@ impl<E: EngineFacade> ReconcileWork<E> {
         // alive until every subsequent operation-layer poststep has succeeded.
         let results = self
             .engine
-            .reconcile_scenes(scenes.clone())
+            .reconcile_retaining(scenes.clone(), retain)
             .await
             .map_err(engine_error)?;
         for (scene, owner) in scenes.iter().zip(&owners) {

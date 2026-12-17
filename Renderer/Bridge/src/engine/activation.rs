@@ -313,6 +313,9 @@ impl ActivationInputs<'_> {
             let mut live = self.retained_scene(&scene, windows)?;
             // A pause or resume may be in flight. Use its intended state.
             live.paused = scene.paused;
+            // The display can have been resized since this window last
+            // reconfigured successfully. Never publish its old geometry.
+            live.display = scene.display;
             Some((live, id))
         }).collect())
     }

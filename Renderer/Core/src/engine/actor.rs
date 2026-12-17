@@ -305,9 +305,17 @@ impl EngineActor {
     #[allow(clippy::needless_pass_by_value)]
     pub fn reconcile_scenes(
         &mut self,
-        scenes: Vec<crate::project::SceneDesc>,
+        mut scenes: Vec<crate::project::SceneDesc>,
+        retained: &[(SceneHandle, u64)],
     ) -> Result<Vec<crate::project::SceneResult>, EngineError> {
-        self.update_display_state(|model| model.apply_reconcile(&scenes))?;
+        for &(handle, load) in retained {
+            self.state.validate_retained_scene(handle, load, &mut scenes)?;
+        }
+        self.update_display_state_with(
+            |model| model.apply_reconcile(&scenes),
+            SceneRuntime::close,
+            |actor| actor.open_required_except(retained, Self::run_runtime_refresh_job),
+        )?;
         scenes.reconcile_results(&self.display_model(), &self.state.handles_by_display)
     }
 
@@ -801,64 +809,76 @@ impl EngineActor {
     // exactly the same preparation, reservation, queue and error-selection pass.
     fn open_required_with(
         &mut self,
+        run: impl FnMut(&mut Self, RuntimeRefreshJob) -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        self.open_required_except(&[], run)
+    }
+
+    fn open_required_except(
+        &mut self,
+        retained: &[(SceneHandle, u64)],
         mut run: impl FnMut(&mut Self, RuntimeRefreshJob) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
         let model = self.display_model();
         let mut first_error: Option<(usize, EngineError)> = None;
         let mut jobs = Vec::new();
         for index in 0..self.state.display_records.len() {
-            let record = &self.state.display_records[index];
-            if !record.model.window_active {
-                continue;
-            }
-            let desc = match Self::slot_scene_desc(&model, record) {
-                Ok(Some(desc)) => desc,
-                Ok(None) => continue,
+            match self.prepare_refresh_job(&model, index, retained) {
+                Ok(Some(job)) => jobs.push((index, job)),
+                Ok(None) => {}
                 Err(error) => {
                     first_error.get_or_insert((index, error));
-                    continue;
                 }
-            };
-            self.park_or_promote(index, &desc);
-            let record = &self.state.display_records[index];
-            let mode =
-                RuntimeRefreshMode::from_transition(record.runtime.as_ref().map(|r| &r.desc), &desc);
-            if !mode.is_required() && record.handle.is_some() {
-                self.state.display_records[index].model.runtime_open = true;
-                continue;
-            }
-            // Even descriptor flattening can fail. Reserve before selecting
-            // carried/initial state, not merely before renderer execution.
-            let key = record.model.key.clone();
-            let handle = self.state.reserve_handle_for_key(key.clone());
-            let record = &mut self.state.display_records[index];
-            record.handle = Some(handle);
-            let runtime_state = match record.runtime_state_for_desc(&desc) {
-                Ok(state) => state,
-                Err(error) => {
-                    record.model.runtime_open = record.runtime.is_some();
-                    first_error.get_or_insert((index, error));
-                    continue;
-                }
-            };
-            record.model.runtime_open = false;
-            jobs.push((index, RuntimeRefreshJob {
-                key,
-                handle,
-                desc,
-                runtime_state,
-                existing_runtime: record.runtime.take(),
-                first_frame_callback: Arc::clone(&self.first_frame_callback),
-            }));
-        }
-        for (index, job) in jobs {
-            if let Err(error) = run(self, job)
-                && first_error.as_ref().is_none_or(|(earlier, _)| index < *earlier)
-            {
-                first_error = Some((index, error));
             }
         }
-        first_error.map_or(Ok(()), |(_, error)| Err(error))
+        // Consume the whole queue even when one slot fails. Preparation
+        // and execution failures share the original display ordering.
+        jobs.into_iter()
+            .filter_map(|(index, job)| run(self, job).err().map(|error| (index, error)))
+            .chain(first_error)
+            .min_by_key(|(index, _)| *index)
+            .map_or(Ok(()), |(_, error)| Err(error))
+    }
+
+    fn prepare_refresh_job(
+        &mut self,
+        model: &DisplayStateModel,
+        index: usize,
+        retained: &[(SceneHandle, u64)],
+    ) -> Result<Option<RuntimeRefreshJob>, EngineError> {
+        let record = &self.state.display_records[index];
+        if !record.model.window_active || record.is_retained(retained) {
+            return Ok(None);
+        }
+        let Some(desc) = Self::slot_scene_desc(model, record)? else {
+            return Ok(None);
+        };
+        self.park_or_promote(index, &desc);
+        let record = &self.state.display_records[index];
+        let mode = RuntimeRefreshMode::from_transition(record.runtime.as_ref().map(|r| &r.desc), &desc);
+        if !mode.is_required() && record.handle.is_some() {
+            self.state.display_records[index].model.runtime_open = true;
+            return Ok(None);
+        }
+
+        // Even descriptor flattening can fail. Reserve before selecting
+        // carried/initial state, not merely before renderer execution.
+        let key = record.model.key.clone();
+        let handle = self.state.reserve_handle_for_key(key.clone());
+        let record = &mut self.state.display_records[index];
+        record.handle = Some(handle);
+        let runtime_state = record.runtime_state_for_desc(&desc).inspect_err(|_| {
+            record.model.runtime_open = record.runtime.is_some();
+        })?;
+        record.model.runtime_open = false;
+        Ok(Some(RuntimeRefreshJob {
+            key,
+            handle,
+            desc,
+            runtime_state,
+            existing_runtime: record.runtime.take(),
+            first_frame_callback: Arc::clone(&self.first_frame_callback),
+        }))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1383,7 +1403,7 @@ impl Message<messages::ReconcileScenes> for EngineActor {
         msg: messages::ReconcileScenes,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.with_snapshot_update(|actor| actor.reconcile_scenes(msg.scenes))
+        self.with_snapshot_update(|actor| actor.reconcile_scenes(msg.scenes, &msg.retained))
     }
 }
 
@@ -2017,6 +2037,32 @@ mod tests {
             let Some(WallpaperAssignment::Direct(template)) = &mut record.model.assignment else { panic!("direct") };
             template.property_override_json = Some(r#"{"invalid":[]}"#.into());
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_retained_window_does_not_reopen_or_revert_a_resized_display() {
+        let old = desc(87);
+        let mut actor = actor_for(std::slice::from_ref(&old));
+        actor.open_required_with(succeed).unwrap();
+        let slot = &mut actor.state.display_records[0];
+        let handle = slot.handle.unwrap();
+        let load = slot.runtime.as_ref().unwrap().load_id();
+        let mut connected = old.display.clone();
+        connected.width += 256;
+        slot.model.live_display = Some(connected.clone());
+        let mut requested = vec![old.clone()];
+
+        assert!(actor.state.validate_retained_scene(handle, load + 1, &mut requested).is_err());
+        actor.state.validate_retained_scene(handle, load, &mut requested).unwrap();
+        actor.update_display_state_with(
+            |model| model.apply_reconcile(&requested),
+            |_| panic!("the retained window must stay open"),
+            |actor| actor.open_required_except(&[(handle, load)], |_, _| panic!("unexpected reload")),
+        ).unwrap();
+        let snapshot = actor.state.snapshot();
+        assert_eq!(snapshot.displays[0].desc, connected);
+        assert_eq!(snapshot.scenes[0].desc, old);
+        assert_eq!(snapshot.scenes[0].handle, handle);
     }
 
     #[test]

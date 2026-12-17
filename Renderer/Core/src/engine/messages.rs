@@ -115,6 +115,7 @@ pub struct RefreshDisplayDescriptors {
 /// The reply names the handle of every requested scene.
 pub struct ReconcileScenes {
     pub scenes: Vec<SceneDesc>,
+    pub retained: Vec<(SceneHandle, u64)>,
 }
 
 /// Opens a window for the display the selector names. The reply is the

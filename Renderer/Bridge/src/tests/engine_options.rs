@@ -862,3 +862,24 @@ async fn a_gap_keeps_audio_demand_for_the_live_visualizer_only_while_playing() {
     h.bridge.pause_all().await.unwrap();
     assert!(engine.audio_capture_suspended());
 }
+
+#[tokio::test]
+async fn a_retained_scene_keeps_its_settings_but_not_obsolete_display_geometry() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    two_running_presets(&h).await;
+    let scenes = engine.rendered_scenes();
+    let mut displays = running(&scenes);
+    let resized = displays.iter_mut().find(|d| d.desc.display_id == 8).unwrap();
+    resized.desc.width += 256;
+    let geometry = resized.desc.clone();
+    engine.set_snapshot(displays);
+    std::fs::remove_file(h.paths.project_json("200")).unwrap();
+    install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_e": true, "wec_hue": 4}));
+    h.bridge.refresh_library().await.unwrap();
+    let after = engine.rendered_scenes();
+    let kept = after.iter().find(|scene| scene.display.display_id == 8).unwrap();
+    assert_eq!(kept.display, geometry);
+    assert_eq!(kept.user_options.hue, 72.0);
+    assert_eq!(after.iter().find(|s| s.display.display_id == 7).unwrap().user_options.hue, 4.0);
+}

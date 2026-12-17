@@ -124,6 +124,13 @@ pub trait EngineFacade: Send + Sync + 'static {
         self.control_scene(handle, SceneControl::Media { enabled, state })
     }
     fn reconcile_scenes(&self, scenes: Vec<SceneDesc>) -> EngineFuture<Vec<SceneResult>>;
+    /// A library scan can retain a running renderer while its files are absent.
+    /// Facades without renderer lifetimes consume the resulting descriptors as usual.
+    fn reconcile_retaining(
+        &self, scenes: Vec<SceneDesc>, _retained: Vec<(SceneHandle, u64)>,
+    ) -> EngineFuture<Vec<SceneResult>> {
+        self.reconcile_scenes(scenes)
+    }
     fn refresh_displays(&self) -> EngineFuture<()>;
     fn display_snapshot(&self) -> Vec<DisplaySnapshotEntry>;
     /// Every open scene with its window, the parked ones included. A facade
@@ -810,6 +817,12 @@ impl EngineFacade for RealEngineFacade {
     }
 
     fn reconcile_scenes(&self, scenes: Vec<SceneDesc>) -> EngineFuture<Vec<SceneResult>> {
+        self.reconcile_retaining(scenes, Vec::new())
+    }
+
+    fn reconcile_retaining(
+        &self, scenes: Vec<SceneDesc>, retained: Vec<(SceneHandle, u64)>,
+    ) -> EngineFuture<Vec<SceneResult>> {
         let engine = self.engine.clone();
         let readiness = self.readiness.clone();
         let reconcile_turn = self.reconcile_turn.clone();
@@ -822,7 +835,7 @@ impl EngineFacade for RealEngineFacade {
                 &readiness,
                 scenes,
                 || (engine.display_snapshot(), engine.scene_windows()),
-                |scenes| engine.reconcile_scenes(scenes),
+                |scenes| engine.reconcile_retaining(scenes, retained),
                 || audio_capture.mailbox().prune_scenes(),
             ).await
         }.boxed()
