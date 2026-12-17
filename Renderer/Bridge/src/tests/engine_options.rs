@@ -746,13 +746,22 @@ async fn a_failed_preset_refresh_retries_on_the_next_scan_and_then_stops() {
     assert_eq!(engine.reconcile_call_count(), calls + 1);
 }
 
-#[tokio::test]
-async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror() {
+fn live_windows(scenes: &[wallpaper_core::project::SceneDesc]) -> Vec<wallpaper_core::SceneWindowEntry> {
+    running(scenes).into_iter().zip(scenes).map(|(display, scene)| wallpaper_core::SceneWindowEntry {
+        display_id: scene.display.display_id,
+        handle: display.handle.unwrap(),
+        load_id: 1,
+        desc: scene.clone(),
+        window_number: None,
+        parked: false,
+        ready: true,
+    }).collect()
+}
+
+async fn two_running_presets(h: &Harness) {
     use crate::BridgeDisplayMode;
 
-    let (engine, _release) = new_engine();
-    let h = harness(&engine);
-    engine.set_snapshot(vec![identified_display(7), identified_display(8), identified_display(9)]);
+    h.engine.set_snapshot(vec![identified_display(7), identified_display(8), identified_display(9)]);
     for id in ["100", "200"] {
         install_preset(&h.paths, id, SCENE, serde_json::json!({"wec_e": true, "wec_hue": 72}));
     }
@@ -763,9 +772,18 @@ async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror()
     }
     h.bridge.set_display_mode("9".into(), BridgeDisplayMode::Mirror).await.unwrap();
     h.bridge.set_mirror_target("9".into(), "8".into()).await.unwrap();
+    let scenes = h.engine.rendered_scenes();
+    assert_eq!(scenes.len(), 3);
+    h.engine.set_snapshot(running(&scenes));
+    h.engine.set_scene_windows(live_windows(&scenes));
+}
+
+#[tokio::test]
+async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    two_running_presets(&h).await;
     let before = engine.rendered_scenes();
-    assert_eq!(before.len(), 3);
-    engine.set_snapshot(running(&before));
     for id in ["100", "200"] {
         std::fs::remove_file(h.paths.project_json(id)).unwrap();
     }
@@ -774,28 +792,21 @@ async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror()
     h.bridge.refresh_library().await.unwrap();
     let after = engine.rendered_scenes();
     assert_eq!(after.len(), 3, "the second scene and its mirror are still drawing");
-    for scene in &after {
-        if scene.display.display_id == 7 {
-            assert_eq!(scene.user_options.hue, 0.0);
-        } else {
-            assert!(before.contains(scene), "a missing project retains the exact live settings");
-        }
+    let updated = after.iter().find(|scene| scene.display.display_id == 7).unwrap();
+    assert_eq!(updated.user_options.hue, 0.0);
+    for scene in before.iter().filter(|scene| scene.display.display_id != 7) {
+        assert!(after.contains(scene), "a missing project retains the exact live settings");
     }
 
     // A later scan cannot create a missing scene from scratch. A live
     // handle on a different project is not a match either.
     let mut inventory = running(&after);
-    for display in &mut inventory {
-        match display.desc.display_id {
-            8 => display.handle = None,
-            9 => {
-                if let Some(wallpaper_core::WallpaperAssignment::Direct(template)) = &mut display.assignment {
-                    template.scene_path = "/library/other/project.json".into();
-                }
-            }
-            _ => {}
-        }
-    }
+    let missing = inventory.iter_mut().find(|entry| entry.desc.display_id == 8).unwrap();
+    missing.handle = None;
+    let mut windows = live_windows(&after);
+    let other = windows.iter_mut().find(|entry| entry.display_id == 9).unwrap();
+    other.desc.scene_path = "/library/other/project.json".into();
+    engine.set_scene_windows(windows);
     engine.set_snapshot(inventory);
     install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_e": true, "wec_hue": 33}));
     h.bridge.refresh_library().await.unwrap();
@@ -803,4 +814,51 @@ async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror()
     assert_eq!(refreshed.len(), 1);
     assert_eq!(refreshed[0].display.display_id, 7);
     assert_eq!(refreshed[0].user_options.hue, 33.0);
+}
+
+#[tokio::test]
+async fn a_gap_keeps_the_renderer_that_survived_a_failed_assignment() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    two_running_presets(&h).await;
+    let live = engine.rendered_scenes();
+    let mut rejected = live.clone();
+    for scene in rejected.iter_mut().filter(|s| s.display.display_id != 7) {
+        scene.user_options.hue = 4.0;
+    }
+    engine.set_snapshot(running(&rejected));
+    std::fs::remove_file(h.paths.project_json("200")).unwrap();
+    install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_e": true, "wec_hue": 0}));
+    h.bridge.refresh_library().await.unwrap();
+    let after = engine.rendered_scenes();
+    for scene in live.iter().filter(|s| s.display.display_id != 7) {
+        assert!(after.contains(scene), "must retain the live window instead of the rejected assignment");
+    }
+}
+
+#[tokio::test]
+async fn a_gap_keeps_audio_demand_for_the_live_visualizer_only_while_playing() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    two_running_presets(&h).await;
+    h.bridge.set_audio_response_enabled("100".into(), false).await.unwrap();
+    h.bridge.set_audio_response_enabled("200".into(), true).await.unwrap();
+    let mut live = engine.rendered_scenes();
+    for scene in &mut live {
+        scene.audio_response_enabled = scene.display.display_id != 7;
+    }
+    engine.set_snapshot(running(&live));
+    engine.set_scene_windows(live_windows(&live));
+    std::fs::remove_file(h.paths.project_json("200")).unwrap();
+    install_preset(&h.paths, "100", SCENE, serde_json::json!({"wec_hue": 0, "wec_e": true}));
+    h.bridge.refresh_library().await.unwrap();
+    assert!(!engine.audio_capture_suspended());
+    h.bridge.set_display_presentation_suspended("8".into(), true).await.unwrap();
+    assert!(!engine.audio_capture_suspended(), "the mirror is visible");
+    h.bridge.set_display_presentation_suspended("9".into(), true).await.unwrap();
+    assert!(engine.audio_capture_suspended());
+    h.bridge.set_display_presentation_suspended("8".into(), false).await.unwrap();
+    assert!(!engine.audio_capture_suspended());
+    h.bridge.pause_all().await.unwrap();
+    assert!(engine.audio_capture_suspended());
 }

@@ -1837,6 +1837,18 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         }
     }
 
+    /// Use the same scene list for audio registration, demand and diagnostics.
+    /// Consult the windows only when a running project has disappeared.
+    fn audio_scenes(&self, inputs: &ActivationInputs<'_>) -> Result<Vec<SceneDesc>, BridgeError> {
+        let missing = self.state.active_wallpaper_ids.iter().any(|id| !inputs.project_models.contains_key(id));
+        if inputs.library.is_none() || !missing {
+            return inputs.build();
+        }
+        let windows = self.engine.scene_windows();
+        Ok(inputs.including_running_scenes(&windows, std::convert::identity)?
+            .into_iter().map(|(scene, _)| scene).collect())
+    }
+
     /// System audio capture only needs to run while something that is actually
     /// presenting consumes it. Volume and mute are separate controls: silencing
     /// a wallpaper does not switch off its audio response, and an
@@ -1853,7 +1865,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         let external_consumers =
             web_audio_consumers(&inputs, &self.state.web_audio_subscribers) > 0
                 || lock_screen_audio;
-        let Ok(scenes) = inputs.build() else {
+        let Ok(scenes) = self.audio_scenes(&inputs) else {
             // Without a resolvable scene list, fall back to the coarse global
             // condition rather than guessing that nothing consumes audio.
             return AudioCaptureDemand {
@@ -1875,10 +1887,8 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
 
     async fn sync_audio_capture(&self, handles: Vec<SceneHandle>) -> Result<(), BridgeError> {
         let displays = self.engine.display_snapshot();
-        let scenes = self
-            .activation_inputs(&displays, self.playback_paused())
-            .build()
-            .unwrap_or_default();
+        let inputs = self.activation_inputs(&displays, self.playback_paused());
+        let scenes = self.audio_scenes(&inputs).unwrap_or_default();
         let mut first_error = None;
         for handle in handles {
             let Some(display_id) = displays
@@ -1911,7 +1921,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
     fn audio_consumer_count(&self) -> u32 {
         let displays = self.engine.display_snapshot();
         let inputs = self.activation_inputs(&displays, self.playback_paused());
-        let Ok(scenes) = inputs.build() else {
+        let Ok(scenes) = self.audio_scenes(&inputs) else {
             return 0;
         };
         let scene_consumers = scenes

@@ -96,33 +96,21 @@ impl<E: EngineFacade> ReconcileWork<E> {
     fn planned_scenes(
         &self,
         displays: &[DisplaySnapshotEntry],
+        windows: &[wallpaper_core::SceneWindowEntry],
         library_refresh: bool,
     ) -> Result<(Vec<SceneDesc>, Vec<String>), BridgeError> {
         if self.unloaded {
             return Ok((Vec::new(), Vec::new()));
         }
-        let mut inputs = self.activation_inputs(displays);
-        // A scan can land in another project's installation gap. Still
-        // resolve its configured slots and mirrors, but never try to open it.
+        let inputs = self.activation_inputs(displays);
         if library_refresh {
-            inputs.library = None;
+            // Existing windows already include transient gain and frame limits.
+            let scenes = inputs.including_running_scenes(windows, |scene| self.overlay.scene(scene))?;
+            return Ok(scenes.into_iter().unzip());
         }
-        let selected = inputs.build_owned()?;
-        Ok(selected.into_iter().filter_map(|(scene, id)| {
-            if !library_refresh || self.models.contains_key(&id) {
-                return Some((self.overlay.scene(scene), id));
-            }
-            // Keep an existing renderer only on its own display. Its live
-            // template already includes gain, pause and frame-rate limits.
-            let live = displays.iter().find(|d| d.desc.display_id == scene.display.display_id)?;
-            let Some(wallpaper_core::WallpaperAssignment::Direct(template)) = &live.assignment else {
-                return None;
-            };
-            if live.handle.is_none() || template.scene_path != scene.scene_path {
-                return None;
-            }
-            Some((template.for_display(live.desc.clone()), id))
-        }).unzip())
+        Ok(inputs.build_owned()?.into_iter()
+            .map(|(scene, owner)| (self.overlay.scene(scene), owner))
+            .unzip())
     }
 
     async fn run(self) -> Result<Vec<SceneDesc>, BridgeError> {
@@ -133,8 +121,10 @@ impl<E: EngineFacade> ReconcileWork<E> {
         // Inventory and the authoritative plan belong to actual worker entry,
         // independently from Apply's earlier, always-required prediction.
         let displays = self.engine.display_snapshot();
-        let (scenes, owners) = self.planned_scenes(&displays, library_refresh)?;
-        let awaiting = displays_awaiting_first_frame(&displays, &self.engine.scene_windows(), &scenes);
+        let windows = self.engine.scene_windows();
+        let (scenes, owners) = self.planned_scenes(&displays, &windows, library_refresh)?;
+        let awaiting = displays_awaiting_first_frame(&displays, &windows, &scenes);
+        drop(windows);
         let openings = owners
             .iter()
             .zip(&scenes)

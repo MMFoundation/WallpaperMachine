@@ -10,7 +10,7 @@ use std::{
 };
 
 use wallpaper_core::{
-    DisplayDesc, DisplaySnapshotEntry,
+    DisplayDesc, DisplaySnapshotEntry, SceneWindowEntry,
     project::{ScalingMode, SceneDesc, SceneFraming, WallpaperProjectType},
 };
 
@@ -295,6 +295,33 @@ impl ActivationInputs<'_> {
     /// into a scene.
     pub fn build_owned(&self) -> Result<Vec<(SceneDesc, String)>, BridgeError> {
         self.build_described(false)
+    }
+
+    /// During a scan a renderer may outlive the files it opened. Resolve
+    /// even those slots, but never open a missing scene. The assignment can
+    /// describe a failed replacement, so only trust an actual live window.
+    pub(crate) fn including_running_scenes(
+        &self,
+        windows: &[SceneWindowEntry],
+        prepare: impl Fn(SceneDesc) -> SceneDesc,
+    ) -> Result<Vec<(SceneDesc, String)>, BridgeError> {
+        let selected = Self { library: None, ..*self }.build_owned()?;
+        Ok(selected.into_iter().filter_map(|(scene, id)| {
+            if self.project_models.contains_key(&id) {
+                return Some((prepare(scene), id));
+            }
+            let mut live = self.retained_scene(&scene, windows)?;
+            // A pause or resume may be in flight. Use its intended state.
+            live.paused = scene.paused;
+            Some((live, id))
+        }).collect())
+    }
+
+    fn retained_scene(&self, scene: &SceneDesc, windows: &[SceneWindowEntry]) -> Option<SceneDesc> {
+        let display = scene.display.display_id;
+        let handle = self.displays.iter().find(|d| d.desc.display_id == display)?.handle?;
+        let live = windows.iter().find(|w| !w.parked && w.display_id == display && w.handle == handle)?;
+        (live.desc.scene_path == scene.scene_path).then(|| live.desc.clone())
     }
 
     /// The lock-screen and screen-saver export: [`Self::build`] plus a description of every plain
