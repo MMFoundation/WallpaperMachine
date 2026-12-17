@@ -271,7 +271,7 @@ TEST(MatroskaReader, BlockGroupsAreKeyFramesUnlessTheyReferenceAnotherFrame)
     }
 }
 
-TEST(MatroskaReader, BlockAdditionsAreIgnoredSoVp9AlphaPlaysOpaque)
+TEST(MatroskaReader, BlockAdditionsDoNotChangeTheColourTrack)
 {
     MkvSpec plain;
     plain.tracks.push_back(VideoTrack());
@@ -299,6 +299,66 @@ TEST(MatroskaReader, BlockAdditionsAreIgnoredSoVp9AlphaPlaysOpaque)
         EXPECT_EQ(with->videoSamples()[index].size, frames[index].data.size());
     }
     EXPECT_TRUE(with->warnings().empty());
+}
+
+TEST(MatroskaReader, Vp9AlphaUsesItsOwnKeyFramesAndTheColourTimestamps)
+{
+    auto spec = ClipSpec(3);
+    spec.tracks[0].alphaMode = true;
+    auto& blocks = spec.clusters[0].blocks;
+    const auto other = Element(0xA6, Cat(UintElement(0xEE, 4), Element(0xA5, Bytes { 0 })));
+    for (auto& block : blocks) {
+        block.group = true;
+        block.reference = ! block.key;
+    }
+    // BlockAddID defaults to 1. It can also follow BlockAdditional.
+    blocks[0].blockMore = Element(0xA6, Element(0xA5, kVp9Profile0Key));
+    blocks[1].blockMore = Cat(other, Element(0xA6, Cat(Element(0xA5, kVp9InterFrame), UintElement(0xEE, 1))));
+    blocks[2].blockMore = Element(0xA6, Cat(UintElement(0xEE, 1), Element(0xA5, kVp9Profile0Key)));
+    MatroskaOptions options;
+    options.vp9Alpha = true;
+    auto colour = OpenMkv(spec);
+    auto alpha  = OpenMkv(spec, nullptr, nullptr, options);
+    ASSERT_NE(colour, nullptr);
+    ASSERT_NE(alpha, nullptr);
+    EXPECT_TRUE(colour->videoTrack().alphaMode);
+    ASSERT_EQ(alpha->videoSamples().size(), 3U);
+    EXPECT_FALSE(colour->videoSamples().back().sync);
+    EXPECT_TRUE(alpha->videoSamples().back().sync);
+    EXPECT_FALSE(alpha->videoSamples()[1].sync);
+    EXPECT_TRUE(alpha->vp9KeyFrame().has_value());
+    for (std::size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(alpha->videoSamples()[i].pts, colour->videoSamples()[i].pts);
+        Bytes bytes;
+        ASSERT_TRUE(alpha->readSample(i, &bytes, nullptr));
+        EXPECT_EQ(bytes, i == 1 ? kVp9InterFrame : kVp9Profile0Key);
+    }
+}
+
+TEST(MatroskaReader, Vp9AlphaRequiresOneCompletePlanePerFrame)
+{
+    auto spec = ClipSpec(2);
+    auto& blocks = spec.clusters[0].blocks;
+    const auto plane = Element(0xA6, Element(0xA5, kVp9Profile0Key));
+    for (auto& block : blocks) {
+        block.group = true;
+        block.blockMore = plane;
+    }
+    MatroskaOptions options;
+    options.vp9Alpha = true;
+    EXPECT_EQ(OpenMkv(spec, nullptr, nullptr, options), nullptr);
+    spec.tracks[0].alphaMode = true;
+    ASSERT_NE(OpenMkv(spec, nullptr, nullptr, options), nullptr);
+    for (const Bytes& more : { Bytes {}, Cat(plane, plane), Element(0xA6, Bytes { 0xA5, 0xFE }),
+                               Element(0xA6, Cat(UintElement(0xEE, 2), Element(0xA5, kVp9Profile0Key))),
+                               Element(0xA6, Element(0xA5, Bytes { 0xFF })) }) {
+        blocks[1].blockMore = more;
+        EXPECT_EQ(OpenMkv(spec, nullptr, nullptr, options), nullptr);
+        EXPECT_NE(OpenMkv(spec), nullptr) << "the normal reader still has both colour frames";
+    }
+    blocks[1].blockMore = plane;
+    blocks[1].group = false;
+    EXPECT_EQ(OpenMkv(spec, nullptr, nullptr, options), nullptr);
 }
 
 TEST(MatroskaReader, DerivesDecodeTimesForReorderedFrames)

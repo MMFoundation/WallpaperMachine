@@ -162,6 +162,7 @@ struct BlockSpec {
     bool               invisible { false };
     /// BlockGroup: add a BlockAdditions element (the way VP9 alpha is carried).
     bool               additions { false };
+    Bytes              blockMore;
     /// Bytes written after the block header in place of the lace table and frames (no frame is recorded).
     std::optional<Bytes> rawPayload;
 };
@@ -187,6 +188,7 @@ struct TrackSpec {
     std::uint32_t displayWidth { 0 };
     std::uint32_t displayHeight { 0 };
     std::optional<std::uint32_t> displayUnit;
+    bool          alphaMode { false };
     Bytes         colour;  // the payload of a Colour element, if any
     std::optional<double> poseRoll;
     // audio
@@ -244,6 +246,7 @@ inline Bytes TrackEntry(const TrackSpec& track)
         if (track.displayWidth != 0) Append(video, UintElement(0x54B0, track.displayWidth));
         if (track.displayHeight != 0) Append(video, UintElement(0x54BA, track.displayHeight));
         if (track.displayUnit) Append(video, UintElement(0x54B2, *track.displayUnit));
+        if (track.alphaMode) Append(video, UintElement(0x53C0, 1));
         if (! track.colour.empty()) Append(video, Element(0x55B0, track.colour));
         if (track.poseRoll) {
             Bytes projection;
@@ -329,6 +332,7 @@ inline Part BlockPart(const BlockSpec& block, std::int64_t clusterTimecode)
     Append(group, blockElement.bytes);
     if (block.duration) Append(group, UintElement(0x9B, static_cast<std::uint64_t>(*block.duration)));
     if (block.reference) Append(group, IntElement(0xFB, -1));
+    if (! block.blockMore.empty()) Append(group, Element(0x75A1, block.blockMore));
     if (block.additions) Append(group, Element(0x75A1, Element(0xA6, Cat(UintElement(0xEE, 1), Element(0xA5, Bytes(17, 0x5A))))));
     if (block.discardPaddingNs != 0) Append(group, IntElement(0x75A2, block.discardPaddingNs));
     Part out;

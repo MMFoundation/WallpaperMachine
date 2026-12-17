@@ -15,8 +15,8 @@
 // DiscardPadding); Xiph, EBML and fixed-size lacing; header-stripping content
 // encoding. Refused as Unsupported: encrypted tracks, other content
 // compression, and any codec this project does not play (VP8 and unknown ids).
-// BlockAdditions (VP9 alpha) are ignored, so such a file plays opaque. Tracks
-// must precede the first Cluster.
+// A second reader can select the VP9 alpha stream without adding any plane
+// index to ordinary playback. Tracks must precede the first Cluster.
 //
 // Every size read from the file is checked against its parent element and the
 // file, and every allocation is bounded by MatroskaLimits.
@@ -61,6 +61,8 @@ struct MatroskaOptions {
     /// False reads the headers only (EBML header, Info, Tracks) and stops at the
     /// first Cluster, for probing a file's tracks without indexing it.
     bool           buildIndex { true };
+    /// Select the VP9 alpha bitstream in BlockAdditional instead of the colour samples.
+    bool           vp9Alpha { false };
 };
 
 enum class MatroskaTrackType : std::uint8_t { Other, Video, Audio };
@@ -101,7 +103,10 @@ struct MatroskaTrack {
     /// frame; readSample()/readPacket() put them back.
     std::vector<std::uint8_t> headerStrip;
 
+    bool hasVp9Alpha() const { return codec == MatroskaCodec::Vp9 && alphaMode && headerStrip.empty(); }
+
     // Video
+    bool              alphaMode { false };
     std::uint32_t     pixelWidth { 0 };
     std::uint32_t     pixelHeight { 0 };
     std::uint32_t     displayWidth { 0 };

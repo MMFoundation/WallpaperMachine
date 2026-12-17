@@ -42,6 +42,12 @@ NS_SWIFT_NAME(WebMFile)
 /// The same for bytes in memory (tests).
 + (nullable instancetype)openWithData:(NSData *)data error:(NSError **)error;
 
+/// Checks only the track headers for a WebM overlay with at most one audio track.
++ (BOOL)isVP9AlphaAtURL:(NSURL *)url NS_SWIFT_NAME(isVP9Alpha(at:));
+/// Index the same file's independent VP9 alpha plane with its own key frames.
+/// A missing plane, an incomplete track or a timing mismatch rules out a copy.
+- (nullable WMWebMFile *)alphaVideoWithError:(NSError **)error NS_SWIFT_NAME(alphaVideo());
+
 /// "WebM" or "Matroska", from the file's DocType.
 @property (nonatomic, readonly, copy) NSString *containerName;
 /// "VP9", "H.264", "HEVC" or "AV1".

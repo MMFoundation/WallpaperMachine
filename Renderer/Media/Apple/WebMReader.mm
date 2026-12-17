@@ -137,6 +137,16 @@ CGAffineTransform Placed(CGAffineTransform linear, CGSize size)
     return linear;
 }
 
+/// The compatibility movie preserves a single audio track if present.
+bool CanPreserveTracks(const media::MatroskaReader& reader)
+{
+    const auto& tracks = reader.tracks();
+    if (tracks.size() == 1) return true;
+    if (tracks.size() != 2) return false;
+    const auto& audio = tracks[1 - reader.videoTrackIndex()];
+    return audio.type == media::MatroskaTrackType::Audio && audio.enabled && audio.supported;
+}
+
 } // namespace
 
 // What the readers need of each other; not part of the public header.
@@ -181,21 +191,49 @@ CGAffineTransform Placed(CGAffineTransform linear, CGSize size)
         if (error != nullptr) *error = MakeError(WMWebMErrorUnreadable, media::Describe(read));
         return nil;
     }
-    return [self openSource:std::move(source) error:error];
+    return [self openSource:std::move(source) alpha:NO error:error];
 }
 
 + (instancetype)openWithData:(NSData*)data error:(NSError**)error
 {
     const auto* bytes = static_cast<const std::uint8_t*>(data.bytes);
-    return [self openSource:media::MakeMemoryByteSource(std::vector<std::uint8_t>(bytes, bytes + data.length)) error:error];
+    return [self openSource:media::MakeMemoryByteSource(std::vector<std::uint8_t>(bytes, bytes + data.length)) alpha:NO error:error];
 }
 
-+ (instancetype)openSource:(std::shared_ptr<media::ByteSource>)source error:(NSError**)error
++ (BOOL)isVP9AlphaAtURL:(NSURL*)url
+{
+    if (! url.isFileURL) return NO;
+    auto source = media::OpenFileByteSource(std::string(url.fileSystemRepresentation), nullptr);
+    if (! source) return NO;
+    media::MatroskaOptions options;
+    options.buildIndex = false;
+    options.vp9Alpha   = true;
+    auto reader = media::MatroskaReader::Open(std::move(source), nullptr, options);
+    if (! reader || reader->info().docType != "webm") return NO;
+    return CanPreserveTracks(*reader);
+}
+
+- (WMWebMFile*)alphaVideoWithError:(NSError**)error
+{
+    WMWebMFile* file = [WMWebMFile openSource:_reader->source() alpha:YES error:error];
+    if (! file) return nil;
+    const bool complete = file.frameCount == self.frameCount && file.warnings.count == 0;
+    const bool aligned = CMTimeCompare(file.firstPresentationTime, self.firstPresentationTime) == 0 &&
+                         CMTimeCompare(file.duration, self.duration) == 0;
+    const bool samePicture = complete && CGSizeEqualToSize(file.codedSize, self.codedSize);
+    if (aligned && samePicture) return file;
+    if (error) *error = MakeError(WMWebMErrorDamaged, "the VP9 alpha track does not match the colour track");
+    return nil;
+}
+
++ (instancetype)openSource:(std::shared_ptr<media::ByteSource>)source alpha:(BOOL)alpha error:(NSError**)error
 {
     // No autorelease pool here: an error written to `*error` is autoreleased, and a pool
     // that drains before the caller reads it would free it.
     media::Error failure;
-    auto reader = media::MatroskaReader::Open(std::move(source), &failure);
+    media::MatroskaOptions options;
+    options.vp9Alpha = alpha;
+    auto reader = media::MatroskaReader::Open(std::move(source), &failure, options);
     if (reader == nullptr) {
         if (error != nullptr) *error = ErrorFor(failure);
         return nil;
