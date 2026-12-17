@@ -124,6 +124,13 @@ public:
         return m_static_images.try_emplace(name, std::move(image)).second;
     }
 
+    /// The scene's one colour filter is decoded before its pass is selected.
+    /// Hand those pixels to the first upload and release the CPU copy.
+    void StageColorLut(std::shared_ptr<Image> image) {
+        std::lock_guard lock(m_mutex);
+        m_pending_lut = std::move(image);
+    }
+
     /// Changes whenever a name joins or leaves this source (`RemoveImage`,
     /// `BindCoverSlot`).
     ///
@@ -347,9 +354,14 @@ private:
                format == TextureFormat::BC2 || format == TextureFormat::BC3;
     }
 
-    Resolution Resolve(const std::string& name) const {
+    Resolution Resolve(const std::string& name) {
         std::lock_guard lock(m_mutex);
         Resolution      out;
+        if (m_pending_lut && m_pending_lut->key == name) {
+            out.ours = true;
+            out.image = std::move(m_pending_lut);
+            return out;
+        }
         if (const auto own = m_static_images.find(name); own != m_static_images.end()) {
             out.ours = true;
             out.image = own->second;
@@ -504,6 +516,7 @@ private:
     std::unique_ptr<IImageParser>                           m_fallback;
     std::unordered_map<std::string, std::shared_ptr<Image>> m_runtime_images;
     std::unordered_map<std::string, std::shared_ptr<Image>> m_static_images;
+    std::shared_ptr<Image>                                  m_pending_lut;
     std::unordered_map<std::string, StandIn>                m_stand_ins;
     std::unordered_map<std::string, uint64_t>               m_versions;
     std::atomic<uint64_t>                                   m_names_generation { 0 };

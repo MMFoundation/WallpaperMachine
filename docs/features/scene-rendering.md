@@ -2000,8 +2000,9 @@ renderer takes them through `owe_scene_wallpaper_set_user_options`:
   cannot be translated, the renderer uses its built-in colour pass. It applies
   the same slider values and then the available LUT, in the same place after
   bloom. Live edits update the same uniforms. This choice is made when the
-  scene loads and adds no extra pass. A missing LUT still leaves the sliders
-  in effect.
+  scene loads and adds no extra pass. The first texture upload uses the LUT
+  decoded during that check. A missing or undecodable LUT still leaves the
+  sliders in effect.
 - **Flip horizontally** mirrors the presented picture and the pointer through the same
   path as the `horizontal_flip` property.
 - **Mouse parallax** off holds cursor-driven camera parallax in the centre

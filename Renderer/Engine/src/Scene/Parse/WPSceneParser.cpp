@@ -7632,17 +7632,40 @@ bool BuildBloom(ParseContext& context, const wpscene::WPSceneGeneral& authored, 
     return built;
 }
 
-// A saved image filter can outlive its volume texture. Resolve it before
-// choosing the shader or allocating targets. LoadMaterial reuses this header.
-CcsimpleShape AvailableColorCorrection(ParseContext& context, const WeUserOptions& options) {
-    auto shape = CcsimpleShapeOf(options);
-    if (! shape.lut) return shape;
-    const auto& header = TextureHeaderOf(context, "lut/" + shape.lut_name);
-    if (header.depth > 1 && header.count > 0) return shape;
+// A usable header can precede missing or damaged pixels. Resolve the optional
+// volume before enabling its sampler, while we can still build a COL-only pass.
+bool IsColorLut(const ImageHeader& header) {
+    if (header.depth <= 1 || header.count < 1) return false;
+    if (header.isVideo || header.isSprite) return false;
+    // Metal's volume upload accepts pixel formats only.
+    const auto* format = WeFormatOfCode(header.formatCode);
+    return format && format->stored_bytes_per_pixel > 0;
+}
+
+std::shared_ptr<Image> ReadColorLut(ParseContext& context, const std::string& name) {
+    if (! IsColorLut(TextureHeaderOf(context, name))) return nullptr;
+    auto image = context.scene->imageParser->Parse(name);
+    if (! image || image->slots.empty()) return nullptr;
+    auto& slot = image->slots.front();
+    if (! slot || slot.depth <= 1) return nullptr;
+    return image;
+}
+
+std::shared_ptr<Image> ResolveColorLut(ParseContext& context, CcsimpleShape& shape) {
+    if (! shape.lut) return nullptr;
+    if (auto image = ReadColorLut(context, "lut/" + shape.lut_name)) return image;
     LOG_INFO("image filter '%s' is unavailable, skipping the LUT", shape.lut_name.c_str());
     shape.lut = false;
     shape.lut_name.clear();
-    return shape;
+    return nullptr;
+}
+
+void StageColorLut(Scene& scene, std::shared_ptr<Image> lut) {
+    if (! lut) return;
+    const auto& slots = scene.color_correction_material->textures;
+    if (slots.size() < 2 || slots[1] != lut->key) return;
+    if (auto* images = dynamic_cast<RuntimeImageSource*>(scene.imageParser.get()))
+        images->StageColorLut(std::move(lut));
 }
 
 /// Wallpaper Engine's per-wallpaper colour options and image filter
@@ -7652,7 +7675,8 @@ CcsimpleShape AvailableColorCorrection(ParseContext& context, const WeUserOption
 /// Recorded in artifacts/we-parity/decompiles/D-14.md.
 void BuildColorCorrection(ParseContext& context, const WeUserOptions& options) {
     auto& scene          = *context.scene;
-    scene.ccsimple_shape = AvailableColorCorrection(context, options);
+    scene.ccsimple_shape = CcsimpleShapeOf(options);
+    auto lut = ResolveColorLut(context, scene.ccsimple_shape);
     const auto& shape    = scene.ccsimple_shape;
     if (! shape.col && ! shape.lut) return;
     UndoList          undo;
@@ -7682,6 +7706,7 @@ void BuildColorCorrection(ParseContext& context, const WeUserOptions& options) {
     post->steps.push_back(ScenePostProcessCopy { .src = "_rt_ccsimple", .dst = frame });
     scene.post_processes.push_back(std::move(post));
     scene.color_correction_material = std::move(material);
+    StageColorLut(scene, std::move(lut));
 }
 
 // Camera-path transitions are drawn after bloom and per-wallpaper colour correction.
