@@ -1,0 +1,189 @@
+import Foundation
+import WallpaperMedia
+
+/// Only files discovered inside this project may supply a movie to its web view.
+/// Header inspection stops at the first cluster. Indexing and decoding wait for
+/// an actual video request, even for projects with many clips.
+struct WebAlphaSource: Sendable {
+    let url: URL
+    let documentURL: URL
+    let stamp: VideoFileStamp
+
+    var key: String { DerivedVideoCache.name(path: url.path, stamp: stamp) }
+
+    func validate() throws {
+        guard url.resolvingSymlinksInPath().path == url.path, try VideoFileStamp(url: url) == stamp else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+    }
+
+    static func discover(in project: URL) -> [WebAlphaSource] {
+        let root = project.resolvingSymlinksInPath().standardizedFileURL
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey]
+        guard let children = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        var result: [WebAlphaSource] = []
+        let deadline = ContinuousClock.now + .seconds(1)
+        for case let file as URL in children.prefix(16_384) {
+            if Task.isCancelled { return [] }
+            if ContinuousClock.now >= deadline || result.count >= 512 { break }
+            guard file.pathExtension.lowercased() == "webm" else { continue }
+            let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.pathComponents.starts(with: root.pathComponents),
+                  let info = try? file.resourceValues(forKeys: Set(keys)),
+                  info.isRegularFile == true, info.isSymbolicLink != true,
+                  let stamp = try? VideoFileStamp(url: resolved), stamp.size > 0, stamp.size <= 512 << 20,
+                  WebMFile.isVP9Alpha(at: resolved) else { continue }
+            let components = resolved.pathComponents.dropFirst(root.pathComponents.count)
+            let name = components.reduce(project) { $0.appendingPathComponent($1) }
+            result.append(WebAlphaSource(url: resolved, documentURL: name, stamp: stamp))
+        }
+        return result
+    }
+}
+
+/// Immutable once published. An open reader can finish even if the on-disk
+/// copy is purged. Serial reads keep overlapping WebKit ranges independent.
+actor WebAlphaMovieFile {
+    nonisolated let length: Int
+    private let file: FileHandle
+
+    init(url: URL) throws {
+        file = try FileHandle(forReadingFrom: url)
+        length = Int(try file.seekToEnd())
+        guard length > 0 else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    func read(_ range: Range<Int>) throws -> Data {
+        try Task.checkCancellation()
+        try file.seek(toOffset: UInt64(range.lowerBound))
+        guard let data = try file.read(upToCount: range.count), data.count == range.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return data
+    }
+}
+
+/// One encoder at a time across Preview and desktop pages. Independent readers
+/// of the same clip share the work. Rendered movies never enter the project.
+actor WebAlphaMovieCache {
+    static let shared = WebAlphaMovieCache()
+    typealias Convert = @Sendable (URL, URL) async throws -> Void
+    private let directory: URL
+    private let convert: Convert
+    private let budget: Int
+    private struct Job {
+        let task: Task<WebAlphaMovieFile, Error>
+        var clients: Set<UUID>
+    }
+    private struct Reader {
+        weak var file: WebAlphaMovieFile?
+    }
+    private var readers: [String: Reader] = [:]
+    private var jobs: [String: Job] = [:]
+    private var tail: Task<WebAlphaMovieFile, Error>?
+
+    init(directory: URL = ClientPaths.cacheURL.appendingPathComponent("WebAlphaMovies-v1", isDirectory: true),
+         budget: Int = 512 << 20, convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1) }) {
+        self.directory = directory
+        self.budget = budget
+        self.convert = convert
+    }
+
+    func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
+        try Task.checkCancellation()
+        try source.validate()
+        let key = source.key
+        let target = directory.appendingPathComponent(key + ".mov")
+        if let live = readers[key]?.file { return live }
+        if let cached = try? WebAlphaMovieFile(url: target) {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+            readers[key] = Reader(file: cached)
+            return cached
+        }
+        let id = UUID()
+        let task: Task<WebAlphaMovieFile, Error>
+        if let running = jobs[key] {
+            task = running.task
+            jobs[key]?.clients.insert(id)
+        } else {
+            guard jobs.count < 12 else { throw WebVP9AlphaMovie.Failure.unsupported }
+            let predecessor = tail
+            task = Task(priority: .utility) {
+                _ = await predecessor?.result
+                try Task.checkCancellation()
+                return try await self.prepare(source, at: target)
+            }
+            jobs[key] = Job(task: task, clients: [id])
+            tail = task
+        }
+        defer { release(id, for: key) }
+        return try await withTaskCancellationHandler {
+            let movie = try await task.value
+            try Task.checkCancellation()
+            return movie
+        } onCancel: {
+            Task { await self.release(id, for: key) }
+        }
+    }
+
+    private func release(_ id: UUID, for key: String) {
+        guard jobs[key]?.clients.remove(id) != nil, jobs[key]?.clients.isEmpty == true else { return }
+        jobs.removeValue(forKey: key)?.task.cancel()
+        if jobs.isEmpty { tail = nil }
+    }
+
+    private func prepare(_ source: WebAlphaSource, at target: URL) async throws -> WebAlphaMovieFile {
+        try source.validate()
+        let files = FileManager.default
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let free = DerivedVideoCache.availableCapacity(directory), free >= Int64(budget) + (512 << 20) else {
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        let scratch = directory.appendingPathComponent(UUID().uuidString + ".partial.mov")
+        defer { try? files.removeItem(at: scratch) }
+        try await convert(source.url, scratch)
+        try Task.checkCancellation()
+        try source.validate()
+        let movie = try WebAlphaMovieFile(url: scratch)
+        guard movie.length <= budget else { throw CocoaError(.fileWriteOutOfSpace) }
+        let remaining = budget - movie.length
+        guard trim(keeping: remaining).fits else { throw CocoaError(.fileWriteOutOfSpace) }
+        try files.moveItem(at: scratch, to: target)
+        readers[source.key] = Reader(file: movie)
+        return movie
+    }
+
+    func removeUnused() -> Int64 { trim(keeping: 0).removed }
+
+    private struct Copy {
+        let url: URL
+        let modified: Date
+        let size: Int
+    }
+
+    private func copies() -> [Copy] {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
+        return urls.compactMap { url in
+            guard url.pathExtension == "mov", !url.lastPathComponent.hasSuffix(".partial.mov"),
+                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                  let size = values.fileSize else { return nil }
+            return Copy(url: url, modified: values.contentModificationDate ?? .distantPast, size: size)
+        }
+    }
+
+    private func trim(keeping limit: Int) -> (removed: Int64, fits: Bool) {
+        readers = readers.filter { $0.value.file != nil }
+        let copies = copies()
+        var used = copies.reduce(Int64(0)) { $0 + Int64($1.size) }
+        let initial = used
+        for copy in copies.sorted(by: { $0.modified < $1.modified }) {
+            if used <= limit { break }
+            let key = copy.url.deletingPathExtension().lastPathComponent
+            guard readers[key]?.file == nil else { continue }
+            if (try? FileManager.default.removeItem(at: copy.url)) != nil { used -= Int64(copy.size) }
+        }
+        return (initial - used, used <= limit)
+    }
+}

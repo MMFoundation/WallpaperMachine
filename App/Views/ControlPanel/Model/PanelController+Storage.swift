@@ -134,7 +134,8 @@ extension PanelController {
       button: L("Clear Caches")
     ) {
       let copies = await Task.detached { DerivedVideoCache.shared.removeUnused() }.value
-      let released = try await UserAssetStorage.purgeUnreferencedDerivedCaches() + copies
+      let overlays = await WebAlphaMovieCache.shared.removeUnused()
+      let released = try await UserAssetStorage.purgeUnreferencedDerivedCaches() + copies + overlays
       // A negative figure would be a bug in the accounting, not a real amount, so it is reported as
       // nothing released rather than wrapped.
       userAssetsReleasedBytes = UInt64(max(0, released))

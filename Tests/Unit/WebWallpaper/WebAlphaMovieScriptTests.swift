@@ -1,0 +1,115 @@
+import WebKit
+import XCTest
+@testable import WallpaperMachine
+
+/// Windowless. The page supplies a controlled movie response and records calls
+/// to play. Tests don't play media, need a screen or use a network connection.
+@MainActor
+final class WebAlphaMovieScriptTests: XCTestCase {
+    private func load(_ url: URL) async throws -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.preferences.inactiveSchedulingPolicy = .none
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        for _ in 0..<120 {
+            if !web.isLoading && web.url != nil { return web }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        throw URLError(.timedOut)
+    }
+
+    private func run(_ scenario: String) async throws -> [String] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = directory.appendingPathComponent("index.html")
+        try "<!doctype html><body></body>".write(to: index, atomically: true, encoding: .utf8)
+        let web = try await load(index)
+        let candidate = directory.appendingPathComponent("a b.webm").absoluteString
+        let overlay = "wm-alpha-video://clip/test.mov"
+        let script = try XCTUnwrap(WebAlphaMovieScript.make(pairs: [[candidate, overlay]]))
+        let result = try await web.callAsyncJavaScript("""
+        const log = [];
+        let answer;
+        window.fetch = (resource, options) => {
+          log.push(options.method);
+          return new Promise(accept => { answer = ok => accept({ok}); });
+        };
+        const raw = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        const chosen = v => raw.get.call(v).split('/').pop();
+        HTMLMediaElement.prototype.play = function() { log.push('play ' + chosen(this)); return Promise.resolve(); };
+        // Simulate a WebKit build that drops alpha, independent of the test Mac.
+        const create = document.createElement.bind(document);
+        document.createElement = function(tag, ...options) {
+          const element = create(tag, ...options);
+          if (tag === 'video') queueMicrotask(() => element.onerror?.());
+          return element;
+        };
+        const v = create('video');
+        v.muted = true;
+        const ready = async () => {
+          for (let n=0; !answer && n<20; n++) await new Promise(r => setTimeout(r,10));
+          if(!answer) throw new Error("missing preparation request");
+        };
+        \(script.source)
+        \(scenario)
+        return log;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        return try XCTUnwrap(result as? [String])
+    }
+
+    func testOnlyKnownVideosWaitForPreparationAndKeepTheirSeekFragment() async throws {
+        let events = try await run("""
+            v.src="ordinary.webm";
+            await v.play();
+            v.src=new URL("a%20b.webm?rev=2#t=1",document.baseURI);
+            const playing=v.play();
+            await ready();
+            log.push('waiting');
+            answer(true);
+            await playing;
+            """)
+        XCTAssertEqual(events, ["play ordinary.webm", "HEAD", "waiting", "play test.mov#t=1"])
+    }
+
+    func testAFailedPreparationPlaysTheOriginalOnce() async throws {
+        let events = try await run("""
+            v.setAttribute("src", "a b.webm");
+            const playing=v.play();
+            await ready();
+            answer(false);
+            await playing;
+            document.body.append(v);
+            v.dispatchEvent(new Event("loadstart"));
+            await Promise.resolve();
+            """)
+        XCTAssertEqual(events, ["HEAD", "play a%20b.webm"])
+    }
+
+    func testReplacingTheSourceCancelsLatePlayback() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const playing=v.play().catch(err=>log.push(err.name));
+            await ready();
+            v.src="new.webm";
+            answer(true);
+            await playing;
+            log.push(chosen(v));
+            """)
+        XCTAssertEqual(events, ["HEAD", "AbortError", "new.webm"])
+    }
+
+    func testPauseWhilePreparingDoesNotStartPlayback() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const playing=v.play().catch(err=>log.push(err.name));
+            await ready();
+            v.pause();
+            answer(true);
+            await playing;
+            log.push(chosen(v));
+            """)
+        XCTAssertEqual(events, ["HEAD", "AbortError", "test.mov"])
+    }
+}

@@ -176,6 +176,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// Increments on every `load()`. Async host calls carry the generation they
     /// were issued for, so a late completion cannot write into a newer document.
     private(set) var documentGeneration: UInt64 = 0
+    private let alphaMovies = WebAlphaMovieHandler()
+    private var movieScan: Task<[WebAlphaSource], Never>?
     private var committed = CommittedState()
     private(set) var audioOutputCapabilities: WebWallpaperAudioOutput.Capabilities?
     /// The effective WebAudio gain and host media-volume scaling mode baked into the current
@@ -396,6 +398,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         // Persistent: web wallpapers keep their own state (tasks, favourites) in
         // localStorage exactly as they do under Wallpaper Engine.
         configuration.websiteDataStore = persistentData ? .default() : .nonPersistent()
+        configuration.setURLSchemeHandler(alphaMovies, forURLScheme: WebAlphaMovieHandler.scheme)
         configuration.mediaTypesRequiringUserActionForPlayback = []
         // Wallpaper Engine loads projects from file:// with sibling-file access;
         // ES modules and fetch() against project assets need the same origin
@@ -452,9 +455,9 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func load() {
-        // First, so the document about to start already carries the committed
-        // frame-rate limit: its very first `requestAnimationFrame` call is paced.
-        installUserScripts()
+        movieScan?.cancel()
+        movieScan = nil
+        alphaMovies.reset()
         restartTask?.cancel()
         restartTask = nil
         isLoaded = false
@@ -465,8 +468,29 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         // A user-paused page that was detached has to be back in the window to
         // load, and is suspended again after its next first frame.
         reconcileHostSuspension()
+        let generation = documentGeneration
         onLoading?()
+        guard generation == documentGeneration, messageProxy.page != nil else { return }
         deliverAudioOutput()
+        // The routes must be present before the page's first script sets a
+        // video source. Never walk the project on the AppKit thread.
+        let scan = Task.detached(priority: .userInitiated) { [projectURL] in
+            WebAlphaSource.discover(in: projectURL)
+        }
+        movieScan = scan
+        Task { [weak self] in
+            let files = await scan.value
+            guard let self, !scan.isCancelled, self.documentGeneration == generation else { return }
+            self.movieScan = nil
+            self.alphaMovies.configure(files)
+            self.loadDocument()
+        }
+    }
+
+    private func loadDocument() {
+        // Bake the latest committed state into the document, including edits
+        // made while the local movie headers were being read.
+        installUserScripts()
         webView.loadFileURL(entryURL, allowingReadAccessTo: projectURL)
         // The incoming document starts from the document-start user script's baked seed rather
         // than whatever was evaluated into the outgoing document before navigation.
@@ -477,6 +501,9 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func stop() {
+        movieScan?.cancel()
+        movieScan = nil
+        alphaMovies.reset()
         restartTask?.cancel()
         restartTask = nil
         resetFirstFrameWindow()
@@ -519,6 +546,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         for script in WebWallpaperProtocol.userScripts(seed: seed) { controller.addUserScript(script) }
+        if let script = alphaMovies.script { controller.addUserScript(script) }
         for script in extraUserScripts { controller.addUserScript(script) }
     }
 
@@ -1231,6 +1259,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // A navigation finishing during the scan belongs to the old document.
+        guard movieScan == nil || navigation == nil else { return }
         isLoaded = true
         lastLoadFinished = now()
         replayCommittedState()
@@ -1315,12 +1345,14 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard movieScan == nil || navigation == nil else { return }
         isLoaded = false
         forgetDocumentState()
         onFailure?(error.localizedDescription)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard movieScan == nil || navigation == nil else { return }
         isLoaded = false
         forgetDocumentState()
         onFailure?(error.localizedDescription)

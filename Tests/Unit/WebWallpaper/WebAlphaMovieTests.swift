@@ -1,0 +1,216 @@
+import AVFoundation
+import VideoToolbox
+import WallpaperMedia
+import XCTest
+@testable import WallpaperMachine
+
+final class WebAlphaMovieTests: XCTestCase {
+    private var root: URL!
+    private var project: URL!
+    private var clip: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        project = root.appendingPathComponent("web project", isDirectory: true)
+        let folder = project.appendingPathComponent("movies", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        clip = folder.appendingPathComponent("cover 天.WEBM").resolvingSymlinksInPath().standardizedFileURL
+        try XCTUnwrap(Data(base64Encoded: WebAlphaMovieScript.probe, options: .ignoreUnknownCharacters)).write(to: clip)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    func testOnlyLocalAlphaMoviesAreRouted() throws {
+        try WebMFixture.vp9.write(to: project.appendingPathComponent("opaque.webm"))
+        try WebMFixture.vp9Opus.write(to: project.appendingPathComponent("sound.webm"))
+        try Data("unreadable movie".utf8).write(to: project.appendingPathComponent("invalid.webm"))
+        let sibling = root.appendingPathComponent("outside.webm")
+        try FileManager.default.copyItem(at: clip, to: sibling)
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("link.webm"), withDestinationURL: sibling)
+        let files = WebAlphaSource.discover(in: project)
+        XCTAssertEqual(files.map(\.url.path), [clip.path])
+        try XCTUnwrap(files.first).validate()
+        try FileManager.default.removeItem(at: clip)
+        try FileManager.default.createSymbolicLink(at: clip, withDestinationURL: sibling)
+        XCTAssertThrowsError(try files.first?.validate())
+    }
+
+    func testAlphaIsPairedWithEachColourSample() throws {
+        let color = try WebMFile.open(at: clip)
+        let mask = try color.alphaVideo()
+        XCTAssertEqual(color.frameCount, 3)
+        XCTAssertEqual(mask.frameCount, color.frameCount)
+        let a = color.makeVideoReader(), b = mask.makeVideoReader()
+        while let next = a.copyNextSampleBuffer() {
+            let plane = try XCTUnwrap(b.copyNextSampleBuffer())
+            XCTAssertEqual(next.presentationTimeStamp, plane.presentationTimeStamp)
+            XCTAssertEqual(next.duration, plane.duration)
+        }
+        XCTAssertTrue(b.atEnd)
+        let opaque = try WebMFile.open(with: WebMFixture.vp9)
+        XCTAssertThrowsError(try opaque.alphaVideo())
+    }
+
+    /// Exercises only off-line decoders. No player, screen or output device.
+    func testConvertingKeepsTransparentHalfAndOpaqueBandsAndTiming() async throws {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        let movie = root.appendingPathComponent("sample.mov")
+        try await WebVP9AlphaMovie.write(from: clip, to: movie)
+        let asset = AVURLAsset(url: movie)
+        let duration = try await asset.load(.duration)
+        XCTAssertEqual(duration.seconds, 0.5, accuracy: 0.002)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        let reader = try AVAssetReader(asset: asset)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var count = 0
+        while let sample = output.copyNextSampleBuffer() {
+            let pixel = try XCTUnwrap(sample.imageBuffer)
+            XCTAssertEqual(CVPixelBufferGetWidth(pixel), 96)
+            XCTAssertEqual(CVPixelBufferGetHeight(pixel), 64)
+            guard CVPixelBufferLockBaseAddress(pixel, .readOnly) == 0 else { return XCTFail("pixel access") }
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            let plane = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel)).assumingMemoryBound(to: UInt8.self)
+            let row = plane.advanced(by: CVPixelBufferGetBytesPerRow(pixel) * 32)
+            let alpha = [16, 48, 80].map { Int(row[4 * $0 + 3]) }
+            XCTAssertLessThanOrEqual(alpha[0], 4)
+            XCTAssertLessThanOrEqual(abs(alpha[1] - 128), 4)
+            XCTAssertGreaterThanOrEqual(alpha[2], 250)
+            count += 1
+        }
+        XCTAssertEqual(count, 3)
+    }
+
+    func testConversionFinishesBothTracksWhenTheInputAlsoHasOpus() async throws {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        let data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
+        try data.write(to: clip, options: .atomic)
+        let movie = root.appendingPathComponent("overlay.mov")
+        try await WebVP9AlphaMovie.write(from: clip, to: movie)
+        let asset = AVURLAsset(url: movie)
+        for kind: AVMediaType in [.audio, .video] {
+            let tracks = try await asset.loadTracks(withMediaType: kind)
+            let span = try await XCTUnwrap(tracks.first).load(.timeRange)
+            XCTAssertEqual(span.duration.seconds, 2, accuracy: 0.05)
+        }
+        XCTAssertEqual(try Data(contentsOf: clip), data)
+    }
+
+    func testWebKitByteRangesAreBounded() {
+        func span(_ value: String?) -> Range<Int>? { WebAlphaMovieHandler.range(value, length: 24) }
+        XCTAssertEqual(span(nil), 0..<24)
+        XCTAssertEqual(span("bytes=0-1"), 0..<2)
+        XCTAssertEqual(span("bytes=-2"), 22..<24)
+        XCTAssertEqual(span("bytes=11-"), 11..<24)
+        XCTAssertEqual(span("bytes=23-\(Int.max)"), 23..<24)
+        for header in ["", "bytes=", "bytes=-", "bytes=-0", "bytes=1-0", "bytes=24-", "bytes=10-11,14-15", "bytes=--2"] {
+            XCTAssertNil(span(header), header)
+        }
+    }
+
+    private actor Count {
+        var value = 0
+        func add() { value += 1 }
+    }
+
+    func testConcurrentRequestsShareACopyAndReplacementsInvalidateIt() async throws {
+        let calls = Count()
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+            await calls.add()
+            try await Task.sleep(for: .milliseconds(30))
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        async let a = cache.movie(for: source)
+        async let b = cache.movie(for: source)
+        let (first, second) = try await (a, b)
+        XCTAssertTrue(first === second)
+        let cached = try await cache.movie(for: source)
+        let bytes = try await cached.read(0..<4)
+        XCTAssertEqual(bytes, Data([0x1A, 0x45, 0xDF, 0xA3]))
+        let total = await calls.value
+        XCTAssertEqual(total, 1)
+        try WebMFixture.vp9.write(to: clip, options: .atomic)
+        do {
+            _ = try await cache.movie(for: source)
+            XCTFail("the stale copy was reused")
+        } catch {}
+        let cleared = await cache.removeUnused()
+        XCTAssertEqual(cleared, 0, "an active reader holds the cached file")
+        let stillReadable = try await first.read(0..<4)
+        XCTAssertEqual(stillReadable, bytes)
+    }
+
+    func testCleanupDoesNotRemoveAnActiveCopyOrCrossItsBudget() async throws {
+        let cacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        let copy = project.appendingPathComponent("other.webm")
+        try FileManager.default.copyItem(at: clip, to: copy)
+        let files = WebAlphaSource.discover(in: project)
+        XCTAssertEqual(files.count, 2)
+        let first = try XCTUnwrap(files.first)
+        let second = try XCTUnwrap(files.last)
+        let cache = WebAlphaMovieCache(directory: cacheDir, budget: first.stamp.size) { source, output in
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let live = try await cache.movie(for: first)
+        do {
+            _ = try await cache.movie(for: second)
+            XCTFail("the cache must stay bounded while the first copy is held")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteOutOfSpace)
+        }
+        let spare = cacheDir.appendingPathComponent("spare.mov")
+        try Data([1, 2, 3]).write(to: spare)
+        let released = await cache.removeUnused()
+        XCTAssertEqual(released, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: spare.path))
+        let retained = try await cache.movie(for: first)
+        XCTAssertTrue(live === retained)
+    }
+
+    // Two seconds of the three alpha bands at 96×64, 12 fps, generated
+    // with libvpx-vp9 and a 48 kHz stereo silent Opus track.
+    private static let bandsWithSound = """
+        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
+        """
+}
