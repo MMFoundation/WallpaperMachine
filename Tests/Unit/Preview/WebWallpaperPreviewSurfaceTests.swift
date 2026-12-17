@@ -69,6 +69,20 @@ final class WebWallpaperPreviewSurfaceTests: XCTestCase {
         return (value ?? "").split(separator: ",").map(String.init)
     }
 
+    func testAStillCanLoadAuthoredVideoWithoutWaitingForLiveConversion() async throws {
+        let bytes = try XCTUnwrap(Data(base64Encoded: WebAlphaMovieScript.probe, options: .ignoreUnknownCharacters))
+        try bytes.write(to: project.appendingPathComponent("overlay.webm"))
+        for prepare in [true, false] {
+            let surface = try makeSurface(generation: 1)
+            defer { surface.stop() }
+            surface.page.preparesAlphaMovies = prepare
+            try await surface.start()
+            try await waitForProperties(surface)
+            let scripts = surface.page.webView.configuration.userContentController.userScripts
+            XCTAssertEqual(scripts.contains { $0.source.contains(WebAlphaMovieHandler.scheme) }, prepare)
+        }
+    }
+
     func testASecondDeliveryChangesOnlyTheEditedProperty() async throws {
         let surface = try makeSurface(generation: 1)
         defer { surface.stop() }

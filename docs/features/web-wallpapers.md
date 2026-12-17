@@ -90,11 +90,13 @@ most 9 megapixels per frame, 18,000 frames, five minutes and 512 MiB of
 source data. Audio including pre-roll is limited to ten minutes. Discovery
 checks up to 16,384 entries or 512 matching clips. It skips hidden files,
 packages and symbolic links. If the scan takes longer than one second,
-the page opens with the original files, even if a read is stuck. If a clip
-is outside those limits or preparation fails, the page can still play the
-original, which may appear opaque.
-Remote streams, blob URLs and the separate screen-saver player do not use
-these copies.
+the page opens with the original files, even if a read is stuck. Each
+player waits up to a minute for a copy, including time in the queue. If
+a clip is outside those limits or preparation fails, the page can still
+play the original, which may appear opaque. Offline library stills use
+the authored media so their fixed capture time never waits for conversion.
+Remote streams, blob URLs and the separate screen-saver player also use
+the original media.
 
 For a project you edit, keep the WebM and offer an HEVC movie with alpha as
 the first source. Work in a copy outside the library. Give its folder a unique,

@@ -255,7 +255,7 @@ ColourDescription ColourFromVp9(const Vp9FrameHeader& header)
     case 4: colour.primaries = 7; colour.transfer = 7; colour.matrix = 7; break;   // SMPTE-240
     case 5: colour.primaries = 9; colour.transfer = 14; colour.matrix = 9; break;  // BT.2020
     case 7: colour.primaries = 1; colour.transfer = 13; colour.matrix = 0; break;  // sRGB
-    default: colour.source = ColourDescription::Source::None; break;
+    default: break; // Unspecified primaries, transfer and matrix still carry the VP9 range bit.
     }
     return colour;
 }

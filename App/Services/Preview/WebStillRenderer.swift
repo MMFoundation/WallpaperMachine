@@ -68,6 +68,9 @@ enum WebStillRenderer {
         generation &+= 1
         let surface = WebWallpaperPreviewSurface(request: request, generation: generation, inspectable: false)
         let page = surface.page
+        // A cold conversion can last longer than the settle interval. Keep
+        // the authored video available throughout this one-off offline render.
+        page.preparesAlphaMovies = false
         page.webView.configuration.userContentController.add(rules)
         page.addUserScript(WKUserScript(
             source: WebStillOffline.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))

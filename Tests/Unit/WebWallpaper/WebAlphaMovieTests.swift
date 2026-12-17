@@ -80,6 +80,18 @@ final class WebAlphaMovieTests: XCTestCase {
         try await checkBands()
     }
 
+    func testAnUnlabelledColourSpaceKeepsTheVP9MasksOwnRange() async throws {
+        var data = try Data(contentsOf: clip)
+        // Replace the Colour element with an equal-sized Void. Only the
+        // alpha key frame now specifies its range, with colour space zero.
+        let colour = try XCTUnwrap(data.range(of: Data([0x55, 0xb0, 0x84, 0x55, 0xb9, 0x81, 0x01])))
+        data.replaceSubrange(colour, with: [0xec, 0x85, 0, 0, 0, 0, 0])
+        let key = try XCTUnwrap(data.range(of: Data([0xa5, 0xb0, 0x82, 0x49, 0x83, 0x42, 0])))
+        data[key.upperBound - 1] = 0x10
+        try data.write(to: clip)
+        try await checkBands()
+    }
+
     private func checkBands() async throws {
         guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
         let movie = root.appendingPathComponent("sample.mov")
@@ -338,6 +350,33 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertFalse(late)
         XCTAssertTrue(retry)
         handler.reset()
+    }
+
+    @MainActor
+    func testAQueuedPlayerCanFallBackWhileAnUnrelatedEncoderIsStalled() async throws {
+        let work = Work()
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+            try await work.encode()
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let first = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let other = project.appendingPathComponent("queued.webm")
+        try FileManager.default.copyItem(at: clip, to: other)
+        let second = try XCTUnwrap(WebAlphaSource.discover(in: project).first { $0.url != first.url })
+        let blocker = Task { try await cache.movie(for: first) }
+        defer { blocker.cancel() }
+        try await work.wait(until: .working)
+        let handler = WebAlphaMovieHandler(cache: cache, preparationTimeout: .milliseconds(50))
+        handler.configure([second])
+        let admitted = await handler.handle(["prepare", second.token, "a"])
+        XCTAssertFalse(admitted)
+        let phase = await work.phase
+        XCTAssertEqual(phase, .working)
+        blocker.cancel()
+        _ = await blocker.result
+        _ = try await cache.movie(for: second)
+        let overlap = await work.overlapped
+        XCTAssertFalse(overlap)
     }
 
     func testCancellationKeepsTheEncoderSlotUntilTheWorkerFinishes() async throws {

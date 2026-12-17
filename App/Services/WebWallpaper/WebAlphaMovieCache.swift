@@ -1,6 +1,29 @@
 import Foundation
 import WallpaperMedia
 
+/// Cancelling a synchronous file read cannot make it return. Give each page
+/// an independent deadline, including time in the shared encoder queue.
+/// Let the cache retain the encoder slot until its worker actually finishes.
+enum WebAlphaMovieDeadline {
+    static func wait<Value: Sendable>(
+        for timeout: Duration, operation: @escaping @Sendable () async -> Value?
+    ) async -> Value? {
+        guard !Task.isCancelled else { return nil }
+        let (results, sink) = AsyncStream<Value>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            if let value = await operation() { sink.yield(value) }
+            sink.finish()
+        }
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish()
+        }
+        defer { timer.cancel(); worker.cancel(); sink.finish() }
+        var next = results.makeAsyncIterator()
+        return await next.next()
+    }
+}
+
 /// Only files discovered inside this project may supply a movie to its web view.
 /// Header inspection stops at the first cluster. Indexing and decoding wait for
 /// an actual video request, even for projects with many clips.
@@ -24,19 +47,7 @@ struct WebAlphaSource: Sendable {
         in project: URL, timeout: Duration = .seconds(1),
         inspect: @escaping @Sendable (URL) async -> [WebAlphaSource] = { discover(in: $0) }
     ) async -> [WebAlphaSource] {
-        guard !Task.isCancelled else { return [] }
-        let (results, sink) = AsyncStream<[WebAlphaSource]>.makeStream()
-        let worker = Task.detached(priority: .userInitiated) {
-            sink.yield(await inspect(project))
-            sink.finish()
-        }
-        let timer = Task {
-            try await Task.sleep(for: timeout)
-            sink.finish()
-        }
-        defer { timer.cancel(); worker.cancel(); sink.finish() }
-        var next = results.makeAsyncIterator()
-        return await next.next() ?? []
+        await WebAlphaMovieDeadline.wait(for: timeout) { await inspect(project) } ?? []
     }
 
     static func discover(in project: URL) -> [WebAlphaSource] {

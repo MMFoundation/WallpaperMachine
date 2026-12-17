@@ -17,14 +17,16 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
     // A video can seek or loop long after its last range request. Its copy
     // must stay in use until that element changes sources or goes away.
     private var playing: [Player: WebAlphaMovieFile] = [:]
-    private var preparing: [Player: Task<WebAlphaMovieFile, Error>] = [:]
+    private var preparing: [Player: Task<WebAlphaMovieFile?, Never>] = [:]
     private var transfers: [ObjectIdentifier: Task<Void, Never>] = [:]
     private let cache: WebAlphaMovieCache
+    private let preparationTimeout: Duration
     private var documentGeneration: UInt64 = 0
     private(set) var script: WKUserScript?
 
-    init(cache: WebAlphaMovieCache = .shared) {
+    init(cache: WebAlphaMovieCache = .shared, preparationTimeout: Duration = .seconds(60)) {
         self.cache = cache
+        self.preparationTimeout = preparationTimeout
     }
 
     func configure(_ discovered: [WebAlphaSource]) {
@@ -83,12 +85,16 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
         }
         guard parts[0] == "prepare", preparing[player] == nil, playing[player] == nil,
               preparing.count + playing.count < 128 else { return false }
-        let task = Task { [cache] in try await cache.movie(for: source) }
+        let task = Task { [cache, preparationTimeout] in
+            await WebAlphaMovieDeadline.wait(for: preparationTimeout) {
+                try? await cache.movie(for: source)
+            }
+        }
         preparing[player] = task
-        let result = await task.result
+        let result = await task.value
         guard preparing[player] == task else { return false }
         preparing[player] = nil
-        guard case .success(let file) = result else { return false }
+        guard let file = result else { return false }
         playing[player] = file
         return true
     }

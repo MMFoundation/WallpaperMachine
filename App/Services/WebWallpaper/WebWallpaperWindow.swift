@@ -173,9 +173,11 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// web view is created, so it is fixed for the life of the page.
     let rendersAtDisplayRefresh: Bool
     private(set) var isLoaded = false
-    /// Increments on every `load()`. Async host calls carry the generation they
-    /// were issued for, so a late completion cannot write into a newer document.
+    /// Invalidate host calls when a load begins and again when a document
+    /// commits. The outgoing page can still send messages between those events.
     private(set) var documentGeneration: UInt64 = 0
+    /// Offline stills have a fixed capture time and use the authored media.
+    var preparesAlphaMovies = true
     private let alphaMovies = WebAlphaMovieHandler()
     private var movieScan: Task<Void, Never>?
     private var committed = CommittedState()
@@ -474,6 +476,10 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         onLoading?()
         guard generation == documentGeneration, messageProxy.page != nil else { return }
         deliverAudioOutput()
+        guard preparesAlphaMovies else {
+            loadDocument()
+            return
+        }
         // The routes must be present before the page's first script sets a
         // video source. Never walk the project on the AppKit thread.
         movieScan = Task { [weak self, projectURL] in
@@ -1259,17 +1265,15 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         webView.perform(Self.simulateExit, with: exit)
     }
 
-    // location.reload() commits a new main document without calling load().
-    // Keep the file routes, release leases and listeners held by the old page.
+    // Even a document that never finished can have pending requests. Retire
+    // those on every commit, including location.reload(), keeping file routes.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard movieScan == nil else { return }
         alphaMovies.endDocument()
-        if isLoaded {
-            isLoaded = false
-            documentGeneration += 1
-            forgetDocumentState()
-            resetFirstFrameWindow()
-        }
+        isLoaded = false
+        documentGeneration += 1
+        forgetDocumentState()
+        resetFirstFrameWindow()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

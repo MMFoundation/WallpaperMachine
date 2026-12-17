@@ -1364,6 +1364,11 @@ TEST_F(VtFrameDecoderTest, EachAcceptedHevcAndVp9RecordComesOutWithItsCodecPixel
     bt709KeyFrame.height          = 360;
     // Version 1, profile 0, level 4.1, 8-bit 4:2:0 video range, BT.709 primaries, transfer and matrix.
     const std::vector<std::uint8_t> vpcC { 1, 0, 0, 0, 0, 41, 0x82, 1, 1, 1, 0, 0 };
+    Vp9FrameHeader unspecified = bt709KeyFrame;
+    unspecified.colourSpace = 0;
+    unspecified.fullRange   = true;
+    const std::vector<std::uint8_t> fullVpcC { 1, 0, 0, 0, 0, 41, 0x83, 2, 2, 2, 0, 0 };
+    NSDictionary* const fullRange = @{ (__bridge NSString*)kCMFormatDescriptionExtension_FullRangeVideo : @YES };
     namespace mt = wallpaper::media::testing;
     // Version 1, profile 0, level 3.1, 8-bit 4:2:0 full range, BT.709 primaries, transfer and matrix.
     const std::vector<std::uint8_t> ownVpcC { 1, 0, 0, 0, 0, 31, 0x83, 1, 1, 1, 0, 0 };
@@ -1385,6 +1390,8 @@ TEST_F(VtFrameDecoderTest, EachAcceptedHevcAndVp9RecordComesOutWithItsCodecPixel
           RecordExtensions(@"hvcC", hdr->info().codecConfig, Bt2020PqWithLightLevels()) },
         { "a vpcC record made from a BT.709 key frame header", vp9, bt709KeyFrame, {}, kCMVideoCodecType_VP9,
           kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, RecordExtensions(@"vpcC", vpcC, Bt709()) },
+        { "a full-range VP9 key frame with unspecified colour space", vp9, unspecified, {}, kCMVideoCodecType_VP9,
+          kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, RecordExtensions(@"vpcC", fullVpcC, fullRange) },
         { "an MP4's own vpcC record stating full-range BT.709", vp9Mp4->info(), {}, {}, kCMVideoCodecType_VP9,
           kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, RecordExtensions(@"vpcC", ownVpcC, fullRangeBt709) },
     });
