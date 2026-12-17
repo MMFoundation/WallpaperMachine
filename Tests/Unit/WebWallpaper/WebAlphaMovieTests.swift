@@ -264,17 +264,20 @@ final class WebAlphaMovieTests: XCTestCase {
         let second = try XCTUnwrap(WebAlphaSource.discover(in: project).first { $0.url != first.url })
         let (a, releaseA) = AsyncStream<Void>.makeStream()
         let (b, releaseB) = AsyncStream<Void>.makeStream()
+        let entered = Count()
         defer { releaseA.finish(); releaseB.finish() }
         let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), budget: first.stamp.size,
                                        capacity: { _ in .max }) { source, output, _ in
-            let gate = source == first.url ? a : b
-            for await _ in gate {}
+            let firstSource = source == first.url
+            if firstSource { await entered.add() }
+            var gate = (firstSource ? a : b).makeAsyncIterator()
+            _ = await gate.next()
             try FileManager.default.copyItem(at: source, to: output)
         }
         let firstPlayer = Task { _ = try await cache.movie(for: first) }
-        try await waitForJobs(1, in: cache)
+        try await waitForCache { await entered.value == 1 }
         let nextPlayer = Task { try await cache.movie(for: second) }
-        try await waitForJobs(2, in: cache)
+        try await waitForCache { await cache.pendingConversionCount == 2 }
         releaseA.finish()
         try await firstPlayer.value
         releaseB.finish()
@@ -309,9 +312,9 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [ready.key + ".mov"])
     }
 
-    private func waitForJobs(_ count: Int, in cache: WebAlphaMovieCache) async throws {
+    private func waitForCache(_ ready: () async -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
-        while await cache.pendingConversionCount != count {
+        while !(await ready()) {
             guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
             try await Task.sleep(for: .milliseconds(5))
         }

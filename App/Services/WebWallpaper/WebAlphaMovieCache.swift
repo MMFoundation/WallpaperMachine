@@ -6,21 +6,32 @@ import os
 /// an independent deadline, including time in the shared encoder queue.
 /// Let the cache retain the encoder slot until its worker actually finishes.
 enum WebAlphaMovieDeadline {
-    // A volume may ignore cancellation. Bound abandoned reads as well as
-    // their wait time. Never start a writer or touch the cache in a read.
-    private static let inputSlots = DispatchSemaphore(value: 4)
+    // A volume may ignore cancellation. Keep sync reads off the Swift
+    // executor that delivers the deadlines, including on first validation.
+    private static let inputs: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 4
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
 
     static func read<Value: Sendable>(
         within timeout: Duration = .seconds(30), _ body: @escaping @Sendable () throws -> Value
     ) async throws -> Value {
-        let answer = await wait(for: timeout) {
-            Result {
-                guard inputSlots.wait(timeout: .now()) == .success else { throw URLError(.resourceUnavailable) }
-                defer { inputSlots.signal() }
-                try Task.checkCancellation()
-                return try body()
-            }
+        try Task.checkCancellation()
+        let (answers, sink) = AsyncStream<Result<Value, Error>>.makeStream()
+        let read = BlockOperation {
+            sink.yield(Result(catching: body))
+            sink.finish()
         }
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish()
+        }
+        defer { timer.cancel(); read.cancel(); sink.finish() }
+        inputs.addOperation(read)
+        var replies = answers.makeAsyncIterator()
+        let answer = await replies.next()
         try Task.checkCancellation()
         guard let answer else { throw URLError(.timedOut) }
         return try answer.get()
@@ -171,14 +182,8 @@ actor WebAlphaMovieCache {
         }
     }
 
-    nonisolated func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
-        try Task.checkCancellation()
-        try source.validate()
-        return try await cachedMovie(for: source)
-    }
-
-    private func cachedMovie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
-        try Task.checkCancellation()
+    func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
+        try await WebAlphaMovieDeadline.read { try source.validate() }
         let key = source.key
         let target = directory.appendingPathComponent(key + ".mov")
         if let live = readers[key]?.file { return live }
