@@ -5,6 +5,7 @@ import WallpaperMedia
 /// Header inspection stops at the first cluster. Indexing and decoding wait for
 /// an actual video request, even for projects with many clips.
 struct WebAlphaSource: Sendable {
+    let token = UUID().uuidString + ".mov"
     let url: URL
     let documentURL: URL
     let stamp: VideoFileStamp
@@ -93,16 +94,14 @@ actor WebAlphaMovieCache {
         self.convert = convert
     }
 
-    func movie(for source: WebAlphaSource, touch: Bool = true) async throws -> WebAlphaMovieFile {
+    func movie(for source: WebAlphaSource) async throws -> WebAlphaMovieFile {
         try Task.checkCancellation()
         try source.validate()
         let key = source.key
         let target = directory.appendingPathComponent(key + ".mov")
         if let live = readers[key]?.file { return live }
         if let cached = try? WebAlphaMovieFile(url: target) {
-            if touch {
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
-            }
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
             readers[key] = Reader(file: cached)
             return cached
         }

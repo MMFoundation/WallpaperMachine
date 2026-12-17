@@ -41,7 +41,11 @@ enum WebAlphaMovieScript {
         const video = HTMLVideoElement.prototype;
         const play = media.play, pause = media.pause, load = media.load;
         const remove = video.removeAttribute, set = video.setAttribute;
-        const fetchMovie = window.fetch.bind(window);
+        const channel = webkit.messageHandlers.wmAlphaMovie;
+        const send = channel.postMessage.bind(channel);
+        const release = owner => send(["release", ...owner]).catch(() => {});
+        const finalizer = new FinalizationRegistry(release);
+        let nextPlayer = 0;
         const pending = new WeakMap();
         const original = new WeakMap();
         const denied = new Set();
@@ -80,34 +84,68 @@ enum WebAlphaMovieScript {
         """
 
     private static let deferredSource = """
+        // A WebM type hint would reject a QuickTime replacement. Restore
+        // both authored attributes once WebKit has selected the stream.
+        function restoreChild(request) {
+          const source = request?.child;
+          if (!source || source.src !== request.target) return;
+          set.call(source, "src", request.attribute);
+          if (request.type && !source.hasAttribute("type")) set.call(source, "type", request.type);
+        }
+        // Track seeks only during preparation. Once a source is selected,
+        // the native clock handles every subsequent playback read.
+        const clock = Object.getOwnPropertyDescriptor(media, "currentTime");
+        function trackSeek(v, request) {
+          if (!Object.isExtensible(v) || Object.hasOwn(v, "currentTime")) return;
+          request.read = () => request.seek;
+          Object.defineProperty(v, "currentTime", {
+            configurable:true, get:request.read,
+            set(value) {
+              const t = Number(value);
+              if (!Number.isFinite(t)) throw new TypeError("Invalid playback position");
+              request.seek = Math.max(0, t);
+            }
+          });
+        }
+        function restoreClock(v, request) {
+          if (request.read && Object.getOwnPropertyDescriptor(v, "currentTime")?.get === request.read) {
+            delete v.currentTime;
+          }
+        }
         function forget(v) {
           const request = pending.get(v);
           if (request) {
             pending.delete(v);
-            request.controller.abort();
+            request.cancelled = true;
+            restoreClock(v, request);
           }
           const old = original.get(v);
-          if (old?.child && old.child.src === old.target) set.call(old.child, "src", old.attribute);
+          restoreChild(old);
           original.delete(v);
+          const owner = (request || old)?.owner;
+          if (owner) {
+            finalizer.unregister(owner);
+            release(owner);
+          }
         }
 
         // Preserve native source selection. An injected video.src would hide
         // all source elements on the next load, even after an author edit.
-        function prepareMarkup(v) {
+        function prepareMarkup(v, reset = false) {
           if (pending.has(v) || original.has(v)) return false;
-          if (v.hasAttribute("src")) return prepare(v, src.get.call(v));
+          if (v.hasAttribute("src")) return prepare(v, src.get.call(v), null, reset);
           for (const child of v.children) {
             if (!(child instanceof HTMLSourceElement) || !child.src) continue;
             if (child.media && !matchMedia(child.media).matches) continue;
             if (child.type && !v.canPlayType(child.type)) continue;
-            return prepare(v, child.src, child);
+            return prepare(v, child.src, child, reset);
           }
           return false;
         }
 
         // WebKit cancels a media range request after roughly ten seconds.
-        // Prepare with a HEAD request first, then let WebKit handle the video.
-        function prepare(v, value, child = null) {
+        // Prepare outside the media request, then let WebKit handle the video.
+        function prepare(v, value, child = null, reset = true) {
           if (value instanceof URL) value = value.href;
           if (typeof value !== "string" || v.srcObject) return false;
           let url;
@@ -118,9 +156,10 @@ enum WebAlphaMovieScript {
           const route = routes.get(url.href);
           if (!route || denied.has(route)) return false;
           forget(v);
-          const request = {href, route, child, target:route + fragment, attribute:child?.getAttribute("src"),
-                           controller:new AbortController(), revision:0};
+          const request = {href, route, child, type:child?.type, target:route + fragment, attribute:child?.getAttribute("src"),
+                           revision:0, seek:reset ? 0 : v.currentTime};
           pending.set(v, request);
+          trackSeek(v, request);
           if (v.hasAttribute("src") || v.currentSrc) {
             pause.call(v);
             if (!child) {
@@ -131,27 +170,35 @@ enum WebAlphaMovieScript {
           support ??= testDecoder();
           request.ready = support.then(async native => {
               if (native) { routes.clear(); return false; }
-              if (request.controller.signal.aborted) return false;
-              try {
-                const response = await fetchMovie(route, {method:"HEAD", signal:request.controller.signal});
-                return response.ok;
-              } catch { return false; }
+              if (request.cancelled) return false;
+              request.owner = [route.split("/").pop(), String(++nextPlayer)];
+              finalizer.register(v, request.owner, request.owner);
+              return send(["prepare", ...request.owner]).catch(() => false);
             }).then(ok => {
               if (pending.get(v) !== request) return false;
-              pending.delete(v);
-              if (v.srcObject) return false;
-              if (child && (child.parentElement !== v || child.src !== href || v.hasAttribute("src"))) return false;
-              const seek = v.currentTime, rate = v.playbackRate;
-              if (ok) original.set(v, request);
-              else denied.add(route);
+              const stale = child && (child.parentElement !== v || child.src !== href || v.hasAttribute("src"));
+              if (stale || v.srcObject) { forget(v); return false; }
+              const seek = request.seek, rate = v.playbackRate;
+              if (ok) {
+                pending.delete(v);
+                restoreClock(v, request);
+                original.set(v, request);
+              } else {
+                denied.add(route);
+                forget(v);
+              }
               if (child) {
-                if (ok) set.call(child, "src", request.target);
+                if (ok) {
+                  if (request.type) remove.call(child, "type");
+                  set.call(child, "src", request.target);
+                  v.addEventListener("loadedmetadata", () => restoreChild(request), {once:true});
+                }
                 load.call(v);
               } else {
                 src.set.call(v, ok ? request.target : href);
               }
               if (v.playbackRate !== rate) v.playbackRate = rate;
-              if (seek > 0) v.currentTime = seek;
+              if (seek > 0 || (!fragment && clock.get.call(v) > 0)) v.currentTime = seek;
               return true;
             });
           return true;
@@ -184,7 +231,8 @@ enum WebAlphaMovieScript {
         video.load = function() {
           const request = pending.get(this) || original.get(this);
           if (request?.child) forget(this);
-          if (!pending.has(this) && !prepareMarkup(this)) return load.call(this);
+          if (pending.has(this)) { pending.get(this).seek = 0; return; }
+          if (!prepareMarkup(this, true)) return load.call(this);
         };
         video.play = function() {
           // A page can call play before the first loadstart event.
@@ -216,9 +264,9 @@ enum WebAlphaMovieScript {
           const node = event.target;
           const v = node instanceof HTMLSourceElement ? node.parentElement : node;
           const request = original.get(v);
-          if (!request) return;
+          if (!request || (node !== v && node !== request.child)) return;
           const failed = request.child ? request.child.src : src.get.call(v);
-          if (failed !== request.target) return;
+          if (failed !== request.target && v.currentSrc !== request.target) return;
           event.stopImmediatePropagation();
           const resume = !v.paused, rate = v.playbackRate, seek = v.currentTime;
           denied.add(request.route);

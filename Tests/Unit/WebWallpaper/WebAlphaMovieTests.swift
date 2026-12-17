@@ -174,6 +174,30 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertTrue(live === retained)
     }
 
+    @MainActor
+    func testMovieIsProtectedBetweenRangesUntilAllPlayersReleaseIt() async throws {
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let handler = WebAlphaMovieHandler(cache: cache)
+        handler.configure([source])
+        let first = await handler.handle(["prepare", source.token, "1"])
+        let second = await handler.handle(["prepare", source.token, "2"])
+        XCTAssertTrue(first && second)
+        let during = await cache.removeUnused()
+        XCTAssertEqual(during, 0)
+        _ = await handler.handle(["release", source.token, "1"])
+        let playing = await cache.removeUnused()
+        XCTAssertEqual(playing, 0)
+        _ = await handler.handle(["release", source.token, "2"])
+        let done = await cache.removeUnused()
+        XCTAssertEqual(done, Int64(source.stamp.size))
+        handler.reset()
+        let previous = await handler.handle(["prepare", source.token, "3"])
+        XCTAssertFalse(previous)
+    }
+
     private actor Work {
         enum Phase { case idle, working, stopping, finished }
         var phase = Phase.idle

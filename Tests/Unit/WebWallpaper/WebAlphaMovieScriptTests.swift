@@ -19,23 +19,14 @@ final class WebAlphaMovieScriptTests: XCTestCase {
         throw URLError(.timedOut)
     }
 
-    private func run(_ scenario: String) async throws -> [String] {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let index = directory.appendingPathComponent("index.html")
-        try "<!doctype html><body></body>".write(to: index, atomically: true, encoding: .utf8)
-        let web = try await load(index)
-        let candidate = directory.appendingPathComponent("a b.webm").absoluteString
-        let overlay = "wm-alpha-video://clip/test.mov"
-        let script = try XCTUnwrap(WebAlphaMovieScript.make(pairs: [[candidate, overlay]]))
-        let result = try await web.callAsyncJavaScript("""
+    private static let player = """
         const log = [];
         let answer;
-        window.fetch = (resource, options) => {
-          log.push(options.method);
-          return new Promise(accept => { answer = ok => accept({ok}); });
-        };
+        const webkit = {messageHandlers: {wmAlphaMovie: {postMessage([kind]) {
+          if (kind === "release") return Promise.resolve(true);
+          log.push(kind);
+          return new Promise(accept => { answer = accept; });
+        }}}};
         const raw = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
         const chosen = v => (raw.get.call(v) || v.querySelector("source")?.src || "").split('/').pop();
         HTMLMediaElement.prototype.play = function() { log.push('play ' + chosen(this)); return Promise.resolve(); };
@@ -52,6 +43,20 @@ final class WebAlphaMovieScriptTests: XCTestCase {
           for (let n=0; !answer && n<20; n++) await new Promise(r => setTimeout(r,10));
           if(!answer) throw new Error("missing preparation request");
         };
+        """
+
+    private func run(_ scenario: String) async throws -> [String] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = directory.appendingPathComponent("index.html")
+        try "<!doctype html><body></body>".write(to: index, atomically: true, encoding: .utf8)
+        let web = try await load(index)
+        let candidate = directory.appendingPathComponent("a b.webm").absoluteString
+        let overlay = "wm-alpha-video://clip/test.mov"
+        let script = try XCTUnwrap(WebAlphaMovieScript.make(pairs: [[candidate, overlay]]))
+        let result = try await web.callAsyncJavaScript("""
+        \(Self.player)
         \(script.source)
         \(scenario)
         return log;
@@ -70,7 +75,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             answer(true);
             await playing;
             """)
-        XCTAssertEqual(events, ["play ordinary.webm", "HEAD", "waiting", "play test.mov#t=1"])
+        XCTAssertEqual(events, ["play ordinary.webm", "prepare", "waiting", "play test.mov#t=1"])
     }
 
     func testAFailedPreparationPlaysTheOriginalOnce() async throws {
@@ -84,7 +89,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             v.dispatchEvent(new Event("loadstart"));
             await Promise.resolve();
             """)
-        XCTAssertEqual(events, ["HEAD", "play a%20b.webm"])
+        XCTAssertEqual(events, ["prepare", "play a%20b.webm"])
     }
 
     private func interruptWhilePreparing(_ action: String) async throws -> [String] {
@@ -101,12 +106,12 @@ final class WebAlphaMovieScriptTests: XCTestCase {
 
     func testReplacingTheSourceCancelsLatePlayback() async throws {
         let events = try await interruptWhilePreparing(#"v.src="new.webm";"#)
-        XCTAssertEqual(events, ["HEAD", "AbortError", "new.webm"])
+        XCTAssertEqual(events, ["prepare", "AbortError", "new.webm"])
     }
 
     func testPauseWhilePreparingDoesNotStartPlayback() async throws {
         let events = try await interruptWhilePreparing("v.pause();")
-        XCTAssertEqual(events, ["HEAD", "AbortError", "test.mov"])
+        XCTAssertEqual(events, ["prepare", "AbortError", "test.mov"])
     }
 
     func testAStartupPlayWaitsForAMarkupSourceBeforeCallingNativePlay() async throws {
@@ -119,7 +124,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             await playing;
             log.push(v.hasAttribute("src") ? "shadowed" : "child");
             """)
-        XCTAssertEqual(events, ["HEAD", "play test.mov", "child"])
+        XCTAssertEqual(events, ["prepare", "play test.mov", "child"])
     }
 
     func testReplacingAChildAndLoadingSelectsTheNewVideo() async throws {
@@ -135,7 +140,7 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             v.load();
             await v.play();
             """)
-        XCTAssertEqual(events, ["HEAD", "play test.mov", "play second.webm"])
+        XCTAssertEqual(events, ["prepare", "play test.mov", "play second.webm"])
     }
 
     func testEditsToTheRateDuringPreparationSurviveTheDeferredLoad() async throws {
@@ -148,6 +153,31 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             await playing;
             log.push(String(v.playbackRate));
             """)
-        XCTAssertEqual(events, ["HEAD", "play test.mov", "1.75"])
+        XCTAssertEqual(events, ["prepare", "play test.mov", "1.75"])
+    }
+
+    func testAnUnsupportedSiblingCanFailWithoutDisablingTheChosenOverlay() async throws {
+        let events = try await run("""
+            v.innerHTML = '<source src="other.xyz" type="video/impossible"><source src="a%20b.webm" type="video/webm">';
+            document.body.append(v);
+            const playing=v.play();
+            await ready(); answer(true); await playing;
+            const unsupported=v.firstElementChild;
+            unsupported.addEventListener("error",()=>log.push("sibling"));
+            unsupported.dispatchEvent(new Event("error"));
+            log.push(v.lastElementChild.src.split('/').pop());
+            """)
+        XCTAssertEqual(events.suffix(2), ["sibling","test.mov"])
+    }
+
+    func testExplicitReloadRestartsUnlessThePageSeeksWhileWaiting() async throws {
+        let events = try await run("""
+            v.innerHTML='<source src="a%20b.webm" type="video/webm">';
+            v.currentTime=20; v.load();
+            await ready(); answer(true); await v.play(); log.push(String(v.currentTime));
+            answer=null; v.load(); v.currentTime=3;
+            await ready(); answer(true); await v.play(); log.push(String(v.currentTime));
+            """)
+        XCTAssertEqual(events, ["prepare", "play test.mov", "0", "prepare", "play test.mov", "3"])
     }
 }

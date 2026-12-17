@@ -424,6 +424,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         // view is guaranteed to be the live object. The host script is added
         // per document, in `load()`.
         webView.configuration.userContentController.add(messageProxy, name: WebWallpaperProtocol.messageHandlerName)
+        webView.configuration.userContentController.addScriptMessageHandler(alphaMovies, contentWorld: .page,
+            name: WebAlphaMovieHandler.messageName)
         webView.navigationDelegate = self
         webView.underPageBackgroundColor = .black
         webView.allowsBackForwardNavigationGestures = false
@@ -518,6 +520,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         WebWallpaperAudioOutput.resetWebAudioGainCache(for: webView)
         messageProxy.page = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: WebWallpaperProtocol.messageHandlerName)
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: WebAlphaMovieHandler.messageName, contentWorld: .page)
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.loadHTMLString("", baseURL: nil)

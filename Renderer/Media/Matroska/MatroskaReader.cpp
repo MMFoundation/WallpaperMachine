@@ -639,25 +639,24 @@ private:
 
     bool validateCodecPrivate(const MatroskaTrack& track)
     {
+        switch (track.codec) {
+        case MatroskaCodec::H264: return requireConfig(track, FourCC('a', 'v', 'c', 'C'));
+        case MatroskaCodec::Hevc: return requireConfig(track, FourCC('h', 'v', 'c', 'C'));
+        case MatroskaCodec::Av1:
+            // The AV1 record is optional. When present it must be readable.
+            return track.codecPrivate.empty() || requireConfig(track, FourCC('a', 'v', '1', 'C'));
+        default: return true;
+        }
+    }
+
+    bool requireConfig(const MatroskaTrack& track, std::uint32_t type)
+    {
         std::uint8_t depth = 0;
         ColourDescription ignored;
-        switch (track.codec) {
-        case MatroskaCodec::H264:
-        case MatroskaCodec::Hevc: {
-            const std::uint32_t type = track.codec == MatroskaCodec::H264 ? FourCC('a', 'v', 'c', 'C') : FourCC('h', 'v', 'c', 'C');
-            if (track.codecPrivate.empty() || ! SummarizeCodecConfig(type, track.codecPrivate.data(), track.codecPrivate.size(), &depth, &ignored)) {
-                return fail(ErrorKind::Corrupt, "the " + track.codecId + " track has no valid CodecPrivate record");
-            }
-            break;
-        }
-        case MatroskaCodec::Av1:
-            if (! track.codecPrivate.empty() && ! SummarizeCodecConfig(FourCC('a', 'v', '1', 'C'), track.codecPrivate.data(), track.codecPrivate.size(), &depth, &ignored)) {
-                return fail(ErrorKind::Corrupt, "the V_AV1 track's CodecPrivate is not an av1C record");
-            }
-            break;
-        default: break;
-        }
-        return true;
+        const auto& data = track.codecPrivate;
+        if (! data.empty() && SummarizeCodecConfig(type, data.data(), data.size(), &depth, &ignored)) return true;
+        if (track.codec == MatroskaCodec::Av1) return fail(ErrorKind::Corrupt, "the V_AV1 track's CodecPrivate is not an av1C record");
+        return fail(ErrorKind::Corrupt, "the " + track.codecId + " track has no valid CodecPrivate record");
     }
 
     // --- Clusters --------------------------------------------------------------------
