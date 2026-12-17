@@ -1801,6 +1801,12 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         if self.state.presentation_unloaded {
             return Ok(None);
         }
+        // Core records the assignment before rebuilding the runtime. A failed
+        // rebuild can leave the old renderer behind that new assignment. Let
+        // Core compare the requested scene against the actual runtime then.
+        if !self.pending_project_refresh.is_empty() {
+            return Ok(None);
+        }
         let scenes = self.activation_inputs(displays, self.playback_paused()).build()?;
         let snapshot = self.engine.display_snapshot();
         let has_direct_runtime = |entry: &&DisplaySnapshotEntry| {
@@ -2460,10 +2466,12 @@ impl<E: EngineFacade + Clone> Message<RefreshLibrary> for BridgeActor<E> {
                     || previous.get(id).map_or(scanned, |old| old != model)
             })
         });
-        self.pending_project_refresh.clear();
-        if !changed.is_empty() && let Err(error) = self.reconcile_configured_operation().await {
-            self.pending_project_refresh = changed;
-            log::warn!("could not show a rewritten project on its running scene: {}", error.message());
+        self.pending_project_refresh = changed;
+        if !self.pending_project_refresh.is_empty() {
+            match self.reconcile_configured_operation().await {
+                Ok(()) => self.pending_project_refresh.clear(),
+                Err(error) => log::warn!("could not show a rewritten project on its running scene: {}", error.message()),
+            }
         }
         self.invalidate_operations();
         Ok(self.all_snapshots())
