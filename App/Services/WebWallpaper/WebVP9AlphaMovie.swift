@@ -20,8 +20,27 @@ enum WebVP9AlphaMovie {
         writer.startSession(atSourceTime: .zero)
         try await encode(picture, sound, writer: writer)
         writer.endSession(atSourceTime: file.duration)
-        await writer.finishWriting()
+        try await finish { done in writer.finishWriting(completionHandler: done) }
         try writer.checkOverlayWrite(writer.status == .completed)
+    }
+
+    // A missing system completion must not hold the converter queue. The
+    // caller cancels unfinished writers on every exit from write().
+    static func finish(timeout: Duration = .seconds(10),
+                       start: (@escaping @Sendable () -> Void) -> Void) async throws {
+        let (events, sink) = AsyncStream<Bool>.makeStream()
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.yield(false)
+            sink.finish()
+        }
+        defer { timer.cancel(); sink.finish() }
+        try Task.checkCancellation()
+        start { sink.yield(true); sink.finish() }
+        var next = events.makeAsyncIterator()
+        guard let completed = await next.next() else { throw CancellationError() }
+        guard completed else { throw Failure.timeout }
+        try Task.checkCancellation()
     }
 
     private static func validate(_ file: WebMFile) throws {
@@ -89,8 +108,9 @@ enum WebVP9AlphaMovie {
         func advance(writer: AVAssetWriter) throws -> Bool {
             guard !finished, input.isReadyForMoreMediaData else { return false }
             guard let pool = adaptor.pixelBufferPool else { throw Failure.encode }
-            let (output, pts) = try decoder.next(pool: pool)
-            try writer.checkOverlayWrite(adaptor.append(output, withPresentationTime: pts))
+            if let (output, pts) = try decoder.next(pool: pool) {
+                try writer.checkOverlayWrite(adaptor.append(output, withPresentationTime: pts))
+            }
             frames += 1
             if frames.isMultiple(of: 60) {
                 let size = try writer.outputURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -121,6 +141,7 @@ enum WebVP9AlphaMovie {
             guard !finished, input.isReadyForMoreMediaData else { return false }
             guard let buffer = samples.copyNextSampleBuffer() else {
                 if let error = samples.error { throw error }
+                guard samples.atEnd else { throw Failure.decode }
                 input.markAsFinished()
                 finished = true
                 return true

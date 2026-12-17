@@ -604,6 +604,13 @@ bool CanPreserveTracks(const media::MatroskaReader& reader)
     }
 }
 
+- (CMSampleBufferRef)failedAudioBuffer
+{
+    _error = MakeError(WMWebMErrorUnreadable, "could not create a decoded audio sample buffer");
+    _ended = true;
+    return nullptr;
+}
+
 - (CMSampleBufferRef)copyNextSampleBuffer
 {
     if (_ended || _frames >= _limitFrames) {
@@ -624,13 +631,11 @@ bool CanPreserveTracks(const media::MatroskaReader& reader)
     CMBlockBufferRef block = nullptr;
     if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, bytes, kCFAllocatorDefault, nullptr, 0, bytes,
                                            kCMBlockBufferAssureMemoryNowFlag, &block) != noErr || block == nullptr) {
-        _ended = true;
-        return nullptr;
+        return [self failedAudioBuffer];
     }
     if (CMBlockBufferReplaceDataBytes(_samples.data(), block, 0, bytes) != noErr) {
         CFRelease(block);
-        _ended = true;
-        return nullptr;
+        return [self failedAudioBuffer];
     }
     // Frame positions are exact integers; the time in nanoseconds follows from them.
     const std::int64_t ns = _startNs + _offsetNs + static_cast<std::int64_t>(_frames * 1000000000ULL / static_cast<std::uint64_t>(_format.sampleRate));
@@ -640,8 +645,7 @@ bool CanPreserveTracks(const media::MatroskaReader& reader)
     CFRelease(block);
     _frames += got;
     if (status != noErr || buffer == nullptr) {
-        _ended = true;
-        return nullptr;
+        return [self failedAudioBuffer];
     }
     return buffer;
 }

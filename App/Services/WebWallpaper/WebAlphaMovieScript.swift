@@ -45,10 +45,13 @@ enum WebAlphaMovieScript {
         const send = channel.postMessage.bind(channel);
         const release = owner => send(["release", ...owner]).catch(() => {});
         const finalizer = new FinalizationRegistry(release);
+        const page = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(36)).join("-");
         let nextPlayer = 0;
         const pending = new WeakMap();
         const original = new WeakMap();
-        const denied = new Set();
+        // Suppress only the loadstart caused by this video's own fallback.
+        // A fresh assignment must be allowed to retry a transient refusal.
+        const fallback = new WeakMap();
         const src = Object.getOwnPropertyDescriptor(media, "src");
         if (!src?.set) return;
         let support;
@@ -112,11 +115,19 @@ enum WebAlphaMovieScript {
             delete v.currentTime;
           }
         }
-        function forget(v) {
+        function interrupt(request) {
+          request.revision++;
+          request.rejectPlay?.(new DOMException("Playback interrupted", "AbortError"));
+          request.rejectPlay = null;
+          request.playing = null;
+        }
+
+        function forget(v, abort = true) {
           const request = pending.get(v);
           if (request) {
             pending.delete(v);
             request.cancelled = true;
+            if (abort) interrupt(request);
             restoreClock(v, request);
           }
           const old = original.get(v);
@@ -131,10 +142,14 @@ enum WebAlphaMovieScript {
 
         // Preserve native source selection. An injected video.src would hide
         // all source elements on the next load, even after an author edit.
-        function prepareMarkup(v, reset = false) {
+        function prepareMarkup(v, reset = false, after = null) {
           if (pending.has(v) || original.has(v)) return false;
           if (v.hasAttribute("src")) return prepare(v, src.get.call(v), null, reset);
           for (const child of v.children) {
+            if (after) {
+              if (child === after) after = null;
+              continue;
+            }
             if (!(child instanceof HTMLSourceElement) || !child.src) continue;
             if (child.media && !matchMedia(child.media).matches) continue;
             if (child.type && !v.canPlayType(child.type)) continue;
@@ -154,7 +169,7 @@ enum WebAlphaMovieScript {
           const href = url.href, fragment = url.hash;
           url.search = ""; url.hash = "";
           const route = routes.get(url.href);
-          if (!route || denied.has(route)) return false;
+          if (!route || fallback.get(v) === route) return false;
           forget(v);
           const request = {href, route, child, type:child?.type, target:route + fragment, attribute:child?.getAttribute("src"),
                            revision:0, seek:reset ? 0 : v.currentTime};
@@ -171,7 +186,7 @@ enum WebAlphaMovieScript {
           request.ready = support.then(async native => {
               if (native) { routes.clear(); return false; }
               if (request.cancelled) return false;
-              request.owner = [route.split("/").pop(), String(++nextPlayer)];
+              request.owner = [route.split("/").pop(), page + "-" + (++nextPlayer).toString(36)];
               finalizer.register(v, request.owner, request.owner);
               return send(["prepare", ...request.owner]).catch(() => false);
             }).then(ok => {
@@ -184,8 +199,8 @@ enum WebAlphaMovieScript {
                 restoreClock(v, request);
                 original.set(v, request);
               } else {
-                denied.add(route);
-                forget(v);
+                fallback.set(v, route);
+                forget(v, false);
               }
               if (child) {
                 if (ok) {
@@ -214,11 +229,13 @@ enum WebAlphaMovieScript {
             return request && !request.child ? request.href : src.get.call(this);
           },
           set(value) {
+            fallback.delete(this);
             if (!prepare(this, value)) { forget(this); src.set.call(this, value); }
           }
         });
         video.setAttribute = function(name, value) {
           if (typeof name === "string" && name.toLowerCase() === "src") {
+            fallback.delete(this);
             if (prepare(this, value)) return;
             forget(this);
           }
@@ -229,25 +246,42 @@ enum WebAlphaMovieScript {
           return remove.apply(this, arguments);
         };
         video.load = function() {
+          fallback.delete(this);
           const request = pending.get(this) || original.get(this);
           if (request?.child) forget(this);
-          if (pending.has(this)) { pending.get(this).seek = 0; return; }
+          if (pending.has(this)) {
+            interrupt(request);
+            request.seek = 0;
+            return;
+          }
           if (!prepareMarkup(this, true)) return load.call(this);
         };
         video.play = function() {
           // A page can call play before the first loadstart event.
           prepareMarkup(this);
           const request = pending.get(this);
-          if (!request) return play.call(this);
+          if (!request) {
+            const started = play.call(this);
+            if (this.hasAttribute("src") || !this.querySelector("source")) return started;
+            return started.catch(error => {
+              const next = pending.get(this) || original.get(this);
+              if (error.name === "AbortError" && next?.afterFailure && next.playing) return next.playing;
+              throw error;
+            });
+          }
           const revision = request.revision;
-          return request.playing ??= request.ready.then(active => {
-            if (!active || revision !== request.revision) throw new DOMException("Playback interrupted", "AbortError");
-            return play.call(this);
+          return request.playing ??= new Promise((resolve, reject) => {
+            request.rejectPlay = reject;
+            request.ready.then(active => {
+              if (!active || revision !== request.revision) throw new DOMException("Playback interrupted", "AbortError");
+              request.rejectPlay = null;
+              return play.call(this);
+            }).then(resolve, reject);
           });
         };
         video.pause = function() {
           const request = pending.get(this);
-          if (request) { request.revision++; request.playing = null; }
+          if (request) interrupt(request);
           return pause.call(this);
         };
         """
@@ -264,12 +298,22 @@ enum WebAlphaMovieScript {
           const node = event.target;
           const v = node instanceof HTMLSourceElement ? node.parentElement : node;
           const request = original.get(v);
-          if (!request || (node !== v && node !== request.child)) return;
+          if (!(v instanceof HTMLVideoElement)) return;
+          if (!request) {
+            if (node === v || v.hasAttribute("src")) return;
+            const resume = !v.paused;
+            if (prepareMarkup(v, true, node)) {
+              pending.get(v).afterFailure = true;
+              if (resume) v.play().catch(() => {});
+            }
+            return;
+          }
+          if (node !== v && node !== request.child) return;
           const failed = request.child ? request.child.src : src.get.call(v);
           if (failed !== request.target && v.currentSrc !== request.target) return;
           event.stopImmediatePropagation();
           const resume = !v.paused, rate = v.playbackRate, seek = v.currentTime;
-          denied.add(request.route);
+          fallback.set(v, request.route);
           forget(v);
           if (request.child) load.call(v);
           else src.set.call(v, request.href);

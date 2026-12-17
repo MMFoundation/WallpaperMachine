@@ -21,11 +21,16 @@ final class WebAlphaFrameDecoder {
         alpha = try Plane(mask, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
     }
 
-    func next(pool: CVPixelBufferPool) throws -> (CVPixelBuffer, CMTime) {
+    func next(pool: CVPixelBufferPool) throws -> (CVPixelBuffer, CMTime)? {
         let (rgb, time) = try color.next()
         let (mask, alphaTime) = try alpha.next()
+        guard time == alphaTime else { throw Failure.unsupported }
+        // Invisible packets have already updated both decoders' references.
+        // They do not contribute a picture or advance presentation time.
+        if rgb == nil && mask == nil { return nil }
+        guard let rgb, let mask else { throw Failure.unsupported }
         let pts = time - file.firstPresentationTime
-        guard time == alphaTime, pts.isNumeric, pts >= .zero, pts > last, pts < file.duration else {
+        guard pts.isNumeric, pts >= .zero, pts > last, pts < file.duration else {
             throw Failure.unsupported
         }
         let output = try Self.combine(color: rgb, mask: mask, pool: pool)
@@ -53,13 +58,14 @@ final class WebAlphaFrameDecoder {
 
         deinit { VTDecompressionSessionInvalidate(decoder) }
 
-        func next() throws -> (CVPixelBuffer, CMTime) {
+        func next() throws -> (CVPixelBuffer?, CMTime) {
             guard let sample = samples.copyNextSampleBuffer() else { throw Failure.decode }
             let flags = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
-            guard flags?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool != true else { throw Failure.unsupported }
+            let hidden = flags?.first?[kCMSampleAttachmentKey_DoNotDisplay] as? Bool == true
             let result = image
             // With no asynchronous or temporal flags the callback runs before return.
-            let status = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil) {
+            let status = VTDecompressionSessionDecodeFrame(decoder, sampleBuffer: sample,
+                flags: hidden ? [._DoNotOutputFrame] : [], infoFlagsOut: nil) {
                 status, _, pixel, _, _ in
                 if status == noErr { result.withLockUnchecked { $0 = pixel } }
             }
@@ -67,7 +73,9 @@ final class WebAlphaFrameDecoder {
                 defer { value = nil }
                 return value
             }
-            guard status == noErr, let buffer else { throw Failure.decode }
+            guard status == noErr else { throw Failure.decode }
+            if hidden { return (nil, sample.presentationTimeStamp) }
+            guard let buffer else { throw Failure.decode }
             return (buffer, sample.presentationTimeStamp)
         }
     }

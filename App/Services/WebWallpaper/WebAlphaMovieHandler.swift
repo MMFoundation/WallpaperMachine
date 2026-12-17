@@ -20,6 +20,7 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
     private var preparing: [Player: Task<WebAlphaMovieFile, Error>] = [:]
     private var transfers: [ObjectIdentifier: Task<Void, Never>] = [:]
     private let cache: WebAlphaMovieCache
+    private var documentGeneration: UInt64 = 0
     private(set) var script: WKUserScript?
 
     init(cache: WebAlphaMovieCache = .shared) {
@@ -40,12 +41,17 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
         script = WebAlphaMovieScript.make(pairs: pairs)
     }
 
-    func reset() {
+    func endDocument() {
+        documentGeneration += 1
         for task in preparing.values { task.cancel() }
         preparing.removeAll()
         playing.removeAll()
         for task in transfers.values { task.cancel() }
         transfers.removeAll()
+    }
+
+    func reset() {
+        endDocument()
         sources.removeAll()
         script = nil
     }
@@ -56,8 +62,13 @@ final class WebAlphaMovieHandler: NSObject, WKURLSchemeHandler, WKScriptMessageH
             replyHandler(false, nil)
             return
         }
-        Task { [weak self] in
-            let ready = await self?.handle(parts) ?? false
+        Task { [weak self, documentGeneration] in
+            // Navigation may have committed between delivery and this task.
+            guard let self, self.documentGeneration == documentGeneration else {
+                replyHandler(false, nil)
+                return
+            }
+            let ready = await self.handle(parts)
             replyHandler(ready, nil)
         }
     }

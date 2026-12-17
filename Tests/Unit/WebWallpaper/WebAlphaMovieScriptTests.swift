@@ -100,6 +100,9 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             \(action)
             answer(true);
             await playing;
+            // The play promise rejects immediately. Inspect the selected
+            // resource after the independent preparation promise settles.
+            await new Promise(resolve => setTimeout(resolve, 0));
             log.push(chosen(v));
             """)
     }
@@ -179,5 +182,61 @@ final class WebAlphaMovieScriptTests: XCTestCase {
             await ready(); answer(true); await v.play(); log.push(String(v.currentTime));
             """)
         XCTAssertEqual(events, ["prepare", "play test.mov", "0", "prepare", "play test.mov", "3"])
+    }
+
+    func testChangingTheSourceDoesNotWaitForTheOldEncoder() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const playing=v.play().then(()=>"played",err=>err.name);
+            await ready();
+            v.src="next.webm";
+            log.push(await Promise.race([playing, Promise.resolve().then(()=>Promise.resolve("pending"))]));
+            answer(true);
+            """)
+        XCTAssertEqual(events, ["prepare", "AbortError"])
+    }
+
+    func testExplicitLoadCancelsAPendingPlayButCanPlayAgain() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const old=v.play().then(()=>"played",err=>err.name);
+            await ready();
+            v.load();
+            answer(true);
+            log.push(await old);
+            await v.play();
+            """)
+        XCTAssertEqual(events, ["prepare", "AbortError", "play test.mov"])
+    }
+
+    func testSourceAssignmentRetriesAfterATemporaryFailure() async throws {
+        let events = try await run("""
+            v.src="a b.webm";
+            const first=v.play();
+            await ready(); answer(false); await first;
+            answer=null;
+            v.src="a b.webm";
+            const next=v.play();
+            await ready(); answer(true);
+            await next;
+            """)
+        XCTAssertEqual(events, ["prepare","play a%20b.webm","prepare","play test.mov"])
+    }
+
+    func testAnEarlierPlayableSourceCanFailBeforeAnOverlayIsSelected() async throws {
+        let events = try await run("""
+            v.preload="none";
+            v.innerHTML='<source src="unavailable.webm" type="video/webm"><source src="a%20b.webm" type="video/webm">';
+            document.body.append(v);
+            v.dispatchEvent(new Event("loadstart"));
+            log.push(String(!!answer));
+            v.firstElementChild.dispatchEvent(new Event("error"));
+            await ready(); answer(true);
+            await v.play();
+            log.push(v.lastElementChild.src.split("/").pop());
+            """)
+        XCTAssertEqual(events.first, "false")
+        XCTAssertTrue(events.contains("prepare"))
+        XCTAssertEqual(events.last, "test.mov")
     }
 }

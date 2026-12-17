@@ -1163,6 +1163,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// What the page posts, once `WebWallpaperProtocol.PageMessage` has checked it. Anything that
     /// is not a recognised tagged object with well-formed fields is dropped there.
     fileprivate func receiveScriptMessage(_ body: Any) {
+        guard movieScan == nil else { return }
         let message: WebWallpaperProtocol.PageMessage
         switch WebWallpaperProtocol.PageMessage.parse(body) {
         case .success(let parsed): message = parsed
@@ -1262,6 +1263,19 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         webView.perform(Self.simulateExit, with: exit)
     }
 
+    // location.reload() commits a new main document without calling load().
+    // Keep the file routes, release leases and listeners held by the old page.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard movieScan == nil else { return }
+        alphaMovies.endDocument()
+        if isLoaded {
+            isLoaded = false
+            documentGeneration += 1
+            forgetDocumentState()
+            resetFirstFrameWindow()
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // A navigation finishing during the scan belongs to the old document.
         guard movieScan == nil || navigation == nil else { return }
@@ -1301,6 +1315,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        alphaMovies.endDocument()
         isLoaded = false
         onLoading?()
         // The crashed document's listeners died with it. Restarting inherits

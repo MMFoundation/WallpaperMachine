@@ -73,6 +73,7 @@ actor WebAlphaMovieCache {
     private let directory: URL
     private let convert: Convert
     private let budget: Int
+    private let capacity: @Sendable (URL) -> Int64?
     private struct Job {
         let task: Task<WebAlphaMovieFile, Error>
         var clients: Set<UUID>
@@ -88,9 +89,12 @@ actor WebAlphaMovieCache {
     private var activeScratch: String?
 
     init(directory: URL = ClientPaths.cacheURL.appendingPathComponent("WebAlphaMovies-v1", isDirectory: true),
-         budget: Int = 512 << 20, convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1) }) {
+         budget: Int = 512 << 20,
+         capacity: @escaping @Sendable (URL) -> Int64? = DerivedVideoCache.availableCapacity,
+         convert: @escaping Convert = { try await WebVP9AlphaMovie.write(from: $0, to: $1) }) {
         self.directory = directory
         self.budget = budget
+        self.capacity = capacity
         self.convert = convert
     }
 
@@ -142,7 +146,7 @@ actor WebAlphaMovieCache {
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         _ = trim(keeping: budget)
-        guard let free = DerivedVideoCache.availableCapacity(directory), free >= Int64(budget) + (512 << 20) else {
+        guard let free = capacity(directory), free >= Int64(budget) + (512 << 20) else {
             throw CocoaError(.fileWriteOutOfSpace)
         }
         let scratch = directory.appendingPathComponent(UUID().uuidString + ".partial.mov")

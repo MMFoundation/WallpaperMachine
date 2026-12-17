@@ -84,8 +84,12 @@ eligible. The host checks the track headers off the main thread and converts
 only clips the page requests. A private URL scheme serves byte ranges from
 the cache without extending the page's file access. The cache holds up to
 512 MiB. The converter accepts unrotated 8-bit VP9 overlays with matching
-colour and alpha frames, up to 9 megapixels and five minutes. If preparation
-fails, the page can still play the original, which may appear opaque.
+colour and alpha frames. Each dimension must be 16 to 4096 pixels, with at
+most 9 megapixels per frame, 18,000 frames, five minutes and 512 MiB of
+source data. Discovery stops after 16,384 entries, 512 matching clips or
+one second. It skips hidden files, packages and symbolic links. If a clip
+is outside those limits or preparation fails, the page can still play the
+original, which may appear opaque.
 Remote streams, blob URLs and the separate screen-saver player do not use
 these copies.
 

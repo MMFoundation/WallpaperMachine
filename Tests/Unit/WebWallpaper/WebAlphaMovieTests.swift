@@ -121,7 +121,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     func testConcurrentRequestsShareACopyAndReplacementsInvalidateIt() async throws {
         let calls = Count()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
             await calls.add()
             try await Task.sleep(for: .milliseconds(30))
             try FileManager.default.copyItem(at: source, to: output)
@@ -155,7 +155,7 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertEqual(files.count, 2)
         let first = try XCTUnwrap(files.first)
         let second = try XCTUnwrap(files.last)
-        let cache = WebAlphaMovieCache(directory: cacheDir, budget: first.stamp.size) { source, output in
+        let cache = WebAlphaMovieCache(directory: cacheDir, budget: first.stamp.size, capacity: { _ in .max }) { source, output in
             try FileManager.default.copyItem(at: source, to: output)
         }
         let live = try await cache.movie(for: first)
@@ -176,7 +176,7 @@ final class WebAlphaMovieTests: XCTestCase {
 
     @MainActor
     func testMovieIsProtectedBetweenRangesUntilAllPlayersReleaseIt() async throws {
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
             try FileManager.default.copyItem(at: source, to: output)
         }
         let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
@@ -196,6 +196,27 @@ final class WebAlphaMovieTests: XCTestCase {
         handler.reset()
         let previous = await handler.handle(["prepare", source.token, "3"])
         XCTAssertFalse(previous)
+    }
+
+    @MainActor
+    func testReloadReleasesOldPlayersAndKeepsDocumentRoutes() async throws {
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let handler = WebAlphaMovieHandler(cache: cache)
+        handler.configure([source])
+        let first = await handler.handle(["prepare", source.token, "a-1"])
+        XCTAssertTrue(first)
+        handler.endDocument()
+        let released = await cache.removeUnused()
+        XCTAssertEqual(released, Int64(source.stamp.size))
+        let second = await handler.handle(["prepare", source.token, "b-1"])
+        XCTAssertTrue(second)
+        _ = await handler.handle(["release", source.token, "a-1"])
+        let live = await cache.removeUnused()
+        XCTAssertEqual(live, 0)
+        handler.reset()
     }
 
     private actor Work {
@@ -226,9 +247,30 @@ final class WebAlphaMovieTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testReloadDiscardsLateRepliesFromThePreviousDocument() async throws {
+        let work = Work()
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
+            try await work.encode()
+            try FileManager.default.copyItem(at: source, to: output)
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        let handler = WebAlphaMovieHandler(cache: cache)
+        handler.configure([source])
+        let first = Task { await handler.handle(["prepare", source.token, "1"]) }
+        try await work.wait(until: .working)
+        handler.endDocument()
+        try await work.wait(until: .stopping)
+        let retry = await handler.handle(["prepare", source.token, "1"])
+        let late = await first.value
+        XCTAssertFalse(late)
+        XCTAssertTrue(retry)
+        handler.reset()
+    }
+
     func testCancellationKeepsTheEncoderSlotUntilTheWorkerFinishes() async throws {
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache")) { source, output in
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in .max }) { source, output in
             try await work.encode()
             try FileManager.default.copyItem(at: source, to: output)
         }
@@ -246,7 +288,7 @@ final class WebAlphaMovieTests: XCTestCase {
     func testAbandonedPartialsAreCleanedButALiveConversionIsKept() async throws {
         let folder = root.appendingPathComponent("cache", isDirectory: true)
         let work = Work()
-        let cache = WebAlphaMovieCache(directory: folder) { source, output in
+        let cache = WebAlphaMovieCache(directory: folder, capacity: { _ in .max }) { source, output in
             try FileManager.default.copyItem(at: source, to: output)
             try await work.encode()
         }
@@ -262,6 +304,68 @@ final class WebAlphaMovieTests: XCTestCase {
         active.cancel()
         _ = await active.result
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    func testAnInvisibleBlockSuppliesReferencesWithoutAPresentedFrame() async throws {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        var bytes = try Data(contentsOf: clip)
+        // The second Block in the three-frame fixture, at 167 ms. Set
+        // its invisible bit, leaving the following inter frame in place.
+        let block = try XCTUnwrap(bytes.range(of: Data([0xa1, 0x93, 0x81, 0, 0xa7, 0, 0x86])))
+        bytes[block.lowerBound + 5] |= 0x08
+        try bytes.write(to: clip)
+        let movie = root.appendingPathComponent("invisible.mov")
+        try await WebVP9AlphaMovie.write(from: clip, to: movie)
+        let asset = AVURLAsset(url: movie)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        let reader = try AVAssetReader(asset: asset)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var times: [Double] = []
+        while let frame = output.copyNextSampleBuffer() {
+            if frame.imageBuffer != nil { times.append(frame.presentationTimeStamp.seconds) }
+        }
+        XCTAssertEqual(times.count, 2)
+        XCTAssertEqual(try XCTUnwrap(times.last), 0.333, accuracy: 0.002)
+    }
+
+    func testAStalledFinalizationTimesOutAndLateRepliesAreHarmless() async throws {
+        var late: (@Sendable () -> Void)?
+        do {
+            try await WebVP9AlphaMovie.finish(timeout: .milliseconds(25)) { late = $0 }
+            XCTFail("timed out writer reported success")
+        } catch WebVP9AlphaMovie.Failure.timeout {}
+        late?()
+        try await WebVP9AlphaMovie.finish { $0() }
+    }
+
+    func testCancellationInterruptsAStalledFinalization() async {
+        let job = Task {
+            try await WebVP9AlphaMovie.finish { _ in }
+        }
+        job.cancel()
+        do {
+            try await job.value
+            XCTFail("cancelled writer reported success")
+        } catch is CancellationError {} catch {
+            XCTFail("unexpected result: \(error)")
+        }
+    }
+
+    func testAnOutOfSpaceVolumeNeverStartsAConversion() async throws {
+        let cache = WebAlphaMovieCache(directory: root.appendingPathComponent("cache"), capacity: { _ in 0 }) { _, _ in
+            XCTFail("no space to prepare the movie")
+        }
+        let source = try XCTUnwrap(WebAlphaSource.discover(in: project).first)
+        do {
+            _ = try await cache.movie(for: source)
+            XCTFail("started without room for the copy")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteOutOfSpace)
+        }
     }
 
     // Two seconds of the three alpha bands at 96×64, 12 fps, generated
