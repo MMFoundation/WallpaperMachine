@@ -2021,6 +2021,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// A click on the Dock icon returns to the section the panel last showed. The delegate has
     /// handled the reopen itself, so it answers false and AppKit adds nothing of its own.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        if ControlPanelLaunch.isBackgroundAutomationReopen(event) { return false }
         showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
         return false
     }

@@ -24,6 +24,22 @@ enum ControlPanelLaunch {
         return !staysInMenuBar || !welcomeSeen || startupFailed
     }
 
+    /// The first Focus filter delivery can send a reopen before the intent runs.
+    /// Inspect the current event synchronously. Never consume a subsequent Dock or Finder click.
+    static func isBackgroundAutomationReopen(
+        _ event: NSAppleEventDescriptor?,
+        senderPath: (NSAppleEventDescriptor) -> String? = { event in
+            QuitRequester.senderPID(of: event).flatMap(InstanceHandOff.executablePath(ofProcess:))
+        }
+    ) -> Bool {
+        guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEReopenApplication,
+              event.paramDescriptor(forKeyword: kAEApplicationActivationExpected)?.booleanValue != true,
+              event.attributeDescriptor(forKeyword: kAEApplicationActivationExpected)?.booleanValue != true,
+              let path = senderPath(event) else { return false }
+        // Match the system agent without pinning its framework version or process ID.
+        return path.hasPrefix("/System/Library/") && path.hasSuffix("/siriactionsd")
+    }
+
     /// `SMAppService` cannot pass launch arguments, so the only sign of a login launch is the
     /// property the system attaches to the open-application event.
     static func isLoginItemLaunch(_ event: NSAppleEventDescriptor?) -> Bool {

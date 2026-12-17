@@ -65,6 +65,44 @@ final class ControlPanelLaunchTests: XCTestCase {
         }
     }
 
+    private static let agent = "/System/Library/PrivateFrameworks/VoiceShortcuts.framework/Support/siriactionsd"
+
+    private func reopen() -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor(
+            eventClass: kCoreEventClass, eventID: AEEventID(kAEReopenApplication),
+            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID))
+    }
+
+    func testBackgroundReopenDoesNotConsumeNextUserOpen() {
+        let event = reopen()
+        for expected in [nil, false] as [Bool?] {
+            if let expected {
+                event.setParam(NSAppleEventDescriptor(boolean: expected), forKeyword: kAEApplicationActivationExpected)
+            }
+            XCTAssertTrue(ControlPanelLaunch.isBackgroundAutomationReopen(event) { _ in Self.agent })
+        }
+        for path in ["/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+                     "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+                     "/tmp/siriactionsd", nil] {
+            XCTAssertFalse(ControlPanelLaunch.isBackgroundAutomationReopen(reopen()) { _ in path })
+        }
+    }
+
+    func testExplicitActivationAndUnidentifiedEventsKeepNormalBehavior() {
+        let event = reopen()
+        event.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: kAEApplicationActivationExpected)
+        XCTAssertFalse(ControlPanelLaunch.isBackgroundAutomationReopen(event) { _ in Self.agent })
+        let attribute = reopen()
+        attribute.setAttribute(NSAppleEventDescriptor(boolean: true), forKeyword: kAEApplicationActivationExpected)
+        XCTAssertFalse(ControlPanelLaunch.isBackgroundAutomationReopen(attribute) { _ in Self.agent })
+        // The sender PID is read-only and absent on locally constructed events.
+        XCTAssertFalse(ControlPanelLaunch.isBackgroundAutomationReopen(reopen()))
+        for other in [Self.openApplication(launchedAs: nil), nil] {
+            XCTAssertFalse(ControlPanelLaunch.isBackgroundAutomationReopen(other) { _ in Self.agent })
+        }
+    }
+
     private static func openApplication(launchedAs property: OSType?) -> NSAppleEventDescriptor {
         let event = NSAppleEventDescriptor(
             eventClass: kCoreEventClass, eventID: AEEventID(kAEOpenApplication),
