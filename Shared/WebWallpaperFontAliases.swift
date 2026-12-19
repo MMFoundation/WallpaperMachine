@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 
 /// The Windows font names a web wallpaper asks for, drawn in faces macOS has.
@@ -20,8 +21,7 @@ import Foundation
 /// Whether a font is installed is asked of its first name. For the Latin fonts it is told by the
 /// advance of a digit, because macOS answers some Windows names with a substitute of its own
 /// (Calibri is Helvetica here) that a width test against the fallback would take for the font;
-/// for the others, by whether text set in the name, over a fallback, measures other than the
-/// fallback does.
+/// for the others, by an exact family match in Core Text.
 ///
 /// The Latin stand-ins are fitted to the real fonts' digit advances with `size-adjust`,
 /// the same numbers the scene renderer's text system uses for the same fonts
@@ -36,6 +36,8 @@ enum WebWallpaperFontAliases {
     var weight: String
     var style: String
     var local: [String]
+    /// Overrides the family's range for a script drawn by a different face.
+    var unicodeRange: String? = nil
   }
 
   struct Alias: Encodable, Equatable {
@@ -53,9 +55,12 @@ enum WebWallpaperFontAliases {
     var digitAdvance: Double? = nil
   }
 
+  /// Keep the main face and the kana face disjoint, including half-width katakana.
+  private static let kanaRange = "U+3040-30FF, U+31F0-31FF, U+FF65-FF9F"
+  static let nonKanaRange = "U+0-303F, U+3100-31EF, U+3200-FF64, U+FFA0-10FFFF"
   /// Han, CJK punctuation, the compatibility ideographs and the full-width forms.
   static let cjkRange =
-    "U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF"
+    "U+2E80-2FDF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FF64, U+FFA0-FFEF"
 
   /// A family set in one regular and one heavy face, the heavy for weights from 550.
   private static func twoWeights(regular: [String], heavy: [String]) -> [Face] {
@@ -65,16 +70,27 @@ enum WebWallpaperFontAliases {
     ]
   }
 
-  private static let pingFangSC = twoWeights(
+  // With a Latin face first (e.g. Consolas), WebKit can draw identical missing glyphs for
+  // kana even when the following Chinese face has them. Give kana a face of their own.
+  // Declare it first so WebKit keeps the main face's metrics for Han-only text in SimHei.
+  private static func kana(_ faces: [Face]) -> [Face] {
+    faces.map { face in
+      var face = face
+      face.unicodeRange = kanaRange
+      return face
+    }
+  }
+
+  private static let pingFangSC = kana(hiraginoSans) + twoWeights(
     regular: ["PingFangSC-Regular", "PingFang SC Regular"],
     heavy: ["PingFangSC-Semibold", "PingFang SC Semibold"])
-  private static let pingFangTC = twoWeights(
+  private static let pingFangTC = kana(hiraginoSans) + twoWeights(
     regular: ["PingFangTC-Regular", "PingFang TC Regular"],
     heavy: ["PingFangTC-Semibold", "PingFang TC Semibold"])
-  private static let songtiSC = twoWeights(
+  private static let songtiSC = kana(hiraginoMincho) + twoWeights(
     regular: ["STSongti-SC-Regular", "Songti SC Regular"],
     heavy: ["STSongti-SC-Bold", "Songti SC Bold"])
-  private static let kaitiSC = twoWeights(
+  private static let kaitiSC = kana(hiraginoMincho) + twoWeights(
     regular: ["STKaitiSC-Regular", "Kaiti SC Regular"],
     heavy: ["STKaitiSC-Bold", "Kaiti SC Bold"])
   private static let hiraginoSans = twoWeights(
@@ -107,19 +123,18 @@ enum WebWallpaperFontAliases {
     boldItalic: "Charter-BoldItalic")
 
   static let aliases: [Alias] = [
-    // Chinese. The families stock Windows ships answer every code point; the ones it does not
-    // (SimHei, KaiTi) answer the Han range only.
+    // SimHei and KaiTi leave Latin to the page's next family.
     Alias(
       families: ["Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI"], faces: pingFangSC,
-      unicodeRange: nil, sizeAdjust: nil),
-    Alias(families: ["DengXian", "等线"], faces: pingFangSC, unicodeRange: nil, sizeAdjust: nil),
+      unicodeRange: nonKanaRange, sizeAdjust: nil),
+    Alias(families: ["DengXian", "等线"], faces: pingFangSC, unicodeRange: nonKanaRange, sizeAdjust: nil),
     Alias(
       families: ["SimHei", "黑体"], faces: pingFangSC, unicodeRange: cjkRange, sizeAdjust: nil),
     Alias(
       families: ["Microsoft JhengHei", "微軟正黑體", "Microsoft JhengHei UI"], faces: pingFangTC,
-      unicodeRange: nil, sizeAdjust: nil),
+      unicodeRange: nonKanaRange, sizeAdjust: nil),
     Alias(
-      families: ["SimSun", "宋体", "NSimSun", "新宋体"], faces: songtiSC, unicodeRange: nil,
+      families: ["SimSun", "宋体", "NSimSun", "新宋体"], faces: songtiSC, unicodeRange: nonKanaRange,
       sizeAdjust: nil),
     Alias(
       families: ["KaiTi", "楷体", "KaiTi_GB2312"], faces: kaitiSC, unicodeRange: cjkRange,
@@ -152,11 +167,22 @@ enum WebWallpaperFontAliases {
       unicodeRange: nil, sizeAdjust: "91.6%", digitAdvance: 1126.0 / 2048.0),
   ]
 
+  /// WebKit substitutes a local font for names such as SimSun and Microsoft JhengHei.
+  /// Its text width differs from a generic fallback even when the named family is absent.
+  /// Require the family name to match once when building the script, before page loads.
+  private static func hasFamily(_ family: String) -> Bool {
+    let descriptor = CTFontDescriptorCreateWithAttributes(
+      [kCTFontFamilyNameAttribute: family] as CFDictionary)
+    return CTFontDescriptorCreateMatchingFontDescriptor(
+      descriptor, NSSet(object: kCTFontFamilyNameAttribute)) != nil
+  }
+
   /// The user script: it is idempotent per document and does nothing in a document that
   /// has every family already.
   static let script: String = {
     let encoder = JSONEncoder()
-    let table = (try? encoder.encode(aliases)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    let candidates = aliases.filter { $0.digitAdvance != nil || !hasFamily($0.families[0]) }
+    let table = (try? encoder.encode(candidates)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     return """
       (() => {
         if (window.__mweFontAliases) return;
@@ -170,28 +196,20 @@ enum WebWallpaperFontAliases {
           const context = canvas.getContext("2d");
           measure = (font, text) => { context.font = font; return context.measureText(text).width; };
         } catch (error) { return; }
-        const probe = "mmmmmmmmmmlli 0123";
-        const monospace = measure("72px monospace", probe), serif = measure("72px serif", probe);
-        // Text set in a family that is installed, over a fallback, measures other than the
-        // fallback alone: over two fallbacks, so that one the family happens to share a width
-        // with does not hide it.
-        const present = family =>
-          measure(`72px "${family}", monospace`, probe) !== monospace ||
-          measure(`72px "${family}", serif`, probe) !== serif;
-        // A font whose digit advance is known is installed when the family's digits are that wide.
-        const installed = alias => alias.digitAdvance
-          ? Math.abs(measure(`1000px "${alias.families[0]}", monospace`, "0") / 1000 - alias.digitAdvance) < 0.0008
-          : present(alias.families[0]);
+        // Keep an installed Latin font with the expected digit advance.
+        const installed = alias => alias.digitAdvance &&
+          Math.abs(measure(`1000px "${alias.families[0]}", monospace`, "0") / 1000 - alias.digitAdvance) < 0.0008;
         const quote = text => `"${text.replace(/["\\\\]/g, "")}"`;
         let css = "";
         for (const alias of aliases) {
           if (installed(alias)) continue;
           for (const family of alias.families) {
             for (const face of alias.faces) {
+              const range = face.unicodeRange || alias.unicodeRange;
               css += `@font-face{font-family:${quote(family)};` +
                 `src:${face.local.map(name => `local(${quote(name)})`).join(",")};` +
                 `font-weight:${face.weight};font-style:${face.style};` +
-                (alias.unicodeRange ? `unicode-range:${alias.unicodeRange};` : "") +
+                (range ? `unicode-range:${range};` : "") +
                 (alias.sizeAdjust ? `size-adjust:${alias.sizeAdjust};` : "") + "}";
             }
           }

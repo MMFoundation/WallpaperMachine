@@ -226,14 +226,21 @@ macOS face standing in for it: `SimHei`, `Microsoft YaHei` and `DengXian` (and t
 names) to PingFang SC, `Microsoft JhengHei` to PingFang TC, `SimSun` to Songti SC, `KaiTi` to
 Kaiti SC, `Yu Gothic`, `Meiryo` and `MS Gothic` to Hiragino Sans, `MS Mincho` to Hiragino Mincho
 ProN and `Malgun Gothic` to Apple SD Gothic Neo, regular for weights below 550 and the heavy
-face from there (`SimHei` and `KaiTi` answer the Han range only, since stock Windows has
-neither and their Latin goes to the page's next family); `Segoe UI`, `Calibri`, `Cambria` and
+face from there (`SimHei` and `KaiTi` leave Latin to the page's next family). The Chinese
+aliases use a separate `unicode-range` for hiragana, katakana, the katakana phonetic
+extensions and half-width kana. Hiragino Sans draws those characters for sans faces
+and Hiragino Mincho ProN for Songti and Kaiti. This keeps Japanese names legible in
+Chinese-language canvas text even when a Latin font such as `Consolas` comes first.
+The script declares the kana faces first to preserve WebKit's baseline for Han text.
+It maps `Segoe UI`, `Calibri`, `Cambria` and
 `Consolas` to PT Sans, PT Sans, Charter and Andale Mono, scaled by `size-adjust` (98.7, 93,
 99.6 and 91.6 percent) to the real fonts' digit advance, the same stand-ins and numbers
 as the scene renderer's text. A font is left alone when it is installed, which is told for
 the four Latin fonts by the width of their digits (macOS answers `Calibri` with a
-Helvetica-width substitute of its own, and Office for Mac installs the real fonts) and for
-the others by text set in the name measuring other than the fallback; a font the page
+Helvetica-width substitute of its own, and Office for Mac installs the real fonts). For
+the other families the app checks the exact family name in Core Text once when building
+the script. Measuring text in WebKit can mistake a substitute for an installed font,
+as happens with `SimSun` and `Microsoft JhengHei`. A font the page
 declares for the same name later in its own style takes precedence, since the script's
 style is first in the document, and a page served over http(s) is left as it is. The script
 installs once per document and marks it with a non-enumerable `window.__mweFontAliases`.
