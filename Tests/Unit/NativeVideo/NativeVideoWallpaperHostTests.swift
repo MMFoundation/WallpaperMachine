@@ -173,6 +173,13 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertFalse(next.isPlaying)
         host.setPresentationSuspended(false)
         XCTAssertTrue(next.isPlaying)
+
+        await host.apply([wallpaper(id: "300", paused: true, admissionKey: 1)])
+        XCTAssertFalse(next.isPlaying, "the user's Pause, before the change was made")
+        XCTAssertTrue(next.muted)
+        await host.apply([wallpaper(id: "300", admissionKey: 1)])
+        XCTAssertTrue(next.isPlaying)
+        XCTAssertFalse(next.muted)
     }
 
     /// The pass that offers the clip can be held up by the file of another display.
@@ -219,7 +226,6 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         let opened = Task { await host.nextHasPicture("301", on: 7) }
         for _ in 0..<50 { await Task.yield() }
         next.isReadyForDisplay = true
-        next.onReadyForDisplay?()
         let hasPicture = await opened.value
         XCTAssertTrue(hasPicture)
         let atOnce = await host.nextHasPicture("301", on: 7)
@@ -239,6 +245,45 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         host.discardNext(on: 7)
         let droppedPicture = await dropped.value
         XCTAssertFalse(droppedPicture)
+    }
+
+    /// The load of a clip the display changed to before it had a picture is still under way.
+    func testAPreparationTakenOverBeforeItsPictureIsAnsweredByTheLiveClip() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (_, next) = try await prepareNextClip(host, ready: false)
+        var answer: Bool?
+        let opened = Task { answer = await host.nextHasPicture("301", on: 7) }
+        for _ in 0..<50 { await Task.yield() }
+        await host.apply([wallpaper(id: "301", admissionKey: 2)])
+        // Preparing the clip after it cancels the task that prepared this one.
+        opened.cancel()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNil(answer, "neither the change nor the cancellation is an answer")
+        next.isReadyForDisplay = true
+        await opened.value
+        XCTAssertEqual(answer, true)
+    }
+
+    func testMutingEveryWallpaperSilencesAClipPreparedBehindAMutedOne() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        screenFrames = [(7, NSRect(x: 0, y: 0, width: 80, height: 60))]
+        surfaceReadyAtBirth = true
+        await host.apply([wallpaper(id: "300", muted: true, admissionKey: 1)])
+        let playing = try XCTUnwrap(surfacesMade[7])
+        for (id, key, changed) in [("301", UInt64(2), false), ("302", UInt64(3), true)] {
+            await host.prepareNext(wallpaper(id: id, paused: true, admissionKey: key))
+            let next = try XCTUnwrap(surfacesMade[7])
+            if changed { host.soundPolicyChanged() }
+            XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in })
+            playing.startOver()
+            XCTAssertTrue(next.isPlaying)
+            XCTAssertEqual(next.muted, changed, "the clip before it sounds the same either way")
+            host.soundPolicyChanged()
+            XCTAssertTrue(next.muted, "also when it is on screen already")
+            next.failPreparation("decoder could not open the track")
+        }
     }
 
     /// The clip on screen can end while the file of the next one is still being read.

@@ -78,6 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var nativeVideoHost: NativeVideoWallpaperHost?
     /// The opening of each display's next playlist video, by settings row.
     private var nextVideoTasks: [String: Task<Void, Never>] = [:]
+    /// The latest preparation of each video on each display. The bridge keeps one load record for
+    /// the two, so only the latest one may close it.
+    private var nextVideoLoads: [NextVideoLoad: UInt64] = [:]
+    private var nextVideoSerial: UInt64 = 0
+    private struct NextVideoLoad: Hashable {
+        let display: UInt32
+        let wallpaper: String
+    }
     private var wallpaperHosts: WallpaperHosts {
         WallpaperHosts(web: webWallpaperHost, native: nativeVideoHost, stillImageSpan: stillImageSpanHost)
     }
@@ -780,7 +788,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                     Task {
                         do {
+                            self.nativeVideoHost?.soundPolicyChanged()
                             try await store.setAudioSuppressedAsync(suppressed)
+                            // Also for a clip prepared while the bridge made the change.
+                            self.nativeVideoHost?.soundPolicyChanged()
                             completion(.success(()))
                         } catch {
                             AppLog.error("audio suppress failed: \(error.localizedDescription)")
@@ -798,7 +809,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // `onSnapshotApplied`, as a volume the user saves does.
                     Task {
                         do {
+                            self.nativeVideoHost?.soundPolicyChanged()
                             try await store.setAudioGainAsync(gain)
+                            // Also for a clip prepared while the bridge made the change.
+                            self.nativeVideoHost?.soundPolicyChanged()
                             completion(.success(()))
                         } catch {
                             AppLog.error("audio gain failed: \(error.localizedDescription)")
@@ -1227,22 +1241,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.discardNext(on: physical)
         guard let wallpaper, memoryPressureMonitor?.underPressure != true, spaceParkingPlan()[physical] == nil,
               store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind == .video else { return }
+        nextVideoSerial &+= 1
+        let serial = nextVideoSerial
+        let load = NextVideoLoad(display: physical, wallpaper: wallpaper)
+        nextVideoLoads[load] = serial
         nextVideoTasks[display] = Task { [weak self, weak host] in
+            var hasPicture = false
             do {
                 let content = try await store.preloadDesktopWallpaperAsync(displayID: physical, wallpaperID: wallpaper)
                 // Memory pressure cancels this task; the desktops may keep their own by now.
-                var hasPicture = false
                 if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil, let host {
                     await host.prepareNext(video)
                     hasPicture = await host.nextHasPicture(video.wallpaperId, on: physical)
                 }
-                // The load stays on record until then, so a crash while the clip opens is counted.
+            } catch {
+                AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
+            }
+            // The load stays on record until now, so a crash while the clip opens is counted.
+            guard let self, self.nextVideoLoads[load] == serial else { return }
+            self.nextVideoLoads[load] = nil
+            do {
                 try await store.completeDesktopPreloadAsync(
                     displayID: physical, wallpaperID: wallpaper, succeeded: hasPicture)
             } catch {
-                AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
-                try? await store.completeDesktopPreloadAsync(
-                    displayID: physical, wallpaperID: wallpaper, succeeded: false)
+                AppLog.warn("playlist: could not close the load journal entry: \(error.localizedDescription)")
             }
         }
     }

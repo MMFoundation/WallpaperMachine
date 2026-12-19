@@ -318,8 +318,8 @@ The next video follows without a gap. While one plays, the scheduler chooses the
 shuffle then shows that one, and does not draw again) and `NativeVideoWallpaperHost.prepareNext`
 opens it behind the one playing, silent and paused on its first frame. At the end it is put in
 front and heard at once, and the change that follows takes that window over; if the change fails it
-is taken away after two seconds. When the sound of the one before it changed after it was prepared
-(a mute, another volume), it stays silent until that change. A clip that ends while the file of the
+is taken away after two seconds. When the sound of the one before it, or of every wallpaper,
+changed after it was prepared (a mute, another volume), it stays silent until that change. A clip that ends while the file of the
 next one is still being read waits for that read. The load of a prepared video stays in the crash
 journal until it has its picture. Adding or removing wallpapers meanwhile chooses
 again: in order, what comes next now; shuffled, only when the video drawn is no longer a member.
