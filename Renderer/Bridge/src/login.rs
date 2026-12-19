@@ -128,8 +128,11 @@ impl LaunchAtLoginController {
         status
     }
 
-    /// Reads the status without holding the cache, which callers keep using.
+    /// Reads the status without holding the cache, which callers keep using. It
+    /// counts as read when the read began: a change made in System Settings while
+    /// a slow read ran must not stay hidden for a whole `STATUS_FRESHNESS` more.
     fn refresh(&self, revision: u64) {
+        let read_at = Instant::now();
         let status = self
             .implementation
             .status()
@@ -137,7 +140,7 @@ impl LaunchAtLoginController {
         let mut cache = self.cache();
         cache.refreshing = false;
         if cache.revision == revision {
-            cache.last_read = Some((Instant::now(), status));
+            cache.last_read = Some((read_at, status));
         }
     }
 
@@ -388,6 +391,23 @@ mod tests {
 
         assert_eq!(controller.recent_status(), on);
         assert_eq!(system.reads.load(Ordering::SeqCst), 2, "one read for all of them");
+    }
+
+    #[test]
+    fn a_background_read_is_as_old_as_its_start() {
+        let (controller, system, release) = slow_controller();
+        let start = Instant::now();
+        let _ = controller.recent_status_at(start);
+        let _ = controller.recent_status_at(start + STATUS_FRESHNESS);
+        wait_until("the background read", || system.reads.load(Ordering::SeqCst) == 2);
+
+        let under_way = Instant::now();
+        release.send(()).unwrap();
+        wait_until("the background read to end", || !controller.cache().refreshing);
+
+        let (read_at, _) = controller.cache().last_read.unwrap();
+        assert!(read_at > start, "the background read was recorded");
+        assert!(read_at <= under_way, "its age counts from its start, not its end");
     }
 
     #[test]
