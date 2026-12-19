@@ -317,8 +317,12 @@ its end. There is no deadline and no limit, so a long video is never cut.
 The next video follows without a gap. While one plays, the scheduler chooses the one after it (a
 shuffle then shows that one, and does not draw again) and `NativeVideoWallpaperHost.prepareNext`
 opens it behind the one playing, silent and paused on its first frame. At the end it is put in
-front at once, and the change that follows takes that window over; if the change fails it is taken
-away after two seconds. The cost is one more open video per display. Nothing is prepared for a
+front and heard at once, and the change that follows takes that window over; if the change fails it
+is taken away after two seconds. When the sound of the one before it changed after it was prepared
+(a mute, another volume), it stays silent until that change. A clip that ends while the file of the
+next one is still being read waits for that read. Adding or removing wallpapers meanwhile chooses
+again: in order, what comes next now; shuffled, only when the video drawn is no longer a member.
+The cost is one more open video per display. Nothing is prepared for a
 display that is paused or out of sight, under memory pressure, for a picture that spans displays,
 or for a wallpaper that is not a plain video: there the last frame stays on screen until the next
 wallpaper is ready.
@@ -331,7 +335,8 @@ and the clip's own end takes over. A clip that fails ends its turn at once; afte
 does not race through them.
 
 While the display is paused or out of sight its clip is paused too, so nothing changes, not even
-behind the windows; the clip carries on when the display shows again. A wallpaper chosen by hand
+behind the windows, also when a change was waiting for its turn as the display was covered; the clip
+carries on when the display shows again. A wallpaper chosen by hand, also the one playing already,
 plays to its own end before the rotation carries on. A build that does not know this trigger rotates
 on the interval.
 

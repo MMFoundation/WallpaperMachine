@@ -136,6 +136,12 @@ final class PanelPlaylistActionsTests: PanelTestCase {
       controller.playlistState(for: "primary").nextNote,
       L("Changes when the video finishes, while wallpapers are playing."))
 
+    // Applied while paused: due at once, but it has no time to name.
+    panel.playlists.schedule("primary", at: .distantPast)
+    let pending = controller.playlistState(for: "primary")
+    XCTAssertEqual(pending.nextNote, L("Changes when the video finishes, while wallpapers are playing."))
+    XCTAssertNil(pending.nextChangeText(locale: PanelLocale.shared.locale))
+
     let next = Date().addingTimeInterval(30 * 60)
     panel.playlists.schedule("primary", at: next)
     let note = controller.playlistState(for: "primary").nextNote

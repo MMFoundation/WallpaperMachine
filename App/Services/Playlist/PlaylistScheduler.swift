@@ -324,8 +324,10 @@ final class PlaylistScheduler {
             return
         }
         if playlist.advancesAtClipEnd {
-            // The choice plays to its own end, or for a whole interval when it has none.
+            // The choice plays to its own end, or for a whole interval when it has none. Applying
+            // what plays already reports nothing later, so its end is watched again from here.
             store.schedule(display, at: nil)
+            evaluate()
             return
         }
         guard playlist.hasTimer, let due = store.nextChange[display] else { return }
@@ -422,29 +424,14 @@ final class PlaylistScheduler {
                 }
             case .rotate where playlist.trigger == .clipEnd:
                 settle(display, nil)
-                guard running, !inFlight.contains(display) else {
-                    // A clip nobody sees is paused and carries on later, so nothing changes behind
-                    // the windows, and what has no end gets a whole interval once it shows again.
-                    if !running, let due = store.nextChange[display], due > date { store.schedule(display, at: nil) }
-                    continue
-                }
-                if let due = store.nextChange[display], due <= date {
-                    brokenClips[display] = nil
-                    rotate(display, playlist: playlist)
-                    continue
-                }
-                switch clipTurn(on: display, revision: store.revisions[display] ?? 0) {
+                switch followClips(on: display, playlist: playlist, running: running, at: date) {
                 case .playing:
                     waitingForClip.insert(display)
                     preparing.insert(display)
-                    chooseUpcoming(display, playlist: playlist)
-                    store.schedule(display, at: nil)
-                case .finished:
-                    rotate(display, playlist: playlist)
-                case .endless:
-                    let next = store.nextChange[display] ?? date.addingTimeInterval(Self.seconds(playlist.interval))
-                    store.schedule(display, at: next)
+                case .until(let next):
                     earliest = min(earliest ?? next, next)
+                case .settled:
+                    break
                 }
             case .rotate:
                 settle(display, nil)
@@ -495,17 +482,66 @@ final class PlaylistScheduler {
         arm(earliest)
     }
 
+    /// What a display in a rotation that changes when videos finish does after an evaluation.
+    private enum ClipStep {
+        /// Its clip is watched for its end.
+        case playing
+        /// What it shows has no end, so it changes then.
+        case until(Date)
+        /// Nothing: it does not play, or its change is being made.
+        case settled
+    }
+
+    private func followClips(
+        on display: String, playlist: DisplayPlaylist, running: Bool, at date: Date
+    ) -> ClipStep {
+        guard running, !inFlight.contains(display) else {
+            // A clip nobody sees is paused and carries on later, so nothing changes behind
+            // the windows, and what has no end gets a whole interval once it shows again.
+            if !running, let due = store.nextChange[display], due > date { store.schedule(display, at: nil) }
+            return .settled
+        }
+        if let due = store.nextChange[display], due <= date {
+            brokenClips[display] = nil
+            rotate(display, playlist: playlist, reason: .clipEnd)
+            return .settled
+        }
+        switch clipTurn(on: display, revision: store.revisions[display] ?? 0) {
+        case .playing:
+            chooseUpcoming(display, playlist: playlist)
+            store.schedule(display, at: nil)
+            return .playing
+        case .finished:
+            rotate(display, playlist: playlist, reason: .clipEnd)
+            return .settled
+        case .endless:
+            let next = store.nextChange[display] ?? date.addingTimeInterval(Self.seconds(playlist.interval))
+            store.schedule(display, at: next)
+            return .until(next)
+        }
+    }
+
+    /// Chooses what follows the clip playing on `display`, and again when the playlist's members
+    /// change meanwhile: in order, the choice is always the one that comes next now; shuffled, the
+    /// draw stands while its wallpaper is still a member.
     private func chooseUpcoming(_ display: String, playlist: DisplayPlaylist) {
         guard let shown = current(display) else { return }
-        let revision = store.revisions[display] ?? 0
-        if let next = upcoming[display], next.after == shown, next.revision == revision { return }
         // Its members are known only once their manifests are read, which the change itself does.
-        if playlist.source == .smart, playlist.effectiveSmartQuery.needsManifestMetadata { return }
+        if playlist.source == .smart, playlist.effectiveSmartQuery.needsManifestMetadata {
+            return dropUpcoming(display)
+        }
+        let revision = store.revisions[display] ?? 0
+        let candidates = availableCandidates(for: playlist, on: display)
+        let chosen = upcoming[display].flatMap {
+            $0.after == shown && $0.revision == revision && candidates.contains($0.wallpaper) ? $0.wallpaper : nil
+        }
+        if playlist.order == .shuffle, chosen != nil { return }
         guard let pick = PlaylistPlanner.next(
-            after: shown, in: availableCandidates(for: playlist, on: display), order: playlist.order,
+            after: shown, in: candidates, order: playlist.order,
             recent: store.recent[display] ?? [], preferHigherRated: playlist.preferHigherRated,
             ratings: metadata.ratings, using: &random)
         else { return dropUpcoming(display) }
+        guard pick != chosen else { return }
         upcoming[display] = (pick, shown, revision)
         prepareNext(display, pick)
     }
@@ -774,7 +810,7 @@ final class PlaylistScheduler {
                         // Resolve membership when the command runs, not when its timer fired.
                         let latest = store.playlist(for: display)
                         candidates = self.availableCandidates(for: latest, on: display).filter { !tried.contains($0) }
-                        if let next = upcoming[display], next.revision == revision,
+                        if latest.order == .shuffle, let next = upcoming[display], next.revision == revision,
                            next.after == current(display), candidates.contains(next.wallpaper) {
                             selected = next.wallpaper
                         } else {

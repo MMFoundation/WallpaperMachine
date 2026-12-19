@@ -925,7 +925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // The wallpapers kept paused for other desktops are let go while pressure lasts.
             pressure.onPressureChanged = { [weak self] in
                 self?.spaceParking?.setUnderPressure($0)
-                if $0 { self?.nativeVideoHost?.discardEveryNext() }
+                if $0 { self?.releaseNextVideos() }
             }
             memoryPressureMonitor = pressure
             pressure.start()
@@ -1227,15 +1227,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.discardNext(on: physical)
         guard let wallpaper, memoryPressureMonitor?.underPressure != true, spaceParkingPlan()[physical] == nil,
               store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind == .video else { return }
-        nextVideoTasks[display] = Task { [weak host] in
+        nextVideoTasks[display] = Task { [weak self, weak host] in
             do {
                 let content = try await store.preloadDesktopWallpaperAsync(displayID: physical, wallpaperID: wallpaper)
-                if !Task.isCancelled, let video = content.video { await host?.prepareNext(video) }
+                // Memory pressure cancels this task; the desktops may keep their own by now.
+                if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil {
+                    await host?.prepareNext(video)
+                }
                 try await store.completeDesktopPreloadAsync(displayID: physical, wallpaperID: wallpaper, succeeded: true)
             } catch {
                 AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Lets go of every video opened ahead, and of those still on their way.
+    private func releaseNextVideos() {
+        for task in nextVideoTasks.values { task.cancel() }
+        nextVideoTasks.removeAll()
+        nativeVideoHost?.discardEveryNext()
     }
 
     /// Nil unless wallpapers play, presentation runs and the settings row `display` resolves to a

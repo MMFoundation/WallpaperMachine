@@ -125,6 +125,65 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertFalse(playing.isStopped, "the clip before it is what the display shows again")
     }
 
+    func testAClipShownAtTheEndIsHeardAtOnceInPlaceOfTheOneBeforeIt() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (playing, next) = try await prepareNextClip(host)
+        XCTAssertFalse(playing.muted)
+        var heardWhenTold = false
+        XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in heardWhenTold = !next.muted })
+        playing.startOver()
+        XCTAssertTrue(heardWhenTold, "its opening is heard before the change is even asked for")
+        XCTAssertTrue(playing.muted, "two clips are never heard together")
+
+        next.failPreparation("decoder could not open the track")
+        XCTAssertTrue(next.isStopped)
+        XCTAssertFalse(playing.muted, "the display is heard from the clip it shows again")
+    }
+
+    func testAClipShownAfterTheSoundChangedStaysSilentUntilItIsOffered() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (playing, next) = try await prepareNextClip(host)
+        await host.apply([wallpaper(id: "300", muted: true, admissionKey: 1)])
+        XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in })
+        playing.startOver()
+        XCTAssertTrue(next.isPlaying)
+        XCTAssertTrue(next.muted, "what it was prepared with is older than the mute")
+        await host.apply([wallpaper(id: "301", admissionKey: 2)])
+        XCTAssertFalse(next.muted, "the bridge says what it sounds like now")
+    }
+
+    /// The clip on screen can end while the file of the next one is still being read.
+    func testAChangeToAClipStillBeingReadAheadWaitsForThatRead() async throws {
+        let path = "/tmp/does-not-need-to-exist/next.mp4"
+        screenFrames = [(7, NSRect(x: 0, y: 0, width: 80, height: 60))]
+        let recorder = Recorder()
+        let gate = stuckFile(recorder, path: path)
+        let host = makeHost(wallpapers: [], recorder: recorder)
+        defer { host.shutdown() }
+        await host.apply([wallpaper(id: "300", admissionKey: 1)])
+        let playing = try XCTUnwrap(surfacesMade[7])
+        let next = wallpaper(id: "301", admissionKey: 2, mediaPath: path)
+        let ahead = Task { await host.prepareNext(next) }
+        for _ in 0..<1_000 where gate.waitingCount == 0 { await Task.yield() }
+        XCTAssertEqual(gate.waitingCount, 1)
+
+        let change = Task { await host.apply([next]) }
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertFalse(playing.isStopped, "the clip before it stays while the file is read")
+        gate.open()
+        await change.value
+        await ahead.value
+
+        XCTAssertTrue(recorder.rejected.isEmpty, "a file being read ahead is not a file that fails")
+        XCTAssertEqual(recorder.admissionProbes.filter { $0 == path }.count, 1, "and it is read once")
+        XCTAssertEqual(host.hostStatesForTest[7]?.wallpaperID, "301")
+        XCTAssertTrue(playing.isStopped)
+        XCTAssertTrue(try XCTUnwrap(surfacesMade[7]).isPlaying)
+        XCTAssertTrue(host.nextWindowNumbers.isEmpty, "nothing is left behind it")
+    }
+
     private func wallpaper(
         displayID: UInt32 = 7,
         id: String = "300",

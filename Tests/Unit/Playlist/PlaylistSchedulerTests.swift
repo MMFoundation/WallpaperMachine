@@ -2074,6 +2074,94 @@ final class PlaylistSchedulerTests: XCTestCase {
         XCTAssertEqual(applied, ["a"])
     }
 
+    /// The change waits for its turn behind another command, and windows cover the display meanwhile.
+    func testAChangeWhoseTurnComesOutOfSightIsNotMadeBehindTheWindows() async {
+        let turn = AsyncGate()
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
+        watcher.videos = ["a", "b", "c"]
+        let scheduler = makeScheduler(watchClipEnd: watcher.watch, activate: { display, choose in
+            await turn.wait()
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            self.applied.append(id)
+            return id
+        })
+        scheduler.start()
+        defer { scheduler.stop() }
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(turn.waitingCount, 1)
+        running = false
+        unseen = true
+        turn.open()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+
+        running = true
+        unseen = false
+        scheduler.evaluate()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a", "it carries on when the display shows again")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    /// Applying what plays already changes nothing, so no later report starts the watch again.
+    func testApplyingTheVideoThatPlaysAlreadyKeepsThePlaylistGoing() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        scheduler.noteManualChoice("primary")
+        await settle()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    func testEditingTheCollectionChangesWhatFollowsTheVideoPlaying() async throws {
+        let collection = try collections.create(name: "Clips", wallpaperIDs: ["a", "b"])
+        let scheduler = makeClipEndScheduler()
+        store.update("primary") { $0.source = .collection; $0.collectionID = collection.id }
+        shown["primary"] = "b"
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:a", "the list starts again after its last one")
+        try collections.add(["c"], to: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:c", "the new one comes after the one playing")
+        try collections.remove(["c"], from: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:a", "one that was removed is not kept open")
+        try collections.add(["c"], to: collection.id)
+        await settle()
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["c"])
+    }
+
+    func testAShuffleDrawsAgainOnlyWhenTheVideoItPreparedIsRemoved() async throws {
+        let ids = (0..<30).map { "v\($0)" }
+        let collection = try collections.create(name: "Clips", wallpaperIDs: ["a"] + ids)
+        let scheduler = makeClipEndScheduler(videos: Set(ids + ["a", "new"]), library: ["a", "new"] + ids)
+        store.update("primary") { $0.source = .collection; $0.collectionID = collection.id; $0.order = .shuffle }
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        let drawn = try XCTUnwrap(prepared.last)
+        try collections.add(["new"], to: collection.id)
+        await settle()
+        XCTAssertEqual(prepared, [drawn], "the draw stands while its video is a member")
+        let removed = String(drawn.dropFirst("primary:".count))
+        try collections.remove([removed], from: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.count, 2)
+        XCTAssertNotEqual(prepared.last, drawn)
+        XCTAssertNotEqual(prepared.last, "primary:-")
+    }
+
     func testApplyingASavedPlaylistThatChangesWhenVideosFinishStartsAtOnce() async throws {
         store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
         let plan = try store.savePlan(from: "primary", name: "Clips")
