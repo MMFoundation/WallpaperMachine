@@ -45,6 +45,7 @@ final class PlaylistSchedulerTests: XCTestCase {
 
     private func makeScheduler(
         library: [String] = ["a", "b", "c"], favorites: Set<String> = [],
+        presentation: WallpaperPresentationPolicy? = nil,
         commandRevision: @escaping @MainActor (String) -> UInt64 = { _ in 0 },
         watchClipEnd: @escaping PlaylistScheduler.WatchClipEnd = { _, _, _ in nil },
         activate: PlaylistScheduler.Activate? = nil,
@@ -60,7 +61,9 @@ final class PlaylistSchedulerTests: XCTestCase {
     ) -> PlaylistScheduler {
         PlaylistScheduler(
             store: store, collections: collections, displays: { self.displayIDs }, library: { library }, favorites: { favorites },
-            current: { self.shown[$0] }, isRunning: { _ in self.running }, isUnseen: { _ in self.unseen },
+            current: { self.shown[$0] },
+            isRunning: { _ in presentation.map { $0.isOutOfSight(displayID: 1) == false } ?? self.running },
+            isUnseen: { _ in presentation.map { $0.isOutOfSight(displayID: 1) == true } ?? self.unseen },
             watchClipEnd: watchClipEnd,
             activate: activate ?? { display, choose in
                 guard let id = choose() else { return nil }
@@ -421,6 +424,72 @@ final class PlaylistSchedulerTests: XCTestCase {
         scheduler.evaluate()
         await settle()
         XCTAssertEqual(applied, ["b"], "missed intervals are not caught up one by one")
+    }
+
+    func testOverdueRotationAfterUnlockWhileScreenTimeHidesTheDesktop() async {
+        let preferences = PlaybackPreferences(defaults: defaults)
+        preferences.hidesWindowsForScreenTime = true
+        let workspace = NotificationCenter(), lock = NotificationCenter(), windows = NotificationCenter()
+        var frontmost = "com.apple.finder"
+        let apps = AppRuleMonitor(
+            preferences: preferences, workspaceCenter: workspace, windowCenter: windows,
+            runningBundleIDs: { [] }, frontmostBundleID: { frontmost }, frontmostShowsWindow: { true })
+        var locked = false
+        var reevaluate: (() -> Void)?
+        let policy = WallpaperPresentationPolicy(
+            workspaceCenter: workspace, lockCenter: lock, windowCenter: windows,
+            surfaces: { [.init(displayID: 1, isVisible: true)] },
+            sessionState: { .init(locked: locked) },
+            hidesWindowsForScreenTime: { apps.shouldHideWindowsForScreenTime(whilePaused: $0) },
+            appRuleActions: { apps.actions },
+            applyGlobal: { _, completion in
+                completion(.success(()))
+                reevaluate?()
+            },
+            applyDisplay: { _, _, completion in completion(.success(())) })
+        let scheduler = makeScheduler(presentation: policy)
+        reevaluate = { [weak scheduler] in scheduler?.evaluate() }
+        apps.onChange = { policy.evaluate() }
+        policy.onSessionUnlocked = { [weak scheduler] in scheduler?.noteUnlock() }
+        policy.onPlaylistBecameEligible = reevaluate
+        apps.start()
+        policy.start()
+        store.update("primary") { $0.mode = .rotate; $0.interval = 1 }
+        scheduler.start()
+        defer {
+            reevaluate = nil
+            scheduler.stop()
+            apps.onChange = nil
+            apps.stop()
+            policy.stop()
+        }
+
+        frontmost = "com.example.Editor"
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertEqual(policy.globalPresentation, .suspended)
+        locked = true
+        lock.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        clock.addTimeInterval(3600)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+
+        locked = false
+        lock.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        await settle()
+        XCTAssertTrue(policy.desktopWindowsHidden, "the frontmost window is still there")
+        XCTAssertEqual(policy.globalPresentation, .suspended)
+        XCTAssertEqual(applied, ["b"], "the timer changes once without a desktop click")
+        clock.addTimeInterval(3600)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        frontmost = "com.apple.finder"
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(60))
     }
 
     /// Issue #160: a rotation that falls due while windows or a full-screen app cover the desktop

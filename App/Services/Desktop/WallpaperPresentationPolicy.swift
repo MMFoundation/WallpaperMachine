@@ -92,7 +92,7 @@ final class WallpaperPresentationPolicy {
     /// directly without display hardware.
     private let displaysAsleepProbe: (@MainActor () -> Bool)?
     private let displaySleepAction: @MainActor () -> DisplaySleepAction
-    private let hidesWindowsForScreenTime: @MainActor () -> Bool
+    private let hidesWindowsForScreenTime: @MainActor (_ paused: Bool) -> Bool
     private let appRuleActions: @MainActor () -> Set<AppRuleAction>
     private let otherAudioActive: @MainActor () -> Bool
     private let otherAudioAction: @MainActor () -> OtherAudioAction
@@ -138,6 +138,7 @@ final class WallpaperPresentationPolicy {
     private var evaluatedScreenLayout: [NSRect]?
     private var settle: Task<Void, Never>?
     private var spaceRecheck: Task<Void, Never>?
+    private var wakeRecheck: Task<Void, Never>?
     private var appliedGlobal: GlobalPresentation? = .running
     private var appliedAudio: Bool? = false
     /// The gain the bridge was last told; it starts at each wallpaper's own volume. Nil after a
@@ -159,7 +160,7 @@ final class WallpaperPresentationPolicy {
     private(set) var globalPresentation: GlobalPresentation = .running
     /// Whether desktop-level windows are currently withdrawn (`orderOut`) from WindowServer:
     /// always while displays sleep, the screen is locked or another user session has the console,
-    /// and additionally while any global pause/stop rule holds when `hidesWindowsForScreenTime` is on.
+    /// and in Screen Time mode while another app is in front or a global pause/stop rule holds.
     private(set) var desktopWindowsHidden = false
     /// Wallpaper audio held down by the user's mute of every wallpaper, a mute rule, a covered
     /// desktop or other-app audio.
@@ -181,6 +182,18 @@ final class WallpaperPresentationPolicy {
     /// True when presentation is suspended or unloaded. Occlusion of one display
     /// does not set this.
     var isSuspended: Bool { globalPresentation != .running }
+
+    private var hiddenOnlyForScreenTime = false
+    /// Recheck a held rotation if the lock or last pause cleared without a renderer resume.
+    var onPlaylistBecameEligible: (@MainActor () -> Void)?
+
+    /// Nil during a global pause. A timed playlist can change once on a display paused
+    /// only because it is out of sight.
+    func isOutOfSight(displayID: UInt32) -> Bool? {
+        if hiddenOnlyForScreenTime { return true }
+        guard globalPresentation == .running else { return nil }
+        return suspendedDisplayIDs.contains(displayID)
+    }
 
     /// Nobody is at the Mac: the displays sleep or the session is locked. An app rule or the
     /// Focus filter suspends presentation too, but while someone works. A session switched away
@@ -241,7 +254,7 @@ final class WallpaperPresentationPolicy {
         sessionState: (@MainActor () -> WallpaperPresentationAuthority.SessionState)? = nil,
         displaysAsleepProbe: (@MainActor () -> Bool)? = nil,
         displaySleepAction: (@MainActor () -> DisplaySleepAction)? = nil,
-        hidesWindowsForScreenTime: (@MainActor () -> Bool)? = nil,
+        hidesWindowsForScreenTime: (@MainActor (_ paused: Bool) -> Bool)? = nil,
         appRuleActions: (@MainActor () -> Set<AppRuleAction>)? = nil,
         otherAudioActive: (@MainActor () -> Bool)? = nil,
         otherAudioAction: (@MainActor () -> OtherAudioAction)? = nil,
@@ -269,7 +282,7 @@ final class WallpaperPresentationPolicy {
         self.sessionState = sessionState ?? { .current() }
         self.displaysAsleepProbe = displaysAsleepProbe
         self.displaySleepAction = displaySleepAction ?? { .pause }
-        self.hidesWindowsForScreenTime = hidesWindowsForScreenTime ?? { false }
+        self.hidesWindowsForScreenTime = hidesWindowsForScreenTime ?? { _ in false }
         self.appRuleActions = appRuleActions ?? { [] }
         self.otherAudioActive = otherAudioActive ?? { false }
         self.otherAudioAction = otherAudioAction ?? { .keepRunning }
@@ -320,6 +333,8 @@ final class WallpaperPresentationPolicy {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.wakeRecheck?.cancel()
+                    self.wakeRecheck = nil
                     self.displaysAsleep = asleep
                     // A lock taken while the displays slept may have posted nothing.
                     if !asleep { self.sessionLockStale = true }
@@ -335,6 +350,7 @@ final class WallpaperPresentationPolicy {
                 self.displaysAsleep = self.displaysAsleepProbe?() ?? false
                 self.sessionLockStale = true
                 self.evaluate()
+                self.recheckDisplayWakeIfNeeded()
             }
         }))
         // Switching users away and back changes the session without a lock notification:
@@ -431,7 +447,30 @@ final class WallpaperPresentationPolicy {
         evaluate()
     }
 
+    /// An external display may still report sleep at unlock, then wake silently as the
+    /// clamshell layout settles. Only retry a conflicting reading, never poll at rest.
+    private func recheckDisplayWakeIfNeeded() {
+        guard displaysAsleep, !sessionLocked, sessionOnConsole, let probe = displaysAsleepProbe,
+              wakeRecheck == nil else { return }
+        wakeRecheck = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.wakeRecheck = nil } }
+            for delay: Duration in [.milliseconds(150), .milliseconds(500), .seconds(2)] {
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, !Task.isCancelled, self.displaysAsleep,
+                      !self.sessionLocked, self.sessionOnConsole else { return }
+                if !probe() {
+                    self.displaysAsleep = false
+                    self.sessionLockStale = true
+                    self.evaluate()
+                    return
+                }
+            }
+        }
+    }
+
     func stop() {
+        wakeRecheck?.cancel()
+        wakeRecheck = nil
         spaceRecheck?.cancel()
         spaceRecheck = nil
         settle?.cancel()
@@ -451,6 +490,7 @@ final class WallpaperPresentationPolicy {
         // Teardown must never leave a surface suspended, muted or turned down.
         pendingDisplays.formUnion(suspendedDisplayIDs)
         suspendedDisplayIDs.removeAll()
+        hiddenOnlyForScreenTime = false
         globalPresentation = .running
         isAudioSuppressed = false
         audioGain = 1
@@ -630,13 +670,20 @@ final class WallpaperPresentationPolicy {
             if let probe = displaysAsleepProbe {
                 if !displaysAsleep, sessionLocked || !sessionOnConsole, probe() {
                     displaysAsleep = true
-                } else if displaysAsleep, unlocked || (!wasOnConsole && sessionOnConsole), !probe() {
-                    displaysAsleep = false
+                } else if displaysAsleep, unlocked || (!wasOnConsole && sessionOnConsole) {
+                    displaysAsleep = probe()
+                    recheckDisplayWakeIfNeeded()
                 }
             }
         }
-        let presentation = resolvedPresentation()
-        let hideWindows = resolvedDesktopWindowsHidden(presentation: presentation)
+        let playback = resolvedPresentation()
+        let hideWindows = resolvedDesktopWindowsHidden(presentation: playback)
+        // Screen Time can keep the desktop withdrawn across a lock and unlock. In that
+        // case the bridge stays suspended, so it won't tell the scheduler to check again.
+        let wasHiddenOnly = hiddenOnlyForScreenTime
+        hiddenOnlyForScreenTime = hideWindows && playback == .running
+        let presentation: GlobalPresentation = hiddenOnlyForScreenTime ? .suspended : playback
+        let playlistBecameEligible = !wasHiddenOnly && hiddenOnlyForScreenTime && globalPresentation == .suspended
         let quality = requestedQualityReductions()
         if desktopWindowsHidden != hideWindows {
             desktopWindowsHidden = hideWindows
@@ -656,6 +703,7 @@ final class WallpaperPresentationPolicy {
             adoptAudio()
             adopt(quality: quality)
             deliverPending()
+            if playlistBecameEligible { onPlaylistBecameEligible?() }
             return
         }
         let current = currentSurfaces()
@@ -781,11 +829,10 @@ final class WallpaperPresentationPolicy {
 
     /// Whether desktop-level windows should be ordered out of WindowServer: always while the
     /// desktop cannot be seen at all (displays asleep, screen locked, or another user session has
-    /// the console), and additionally whenever any global rule pauses or stops presentation while
-    /// Screen Time compatibility mode is enabled.
+    /// the console), and in Screen Time mode when another app is in front or playback is paused.
     private func resolvedDesktopWindowsHidden(presentation: GlobalPresentation) -> Bool {
         if displaysAsleep || sessionLocked || !sessionOnConsole { return true }
-        return hidesWindowsForScreenTime() && presentation != .running
+        return hidesWindowsForScreenTime(presentation != .running)
     }
 
     /// The user's mute holds on its own; the rules, a covered desktop and other-app audio each hold

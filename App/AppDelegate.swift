@@ -666,7 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let policy = WallpaperPresentationPolicy(
                 displaysAsleepProbe: { DisplayPowerProbe.system.displaysAsleep(for: nil) },
                 displaySleepAction: { preferences.displaySleepAction },
-                hidesWindowsForScreenTime: { preferences.hidesWindowsForScreenTime },
+                hidesWindowsForScreenTime: { appRules.shouldHideWindowsForScreenTime(whilePaused: $0) },
                 // Low Power Mode, a hot Mac and a Focus filter act exactly as app rules do, and so
                 // does the library's drive going away, as a Stop.
                 appRuleActions: { [weak self] in
@@ -897,6 +897,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             policy.onSessionUnlocked = { [weak self] in
                 guard let self, !self.shutdownInProgress else { return }
                 self.playlistScheduler?.noteUnlock()
+            }
+            policy.onPlaylistBecameEligible = { [weak self] in
+                guard let self, !self.shutdownInProgress else { return }
+                self.playlistScheduler?.evaluate()
             }
             policy.onAttendanceChanged = { [weak self, weak policy] in
                 guard let self, let policy else { return }
@@ -1201,15 +1205,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return scheduler
     }
 
-    /// Nil unless wallpapers play, presentation runs and the settings row `display` resolves to a
-    /// display id; otherwise whether that display alone is suspended (covered, behind a
-    /// full-screen app, not the display in use).
+    /// Whether a playing display is merely out of sight. A pause or an unresolved display
+    /// holds scheduled changes until playback can continue.
     private func ownSuspension(ofDisplay display: String, store: BridgeStore) -> Bool? {
         guard store.appSnapshot.playbackState == .playing,
-              let policy = presentationPolicy, policy.globalPresentation == .running,
+              let policy = presentationPolicy,
               let row = store.settingsSnapshot.displays.first(where: { $0.displayId == display }),
               let physical = ResolvedDisplayTitles.liveDisplayID(display, title: row.title) else { return nil }
-        return policy.suspendedDisplayIDs.contains(physical)
+        return policy.isOutOfSight(displayID: physical)
     }
 
     /// Reconciles cached posters and window placement after automatic-selection inputs or results change.

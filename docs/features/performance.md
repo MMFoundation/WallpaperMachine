@@ -768,8 +768,10 @@ the screen locks or another user takes the console — the app also withdraws al
 windows, coverage probes, desktop widgets and notch masks for the duration of the
 unattended state and restores them on wake, unlock or return to the console.
 `WallpaperPresentationPolicy` checks `DisplayPowerProbe` on startup, wake, screen-list
-changes and lock/unlock transitions so a missed display-sleep or wake notification on
-external monitors does not leave hidden windows stuck in the wrong state. Removing
+changes and lock/unlock transitions. If an unlocked session returns to the console
+or wakes while the external displays still report sleep, the policy checks up to
+three more times over the next 2.65 seconds. This covers monitors that wake late
+without another notification. A new sleep cancels those checks. Removing
 coverage probes whenever presentation is globally unloaded or desktop windows are hidden
 ensures no transparent probe window remains on screen during sleep or stop. Note that on
 newer macOS versions, active `AVPlayer` playback while the live video desktop is visible
