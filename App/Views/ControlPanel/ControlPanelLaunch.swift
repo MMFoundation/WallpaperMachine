@@ -36,8 +36,10 @@ enum ControlPanelLaunch {
               event.paramDescriptor(forKeyword: kAEApplicationActivationExpected)?.booleanValue != true,
               event.attributeDescriptor(forKeyword: kAEApplicationActivationExpected)?.booleanValue != true,
               let path = senderPath(event) else { return false }
-        // Match the system agent without pinning its framework version or process ID.
-        return path.hasPrefix("/System/Library/") && path.hasSuffix("/siriactionsd")
+        // Both agents can deliver a reopen. Neither identifies the specific intent.
+        if path == "/usr/libexec/linkd" { return true }
+        return path.hasPrefix("/System/Library/PrivateFrameworks/VoiceShortcuts.framework/")
+            && path.hasSuffix("/Support/siriactionsd")
     }
 
     /// `SMAppService` cannot pass launch arguments, so the only sign of a login launch is the
@@ -45,5 +47,24 @@ enum ControlPanelLaunch {
     static func isLoginItemLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
         guard let event, event.eventClass == kCoreEventClass, event.eventID == kAEOpenApplication else { return false }
         return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+}
+
+/// Both delegate callbacks can present the Library independently.
+struct ControlPanelPresentation {
+    private var pendingBackgroundActivation = false
+
+    mutating func shouldOpenOnReopen(background: Bool) -> Bool {
+        pendingBackgroundActivation = background
+        return !background
+    }
+
+    mutating func shouldRestoreOnActivation(background: Bool, visible: Bool, minimized: Bool) -> Bool {
+        defer { endReopenTurn() }
+        return !background && !pendingBackgroundActivation && (!visible || minimized)
+    }
+
+    mutating func endReopenTurn() {
+        pendingBackgroundActivation = false
     }
 }
