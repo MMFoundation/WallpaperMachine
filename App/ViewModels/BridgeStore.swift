@@ -1300,6 +1300,19 @@ final class BridgeStore {
         apply(bundle)
     }
 
+    /// Apply only the login fields, leaving other settings and any newer toggle intact.
+    func refreshLoginItemAsync() async throws {
+        let previous = settingsSnapshot
+        let current = try await bridge.settingsSnapshot()
+        guard !Task.isCancelled,
+              settingsSnapshot.launchAtLoginEnabled == previous.launchAtLoginEnabled,
+              settingsSnapshot.launchAtLoginNeedsApproval == previous.launchAtLoginNeedsApproval,
+              settingsSnapshot.launchAtLoginAvailable == previous.launchAtLoginAvailable else { return }
+        settingsSnapshot.launchAtLoginEnabled = current.launchAtLoginEnabled
+        settingsSnapshot.launchAtLoginNeedsApproval = current.launchAtLoginNeedsApproval
+        settingsSnapshot.launchAtLoginAvailable = current.launchAtLoginAvailable
+    }
+
     func setLaunchAtLoginAsync(enabled: Bool) async throws {
         let bundle = try await bridge.setLaunchAtLogin(enabled: enabled)
         apply(bundle)

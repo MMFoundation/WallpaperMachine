@@ -2175,7 +2175,7 @@ impl<E: EngineFacade + Clone> Message<GetSettingsSnapshot> for BridgeActor<E> {
         let displays = self.engine.display_snapshot();
         Ok(self
             .state
-            .settings(&displays, self.launch_at_login.status(), &self.paths, &self.engine.scene_runtime_reports()))
+            .settings(&displays, self.launch_at_login.current_status(), &self.paths, &self.engine.scene_runtime_reports()))
     }
 }
 

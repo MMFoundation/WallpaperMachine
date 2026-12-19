@@ -79,12 +79,22 @@ impl LaunchAtLoginController {
     }
 
     fn status_at(&self, now: Instant) -> LaunchAtLoginStatus {
-        let mut cache = self.cache();
+        let cache = self.cache();
         if let Some((read_at, status)) = cache.last_read
             && now.saturating_duration_since(read_at) < STATUS_FRESHNESS
         {
             return status;
         }
+        self.read_status(cache, now)
+    }
+
+    /// When Settings opens or regains focus, the user may just have changed
+    /// the login item in macOS, even within the cache's two-second lifetime.
+    pub(crate) fn current_status(&self) -> LaunchAtLoginStatus {
+        self.read_status(self.cache(), Instant::now())
+    }
+
+    fn read_status(&self, mut cache: MutexGuard<'_, StatusCache>, now: Instant) -> LaunchAtLoginStatus {
         let status = self
             .implementation
             .status()
@@ -330,6 +340,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn opening_settings_checks_even_a_recent_login_item_and_updates_the_cache() {
+        let (controller, system) = controller(true);
+        assert_eq!(controller.recent_status(), LaunchAtLoginStatus::Available { enabled: true });
+        *system.status.lock().unwrap() = LaunchAtLoginStatus::RequiresApproval;
+        assert_eq!(controller.current_status(), LaunchAtLoginStatus::RequiresApproval);
+        assert_eq!(controller.recent_status(), LaunchAtLoginStatus::RequiresApproval);
+        assert_eq!(system.reads.load(Ordering::SeqCst), 2);
+    }
+
     /// A service manager whose every read after the first waits to be let go,
     /// and answers with the status it had when it was asked.
     struct SlowLaunchAtLogin {
@@ -342,7 +362,11 @@ mod tests {
         fn status(&self) -> Result<LaunchAtLoginStatus, BridgeError> {
             let status = *self.status.lock().unwrap();
             if self.reads.fetch_add(1, Ordering::SeqCst) > 0 {
-                self.release.lock().unwrap().recv().unwrap();
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the cached reply must return before the test releases the login item read");
             }
             Ok(status)
         }

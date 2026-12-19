@@ -124,8 +124,44 @@ final class PanelControllerTests: PanelTestCase {
     try await panel.waitUntil { !monitor.isActive }
   }
 
-  /// Returning to the panel costs a bridge round trip only while a Login Items note is waiting to
-  /// be cleared; a panel with nothing pending does not re-read the bridge on every focus.
+  func testOpeningSettingsReplacesTheCachedLoginStatusFromAWallpaperChange() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await panel.start()
+    panel.show()
+    panel.store.settingsSnapshot.launchAtLoginAvailable = true
+    panel.store.settingsSnapshot.launchAtLoginEnabled = true
+
+    // The wallpaper reply still says enabled. The bridge has since seen the change in macOS.
+    let enabled = panel.store.settingsSnapshot
+    var disabled = enabled
+    disabled.launchAtLoginEnabled = false
+    disabled.launchAtLoginNeedsApproval = true
+    panel.reportFromBridge(disabled)
+    try await panel.controller.navigate(.settings)
+    panel.controller.refreshVisibilityGatedWork()
+    await panel.controller.loginItemRefresh?.value
+    XCTAssertTrue(panel.controller.generalSettings.launchAtLogin.showsLoginItemsButton)
+    XCTAssertFalse(panel.controller.generalSettings.launchAtLogin.isOn)
+
+    panel.controller.refreshVisibilityGatedWork()
+    await panel.controller.loginItemRefresh?.value
+    XCTAssertEqual(panel.bridge.settingsReads, 1, "Staying in Settings does not poll the bridge")
+    XCTAssertEqual(panel.bridge.snapshotReads, 0, "Checking login does not reload the library")
+
+    panel.reportFromBridge(enabled)
+    panel.presentation.becomeKey()
+    await panel.controller.loginItemRefresh?.value
+    XCTAssertTrue(panel.controller.generalSettings.launchAtLogin.isOn)
+
+    // Disabling in macOS has no pending approval in the panel to trigger a refresh.
+    panel.reportFromBridge(disabled)
+    panel.presentation.becomeKey()
+    await panel.controller.loginItemRefresh?.value
+    XCTAssertTrue(panel.controller.generalSettings.launchAtLogin.showsLoginItemsButton)
+  }
+
+  /// Outside Settings, only a pending approval needs a read when the window becomes key.
   func testReturningToThePanelReadsTheBridgeOnlyWhileAnApprovalIsPending() async throws {
     let panel = try makeController()
     defer { Task { await panel.shutdown() } }
@@ -135,7 +171,7 @@ final class PanelControllerTests: PanelTestCase {
 
     panel.presentation.becomeKey()
     try await panel.quiet()
-    XCTAssertEqual(panel.bridge.snapshotReads, 0, "Nothing is waiting for approval")
+    XCTAssertEqual(panel.bridge.settingsReads, 0, "Nothing is waiting for approval")
 
     var waiting = panel.store.settingsSnapshot
     waiting.launchAtLoginNeedsApproval = true
@@ -144,13 +180,12 @@ final class PanelControllerTests: PanelTestCase {
     panel.presentation.show()
     panel.presentation.resignKey()
     try await panel.quiet()
-    XCTAssertEqual(panel.bridge.snapshotReads, 0, "Only becoming key counts as returning to the panel")
+    XCTAssertEqual(panel.bridge.settingsReads, 0, "Only becoming key counts as returning to the panel")
 
     panel.presentation.becomeKey()
     panel.presentation.becomeKey()
-    try await panel.waitUntil { panel.bridge.snapshotReads >= 1 }
-    try await panel.quiet()
-    XCTAssertEqual(panel.bridge.snapshotReads, 1, "Focus changes in a row share the read that is in flight")
+    await panel.controller.loginItemRefresh?.value
+    XCTAssertEqual(panel.bridge.settingsReads, 1, "Focus changes in a row share the read that is in flight")
   }
 
   func testReturningToThePanelLooksForSceneAssetsInstalledMeanwhile() async throws {
