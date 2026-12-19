@@ -2886,7 +2886,11 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
         }
         let result = crate::api::BridgeDesktopPreload {
             web: self.web_wallpapers_from(inputs())?.into_iter().next(),
-            video: self.native_video_wallpapers_from(inputs())?.into_iter().next(),
+            // The host keeps the prepared clip silent itself, and needs to know whether it may be
+            // heard: one a playlist prepared is put on screen before its assignment is committed.
+            video: self.native_video_wallpapers_from(ActivationInputs {
+                audio_suppressed: self.state.audio_suppressed, ..inputs()
+            })?.into_iter().next(),
         };
         self.desktop_preloads.insert(target, ticket);
         Ok(result)

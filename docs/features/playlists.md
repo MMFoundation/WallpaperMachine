@@ -320,7 +320,8 @@ opens it behind the one playing, silent and paused on its first frame. At the en
 front and heard at once, and the change that follows takes that window over; if the change fails it
 is taken away after two seconds. When the sound of the one before it changed after it was prepared
 (a mute, another volume), it stays silent until that change. A clip that ends while the file of the
-next one is still being read waits for that read. Adding or removing wallpapers meanwhile chooses
+next one is still being read waits for that read. The load of a prepared video stays in the crash
+journal until it has its picture. Adding or removing wallpapers meanwhile chooses
 again: in order, what comes next now; shuffled, only when the video drawn is no longer a member.
 The cost is one more open video per display. Nothing is prepared for a
 display that is paused or out of sight, under memory pressure, for a picture that spans displays,

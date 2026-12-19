@@ -1231,12 +1231,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do {
                 let content = try await store.preloadDesktopWallpaperAsync(displayID: physical, wallpaperID: wallpaper)
                 // Memory pressure cancels this task; the desktops may keep their own by now.
-                if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil {
-                    await host?.prepareNext(video)
+                var hasPicture = false
+                if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil, let host {
+                    await host.prepareNext(video)
+                    hasPicture = await host.nextHasPicture(video.wallpaperId, on: physical)
                 }
-                try await store.completeDesktopPreloadAsync(displayID: physical, wallpaperID: wallpaper, succeeded: true)
+                // The load stays on record until then, so a crash while the clip opens is counted.
+                try await store.completeDesktopPreloadAsync(
+                    displayID: physical, wallpaperID: wallpaper, succeeded: hasPicture)
             } catch {
                 AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
+                try? await store.completeDesktopPreloadAsync(
+                    displayID: physical, wallpaperID: wallpaper, succeeded: false)
             }
         }
     }

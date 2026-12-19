@@ -759,6 +759,8 @@ final class PlaylistScheduler {
         // This is the change a wait for the video was holding back, or one asked for instead.
         endClipWait(display)
         inFlight.insert(display)
+        // A playlist just applied is due at once, and stays so until its first change has its turn.
+        let justApplied = playlist.advancesAtClipEnd && store.nextChange[display] == .distantPast
         // What comes next is watched for its own end, or dated afresh when it has none.
         if playlist.advancesAtClipEnd { store.schedule(display, at: nil) }
         Task {
@@ -784,6 +786,10 @@ final class PlaylistScheduler {
                     // Otherwise its next attempt would depend on an unrelated notification.
                     store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
                 } else {
+                    if justApplied, !attempted, !isRunning(display),
+                       (store.revisions[display] ?? 0) == revision, store.holds[display] == nil {
+                        store.schedule(display, at: .distantPast)
+                    }
                     evaluate()
                 }
             }

@@ -251,6 +251,26 @@ async fn the_native_descriptor_is_turned_down_by_the_audio_gain_and_restored() {
     assert_eq!(bridge.native_video_wallpapers().await.unwrap()[0].volume, 0.8);
 }
 
+/// A playlist puts the clip it prepared on screen before the assignment is committed, so the
+/// preparation has to say whether that clip may be heard.
+#[tokio::test]
+async fn a_prepared_clip_is_paused_and_says_whether_it_may_be_heard() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = FakeEngineFacade::default();
+    let bridge = video_bridge(&engine, &temp).await;
+    commit(&bridge, "500", "7").await;
+    commit(&bridge, "300", "7").await;
+
+    let prepared = bridge.preload_desktop_wallpaper(7, "500".into()).await.unwrap().video.unwrap();
+    assert_eq!(prepared.wallpaper_id, "500");
+    assert!(prepared.paused, "it waits for its turn");
+    assert!(!prepared.muted, "nothing mutes it");
+
+    bridge.set_audio_suppressed(true).await.unwrap();
+    let silenced = bridge.preload_desktop_wallpaper(7, "500".into()).await.unwrap().video.unwrap();
+    assert!(silenced.muted, "a mute of every wallpaper holds for it too");
+}
+
 #[tokio::test]
 async fn hiding_a_display_pauses_only_its_native_wallpaper() {
     let temp = tempfile::tempdir().unwrap();

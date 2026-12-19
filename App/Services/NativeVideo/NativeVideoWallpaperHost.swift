@@ -172,6 +172,8 @@ final class NativeVideoWallpaperHost {
         let soundBefore: ClipSound
         var shown = false
         var expiry: Task<Void, Never>?
+        /// Who waits to hear whether it came to its picture (`nextHasPicture(_:on:)`).
+        var pictureWaits: [CheckedContinuation<Bool, Never>] = []
     }
     private struct ClipSound: Equatable {
         let volume: Float
@@ -435,8 +437,8 @@ final class NativeVideoWallpaperHost {
     /// Opens the clip a playlist shows next behind the one playing on its display, paused on its
     /// first frame and silent. When the clip playing reaches a watched end, this one is put in
     /// front, runs and is heard at once, before the change is even asked for; the pass that offers
-    /// it then takes the window over as it is. One at a time for each display; a clip already showing is
-    /// left to that pass.
+    /// it then takes the window over as it is. One at a time for each display; a clip already
+    /// showing is left to that pass.
     func prepareNext(_ wallpaper: BridgeNativeVideoWallpaper) async {
         let displayID = wallpaper.displayId
         if let next = nextClips[displayID] {
@@ -461,10 +463,28 @@ final class NativeVideoWallpaperHost {
             guard let self, let surface, self.nextClips[displayID]?.surface === surface else { return }
             self.removeNext(on: displayID)
         }
+        surface.onReadyForDisplay = { [weak self, weak surface] in
+            guard let self, let surface, self.nextClips[displayID]?.surface === surface else { return }
+            self.answerPictureWaits(on: displayID, true)
+        }
         guard nextClips[displayID]?.surface === surface else { return }
         surface.setVolume(wallpaper.volume, muted: true)
         applyAppearance(to: surface, wallpaper: wallpaper)
         surface.present(behind: current)
+    }
+
+    /// Whether the clip prepared for `displayID` came to its picture: answers once it has one, or
+    /// once it failed, was let go or was taken over without one. At once when none is prepared.
+    func nextHasPicture(_ wallpaper: String, on displayID: UInt32) async -> Bool {
+        guard let next = nextClips[displayID], next.descriptor.wallpaperId == wallpaper else { return false }
+        if next.surface.isReadyForDisplay { return true }
+        return await withCheckedContinuation { nextClips[displayID]?.pictureWaits.append($0) }
+    }
+
+    private func answerPictureWaits(on displayID: UInt32, _ hasPicture: Bool) {
+        let waits = nextClips[displayID]?.pictureWaits ?? []
+        nextClips[displayID]?.pictureWaits = []
+        for wait in waits { wait.resume(returning: hasPicture) }
     }
 
     private func mayPrepareNext(_ wallpaper: BridgeNativeVideoWallpaper) -> Bool {
@@ -487,6 +507,7 @@ final class NativeVideoWallpaperHost {
     }
 
     private func removeNext(on displayID: UInt32) {
+        answerPictureWaits(on: displayID, false)
         guard let next = nextClips.removeValue(forKey: displayID) else { return }
         next.expiry?.cancel()
         next.surface.stop()
@@ -495,10 +516,11 @@ final class NativeVideoWallpaperHost {
     }
 
     /// `next` as far as being heard goes, once it is shown. Its descriptor was read when it was
-    /// prepared: when the sound of the clip before it has changed since (the user muted the
+    /// prepared, paused; it plays now. When the sound of the clip before it has changed since (the user muted the
     /// wallpapers, another app plays), it stays silent until the bridge offers it.
     private func soundOffer(of next: NextClip, on displayID: UInt32) -> BridgeNativeVideoWallpaper {
         var offer = next.descriptor
+        offer.paused = false
         if descriptors[displayID].map(ClipSound.init) != next.soundBefore { offer.muted = true }
         return offer
     }
@@ -516,7 +538,10 @@ final class NativeVideoWallpaperHost {
         let sleep = self.sleep
         next.shown = true
         next.expiry = Task { [weak self] in
-            do { try await sleep(Self.nextClipLimit) } catch { return }
+            // A pass under way may be about to offer it, and can be held up by another display's file.
+            repeat {
+                do { try await sleep(Self.nextClipLimit) } catch { return }
+            } while self?.reconcileInFlight == true
             guard let self, self.nextClips[displayID]?.surface === surface else { return }
             AppLog.warn("native video wallpaper \(next.descriptor.wallpaperId): shown as the next clip on "
                 + "\(DiagnosticEnvironment.display(displayID)) but not applied; taken away again")
@@ -541,6 +566,7 @@ final class NativeVideoWallpaperHost {
             return false
         }
         next.expiry?.cancel()
+        answerPictureWaits(on: displayID, next.surface.isReadyForDisplay)
         nextClips[displayID] = nil
         let surface = next.surface
         surfaces[displayID] = surface
@@ -1879,10 +1905,17 @@ final class NativeVideoWallpaperHost {
         for (displayID, surface) in surfaces where spanFollowerLeaders[displayID] == nil {
             surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
         }
+        for displayID in nextClips.keys { suspendShownNext(on: displayID) }
         refreshAudioOutputs()
         if !value {
             for displayID in Array(firstFrameWatches.keys) { resumeParkedFirstFrameWatch(displayID) }
         }
+    }
+
+    /// A next clip already on screen stops and runs on with its display, like the live one.
+    private func suspendShownNext(on displayID: UInt32) {
+        guard let next = nextClips[displayID], next.shown else { return }
+        next.surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
     }
 
     /// Withdraws or restores every hosted native video wallpaper window
@@ -1919,6 +1952,7 @@ final class NativeVideoWallpaperHost {
         } else if let surface = surfaces[displayID] {
             surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
         }
+        suspendShownNext(on: displayID)
         refreshAudioOutputs()
         if !value { resumeParkedFirstFrameWatch(displayID) }
     }

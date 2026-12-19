@@ -14,7 +14,8 @@ import XCTest
 final class NativeVideoWallpaperHostTests: XCTestCase {
     // MARK: Next clip
 
-    /// Plays "300" on display 7 with "301" prepared behind it and a watch set on "300".
+    /// Plays "300" on display 7 with "301" prepared behind it, from a paused descriptor as the bridge
+    /// makes them for a preparation.
     private func prepareNextClip(
         _ host: NativeVideoWallpaperHost, ready: Bool = true
     ) async throws -> (playing: FakeSurface, next: FakeSurface) {
@@ -23,7 +24,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         await host.apply([wallpaper(id: "300", admissionKey: 1)])
         let playing = try XCTUnwrap(surfacesMade[7])
         surfaceReadyAtBirth = ready
-        await host.prepareNext(wallpaper(id: "301", admissionKey: 2))
+        await host.prepareNext(wallpaper(id: "301", paused: true, admissionKey: 2))
         let next = try XCTUnwrap(surfacesMade[7])
         XCTAssertFalse(playing === next, "the next clip was not opened")
         return (playing, next)
@@ -154,6 +155,92 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertFalse(next.muted, "the bridge says what it sounds like now")
     }
 
+    func testAClipShownAtTheEndStopsAndRunsOnWithItsDisplay() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (playing, next) = try await prepareNextClip(host)
+        XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in })
+        playing.startOver()
+        host.setPresentationSuspended(true, forDisplay: 9)
+        XCTAssertTrue(next.isPlaying, "another display is not its own")
+        host.setPresentationSuspended(true, forDisplay: 7)
+        XCTAssertFalse(next.isPlaying)
+        XCTAssertTrue(next.muted)
+        host.setPresentationSuspended(false, forDisplay: 7)
+        XCTAssertTrue(next.isPlaying)
+        XCTAssertFalse(next.muted)
+        host.setPresentationSuspended(true)
+        XCTAssertFalse(next.isPlaying)
+        host.setPresentationSuspended(false)
+        XCTAssertTrue(next.isPlaying)
+    }
+
+    /// The pass that offers the clip can be held up by the file of another display.
+    func testAClipShownAtTheEndOutlastsThePassThatIsAboutToOfferIt() async throws {
+        let path = "/tmp/does-not-need-to-exist/slow.mp4"
+        let recorder = Recorder()
+        let gate = stuckFile(recorder, path: path)
+        let host = makeHost(wallpapers: [], recorder: recorder, manualLimits: true)
+        defer { host.shutdown() }
+        surfaceReadyAtBirth = true
+        screenFrames = [
+            (5, NSRect(x: 80, y: 0, width: 80, height: 60)), (7, NSRect(x: 0, y: 0, width: 80, height: 60)),
+        ]
+        await host.apply([wallpaper(displayID: 5, id: "200", admissionKey: 5), wallpaper(id: "300", admissionKey: 1)])
+        let playing = try XCTUnwrap(surfacesMade[7])
+        await host.prepareNext(wallpaper(id: "301", paused: true, admissionKey: 2))
+        let next = try XCTUnwrap(surfacesMade[7])
+        XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in })
+        playing.startOver()
+        await sleeper.waitUntilPending()
+
+        recorder.offered = [
+            wallpaper(displayID: 5, id: "201", admissionKey: 6, mediaPath: path), wallpaper(id: "301", admissionKey: 2),
+        ]
+        host.reconcile()
+        for _ in 0..<1_000 where gate.waitingCount == 0 { await Task.yield() }
+        XCTAssertEqual(gate.waitingCount, 1)
+        sleeper.fireNext()
+        for _ in 0..<100 { await Task.yield() }
+        XCTAssertFalse(next.isStopped, "its limit passed while the pass waits for another display")
+        gate.open()
+        for _ in 0..<1_000 where host.hostStatesForTest[7]?.wallpaperID != "301" { await Task.yield() }
+        XCTAssertEqual(host.hostStatesForTest[7]?.wallpaperID, "301")
+        XCTAssertFalse(next.isStopped)
+        XCTAssertTrue(playing.isStopped)
+    }
+
+    func testAPreparationIsAnsweredOnceItsClipHasAPictureOrIsGone() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let none = await host.nextHasPicture("301", on: 7)
+        XCTAssertFalse(none)
+        let (_, next) = try await prepareNextClip(host, ready: false)
+        let opened = Task { await host.nextHasPicture("301", on: 7) }
+        for _ in 0..<50 { await Task.yield() }
+        next.isReadyForDisplay = true
+        next.onReadyForDisplay?()
+        let hasPicture = await opened.value
+        XCTAssertTrue(hasPicture)
+        let atOnce = await host.nextHasPicture("301", on: 7)
+        XCTAssertTrue(atOnce)
+
+        await host.prepareNext(wallpaper(id: "302", paused: true, admissionKey: 3))
+        let failing = try XCTUnwrap(surfacesMade[7])
+        let failed = Task { await host.nextHasPicture("302", on: 7) }
+        for _ in 0..<50 { await Task.yield() }
+        failing.failPreparation("decoder could not open the track")
+        let failedPicture = await failed.value
+        XCTAssertFalse(failedPicture)
+
+        await host.prepareNext(wallpaper(id: "303", paused: true, admissionKey: 4))
+        let dropped = Task { await host.nextHasPicture("303", on: 7) }
+        for _ in 0..<50 { await Task.yield() }
+        host.discardNext(on: 7)
+        let droppedPicture = await dropped.value
+        XCTAssertFalse(droppedPicture)
+    }
+
     /// The clip on screen can end while the file of the next one is still being read.
     func testAChangeToAClipStillBeingReadAheadWaitsForThatRead() async throws {
         let path = "/tmp/does-not-need-to-exist/next.mp4"
@@ -165,7 +252,8 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         await host.apply([wallpaper(id: "300", admissionKey: 1)])
         let playing = try XCTUnwrap(surfacesMade[7])
         let next = wallpaper(id: "301", admissionKey: 2, mediaPath: path)
-        let ahead = Task { await host.prepareNext(next) }
+        let preparation = wallpaper(id: "301", paused: true, admissionKey: 2, mediaPath: path)
+        let ahead = Task { await host.prepareNext(preparation) }
         for _ in 0..<1_000 where gate.waitingCount == 0 { await Task.yield() }
         XCTAssertEqual(gate.waitingCount, 1)
 

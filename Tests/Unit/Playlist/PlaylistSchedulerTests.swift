@@ -2106,6 +2106,37 @@ final class PlaylistSchedulerTests: XCTestCase {
         XCTAssertEqual(applied, ["b"])
     }
 
+    func testAPlaylistJustAppliedStartsWhenTheDisplayItWasCoveredOnShowsAgain() async throws {
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
+        let plan = try store.savePlan(from: "primary", name: "Clips")
+        let turn = AsyncGate()
+        watcher.videos = ["a", "b", "c"]
+        let scheduler = makeScheduler(watchClipEnd: watcher.watch, activate: { display, choose in
+            await turn.wait()
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            self.applied.append(id)
+            return id
+        })
+        scheduler.start()
+        defer { scheduler.stop() }
+        try store.applyPlan(plan.id, to: "primary")
+        await settle()
+        XCTAssertEqual(turn.waitingCount, 1)
+        running = false
+        unseen = true
+        turn.open()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+
+        running = true
+        unseen = false
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(applied, ["b"], "it does not wait for the end of what played before it")
+        XCTAssertNil(store.nextChange["primary"])
+    }
+
     /// Applying what plays already changes nothing, so no later report starts the watch again.
     func testApplyingTheVideoThatPlaysAlreadyKeepsThePlaylistGoing() async {
         let scheduler = makeClipEndScheduler()
