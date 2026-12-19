@@ -85,7 +85,7 @@ impl<E: EngineFacade> BridgeActor<E> {
     }
 
     pub(super) fn operation_login_status(&self) -> LaunchAtLoginStatus {
-        self.launch_at_login.status()
+        self.launch_at_login.recent_status()
     }
 
     pub(super) fn operation_append_error(&mut self, message: String) {

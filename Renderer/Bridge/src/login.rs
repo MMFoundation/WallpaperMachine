@@ -1,5 +1,6 @@
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -33,8 +34,19 @@ const STATUS_FRESHNESS: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub struct LaunchAtLoginController {
     implementation: Arc<dyn LaunchAtLoginImpl>,
-    /// The last status read and when it was taken, shared by every clone.
-    last_read: Arc<Mutex<Option<(Instant, LaunchAtLoginStatus)>>>,
+    /// What was last read, shared by every clone.
+    cache: Arc<Mutex<StatusCache>>,
+}
+
+#[derive(Default)]
+struct StatusCache {
+    /// The last status read and when it was taken.
+    last_read: Option<(Instant, LaunchAtLoginStatus)>,
+    /// A background read is under way.
+    refreshing: bool,
+    /// Moves with every read or change made meanwhile, so a background read that
+    /// started before it does not put an older status back.
+    revision: u64,
 }
 
 trait LaunchAtLoginImpl: Send + Sync {
@@ -52,18 +64,23 @@ impl LaunchAtLoginController {
     fn new(implementation: Arc<dyn LaunchAtLoginImpl>) -> Self {
         Self {
             implementation,
-            last_read: Arc::new(Mutex::new(None)),
+            cache: Arc::default(),
         }
     }
 
+    fn cache(&self) -> MutexGuard<'_, StatusCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The status, read from the system when the last read has aged.
     #[must_use]
     pub fn status(&self) -> LaunchAtLoginStatus {
         self.status_at(Instant::now())
     }
 
     fn status_at(&self, now: Instant) -> LaunchAtLoginStatus {
-        let mut last_read = self.last_read.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((read_at, status)) = *last_read
+        let mut cache = self.cache();
+        if let Some((read_at, status)) = cache.last_read
             && now.saturating_duration_since(read_at) < STATUS_FRESHNESS
         {
             return status;
@@ -72,8 +89,56 @@ impl LaunchAtLoginController {
             .implementation
             .status()
             .unwrap_or(LaunchAtLoginStatus::Unavailable);
-        *last_read = Some((now, status));
+        cache.last_read = Some((now, status));
+        cache.revision += 1;
         status
+    }
+
+    /// The last status read, without waiting for the system: when it has aged,
+    /// a background read brings it up to date for the next caller. Only the very
+    /// first read waits.
+    ///
+    /// For replies to changes that have nothing to do with the login item. A
+    /// wallpaper switch asks for several, and waiting for the service manager
+    /// there kept the old wallpaper on screen.
+    #[must_use]
+    pub fn recent_status(&self) -> LaunchAtLoginStatus {
+        self.recent_status_at(Instant::now())
+    }
+
+    fn recent_status_at(&self, now: Instant) -> LaunchAtLoginStatus {
+        let mut cache = self.cache();
+        let Some((read_at, status)) = cache.last_read else {
+            drop(cache);
+            return self.status_at(now);
+        };
+        if cache.refreshing || now.saturating_duration_since(read_at) < STATUS_FRESHNESS {
+            return status;
+        }
+        cache.refreshing = true;
+        let revision = cache.revision;
+        drop(cache);
+        let controller = self.clone();
+        let started = thread::Builder::new()
+            .name("login-item-status".to_owned())
+            .spawn(move || controller.refresh(revision));
+        if started.is_err() {
+            self.cache().refreshing = false;
+        }
+        status
+    }
+
+    /// Reads the status without holding the cache, which callers keep using.
+    fn refresh(&self, revision: u64) {
+        let status = self
+            .implementation
+            .status()
+            .unwrap_or(LaunchAtLoginStatus::Unavailable);
+        let mut cache = self.cache();
+        cache.refreshing = false;
+        if cache.revision == revision {
+            cache.last_read = Some((Instant::now(), status));
+        }
     }
 
     /// # Errors
@@ -84,8 +149,10 @@ impl LaunchAtLoginController {
         let result = self.implementation.set_enabled(enabled);
         // A rejected change may still have moved the system state, so only a
         // confirmed one is remembered; otherwise the next read asks again.
-        *self.last_read.lock().unwrap_or_else(PoisonError::into_inner) =
-            result.as_ref().ok().map(|status| (Instant::now(), *status));
+        let mut cache = self.cache();
+        cache.last_read = result.as_ref().ok().map(|status| (Instant::now(), *status));
+        cache.revision += 1;
+        drop(cache);
         result
     }
 
@@ -258,6 +325,84 @@ mod tests {
             controller.status_at(start + STATUS_FRESHNESS),
             LaunchAtLoginStatus::Available { enabled: true }
         );
+    }
+
+    /// A service manager whose every read after the first waits to be let go,
+    /// and answers with the status it had when it was asked.
+    struct SlowLaunchAtLogin {
+        status: Mutex<LaunchAtLoginStatus>,
+        reads: AtomicUsize,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl LaunchAtLoginImpl for SlowLaunchAtLogin {
+        fn status(&self) -> Result<LaunchAtLoginStatus, BridgeError> {
+            let status = *self.status.lock().unwrap();
+            if self.reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                self.release.lock().unwrap().recv().unwrap();
+            }
+            Ok(status)
+        }
+
+        fn set_enabled(&self, enabled: bool) -> Result<LaunchAtLoginStatus, BridgeError> {
+            let status = LaunchAtLoginStatus::Available { enabled };
+            *self.status.lock().unwrap() = status;
+            Ok(status)
+        }
+    }
+
+    fn slow_controller() -> (LaunchAtLoginController, Arc<SlowLaunchAtLogin>, std::sync::mpsc::Sender<()>) {
+        let (release, released) = std::sync::mpsc::channel();
+        let system = Arc::new(SlowLaunchAtLogin {
+            status: Mutex::new(LaunchAtLoginStatus::Available { enabled: false }),
+            reads: AtomicUsize::new(0),
+            release: Mutex::new(released),
+        });
+        (LaunchAtLoginController::new(system.clone()), system, release)
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn an_aged_status_is_answered_at_once_and_brought_up_to_date_behind_it() {
+        let (controller, system, release) = slow_controller();
+        let off = LaunchAtLoginStatus::Available { enabled: false };
+        let on = LaunchAtLoginStatus::Available { enabled: true };
+        let start = Instant::now();
+        assert_eq!(controller.recent_status_at(start), off, "the first read waits for the system");
+        *system.status.lock().unwrap() = on;
+
+        // The service manager does not answer until it is let go below.
+        for _ in 0..10 {
+            assert_eq!(controller.recent_status_at(start + STATUS_FRESHNESS), off);
+        }
+        wait_until("the background read", || system.reads.load(Ordering::SeqCst) == 2);
+        release.send(()).unwrap();
+        wait_until("the new status", || !controller.cache().refreshing);
+
+        assert_eq!(controller.recent_status(), on);
+        assert_eq!(system.reads.load(Ordering::SeqCst), 2, "one read for all of them");
+    }
+
+    #[test]
+    fn a_background_read_does_not_undo_a_change_made_while_it_ran() {
+        let (controller, system, release) = slow_controller();
+        let start = Instant::now();
+        let _ = controller.recent_status_at(start);
+        let _ = controller.recent_status_at(start + STATUS_FRESHNESS);
+        wait_until("the background read", || system.reads.load(Ordering::SeqCst) == 2);
+
+        let on = controller.set_enabled(true).unwrap();
+        release.send(()).unwrap();
+        wait_until("the background read to end", || !controller.cache().refreshing);
+
+        assert_eq!(controller.recent_status(), on);
     }
 
     /// The system's login item service: the state System Settings shows, the
