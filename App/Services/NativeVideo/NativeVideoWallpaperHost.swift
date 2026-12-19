@@ -194,7 +194,7 @@ final class NativeVideoWallpaperHost {
     /// How long a next clip stays shown without the bridge offering it: the change failed.
     static let nextClipLimit = Duration.seconds(2)
     /// As long as a wallpaper prepared for another desktop gets.
-    private static let pictureLimit = Duration.seconds(90)
+    static let pictureLimit = Duration.seconds(90)
     private var clipEndSerial: UInt64 = 0
 
     init(
@@ -476,16 +476,22 @@ final class NativeVideoWallpaperHost {
 
     /// Whether the clip prepared for `displayID` comes to its picture: answers once it has one, also
     /// as the live clip when the display changed to it before that, or once it failed or was let
-    /// go. At once when none is prepared, and no when there is none in `pictureLimit`. It goes on
-    /// when its caller is cancelled, which the preparation of the clip after it does.
-    func nextHasPicture(_ wallpaper: String, on displayID: UInt32) async -> Bool {
+    /// go. At once when none is prepared. One still without a picture after `limit` is let go; the
+    /// live clip has a watch of its own for that (`armFirstFrameWatch`). It goes on when its caller
+    /// is cancelled, which the preparation of the clip after it does.
+    func nextHasPicture(
+        _ wallpaper: String, on displayID: UInt32, limit: Duration = NativeVideoWallpaperHost.pictureLimit
+    ) async -> Bool {
         guard let next = nextClips[displayID], next.descriptor.wallpaperId == wallpaper else { return false }
         let surface = next.surface
         return await Task {
-            let deadline = ContinuousClock.now + Self.pictureLimit
+            let deadline = ContinuousClock.now + limit
             while nextClips[displayID]?.surface === surface || surfaces[displayID] === surface {
                 if surface.isReadyForDisplay { return true }
-                guard ContinuousClock.now < deadline else { return false }
+                if nextClips[displayID]?.surface === surface, ContinuousClock.now >= deadline {
+                    removeNext(on: displayID)
+                    return false
+                }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             return false

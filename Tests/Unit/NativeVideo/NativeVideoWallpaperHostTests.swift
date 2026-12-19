@@ -247,19 +247,29 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertFalse(droppedPicture)
     }
 
+    func testAPreparationWithoutAPictureIsLetGoBeforeItIsAnswered() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (playing, next) = try await prepareNextClip(host, ready: false)
+        let hasPicture = await host.nextHasPicture("301", on: 7, limit: .zero)
+        XCTAssertFalse(hasPicture)
+        XCTAssertTrue(next.isStopped, "nothing goes on opening once its load is off the record")
+        XCTAssertFalse(playing.isStopped)
+    }
+
     /// The load of a clip the display changed to before it had a picture is still under way.
     func testAPreparationTakenOverBeforeItsPictureIsAnsweredByTheLiveClip() async throws {
         let host = makeHost(wallpapers: [], recorder: Recorder())
         defer { host.shutdown() }
         let (_, next) = try await prepareNextClip(host, ready: false)
         var answer: Bool?
-        let opened = Task { answer = await host.nextHasPicture("301", on: 7) }
+        let opened = Task { answer = await host.nextHasPicture("301", on: 7, limit: .milliseconds(50)) }
         for _ in 0..<50 { await Task.yield() }
         await host.apply([wallpaper(id: "301", admissionKey: 2)])
         // Preparing the clip after it cancels the task that prepared this one.
         opened.cancel()
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertNil(answer, "neither the change nor the cancellation is an answer")
+        XCTAssertNil(answer, "neither the change, the cancellation nor the limit of a preparation is an answer")
         next.isReadyForDisplay = true
         await opened.value
         XCTAssertEqual(answer, true)
