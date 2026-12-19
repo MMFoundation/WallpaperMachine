@@ -552,7 +552,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
     ) -> Result<BridgeSnapshotBundle, BridgeError> {
         // The engine and the login item are each read once for the whole bundle.
         let displays = self.engine.display_snapshot();
-        let launch_at_login = self.launch_at_login.status();
+        let launch_at_login = self.launch_at_login.recent_status();
         let options = self.state.options(&displays, wallpaper_id, &self.paths)?;
         let reports = self.engine.scene_runtime_reports();
         let settings = self.state.settings(&displays, launch_at_login, &self.paths, &reports);
@@ -570,7 +570,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         wallpaper_id: String,
     ) -> Result<BridgeWallpaperMutationBundle, BridgeError> {
         let displays = self.engine.display_snapshot();
-        let launch_at_login = self.launch_at_login.status();
+        let launch_at_login = self.launch_at_login.recent_status();
         Ok(BridgeWallpaperMutationBundle {
             app: self.app_snapshot(),
             library: self.library_snapshot(),
@@ -582,7 +582,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
 
     fn display_bundle(&self) -> BridgeDisplayMutationBundle {
         let displays = self.engine.display_snapshot();
-        let launch_at_login = self.launch_at_login.status();
+        let launch_at_login = self.launch_at_login.recent_status();
         BridgeDisplayMutationBundle {
             app: self.app_snapshot(),
             library: self.library_snapshot(),
@@ -2175,7 +2175,7 @@ impl<E: EngineFacade + Clone> Message<GetSettingsSnapshot> for BridgeActor<E> {
         let displays = self.engine.display_snapshot();
         Ok(self
             .state
-            .settings(&displays, self.launch_at_login.status(), &self.paths, &self.engine.scene_runtime_reports()))
+            .settings(&displays, self.launch_at_login.current_status(), &self.paths, &self.engine.scene_runtime_reports()))
     }
 }
 
