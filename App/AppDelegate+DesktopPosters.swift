@@ -344,7 +344,7 @@ extension AppDelegate {
     /// Whether a switch on `display` brings back a wallpaper kept paused on the desktop the person
     /// is on: its window is there already.
     func switchResumesKeptWallpaper(on display: UInt32) -> Bool {
-        let kept = keptWallpaperWindows()
+        let kept = keptWallpaperWindows().subtracting(nativeVideoHost?.nextWindowNumbers ?? [])
         guard !kept.isEmpty else { return false }
         return WallpaperPresentationPolicy.wallpaperWindows().contains { window in
             kept.contains(window.windowNumber) && window.isOnActiveSpace

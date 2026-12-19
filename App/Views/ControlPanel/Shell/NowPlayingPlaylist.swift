@@ -304,6 +304,17 @@ struct NowPlayingPlaylistDetails: View {
           }
           Toggle(
             isOn: Binding(
+              get: { state.interval == .clipEnd },
+              set: { _ in
+                controller.launch(intervalKey) { [controller] in
+                  try await controller.editPlaylist(.interval(.clipEnd), display: display)
+                }
+              })
+          ) {
+            Text("Each time a video finishes")
+          }
+          Toggle(
+            isOn: Binding(
               get: { state.interval == .unlock },
               set: { _ in
                 controller.launch(intervalKey) { [controller] in

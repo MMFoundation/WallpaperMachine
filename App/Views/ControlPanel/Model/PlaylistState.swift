@@ -53,6 +53,9 @@ struct PlaylistState: Equatable, Sendable {
     if playlist.trigger == .unlock {
       return L("Changes when you unlock the Mac, while wallpapers are playing.")
     }
+    if playlist.trigger == .clipEnd, nextChange == nil {
+      return L("Changes when the video finishes, while wallpapers are playing.")
+    }
     // The deadline has passed while the video plays: the change comes when the clip ends.
     if let limit = clipWaitLimit {
       let time = Self.changeTime(limit, locale: PanelLocale.shared.locale)

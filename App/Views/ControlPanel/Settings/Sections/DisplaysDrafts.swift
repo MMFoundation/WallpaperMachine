@@ -65,6 +65,7 @@ enum DisplaysNumberCommit: Equatable {
 enum DisplaysIntervalOption: Hashable {
   case preset(Int)
   case unlock
+  case clipEnd
   case custom
 }
 
@@ -85,6 +86,7 @@ struct DisplaysIntervalDraft: Equatable {
     if customChosen { return .custom }
     switch IntervalChoice.current(for: playlist) {
     case .unlock: return .unlock
+    case .clipEnd: return .clipEnd
     case .preset(let minutes): return .preset(minutes)
     case .custom: return .custom
     }

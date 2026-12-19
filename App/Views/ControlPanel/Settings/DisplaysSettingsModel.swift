@@ -404,6 +404,9 @@ final class DisplaysSettingsModel {
     case .unlock:
       intervalDrafts[display] = nil
       try await controller.editPlaylist(.interval(.unlock), display: display)
+    case .clipEnd:
+      intervalDrafts[display] = nil
+      try await controller.editPlaylist(.interval(.clipEnd), display: display)
     }
   }
 

@@ -208,9 +208,50 @@ final class NativeVideoPlayerMediaTests: XCTestCase {
         print("[media] loop: wraps=\(wraps) queued items=\(player.queuedItemCount)")
     }
 
-    /// The looper's own count tells a watch the clip started over: not at the first play, once
-    /// at the end of the pass, and not again unless asked; a watch cancelled or set on a paused
-    /// clip is never told.
+    /// A watched clip stops on its last frame instead of showing its opening again. Applying the
+    /// playback state again, as the host does while it makes the change, leaves it there; a new
+    /// watch or a pause starts it over, and with neither it loops on by itself.
+    func testAWatchedClipStandsOnItsLastFrameUntilItIsWatchedAgainResumedOrTheLimitPasses() async throws {
+        let url = try await makeClip(name: "loop-hold")
+        let player = makePlayer(url: url)
+        var told = 0
+        XCTAssertTrue(player.watchNextLoop { told += 1 })
+        let first = await wait(upTo: .seconds(6)) { told == 1 }
+        XCTAssertTrue(first, "the watch was never told: \(player.stateSummary)")
+        XCTAssertTrue(player.isHeldAtEndForTest, "a watch set while the clip was loading holds it too")
+        let end = player.playbackTimeForTest
+        XCTAssertGreaterThan(end.seconds, 0.9, "it stands at the end, not at the start of the next pass")
+        player.setUserPaused(false)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(player.playbackTimeForTest, end, "and stays there")
+        XCTAssertTrue(player.isPlaying, "a clip held for a change counts as playing")
+        XCTAssertFalse(player.isEligibleForCheck, "and is not taken for a stalled one")
+
+        XCTAssertTrue(player.watchNextLoop { told += 1 })
+        XCTAssertFalse(player.isHeldAtEndForTest)
+        let moving = await wait(upTo: .milliseconds(600)) { (0.05..<0.9).contains(player.playbackTimeForTest.seconds) }
+        XCTAssertTrue(moving, "a new watch starts the clip over: \(player.stateSummary)")
+        XCTAssertEqual(told, 1, "starting over is not the end of a pass")
+        let second = await wait(upTo: .seconds(6)) { told == 2 }
+        XCTAssertTrue(second, "the next pass is told in turn: \(player.stateSummary)")
+
+        player.setUserPaused(true)
+        XCTAssertFalse(player.isPlaying)
+        player.setUserPaused(false)
+        XCTAssertFalse(player.isHeldAtEndForTest, "a clip paused at its end starts over when it resumes")
+        XCTAssertTrue(player.watchNextLoop { told += 1 })
+        let third = await wait(upTo: .seconds(6)) { told == 3 }
+        XCTAssertTrue(third, "the watch was never told: \(player.stateSummary)")
+        let released = await wait(upTo: NativeVideoPlayer.holdLimit + .seconds(2)) { !player.isHeldAtEndForTest }
+        XCTAssertTrue(released, "the hold ends by itself")
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(player.isPlaying, "and the clip loops on without a watch")
+        XCTAssertFalse(player.isHeldAtEndForTest)
+        XCTAssertEqual(told, 3)
+    }
+
+    /// A watch is told once at the end of the pass, not at the first play, and not again unless
+    /// asked; a watch cancelled or set on a paused clip is never told.
     func testAWatchOnTheNextLoopIsToldOnceWhenTheLooperStartsTheClipOver() async throws {
         let url = try await makeClip(name: "loop-watch")
         let player = makePlayer(url: url)

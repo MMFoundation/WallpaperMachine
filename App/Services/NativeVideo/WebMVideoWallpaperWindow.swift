@@ -297,6 +297,7 @@ extension WebMVideoWallpaperWindow: NativeVideoSurface {
     func cancelLoopWatch() { player?.cancelLoopWatch() }
 
     func present() { orderFrontRegardless() }
+    func present(behind other: NativeVideoSurface) { order(.below, relativeTo: other.windowNumber) }
 
     func setHidden(_ hidden: Bool) {
         guard !closed else { return }

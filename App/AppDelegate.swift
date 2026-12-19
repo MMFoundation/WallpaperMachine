@@ -76,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var webWallpaperHost: WebWallpaperHost?
     private(set) var stillImageSpanHost: DisplaySpanStillImageHost?
     private(set) var nativeVideoHost: NativeVideoWallpaperHost?
+    /// The opening of each display's next playlist video, by settings row.
+    private var nextVideoTasks: [String: Task<Void, Never>] = [:]
     private var wallpaperHosts: WallpaperHosts {
         WallpaperHosts(web: webWallpaperHost, native: nativeVideoHost, stillImageSpan: stillImageSpanHost)
     }
@@ -405,8 +407,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     guard let self, let policy = self.presentationPolicy else { return false }
                     // Bringing back a wallpaper kept paused on this desktop loads nothing, so
                     // there is no gap to cover and no picture worth taking.
+                    // Nor does changing to the clip a playlist already put on screen.
+                    let applying = self.store?.activatingWallpaperID
                     return !policy.isSuspended && !policy.suspendedDisplayIDs.contains(display)
                         && !self.switchResumesKeptWallpaper(on: display)
+                        && applying.map { self.nativeVideoHost?.showsNext($0, on: display) == true } != true
                 },
                 reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
                 // A display hidden while its desktop's wallpaper loads shows no veil to transition.
@@ -558,7 +563,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // starts no player then.
             let nativeVideo = NativeVideoWallpaperHost(bridge: store.bridge, switchHold: hold)
             nativeVideoHost = nativeVideo
-            nativeVideo.onStateChanged = { [weak store] state in store?.receiveHostState(state) }
+            nativeVideo.onStateChanged = { [weak self, weak store] state in
+                store?.receiveHostState(state)
+                // A playlist that changes when videos finish can watch this clip from now on.
+                if state.phase == .ready { self?.playlistScheduler?.evaluate() }
+            }
             nativeVideo.onError = { [weak self] message in
                 self?.lastError = WallpaperActionError(message: message)
                 self?.rebuildMenu()
@@ -914,7 +923,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.telemetry?.recordPressure(report)
             })
             // The wallpapers kept paused for other desktops are let go while pressure lasts.
-            pressure.onPressureChanged = { [weak self] in self?.spaceParking?.setUnderPressure($0) }
+            pressure.onPressureChanged = { [weak self] in
+                self?.spaceParking?.setUnderPressure($0)
+                if $0 { self?.nativeVideoHost?.discardEveryNext() }
+            }
             memoryPressureMonitor = pressure
             pressure.start()
             // A plug or unplug during sleep may never be reported. On wake the bridge reads
@@ -1162,6 +1174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       let physical = ResolvedDisplayTitles.liveDisplayID(display, title: row.title) else { return nil }
                 return host.watchClipEnd(displayID: physical, wallpaperID: wallpaper, ended: ended)
             },
+            prepareNext: { [weak self] display, wallpaper in
+                self?.prepareNextVideo(wallpaper, row: display, store: store)
+            },
             activate: { display, choose in
                 var applied: String?
                 try await store.commands.run(slot: BridgeStore.activationSlot(displayId: display), origin: .playlist) {
@@ -1199,6 +1214,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         playlists.resumeHandler = { [weak scheduler] display in scheduler?.resume(display) }
         scheduler.start()
         return scheduler
+    }
+
+    /// Opens the video a playlist shows next on the settings row `display` behind the one playing,
+    /// or with nil lets it go. Anything but a plain video loads when its turn comes, as does every
+    /// wallpaper under memory pressure or on a display whose desktops keep their own.
+    private func prepareNextVideo(_ wallpaper: String?, row display: String, store: BridgeStore) {
+        nextVideoTasks.removeValue(forKey: display)?.cancel()
+        guard let host = nativeVideoHost,
+              let row = store.settingsSnapshot.displays.first(where: { $0.displayId == display }),
+              let physical = ResolvedDisplayTitles.liveDisplayID(display, title: row.title) else { return }
+        host.discardNext(on: physical)
+        guard let wallpaper, memoryPressureMonitor?.underPressure != true, spaceParkingPlan()[physical] == nil,
+              store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind == .video else { return }
+        nextVideoTasks[display] = Task { [weak host] in
+            do {
+                let content = try await store.preloadDesktopWallpaperAsync(displayID: physical, wallpaperID: wallpaper)
+                if !Task.isCancelled, let video = content.video { await host?.prepareNext(video) }
+                try await store.completeDesktopPreloadAsync(displayID: physical, wallpaperID: wallpaper, succeeded: true)
+            } catch {
+                AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Nil unless wallpapers play, presentation runs and the settings row `display` resolves to a
