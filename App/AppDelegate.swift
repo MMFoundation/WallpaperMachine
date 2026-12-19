@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var windowAuditor: WallpaperWindowAuditor?
     /// Settings › Desktop & Lock Screen › Hide the notch.
     private var notchMask: NotchMaskController?
+    private let desktopClickReveal = DesktopClickRevealMonitor()
     /// Settings › Desktop Widgets: the clocks, dates and other widgets drawn on the desktop.
     private var desktopWidgets: DesktopWidgetController?
     /// Temporarily hides desktop widgets via automation/Presentation Mode without editing individual widget settings.
@@ -331,11 +332,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let notchMask = NotchMaskController()
         self.notchMask = notchMask
         notchMask.start()
+        startDesktopMonitoring(spaces: .shared)
         // Keeps no window and no timer until a widget is added.
         let desktopWidgets = DesktopWidgetController()
         self.desktopWidgets = desktopWidgets
         desktopWidgets.pruneUnusedImagesOnLaunch()
         desktopWidgets.start()
+    }
+
+    /// The menu can hide icons even when the library drive is missing. Read the current
+    /// Space before accepting any clicks and keep tracking it while the drive is away.
+    func startDesktopMonitoring(spaces: WallpaperSpaceMonitor) {
+        guard desktopSpaces == nil else { return }
+        desktopSpaces = spaces
+        spaces.start()
+        desktopClickReveal.start(spaces: spaces)
+    }
+
+    func stopDesktopMonitoring() {
+        desktopClickReveal.stop()
+        desktopSpaces?.stop()
+        desktopSpaces = nil
     }
 
     /// Starts every service that works over the opened library, then loads it: at launch, and
@@ -658,11 +675,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                 }
             }
-            // Seed the Space snapshot before presentation first evaluates, including a launch
-            // from a full-screen Space. Later topology changes re-evaluate the policy themselves.
-            let spaces = WallpaperSpaceMonitor.shared
-            desktopSpaces = spaces
-            spaces.start()
             let policy = WallpaperPresentationPolicy(
                 displaysAsleepProbe: { DisplayPowerProbe.system.displaysAsleep(for: nil) },
                 displaySleepAction: { preferences.displaySleepAction },
@@ -947,7 +959,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.rebuildMenu()
             }
             presentationMode = presentation
-            startAutomaticWallpapers(store: store, playlists: playlists, spaces: spaces, pressure: pressure)
+            startAutomaticWallpapers(store: store, playlists: playlists, spaces: .shared, pressure: pressure)
             let statusWriter = AutomationStatusWriter(fileURL: ClientPaths.automationStatusURL)
             automationStatusWriter = statusWriter
             let topologyAutoApplier = DisplayTopologyLayoutAutoApplier(
@@ -1710,7 +1722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AppAutomation.shared.displayLayouts = nil
         AppAutomation.shared.propertyPresets = nil
         automaticWallpapers?.scheduler.stop()
-        desktopSpaces?.stop()
+        stopDesktopMonitoring()
         playlistScheduler?.stop()
         stopPlaybackMonitoring()
         wallpaperEnergy?.stop()
@@ -1733,6 +1745,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         telemetry = nil
         activeCount?.stop()
         activeCount = nil
+        tearDownWallpaperServices(restoringDesktop: restoringDesktop)
+        updateActivity?.invalidate()
+        updateActivity = nil
+    }
+
+    private func tearDownWallpaperServices(restoringDesktop: Bool) {
         presentationPolicy?.stop()
         presentationPolicy = nil
         windowAuditor?.stop()
@@ -1767,8 +1785,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stillImageSpanHost = nil
         nativeVideoHost?.shutdown()
         nativeVideoHost = nil
-        updateActivity?.invalidate()
-        updateActivity = nil
     }
 
     /// The desktop could not be restored in time or at all, so the app keeps running:
