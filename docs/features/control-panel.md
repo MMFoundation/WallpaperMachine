@@ -403,6 +403,14 @@ on every Space as before, unless the display has a
 
 ### Reopening the panel
 
+The first Focus filter delivery after launch can ask macOS to reopen the running app.
+The reopen and activation handlers leave the panel alone while handling a background
+reopen from the system `siriactionsd` or `linkd` agent. The event identifies the agent,
+so this also covers other automations from those agents unless they request foreground
+activation. A minimized Library stays minimized if activation follows in the same main
+queue turn, even after the Apple event clears. A Dock or Finder reopen still brings the panel forward,
+even immediately after a Focus change. If the sender is unknown, the panel opens as usual.
+
 Installed's model reports its filters and the grid's scroll offset to
 `ControlPanelNavigation.viewState` as they change: a click on a box, view or the sort menu at
 once, typing and scrolling at most every 400 ms, and when the page goes away; the

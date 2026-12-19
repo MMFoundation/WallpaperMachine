@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var controlPanelWindow: NSWindow?
     private var controlPanelInFullScreenTransition = false
     private let activationGate = RegularActivationGate()
+    private var panelPresentation = ControlPanelPresentation()
     private var previewWindow: WallpaperPreviewWindowController?
     /// The window that introduces a feature once after an update (`FeatureIntroductionStore`).
     private var featureIntroWindow: NSWindow?
@@ -1489,7 +1490,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         presentUpdateReminderIfNeeded()
         guard !shutdownInProgress, !shutdownComplete, !updates.isPresentingUpdate,
-              let window = controlPanelWindow, !window.isVisible || window.isMiniaturized else { return }
+              let window = controlPanelWindow else { return }
+        let background = ControlPanelLaunch.isBackgroundAutomationReopen(NSAppleEventManager.shared().currentAppleEvent)
+        guard panelPresentation.shouldRestoreOnActivation(
+            background: background, visible: window.isVisible, minimized: window.isMiniaturized
+        ) else { return }
         if ControlPanelQuitLifecycle.needsRecreationToShow(window) {
             showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
             return
@@ -2040,6 +2045,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// A click on the Dock icon returns to the section the panel last showed. The delegate has
     /// handled the reopen itself, so it answers false and AppKit adds nothing of its own.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let background = ControlPanelLaunch.isBackgroundAutomationReopen(event)
+        guard panelPresentation.shouldOpenOnReopen(background: background) else {
+            // Activation can outlive currentAppleEvent. Never suppress a later unrelated activation.
+            DispatchQueue.main.async { [weak self] in self?.panelPresentation.endReopenTurn() }
+            return false
+        }
         showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
         return false
     }
