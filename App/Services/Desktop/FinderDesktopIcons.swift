@@ -11,6 +11,7 @@ import AppKit
 /// restarts the developer's Finder.
 @MainActor
 struct FinderDesktopIcons {
+    static let didChangeNotification = Notification.Name("WallpaperMachine.finderDesktopIconsChanged")
     nonisolated static let bundleIdentifier = "com.apple.finder"
     nonisolated static let key = "CreateDesktop"
     /// How long Finder has to come back by itself before the app opens it.
@@ -54,6 +55,8 @@ struct FinderDesktopIcons {
             AppLog.warn("desktop icons: macOS refused \(Self.bundleIdentifier) \(Self.key) = \(shown)")
             throw WriteRefused()
         }
+        // The write takes effect even when there is no Finder to relaunch.
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
         AppLog.info("desktop icons: Finder \(shown ? "shows" : "hides") them from now on; restarting Finder")
         guard desktop.restartFinder() else { throw RestartFailed() }
         return true

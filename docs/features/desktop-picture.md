@@ -112,9 +112,10 @@ fallback.
 
 Space monitoring starts with the menu so click-to-reveal also works when the
 library drive is disconnected at launch. `DesktopClickRevealMonitor` checks
-Finder's preference at startup and when Finder launches. It observes mouse
-events only while icons are hidden. Both press and release must land on a
-confirmed desktop on the clicked display with no target window. The monitor
+Finder's preference at startup, whenever the app changes it and when Finder
+launches. It observes mouse events only while icons are hidden. Both press and
+release must land on a confirmed desktop with no target window. A change to
+the active Space or display topology cancels a pending click. The monitor
 ignores drags, modified clicks, full-screen Spaces and clicks where Space
 information is missing. It leaves events available to interactive wallpapers.
 The Dock request uses the optional

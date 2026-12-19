@@ -4,10 +4,25 @@ import AppKit
 /// unclaimed clicks only while icons are hidden. Never cover the desktop or consume input.
 @MainActor
 final class DesktopClickRevealMonitor {
+    typealias InstallMonitor = @MainActor (@escaping @MainActor (NSEvent) -> Void) -> (@MainActor () -> Void)?
+
+    private let installMonitor: InstallMonitor
     private let workspace = NSWorkspace.shared.notificationCenter
     private var launchObserver: NSObjectProtocol?
-    private var monitor: Any?
+    private var iconsObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
+    private var removeMonitor: (@MainActor () -> Void)?
     private var press: NSPoint?
+
+    init(installMonitor: InstallMonitor? = nil) {
+        self.installMonitor = installMonitor ?? { handler in
+            let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+            guard let token = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
+                MainActor.assumeIsolated { handler(event) }
+            }) else { return nil }
+            return { NSEvent.removeMonitor(token) }
+        }
+    }
 
     func start(spaces: WallpaperSpaceMonitor) {
         guard launchObserver == nil, DesktopActions.current.toggleShowDesktop != nil else { return }
@@ -20,31 +35,46 @@ final class DesktopClickRevealMonitor {
                 if app?.bundleIdentifier == FinderDesktopIcons.bundleIdentifier { self?.sync(spaces: spaces) }
             }
         }
+        iconsObserver = NotificationCenter.default.addObserver(
+            forName: FinderDesktopIcons.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sync(spaces: spaces) }
+        }
+        spaceObserver = NotificationCenter.default.addObserver(
+            forName: WallpaperSpaceMonitor.didChangeNotification, object: spaces, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.press = nil }
+        }
         sync(spaces: spaces)
     }
 
     func stop() {
         if let launchObserver { workspace.removeObserver(launchObserver) }
+        if let iconsObserver { NotificationCenter.default.removeObserver(iconsObserver) }
+        if let spaceObserver { NotificationCenter.default.removeObserver(spaceObserver) }
         launchObserver = nil
+        iconsObserver = nil
+        spaceObserver = nil
         stopMonitoring()
     }
 
     private func sync(spaces: WallpaperSpaceMonitor) {
-        stopMonitoring()
-        guard !FinderDesktopIcons().areShown else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) {
-            [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, self.monitor != nil else { return }
-                self.handle(event, isEmptyDesktop: { Self.isEmptyDesktop($0, in: spaces) },
-                            revealEnabled: DesktopClickRevealPreference.isEnabled)
-            }
+        guard !FinderDesktopIcons().areShown else {
+            stopMonitoring()
+            return
+        }
+        press = nil
+        guard removeMonitor == nil else { return }
+        removeMonitor = installMonitor { [weak self] event in
+            guard let self, self.removeMonitor != nil else { return }
+            self.handle(event, isEmptyDesktop: { Self.isEmptyDesktop($0, in: spaces) },
+                        revealEnabled: DesktopClickRevealPreference.isEnabled)
         }
     }
 
     private func stopMonitoring() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        removeMonitor?()
+        removeMonitor = nil
         press = nil
     }
 

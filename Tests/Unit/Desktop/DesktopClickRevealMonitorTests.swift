@@ -8,7 +8,11 @@ final class DesktopClickRevealMonitorTests: XCTestCase {
     /// Feed events directly to the observer. No global monitor, Finder restart or Dock command.
     @MainActor
     private final class Clicks {
-        let monitor = DesktopClickRevealMonitor()
+        var registrations = 0
+        lazy var monitor = DesktopClickRevealMonitor { [unowned self] _ in
+            registrations += 1
+            return { [unowned self] in registrations -= 1 }
+        }
         var iconsShown = false
         var enabled = true
         var requests = 0
@@ -94,6 +98,53 @@ final class DesktopClickRevealMonitorTests: XCTestCase {
         desktop.current = "desk"
         workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         XCTAssertNil(active.displays["1"]?.current, "After shutdown, Space changes no longer reach the monitor")
+    }
+
+    func testIconChangesUpdateMonitoringWithoutFinderLaunching() throws {
+        let clicks = Clicks()
+        clicks.iconsShown = true
+        let original = DesktopActions.current
+        defer { clicks.monitor.stop(); DesktopActions.current = original }
+        DesktopActions.current.toggleShowDesktop = { XCTFail("No clicks sent") }
+        DesktopActions.current.finderDesktopPreference = { clicks.iconsShown }
+        DesktopActions.current.setFinderDesktopPreference = { clicks.iconsShown = $0; return true }
+        DesktopActions.current.restartFinder = {
+            FinderDesktopIcons.restart(finders: [], end: { _ in XCTFail(); return 0 }, checkBackLater: { XCTFail() })
+        }
+        let icons = FinderDesktopIcons()
+        clicks.monitor.start(spaces: WallpaperSpaceMonitor())
+        XCTAssertEqual(clicks.registrations, 0)
+        try icons.setShown(false)
+        XCTAssertEqual(clicks.registrations, 1)
+        try icons.setShown(true)
+        XCTAssertEqual(clicks.registrations, 0)
+        clicks.monitor.stop()
+        try icons.setShown(false)
+        XCTAssertEqual(clicks.registrations, 0, "A stopped monitor must ignore later writes")
+    }
+
+    func testSwitchingBetweenDesktopsCancelsAPendingClick() throws {
+        let clicks = Clicks()
+        let original = DesktopActions.current
+        defer { clicks.monitor.stop(); DesktopActions.current = original }
+        DesktopActions.current.toggleShowDesktop = { clicks.requests += 1 }
+        DesktopActions.current.finderDesktopPreference = { clicks.iconsShown }
+        var display = WallpaperDisplaySpaces(displayUUID: "first", spaces: [
+            .init(id: "one", number: 1), .init(id: "two", number: 2)
+        ], current: "one")
+        let spaces = WallpaperSpaceMonitor(provider: { ["1": display] })
+        spaces.refresh()
+        clicks.monitor.start(spaces: spaces)
+        XCTAssertEqual(clicks.registrations, 1)
+        try clicks.send(.leftMouseDown)
+        display.current = "two"
+        spaces.refresh()
+        try clicks.send(.leftMouseUp)
+        XCTAssertEqual(clicks.requests, 0)
+        try clicks.send(.leftMouseDown)
+        spaces.refresh()
+        try clicks.send(.leftMouseUp)
+        XCTAssertEqual(clicks.requests, 1, "An unchanged desktop still accepts a click")
     }
 
     func testFirstReleaseTogglesImmediatelyAndOnlyAnIndependentClickTogglesBack() throws {
