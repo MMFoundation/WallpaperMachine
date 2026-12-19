@@ -180,6 +180,9 @@ enum PlaylistTrigger: String, Codable, CaseIterable, Sendable {
     case interval
     /// Each time the Mac is unlocked, and not on a timer.
     case unlock
+    /// Each time the video on screen finishes. A wallpaper with no end to wait for (a scene, a web
+    /// page, a picture) stays for `DisplayPlaylist.interval` minutes instead.
+    case clipEnd
 }
 
 /// One display's playlist. Every field has a default, so a display nobody configured is `off`
@@ -297,6 +300,9 @@ struct DisplayPlaylist: Codable, Equatable, Sendable {
 
     /// Whether this playlist changes wallpaper on a timer, and so has a next change to date.
     var hasTimer: Bool { mode == .rotate && trigger == .interval }
+
+    /// Whether the display moves on each time its video finishes.
+    var advancesAtClipEnd: Bool { mode == .rotate && trigger == .clipEnd }
 
     /// Whether this playlist, edited from `before`, starts a fresh wait for its next change: a new
     /// mode, trigger, interval or day and night time does, and the scheduler dates it.

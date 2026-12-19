@@ -739,7 +739,7 @@ final class DisplaySpanGeometryTests: XCTestCase {
 
         // Playlist `watchClipEnd` on follower fires cleanly when loop wraps.
         var followerLoopEnded = false
-        let cancelWatch = host.watchClipEnd(displayID: 2, wallpaperID: "clip-span") {
+        let cancelWatch = host.watchClipEnd(displayID: 2, wallpaperID: "clip-span") { _ in
             followerLoopEnded = true
         }
         XCTAssertNotNil(cancelWatch)

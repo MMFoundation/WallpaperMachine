@@ -82,8 +82,8 @@ protocol NativeVideoSurface: AnyObject {
     /// volume or the placement.
     func restartPlayback(reason: String) -> Bool
     /// Calls `handler` once, later, when the clip reaches the end of the pass it is
-    /// in and starts over. False, and the handler is never called, when there is
-    /// no such end to wait for: the surface is stopped or has failed, its clip is
+    /// in; it may stand on its last frame for a moment before it starts over. False,
+    /// and the handler is never called, when there is no such end to wait for: the surface is stopped or has failed, its clip is
     /// a still picture, or its file is still being opened. A later call replaces
     /// the earlier watch; `cancelLoopWatch()` and `stop()` end it without a call.
     /// Nothing is observed while no watch is set.
@@ -92,6 +92,9 @@ protocol NativeVideoSurface: AnyObject {
     /// Puts the surface on the desktop. Separate from construction so the
     /// caller decides when a surface becomes visible.
     func present()
+    /// Puts the surface on the desktop behind `other`, where nobody sees it yet but its picture
+    /// is drawn, so `present()` shows it at once.
+    func present(behind other: NativeVideoSurface)
     /// Withdraws (`orderOut`) or restores the surface's desktop window without
     /// tearing down its player.
     func setHidden(_ hidden: Bool)
@@ -102,6 +105,7 @@ extension NativeVideoSurface {
     func setTrimRange(_ range: VideoTrimRange?) {}
     func setSpanDisplays(_ displays: [DisplayConfiguration.Display], displayID: UInt32) {}
     func clearSpanLayout() {}
+    func present(behind other: NativeVideoSurface) {}
     func setHidden(_ hidden: Bool) {}
 }
 
@@ -244,6 +248,7 @@ extension NativeVideoWallpaperWindow: NativeVideoSurface {
     func watchNextLoop(_ handler: @escaping @MainActor () -> Void) -> Bool { player.watchNextLoop(handler) }
     func cancelLoopWatch() { player.cancelLoopWatch() }
     func present() { orderFrontRegardless() }
+    func present(behind other: NativeVideoSurface) { order(.below, relativeTo: other.windowNumber) }
     func setHidden(_ hidden: Bool) {
         if hidden {
             orderOut(nil)

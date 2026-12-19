@@ -6298,6 +6298,9 @@
     "Every %lld days" : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "A cada %lld dias"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "%lld일마다"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "%lld日ごと"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "每 %lld 天"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "每 %lld 天"}}}
     },
+    "Each time a video finishes" : {
+      "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Sempre que um vídeo terminar"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "동영상이 끝날 때마다"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "動画が終わるたび"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "每个视频播完后"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "每部影片播完後"}}}
+    },
     "Each time the Mac is unlocked" : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Sempre que o Mac for desbloqueado"}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "Mac의 잠금을 해제할 때마다"}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "Macのロックを解除するたび"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "每次解锁 Mac 时"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "每次解鎖 Mac 時"}}}
     },
@@ -6333,6 +6336,9 @@
     },
     "Starts counting once wallpapers play." : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "A contagem começa quando os papéis de parede forem reproduzidos."}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "배경화면 재생이 시작되면 시간을 세기 시작합니다."}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "壁紙の再生が始まるとカウントを開始します。"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "壁纸开始播放后开始计时。"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "桌布開始播放後才會開始計時。"}}}
+    },
+    "Changes when the video finishes, while wallpapers are playing." : {
+      "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Troca quando o vídeo termina, enquanto os papéis de parede estão em reprodução."}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "배경화면이 재생 중일 때 동영상이 끝나면 변경됩니다."}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "動画が終わったときに切り替わります（壁紙が再生中の場合）。"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "视频播完时更换（届时壁纸需在播放）。"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "影片播完時更換（若屆時桌布正在播放）。"}}}
     },
     "Changes when you unlock the Mac, while wallpapers are playing." : {
       "localizations" : {"pt-BR" : {"stringUnit" : {"state" : "translated", "value" : "Troca quando você desbloqueia o Mac, enquanto os papéis de parede estão em reprodução."}}, "ko" : {"stringUnit" : {"state" : "translated", "value" : "배경화면이 재생 중일 때 Mac의 잠금을 해제하면 변경됩니다."}}, "ja" : {"stringUnit" : {"state" : "translated", "value" : "Macのロックを解除したときに切り替わります（壁紙が再生中の場合）。"}}, "zh-Hans" : {"stringUnit" : {"state" : "translated", "value" : "解锁 Mac 时更换（届时壁纸需在播放）。"}}, "zh-Hant" : {"stringUnit" : {"state" : "translated", "value" : "解鎖 Mac 時更換（若屆時桌布正在播放）。"}}}

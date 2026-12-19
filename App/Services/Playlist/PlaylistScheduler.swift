@@ -20,6 +20,10 @@ import Foundation
 /// reaches its end and starts over, which the video host reports, so nothing is polled either.
 /// It waits for as long as the display keeps playing that clip, and never longer than
 /// `clipEndLimit(minutes:)`; the store notes the wait (`PlaylistStore.clipWaits`) for the panel.
+///
+/// A rotation set to change each time a video finishes (`PlaylistTrigger.clipEnd`) watches the
+/// clip on screen from the start and changes when it ends, however long it is. Nothing is dated
+/// meanwhile; only a wallpaper with no end to wait for gets a deadline, an interval away.
 @MainActor
 final class PlaylistScheduler {
     /// Runs one switch on `display` through its command slot. `choose` names the wallpaper when
@@ -27,12 +31,12 @@ final class PlaylistScheduler {
     /// nothing was: a newer request replaced this one, or there was nothing to choose.
     typealias Activate = @MainActor (_ display: String, _ choose: @MainActor () -> String?) async throws -> String?
     /// Watches the video `wallpaper` playing on `display` for the end of the pass it is in, and
-    /// calls `ended` once, later, when the clip starts over or stops playing there first (it
-    /// failed, or the display moved on). Answers nil, and never calls `ended`, when the display
-    /// does not play that wallpaper as a video with an end to wait for; otherwise a closure that
-    /// ends the watch without calling it.
+    /// calls `ended` once, later, when the clip finishes it (`finished`) or stops playing there
+    /// first (it failed, or the display moved on). Answers nil, and never calls `ended`, when the
+    /// display does not play that wallpaper as a video with an end to wait for; otherwise a closure
+    /// that ends the watch without calling it.
     typealias WatchClipEnd = @MainActor (
-        _ display: String, _ wallpaper: String, _ ended: @escaping @MainActor () -> Void
+        _ display: String, _ wallpaper: String, _ ended: @escaping @MainActor (_ finished: Bool) -> Void
     ) -> (@MainActor () -> Void)?
 
     private let store: PlaylistStore
@@ -45,6 +49,7 @@ final class PlaylistScheduler {
     private let isRunning: @MainActor (String) -> Bool
     private let isUnseen: @MainActor (String) -> Bool
     private let watchClipEnd: WatchClipEnd
+    private let prepareNext: @MainActor (_ display: String, _ wallpaper: String?) -> Void
     private let activate: Activate
     private let commandRevision: @MainActor (String) -> UInt64
     private let now: @MainActor () -> Date
@@ -97,23 +102,33 @@ final class PlaylistScheduler {
     /// The unlock each display has been dealt with for, so it changes once per unlock.
     private var handledUnlock: [String: UInt64] = [:]
     private var lastUnlock: Date?
-    /// A timed change that fell due while a video played on the display, waiting for the clip to
-    /// reach its end. It belongs to one deadline, one playlist revision and the wallpaper that was
-    /// playing, and lasts only while the display plays: an evaluation that does not find it still
-    /// waiting ends it, so pausing, covering, a new deadline or an edit each drop it.
+    /// A change waiting for the clip on the display to reach its end: a timed one that fell due
+    /// while the video played, or the next one of a rotation that changes when videos finish,
+    /// which has neither a deadline (`due`) nor a limit (`until`). It belongs to one deadline, one
+    /// playlist revision and the wallpaper that was playing, and lasts only while the display
+    /// plays: an evaluation that does not find it still waiting ends it, so pausing, covering, a
+    /// new deadline or an edit each drop it.
     private struct ClipWait {
         let serial: UInt64
-        let due: Date
+        let due: Date?
         let revision: UInt64
         let wallpaper: String
         /// When the change is made anyway.
-        let until: Date
+        let until: Date?
         var cancel: (@MainActor () -> Void)?
         /// The clip reached its end, or stopped playing: the change can be made.
         var ended = false
     }
     private var clipWaits: [String: ClipWait] = [:]
     private var clipWaitSerial: UInt64 = 0
+    /// How many clips in a row stopped on each display before their end, in a rotation that
+    /// changes when videos finish. After `maximumAttempts` the display waits an interval, so a
+    /// playlist of broken videos does not race through them.
+    private var brokenClips: [String: Int] = [:]
+    /// What a rotation that changes when videos finish shows after the video playing now. Chosen
+    /// while that one plays, so it can be opened ahead and follow without a gap, and then shown:
+    /// a shuffle does not draw again. It holds for one video and one playlist revision.
+    private var upcoming: [String: (wallpaper: String, after: String, revision: UInt64)] = [:]
     private var random = SystemRandomNumberGenerator()
     /// Two unlocks closer than this are one: the session reports the lock clearing, and the
     /// unlock notification of a screen saver or a lock screen can follow it.
@@ -144,6 +159,8 @@ final class PlaylistScheduler {
         // Wallpapers play on the display but it is paused only because nobody can see it there.
         isUnseen: @escaping @MainActor (String) -> Bool = { _ in false },
         watchClipEnd: @escaping WatchClipEnd = { _, _, _ in nil },
+        // Opens the wallpaper that follows on a display ahead of time, or with nil lets it go.
+        prepareNext: @escaping @MainActor (String, String?) -> Void = { _, _ in },
         activate: @escaping Activate,
         commandRevision: @escaping @MainActor (String) -> UInt64 = { _ in 0 },
         now: (@MainActor () -> Date)? = nil,
@@ -176,6 +193,7 @@ final class PlaylistScheduler {
         self.isRunning = isRunning
         self.isUnseen = isUnseen
         self.watchClipEnd = watchClipEnd
+        self.prepareNext = prepareNext
         self.activate = activate
         self.commandRevision = commandRevision
         self.now = now ?? { Date() }
@@ -239,6 +257,8 @@ final class PlaylistScheduler {
         lastUnlock = nil
         changedUnseen.removeAll()
         for display in Array(clipWaits.keys) { endClipWait(display) }
+        for display in Array(upcoming.keys) { dropUpcoming(display) }
+        brokenClips.removeAll()
     }
 
     /// The Mac was unlocked. Every display whose rotation waits for that changes to its next
@@ -301,6 +321,13 @@ final class PlaylistScheduler {
         let playlist = store.playlist(for: display)
         if playlist.mode == .rotate, playlist.trigger == .unlock {
             answerUnlock(display)
+            return
+        }
+        if playlist.advancesAtClipEnd {
+            // The choice plays to its own end, or for a whole interval when it has none. Applying
+            // what plays already reports nothing later, so its end is watched again from here.
+            store.schedule(display, at: nil)
+            evaluate()
             return
         }
         guard playlist.hasTimer, let due = store.nextChange[display] else { return }
@@ -377,6 +404,7 @@ final class PlaylistScheduler {
         var earliest: Date?
         // The displays whose due change still waits for their video after this pass.
         var waitingForClip = Set<String>()
+        var preparing = Set<String>()
         for display in displays() {
             guard !recoveringDeletions.contains(display) else { continue }
             let playlist = store.playlist(for: display)
@@ -393,6 +421,17 @@ final class PlaylistScheduler {
                 if let unlock, handledUnlock[display] != unlock.id, running, !inFlight.contains(display) {
                     handledUnlock[display] = unlock.id
                     rotate(display, playlist: playlist, reason: .unlock(unlock.id))
+                }
+            case .rotate where playlist.trigger == .clipEnd:
+                settle(display, nil)
+                switch followClips(on: display, playlist: playlist, running: running, at: date) {
+                case .playing:
+                    waitingForClip.insert(display)
+                    preparing.insert(display)
+                case .until(let next):
+                    earliest = min(earliest ?? next, next)
+                case .settled:
+                    break
                 }
             case .rotate:
                 settle(display, nil)
@@ -435,8 +474,81 @@ final class PlaylistScheduler {
         // A wait this pass did not keep is over: the display stopped playing, is out of sight,
         // got a new deadline or another playlist, or its change is being made.
         for display in Array(clipWaits.keys) where !waitingForClip.contains(display) { endClipWait(display) }
+        // Nothing is kept open for a display that is paused, out of sight or rotates otherwise.
+        for display in Array(upcoming.keys) where !preparing.contains(display) && !inFlight.contains(display) {
+            dropUpcoming(display)
+        }
         warmManifestTagsIfNeeded()
         arm(earliest)
+    }
+
+    /// What a display in a rotation that changes when videos finish does after an evaluation.
+    private enum ClipStep {
+        /// Its clip is watched for its end.
+        case playing
+        /// What it shows has no end, so it changes then.
+        case until(Date)
+        /// Nothing: it does not play, or its change is being made.
+        case settled
+    }
+
+    private func followClips(
+        on display: String, playlist: DisplayPlaylist, running: Bool, at date: Date
+    ) -> ClipStep {
+        guard running, !inFlight.contains(display) else {
+            // A clip nobody sees is paused and carries on later, so nothing changes behind
+            // the windows, and what has no end gets a whole interval once it shows again.
+            if !running, let due = store.nextChange[display], due > date { store.schedule(display, at: nil) }
+            return .settled
+        }
+        if let due = store.nextChange[display], due <= date {
+            brokenClips[display] = nil
+            rotate(display, playlist: playlist, reason: .clipEnd)
+            return .settled
+        }
+        switch clipTurn(on: display, revision: store.revisions[display] ?? 0) {
+        case .playing:
+            chooseUpcoming(display, playlist: playlist)
+            store.schedule(display, at: nil)
+            return .playing
+        case .finished:
+            rotate(display, playlist: playlist, reason: .clipEnd)
+            return .settled
+        case .endless:
+            let next = store.nextChange[display] ?? date.addingTimeInterval(Self.seconds(playlist.interval))
+            store.schedule(display, at: next)
+            return .until(next)
+        }
+    }
+
+    /// Chooses what follows the clip playing on `display`, and again when the playlist's members
+    /// change meanwhile: in order, the choice is always the one that comes next now; shuffled, the
+    /// draw stands while its wallpaper is still a member.
+    private func chooseUpcoming(_ display: String, playlist: DisplayPlaylist) {
+        guard let shown = current(display) else { return }
+        // Its members are known only once their manifests are read, which the change itself does.
+        if playlist.source == .smart, playlist.effectiveSmartQuery.needsManifestMetadata {
+            return dropUpcoming(display)
+        }
+        let revision = store.revisions[display] ?? 0
+        let candidates = availableCandidates(for: playlist, on: display)
+        let chosen = upcoming[display].flatMap {
+            $0.after == shown && $0.revision == revision && candidates.contains($0.wallpaper) ? $0.wallpaper : nil
+        }
+        if playlist.order == .shuffle, chosen != nil { return }
+        guard let pick = PlaylistPlanner.next(
+            after: shown, in: candidates, order: playlist.order,
+            recent: store.recent[display] ?? [], preferHigherRated: playlist.preferHigherRated,
+            ratings: metadata.ratings, using: &random)
+        else { return dropUpcoming(display) }
+        guard pick != chosen else { return }
+        upcoming[display] = (pick, shown, revision)
+        prepareNext(display, pick)
+    }
+
+    private func dropUpcoming(_ display: String) {
+        guard upcoming.removeValue(forKey: display) != nil else { return }
+        prepareNext(display, nil)
     }
 
     /// Until when the change due on `display` waits for the video on screen to finish, or nil
@@ -449,35 +561,64 @@ final class PlaylistScheduler {
         guard playlist.waitsForClipEnd, let shown = current(display) else { return nil }
         if let wait = clipWaits[display], wait.due == due, wait.revision == revision, wait.wallpaper == shown {
             if wait.ended { return nil }
-            guard date < wait.until else {
+            guard let until = wait.until, date < until else {
                 AppLog.info("playlist: the video on display \(display) did not finish within "
                     + "\(Int(Self.clipEndLimit(minutes: playlist.interval) / 60)) min, so it changes now")
                 return nil
             }
-            return wait.until
+            return until
         }
-        endClipWait(display)
-        clipWaitSerial &+= 1
-        let serial = clipWaitSerial
-        guard let cancel = watchClipEnd(display, shown, { [weak self] in self?.clipEnded(on: display, serial: serial) })
-        else { return nil }
         let until = date.addingTimeInterval(Self.clipEndLimit(minutes: playlist.interval))
-        clipWaits[display] = ClipWait(
-            serial: serial, due: due, revision: revision, wallpaper: shown, until: until, cancel: cancel)
+        guard startClipWait(on: display, wallpaper: shown, due: due, revision: revision, until: until) else { return nil }
         // The panel says the change waits for the video instead of naming a deadline that passed.
         store.setClipWait(until, on: display)
         AppLog.info("playlist: display \(display) waits for its video to finish before it changes")
         return until
     }
 
-    /// The clip a due change waits for reached its end, or stopped playing on the display. The
+    /// Watches `wallpaper` on `display` for its end in place of any earlier wait. False when it has
+    /// no end to wait for, or is not playing there yet.
+    private func startClipWait(
+        on display: String, wallpaper: String, due: Date?, revision: UInt64, until: Date?
+    ) -> Bool {
+        endClipWait(display)
+        clipWaitSerial &+= 1
+        let serial = clipWaitSerial
+        guard let cancel = watchClipEnd(display, wallpaper, { [weak self] finished in
+            self?.clipEnded(on: display, serial: serial, finished: finished)
+        }) else { return false }
+        clipWaits[display] = ClipWait(
+            serial: serial, due: due, revision: revision, wallpaper: wallpaper, until: until, cancel: cancel)
+        return true
+    }
+
+    /// Where the wallpaper on a display is in a rotation that changes when videos finish.
+    private enum ClipTurn {
+        case playing, finished
+        /// It has no end to wait for, its file is still being opened, or too many clips broke in a row.
+        case endless
+    }
+
+    private func clipTurn(on display: String, revision: UInt64) -> ClipTurn {
+        guard let shown = current(display) else { return .endless }
+        if let wait = clipWaits[display], wait.due == nil, wait.revision == revision, wait.wallpaper == shown {
+            guard wait.ended else { return .playing }
+            return brokenClips[display, default: 0] < Self.maximumAttempts ? .finished : .endless
+        }
+        return startClipWait(on: display, wallpaper: shown, due: nil, revision: revision, until: nil) ? .playing : .endless
+    }
+
+    /// The clip a change waits for reached its end, or stopped playing on the display. The
     /// change is made at once if the display still plays, through the usual evaluation; a second
     /// report of the same end changes nothing.
-    private func clipEnded(on display: String, serial: UInt64) {
+    private func clipEnded(on display: String, serial: UInt64, finished: Bool) {
         guard var wait = clipWaits[display], wait.serial == serial, !wait.ended else { return }
         wait.ended = true
         wait.cancel = nil
         clipWaits[display] = wait
+        if wait.due == nil {
+            brokenClips[display] = finished ? nil : brokenClips[display, default: 0] + 1
+        }
         AppLog.info("playlist: the video on display \(display) reached its end or stopped playing, so it changes now")
         evaluate()
     }
@@ -514,6 +655,8 @@ final class PlaylistScheduler {
             if (store.revisions[display] ?? 0) == revision {
                 if playlist.hasTimer {
                     store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
+                } else if playlist.advancesAtClipEnd {
+                    store.schedule(display, at: nil)
                 } else if playlist.mode == .dayNight {
                     let period = PlaylistPlanner.phase(at: now(), dayStart: playlist.dayStart,
                         nightStart: playlist.nightStart, calendar: calendar).until
@@ -616,6 +759,10 @@ final class PlaylistScheduler {
         // This is the change a wait for the video was holding back, or one asked for instead.
         endClipWait(display)
         inFlight.insert(display)
+        // A playlist just applied is due at once, and stays so until its first change has its turn.
+        let justApplied = playlist.advancesAtClipEnd && store.nextChange[display] == .distantPast
+        // What comes next is watched for its own end, or dated afresh when it has none.
+        if playlist.advancesAtClipEnd { store.schedule(display, at: nil) }
         Task {
             var attempted = false
             defer {
@@ -639,6 +786,10 @@ final class PlaylistScheduler {
                     // Otherwise its next attempt would depend on an unrelated notification.
                     store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
                 } else {
+                    if justApplied, !attempted, !isRunning(display),
+                       (store.revisions[display] ?? 0) == revision, store.holds[display] == nil {
+                        store.schedule(display, at: .distantPast)
+                    }
                     evaluate()
                 }
             }
@@ -665,11 +816,16 @@ final class PlaylistScheduler {
                         // Resolve membership when the command runs, not when its timer fired.
                         let latest = store.playlist(for: display)
                         candidates = self.availableCandidates(for: latest, on: display).filter { !tried.contains($0) }
-                        selected = PlaylistPlanner.next(
-                            after: current(display), in: candidates, order: latest.order,
-                            recent: store.recent[display] ?? [],
-                            preferHigherRated: latest.preferHigherRated, ratings: metadata.ratings,
-                            using: &random)
+                        if latest.order == .shuffle, let next = upcoming[display], next.revision == revision,
+                           next.after == current(display), candidates.contains(next.wallpaper) {
+                            selected = next.wallpaper
+                        } else {
+                            selected = PlaylistPlanner.next(
+                                after: current(display), in: candidates, order: latest.order,
+                                recent: store.recent[display] ?? [],
+                                preferHigherRated: latest.preferHigherRated, ratings: metadata.ratings,
+                                using: &random)
+                        }
                         selectedOutOfSight = !isRunning(display) && isUnseen(display)
                         command = commandRevision(display)
                         attempted = attempted || selected != nil

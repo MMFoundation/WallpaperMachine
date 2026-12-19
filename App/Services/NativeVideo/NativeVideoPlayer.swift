@@ -157,6 +157,13 @@ final class NativeVideoPlayer {
     private var loopCountObservation: NSKeyValueObservation?
     /// Tells a report on its way to the main actor for a watch that was replaced meanwhile.
     private var loopWatchSerial: UInt64 = 0
+    /// A watched pass ended and the clip stands on its last frame. Looping on at once would show
+    /// the clip's opening again before the wallpaper that replaces it is up.
+    private var heldAtEnd = false
+    private var holdExpiry: Task<Void, Never>?
+    private var passEndObserver: NSObjectProtocol?
+    /// The longest a clip stands on its last frame when nothing replaces it or watches it again.
+    static let holdLimit: Duration = .seconds(2)
     /// Reported when the clip keeps playing without its audio, with the
     /// failure that caused it, so the host can log it against its load.
     var onAudioDropped: (@MainActor (String) -> Void)?
@@ -364,6 +371,8 @@ final class NativeVideoPlayer {
             }
         }
         spanLayers[displayID] = binding
+        startOver()
+        if !loopWatches.isEmpty { observeLoopCount() }
         if let slice = spanSlice(for: displayID) {
             applySpanSlice(slice, to: spanLayer, container: view, backingScale: scale)
         }
@@ -620,9 +629,10 @@ final class NativeVideoPlayer {
         applyPlaybackState()
     }
 
-    /// Calls `handler` once, when the looper next starts the clip over: the end of the pass
-    /// playing now, or, for a clip still loading or being rebuilt, the end of its first pass.
-    /// False for a player that is stopped, has failed or was never loaded.
+    /// Calls `handler` once, at the end of the pass playing now, or, for a clip still loading or
+    /// being rebuilt, the end of its first pass. The clip then stands on its last frame until it
+    /// is replaced or watched again, `holdLimit` at most, and loops on; one that spans displays
+    /// loops on at once. False for a player that is stopped, has failed or was never loaded.
     func watchNextLoop(_ handler: @escaping @MainActor () -> Void) -> Bool {
         watchNextLoop(for: .primary, handler)
     }
@@ -645,21 +655,32 @@ final class NativeVideoPlayer {
         guard !stopped, !failureReported, mediaURL != nil else { return false }
         loopWatchSerial &+= 1
         loopWatches[key] = (loopWatchSerial, handler)
+        startOver()
         observeLoopCount()
         return true
     }
 
     private func cancelLoopWatch(for key: LoopWatchKey) {
         loopWatches.removeValue(forKey: key)
-        if loopWatches.isEmpty { loopCountObservation = nil }
+        if loopWatches.isEmpty { observeLoopCount() }
     }
 
-    /// Follows the count of the looper playing now, for any active watches. `AVPlayerLooper` raises
-    /// it each time it starts the item again, and says so through key-value observing, so nothing
-    /// is sampled.
+    /// Arms the end of the pass for any active watches: the player stops there, and the item says
+    /// it played to its end. A picture shared by several displays is not stopped for one of them;
+    /// there the count of the looper is followed, which `AVPlayerLooper` raises each time it starts
+    /// the item again. Both are reported to us, so nothing is sampled.
     private func observeLoopCount() {
         loopCountObservation = nil
-        guard !loopWatches.isEmpty, let looper else { return }
+        guard !loopWatches.isEmpty, let looper else {
+            player.actionAtItemEnd = .advance
+            return
+        }
+        if spanLayers.isEmpty {
+            observePassEnd()
+            player.actionAtItemEnd = .pause
+            return
+        }
+        player.actionAtItemEnd = .advance
         let start = looper.loopCount
         let identity = ObjectIdentifier(looper)
         loopCountObservation = looper.observe(\.loopCount, options: [.new]) { [weak self] looper, _ in
@@ -670,6 +691,67 @@ final class NativeVideoPlayer {
 
     private func loopStartedOver(_ identity: ObjectIdentifier) {
         guard !stopped, let looper, ObjectIdentifier(looper) == identity, !loopWatches.isEmpty else { return }
+        reportPassEnd()
+    }
+
+    /// `AVPlayerLooper` sets the player to advance once it is ready, which undoes a stop asked for
+    /// while the clip was still loading.
+    private func keepPassEndArmed() {
+        guard !stopped, looper != nil, !heldAtEnd, !loopWatches.isEmpty, spanLayers.isEmpty,
+              player.actionAtItemEnd != .pause else { return }
+        player.actionAtItemEnd = .pause
+    }
+
+    /// Kept until the item is released: a watch cancelled just as the player stopped leaves it
+    /// standing at the end, and this is what sets it going again.
+    private func observePassEnd() {
+        guard passEndObserver == nil else { return }
+        passEndObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let item = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init) else { return }
+            MainActor.assumeIsolated { self?.passEnded(item) }
+        }
+    }
+
+    private func passEnded(_ item: ObjectIdentifier) {
+        guard !stopped, let looper,
+              looper.loopingPlayerItems.contains(where: { ObjectIdentifier($0) == item }) else { return }
+        guard player.rate == 0, player.currentItem.map(ObjectIdentifier.init) == item else {
+            // It looped on. That is the end a watch waits for only when the player was not told
+            // to stop there; otherwise this pass ended before the watch was set.
+            if spanLayers.isEmpty, !loopWatches.isEmpty, player.actionAtItemEnd != .pause { reportPassEnd() }
+            return
+        }
+        heldAtEnd = true
+        guard !loopWatches.isEmpty else { return startOver() }
+        holdExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: Self.holdLimit) } catch { return }
+            // A clip paused meanwhile starts over when it plays again.
+            guard let self, !self.userPaused, !self.presentationSuspended else { return }
+            self.startOver()
+        }
+        reportPassEnd()
+    }
+
+    /// Ends the hold on the last frame by playing the clip from its start, as the loop would have.
+    private func startOver() {
+        guard heldAtEnd else { return }
+        endHold()
+        guard !stopped, looper != nil else { return }
+        player.actionAtItemEnd = .advance
+        player.advanceToNextItem()
+        if !userPaused, !presentationSuspended { player.play() }
+        if !loopWatches.isEmpty { observeLoopCount() }
+    }
+
+    private func endHold() {
+        heldAtEnd = false
+        holdExpiry?.cancel()
+        holdExpiry = nil
+    }
+
+    private func reportPassEnd() {
         let snapshot = loopWatches
         loopCountObservation = nil
         for (key, entry) in snapshot {
@@ -692,6 +774,9 @@ final class NativeVideoPlayer {
         observedItem = nil
         // A watch for the next loop carries over to the looper that replaces this one.
         loopCountObservation = nil
+        endHold()
+        if let passEndObserver { NotificationCenter.default.removeObserver(passEndObserver) }
+        passEndObserver = nil
         // A check in flight describes the item that is going away, unless it is
         // the check that is replacing it.
         if cancellingCheck { supervisor.cancel() }
@@ -744,6 +829,9 @@ final class NativeVideoPlayer {
             },
             player.observe(\.currentItem, options: [.initial, .new]) { [weak self] player, _ in
                 MainActor.assumeIsolated { self?.followCurrentItem(player.currentItem) }
+            },
+            player.observe(\.actionAtItemEnd, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.keepPassEndArmed() }
             },
         ]
     }
@@ -1078,7 +1166,9 @@ final class NativeVideoPlayer {
         applyPlaybackState()
     }
 
-    var isPlaying: Bool { player.rate > 0 }
+    /// A clip standing on its last frame for a change about to be made counts as playing.
+    var isPlaying: Bool { player.rate > 0 || (heldAtEnd && !userPaused && !presentationSuspended) }
+    var isHeldAtEndForTest: Bool { heldAtEnd }
 
     /// Queued item count, as the system actually reports it.
     ///
@@ -1245,7 +1335,14 @@ final class NativeVideoPlayer {
         } else {
             let paused = pausedSince.map { now() - $0 }
             pausedSince = nil
-            player.play()
+            if heldAtEnd {
+                // The host applies the state again while it makes the change the clip is held for;
+                // only a clip that was paused meanwhile starts over.
+                guard paused != nil else { return }
+                startOver()
+            } else {
+                player.play()
+            }
             // The decoder can be reclaimed while nothing is playing, and
             // `play()` does not say whether the clip has one again. A long
             // enough pause earns a look at whether pictures come out.
@@ -1270,7 +1367,7 @@ extension NativeVideoPlayer: NativeVideoHealthTarget {
     /// own rebuild is followed by a look at the new item, and `liveSample`
     /// has nothing to show until it exists.
     var isEligibleForCheck: Bool {
-        !stopped && !userPaused && !presentationSuspended && hasShownFrame
+        !stopped && !userPaused && !presentationSuspended && hasShownFrame && !heldAtEnd
     }
 
     /// One look at the pipeline: where the clock is, and whether the playing
@@ -1315,7 +1412,7 @@ extension NativeVideoPlayer: NativeVideoHealthTarget {
     /// player the system left paused. Never starts a clip the user paused or a
     /// display that is hidden.
     func kickPlayback() {
-        guard !stopped, !userPaused, !presentationSuspended, rebuild == nil,
+        guard !stopped, !userPaused, !presentationSuspended, !heldAtEnd, rebuild == nil,
             player.currentItem != nil
         else { return }
         counters.record(.nativeVideoPlaybackKick, for: surface)

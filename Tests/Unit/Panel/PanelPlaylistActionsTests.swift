@@ -123,6 +123,31 @@ final class PanelPlaylistActionsTests: PanelTestCase {
       "a typed number equal to a menu time reads as that time again")
   }
 
+  func testChangingWhenVideosFinishIsStoredAndNamesADateOnlyWhenThereIsOne() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    try await controller.editPlaylist(.mode(.rotate), display: "primary")
+    try await controller.editPlaylist(.interval(.clipEnd), display: "primary")
+    XCTAssertEqual(PlaylistStore(defaults: panel.defaults).playlist(for: "primary").trigger, .clipEnd)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").interval, 30, "kept for wallpapers with no end")
+    panel.playlists.schedule("primary", at: nil)
+    XCTAssertEqual(
+      controller.playlistState(for: "primary").nextNote,
+      L("Changes when the video finishes, while wallpapers are playing."))
+
+    // Applied while paused: due at once, but it has no time to name.
+    panel.playlists.schedule("primary", at: .distantPast)
+    let pending = controller.playlistState(for: "primary")
+    XCTAssertEqual(pending.nextNote, L("Changes when the video finishes, while wallpapers are playing."))
+    XCTAssertNil(pending.nextChangeText(locale: PanelLocale.shared.locale))
+
+    let next = Date().addingTimeInterval(30 * 60)
+    panel.playlists.schedule("primary", at: next)
+    let note = controller.playlistState(for: "primary").nextNote
+    XCTAssertTrue(note.contains(PlaylistState.changeTime(next, locale: PanelLocale.shared.locale)), note)
+  }
+
   func testTheUnlockTriggerIsStoredAndATimeBringsTheTimerBack() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

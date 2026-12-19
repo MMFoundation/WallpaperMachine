@@ -321,6 +321,8 @@ extension PanelController {
       playlists.update(display) { $0.order = order }
     case .interval(.unlock):
       playlists.update(display) { $0.trigger = .unlock }
+    case .interval(.clipEnd):
+      playlists.update(display) { $0.trigger = .clipEnd }
     case .interval(.preset(let minutes)), .interval(.custom(let minutes)):
       // Choosing a time is choosing to change on a timer again.
       playlists.update(display) {
