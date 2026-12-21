@@ -142,8 +142,11 @@ Shared effect targets that span multiple sorted objects keep bounded storage for
 possible overlap, and ordered dependencies can require additional render batches.
 Per-object temporary targets still share images when their lifetimes permit it.
 
-The model reader accepts `MDLV0004` alongside versions 13–23. Version 4 uses the
-file header's vertex layout for every mesh. Older material passes can also map a
+The model reader accepts `MDLV0004`, versions 13–23 and `MDLV0026`. Version 4 uses the
+file header's vertex layout for every mesh. Version 26 puppets can carry `MDLA0007`
+animations. The reader handles the empty per-animation extension and zero padding
+at the end of the block. An unknown extension leaves the puppet in its bind pose
+and the reader resumes at the next block. Older material passes can also map a
 project property to a shader parameter with `usershadervalues` (property name →
 material alias). These bindings follow property edits just like the `user` field
 of `constantshadervalues`; explicit bindings, scripts and animations take priority.
