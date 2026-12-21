@@ -341,23 +341,26 @@ impl<'a> Rewriter<'a> {
         }
     }
 
+    fn fragment_builtin(&mut self, name: &str) -> Option<&str> {
+        let (replacement, used) = match name {
+            "gl_FragColor" => (self.cx.frag_out.as_deref()?, &mut self.found.used_frag_color),
+            "gl_Position" => (self.cx.frag_position.as_deref()?, &mut self.found.used_frag_position),
+            _ => return None,
+        };
+        *used = true;
+        Some(replacement)
+    }
+
     fn read_ident(&mut self, e: &mut Expr) {
         let ExprKind::Ident(n) = &e.kind else { return };
         if self.is_local(n) {
             return;
         }
         let span = e.span.clone();
-        if n == "gl_Position" && let Some(position) = &self.cx.frag_position {
-            self.found.used_frag_position = true;
-            *e = ident(position, &span);
+        if let Some(name) = self.fragment_builtin(n) {
+            *e = ident(name, &span);
             return;
         }
-        if self.cx.kind == StageKind::Fragment && n == "gl_FragColor"
-            && let Some(out) = &self.cx.frag_out {
-                self.found.used_frag_color = true;
-                *e = ident(out, &span);
-                return;
-            }
         if let Some(tex) = self.cx.textures.get(n) {
             if let Some(slot) = tex.plane {
                 self.refuse(slot, "the texture is used other than as the first argument of a plain sample");

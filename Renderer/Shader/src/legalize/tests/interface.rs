@@ -264,6 +264,15 @@ fn a_shadowed_fragment_position_does_not_add_a_pixel_input() {
 }
 
 #[test]
+fn a_global_fragment_position_keeps_its_declared_value() {
+    let f = "vec4 gl_Position = vec4(0.25, 0.5, 0.75, 1.0);
+             void main() { gl_FragColor = gl_Position; }";
+    let text = frag(f);
+    assert!(text.contains("_we_FragColor = gl_Position;"), "{text}");
+    assert!(!compile_frag(f).msl.contains("[[position]]"));
+}
+
+#[test]
 fn the_fragment_colour_output_exists_only_when_referenced() {
     let t = frag("varying vec4 v;\nvoid main() { gl_FragColor = v; }");
     assert!(t.contains("layout(location = 0) out vec4 _we_FragColor;") && t.contains("_we_FragColor = v;") && !t.contains("gl_FragColor"), "{t}");

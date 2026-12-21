@@ -70,6 +70,29 @@ fn fresh(base: &str, taken: &mut HashSet<String>) -> String {
     name
 }
 
+fn fragment_position_name(decls: &StageDecls, taken: &mut HashSet<String>) -> Option<String> {
+    // The dialect pass drops stage-qualified restatements but keeps user globals.
+    if !taken.contains("gl_Position") || decls.top_names.contains("gl_Position") {
+        return None;
+    }
+    // A vertex shader supplied as a fragment must still fail validation.
+    let has_color_output = taken.contains("gl_FragColor") || !decls.outputs.is_empty();
+    has_color_output.then(|| fresh("_we_FragPosition", taken))
+}
+
+fn prepend_main(module: &mut Module, prelude: Vec<String>) {
+    if prelude.is_empty() {
+        return;
+    }
+    let main = module.items.iter_mut().find_map(|item| match item {
+        Item::Function(f) if f.name == "main" => f.body.as_mut(),
+        _ => None,
+    });
+    if let Some(body) = main {
+        body.splice(0..0, prelude.into_iter().map(Stmt::Directive));
+    }
+}
+
 pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError> {
     let StageInput { kind, mut module, decls, interface, members, bindings, plane_slots, text } = input;
     let mut taken = identifiers_of(&module_to_string(&module));
@@ -113,10 +136,7 @@ pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError>
     }
     if kind == StageKind::Fragment {
         cx.frag_out = Some(fresh("_we_FragColor", &mut taken));
-        // A vertex shader supplied as a fragment must still fail validation.
-        if taken.contains("gl_Position") && (taken.contains("gl_FragColor") || !decls.outputs.is_empty()) {
-            cx.frag_position = Some(fresh("_we_FragPosition", &mut taken));
-        }
+        cx.frag_position = fragment_position_name(decls, &mut taken);
     }
     let mut converts: HashMap<u8, String> = HashMap::new();
     for &slot in plane_slots {
@@ -187,16 +207,7 @@ pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError>
         head.push_str(&format!("vec4 {position};\n"));
         prelude.push(format!("{position} = gl_FragCoord;"));
     }
-    if !prelude.is_empty() {
-        for item in rest.items.iter_mut() {
-            if let Item::Function(f) = item
-                && f.name == "main"
-                && let Some(body) = &mut f.body {
-                    body.splice(0..0, prelude.into_iter().map(Stmt::Directive));
-                    break;
-                }
-        }
-    }
+    prepend_main(&mut rest, prelude);
 
     let mut out = String::from(HEADER);
     out.push('\n');
