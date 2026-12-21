@@ -199,7 +199,6 @@ PhysicsMatrix StepBonePhysics(const WPPuppet::BoneSimulation& sim, BonePhysicsSt
 
     const V3 origin { current[12], current[13], current[14] };
     const V3 prev_origin { previous[12], previous[13], previous[14] };
-    const V3 tp = Of(sim.tip);
     V3       x  = state.offset;
     V3       e  = state.angles;
     Q        q { state.rotation_velocity[0], state.rotation_velocity[1], state.rotation_velocity[2],
@@ -207,22 +206,31 @@ PhysicsMatrix StepBonePhysics(const WPPuppet::BoneSimulation& sim, BonePhysicsSt
     V3       vel = state.velocity;
     const bool turn = (sim.flags & S::kRotation) != 0, move = (sim.flags & S::kTranslation) != 0;
 
-    // Where the tip was last step, seen from this step's animated bone, and where it is now.
-    const V3 prev_tip  = Apply(inv, Sub(Add(Apply(Linear(previous), tp), prev_origin), origin));
-    const V3 prev_dir  = Normalized(prev_tip);
-    const V3 turned_tp = Apply(MatrixOf(e), tp);
-    V3       tip       = Add(turned_tp, Apply(inv, x));
-    if ((sim.flags & S::kGravity) != 0) {
-        const V3 g = Scale(Apply(inv, Of(sim.gravity)), sim.mass * layer_scale);
-        const V3 n = Normalized(turned_tp);
-        tip        = Sub(tip, Sub(g, Scale(n, Dot(g, n))));
-        if (move) vel = Add(vel, Scale(Of(sim.gravity), sim.mass * dt * 1000.0));
+    if (move && (sim.flags & S::kGravity) != 0) {
+        vel = Add(vel, Scale(Of(sim.gravity), sim.mass * dt * 1000.0));
     }
-    const double moved   = std::min(Length(Sub(tip, prev_tip)), 900.0 * dt);
-    const V3     now_dir = Normalized(tip);
-    // A tip the bone has none of (tp 0) gives no direction to turn by.
-    const Q      back    = Dot(now_dir, now_dir) > 0.0 && Dot(prev_dir, prev_dir) > 0.0 ? Rotation(now_dir, prev_dir) : Q {};
-    const double inertia = std::min(moved * sim.rot_inertia * kDegToRad, 1.0);
+    // Only turning bones need the tip direction and the initial rotation.
+    const M3 orientation = turn ? MatrixOf(e) : M3 {};
+    if (turn) {
+        const V3 tp = Of(sim.tip);
+        // Where the tip was last step, seen from this step's animated bone, and where it is now.
+        const V3 prev_tip  = Apply(inv, Sub(Add(Apply(Linear(previous), tp), prev_origin), origin));
+        const V3 prev_dir  = Normalized(prev_tip);
+        const V3 turned_tp = Apply(orientation, tp);
+        V3       tip       = Add(turned_tp, Apply(inv, x));
+        if ((sim.flags & S::kGravity) != 0) {
+            const V3 g = Scale(Apply(inv, Of(sim.gravity)), sim.mass * layer_scale);
+            const V3 n = Normalized(turned_tp);
+            tip        = Sub(tip, Sub(g, Scale(n, Dot(g, n))));
+        }
+        const double moved   = std::min(Length(Sub(tip, prev_tip)), 900.0 * dt);
+        const V3     now_dir = Normalized(tip);
+        // A zero-length tip has no direction to turn by.
+        const Q back = Dot(now_dir, now_dir) > 0.0 && Dot(prev_dir, prev_dir) > 0.0
+                           ? Rotation(now_dir, prev_dir) : Q {};
+        const double inertia = std::min(moved * sim.rot_inertia * kDegToRad, 1.0);
+        q = Mul(q, Slerp({}, back, inertia));
+    }
     const double friction_turn = std::min(dt * sim.rot_friction, 1.0);
     const double friction_move = std::min(dt * sim.trans_friction, 1.0);
     const double steps         = std::min(dt * kStepRate, 1.0);
@@ -230,9 +238,8 @@ PhysicsMatrix StepBonePhysics(const WPPuppet::BoneSimulation& sim, BonePhysicsSt
 
     if ((sim.flags & S::kRigid) != 0) {
         if (turn) {
-            q = Mul(q, Slerp({}, back, inertia));
             if ((sim.flags & S::kTorqueLimit) != 0) q = LimitTurn(q, sim.torque_max);
-            e = AnglesOf(Mul(MatrixOf(Slerp({}, q, steps)), MatrixOf(e)));
+            e = AnglesOf(Mul(MatrixOf(Slerp({}, q, steps)), orientation));
             if ((sim.flags & S::kAngleLimit) != 0) LimitAngles(sim, e, q);
             for (int i = 0; i < 3; i++)
                 if ((sim.flags & hold_turn[i]) != 0) e[i] = 0.0;
@@ -245,20 +252,25 @@ PhysicsMatrix StepBonePhysics(const WPPuppet::BoneSimulation& sim, BonePhysicsSt
         }
     } else if ((sim.flags & S::kSpring) != 0) {
         if (turn) {
-            q = Mul(q, Slerp({}, back, inertia));
             const double pull = std::min(sim.rot_stiffness * kDegToRad * dt, 1.0);
             q = Mul(q, Slerp({}, FromAngles(Scale(e, -1.0)), pull));
             if ((sim.flags & S::kTorqueLimit) != 0) q = LimitTurn(q, sim.torque_max);
-            e = AnglesOf(Mul(MatrixOf(Slerp({}, q, steps)), MatrixOf(e)));
+            e = AnglesOf(Mul(MatrixOf(Slerp({}, q, steps)), orientation));
             for (int i = 0; i < 3; i++) e[i] = (sim.flags & hold_turn[i]) != 0 ? 0.0 : Wrap(e[i]);
             if ((sim.flags & S::kAngleLimit) != 0) LimitAngles(sim, e, q);
             q = Slerp(q, {}, friction_turn);
         }
         if (move) {
-            const V3 rest = Sub(x, Scale(Sub(Add(x, origin), prev_origin), sim.trans_inertia));
-            const V3 v1   = Sub(vel, Scale(rest, dt * sim.trans_stiffness));
-            x             = HoldAndCap(sim, Add(rest, Scale(v1, dt)), a, layer_scale);
-            vel           = Sub(v1, Scale(v1, friction_move));
+            const V3     rest = Sub(x, Scale(Sub(Add(x, origin), prev_origin), sim.trans_inertia));
+            const double pull = dt * sim.trans_stiffness;
+            V3           v1   = Sub(vel, Scale(rest, pull));
+            // With friction applied after the move, the spring alternates without
+            // settling at k*dt² = 4 - 2*friction and grows beyond it. Only for
+            // those long steps, solve the pull at the new position (implicit Euler).
+            const double strength = dt * pull;
+            if (strength >= 4.0 - 2.0 * friction_move) v1 = Scale(v1, 1.0 / (1.0 + strength));
+            x   = HoldAndCap(sim, Add(rest, Scale(v1, dt)), a, layer_scale);
+            vel = Sub(v1, Scale(v1, friction_move));
         }
     }
 
@@ -277,10 +289,12 @@ PhysicsMatrix StepBonePhysics(const WPPuppet::BoneSimulation& sim, BonePhysicsSt
     }
 
     // 0x140202449: the model matrix is multiplied by [R(angles) | inverse(A) * offset].
-    const M3 r   = MatrixOf(state.angles);
+    if (turn || state.angles != V3 {}) {
+        const M3 r = MatrixOf(state.angles);
+        for (int c = 0; c < 3; c++)
+            for (int row = 0; row < 3; row++) out[c * 4 + row] = r[c * 3 + row];
+    }
     const V3 off = Apply(inv, state.offset);
-    for (int c = 0; c < 3; c++)
-        for (int row = 0; row < 3; row++) out[c * 4 + row] = r[c * 3 + row];
     for (int row = 0; row < 3; row++) out[12 + row] = off[row];
     return out;
 }

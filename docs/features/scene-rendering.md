@@ -892,10 +892,11 @@ in stack order over the reference pose, a whole layer replacing what is below it
 partial one lerped toward (rotations as a normalised lerp), an additive one adding its
 weighted offset from the reference, and a bone outside a clip keeping the value below
 it. A puppet whose first mesh is flagged for per-bone alpha (flag-word bit 4) is drawn with
-`SKINNING_ALPHA`: each bone's alpha starts at 1 every frame and every layer pulls it toward its
-clip's per-bone curve by its weight, and the author's shader fades the bone's vertices by it
-(`g_BonesAlpha`). A clip can play another clip's frames from a start frame on (an MDLA clip
-record). A 3D model with `rootmotion` set whose clip carries root-motion bits keeps its root bone
+`SKINNING_ALPHA`: each bone starts opaque every frame. An additive layer applies the weighted
+difference from opaque. A non-additive layer blends the alpha below it toward its curve,
+so it can reveal a bone that an earlier clip hid. The shader fades the bone's vertices
+with the result (`g_BonesAlpha`). A clip can play another clip's frames from a start frame on
+(an MDLA clip record). A 3D model with `rootmotion` set whose clip carries root-motion bits keeps its root bone
 where the clip starts on the locked axes, takes the clip's turn about y out of the root, and moves
 the model layer itself by what the root would have moved: its origin by the model's world matrix
 times the distance, its yaw by the turn, weighted by the layer and by what the layers above leave of
@@ -910,6 +911,9 @@ pose: in the layer's world space, starting from where the bone was drawn last fr
 where it was by the inertia setting, a spring pulls the turn and the offset back to the animated pose,
 friction damps the velocity, held axes, angle limits, the turn rate limit and the offset cap apply, and
 gravity pulls when it is on; the bone's model matrix takes the result and the bones below follow.
+If a long frame would make a translation spring oscillate without settling or grow unstable,
+the solver uses implicit Euler for that step. This keeps stiff springs attached to moving
+layers at low frame rates without running extra simulation steps.
 `applyBonePhysicsImpulse` adds to a simulating bone's velocity (world units a second) and turns its
 angular velocity by degrees; `resetBonePhysicsSimulation` puts its state back at rest. A script that
 drags a bone with `setBoneTransform` leaves it where the simulation starts next frame, so it springs

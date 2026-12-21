@@ -873,8 +873,7 @@ TEST(PuppetAnchoring, CentroidOffsetAppliesOnlyToWorldAnchoredRoots) {
     }
 }
 
-// D5.2 (0x1401FDF90): a SKINNING_ALPHA puppet's per-bone alpha starts at 1 and each layer pulls
-// it toward its clip's curve value v by (v - 1) * weight, the curve sampled like the bone track.
+// A SKINNING_ALPHA puppet starts opaque and samples the alpha curve like the bone track.
 namespace
 {
 std::shared_ptr<WPPuppet> fadingPuppet(bool flag_track_off = false) {
@@ -900,6 +899,45 @@ TEST(PuppetPose, APartialLayerPullsBoneAlphaByItsWeight) {
     pose(layer, 1.0);
     ASSERT_EQ(layer.boneAlpha().size(), 1u);
     EXPECT_NEAR(layer.boneAlpha()[0], 0.5f, 1e-6f); // 1 + (0 - 1) * 0.5
+}
+
+TEST(PuppetPose, ReplayingAnAbsoluteLayerCanRevealABoneHiddenByAFinishedClip) {
+    auto layer = layerOf(fadingPuppet(), { layerSpec(1, true) });
+    ASSERT_EQ(layer.createLayer(fading(false, false), {}, false), 1);
+    pose(layer, 0.0);
+    pose(layer, 1.0);
+    ASSERT_EQ(layer.boneAlpha().size(), 1u);
+    ASSERT_FLOAT_EQ(layer.boneAlpha()[0], 0.0f);
+
+    // A script replays just the upper copy. The authored clip holds its last frame.
+    ASSERT_TRUE(layer.stop(1));
+    ASSERT_TRUE(layer.play(1));
+    pose(layer, 1.0);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 1.0f);
+    pose(layer, 1.5);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.5f);
+    pose(layer, 2.0);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.0f);
+}
+
+TEST(PuppetPose, BoneAlphaBlendsFromTheLowerPoseOnlyForAbsoluteLayers) {
+    auto layer = layerOf(fadingPuppet(), { layerSpec(1, true), layerSpec(1, false, 0.5) });
+    pose(layer, 0.0);
+    ASSERT_TRUE(layer.setFrame(0, 0.75));
+    ASSERT_TRUE(layer.setFrame(1, 0.25));
+    pose(layer, 0.0);
+    ASSERT_EQ(layer.boneAlpha().size(), 1u);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.5f); // halfway from 0.25 to 0.75
+    ASSERT_TRUE(layer.setAdditive(1, true));
+    pose(layer, 0.0);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.25f); // additive cannot brighten
+    ASSERT_TRUE(layer.setFrame(0, 0.25));
+    ASSERT_TRUE(layer.setFrame(1, 0.75));
+    pose(layer, 0.0);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.375f); // 0.75 + (0.25 - 1) * 0.5
+    ASSERT_TRUE(layer.setAdditive(1, false));
+    pose(layer, 0.0);
+    EXPECT_FLOAT_EQ(layer.boneAlpha()[0], 0.5f);
 }
 
 TEST(PuppetPose, AFlaggedOffTrackKeepsItsBoneOpaque) {
@@ -1075,6 +1113,41 @@ TEST(PuppetPhysics, TranslationSpringSettlesBackAfterAnImpulse) {
     EXPECT_NEAR(originX(layer), 100.0 / 60.0, 1e-4);
     stepTo(layer, t, 10.0);
     EXPECT_LT(std::fabs(originX(layer)), 1e-3f);
+}
+
+TEST(PuppetPhysics, AStiffSpringSettlesAfterItsParentMovesAtLowFrameRates) {
+    auto sim = translationSpring(300.0f, 50.0f);
+    sim.trans_inertia = 0.7f;
+    sim.trans_max = 200.0f;
+    for (const double dt : { 0.1, 0.2 }) {
+        SCOPED_TRACE(dt);
+        auto layer = layerOf(simulatedPuppet(sim), { layerSpec() });
+        layer.genFrame(0);
+        linalg::Matrix4d world = linalg::Matrix4d::Identity();
+        world(0, 3) = 4;
+        layer.setLayerWorld(world);
+        layer.genFrame(dt);
+        EXPECT_LT(originX(layer), 0.0f) << "the bone should lag behind the moving parent";
+        for (int step = 2; step <= 12; ++step) layer.genFrame(step * dt);
+        EXPECT_NEAR(originX(layer), 0.0f, 1e-3f) << "the stationary parent must not pump the spring";
+    }
+}
+
+TEST(PuppetPhysics, ATranslationOnlySpringStillReceivesGravityOnLongAndShortSteps) {
+    auto sim = translationSpring(300.0f, 50.0f);
+    sim.flags |= Sim::kGravity;
+    sim.mass = 1.0f;
+    sim.gravity = Vector3f(0, -1, 0);
+    for (const double dt : { 1.0 / 60.0, 0.1 }) {
+        SCOPED_TRACE(dt);
+        auto layer = layerOf(simulatedPuppet(sim), { layerSpec() });
+        layer.genFrame(0);
+        const auto frame = layer.genFrame(dt);
+        ASSERT_EQ(frame.size(), 1u);
+        EXPECT_TRUE(frame[0].linear().isIdentity());
+        const double freeFall = -1000.0 * dt * dt;
+        EXPECT_NEAR(frame[0].translation().y(), dt == 0.1 ? freeFall / 4.0 : freeFall, 1e-5);
+    }
 }
 
 TEST(PuppetPhysics, ASecondEvaluationAtTheSameTimeDoesNotStep) {

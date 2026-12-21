@@ -673,9 +673,8 @@ void WPPuppet::evaluatePose(const WPPuppetLayer& pose_layer,
     }
 
     if (bone_alpha) {
-        // 0x1401FDF90: the skeleton's +616 array starts at 1 every evaluation, then each layer
-        // pulls a bone toward its curve's value v by (v - 1) * weight, never past v or the
-        // value below (a bone whose track is flagged off, flags & 3 == 1, keeps it).
+        // Each bone starts opaque. An additive layer offsets the opaque rest pose,
+        // while an absolute layer blends from the current alpha and can reveal a bone.
         state.m_bone_alpha.assign(bones.size(), 1.0f);
         for (usize k = 0; k < layer_count; k++) {
             const auto& layer = state.m_layers[k];
@@ -693,8 +692,9 @@ void WPPuppet::evaluatePose(const WPPuppetLayer& pose_layer,
                                  (values[static_cast<usize>(ib)] - values[static_cast<usize>(ia)]) * t;
                 if (! std::isfinite(v)) continue;
                 const double p = state.m_bone_alpha[b];
+                const double reference = layer.anim_layer.additive ? 1.0 : p;
                 state.m_bone_alpha[b] = static_cast<float>(
-                    std::clamp(p + (v - 1.0) * layer.blend, std::min(p, v), std::max(p, v)));
+                    std::clamp(p + (v - reference) * layer.blend, std::min(p, v), std::max(p, v)));
             }
         }
     }
