@@ -366,7 +366,9 @@ public:
     void          RegisterLayerAssetFactory(std::string template_path, LayerAssetFactory factory);
     // Called synchronously on a registry miss. The loader registers the requested
     // normalized template without attaching a drawable source to the scene graph.
-    void          SetLayerTemplateLoader(std::function<bool(std::string_view)> loader);
+    // A probe may miss because another candidate path remains to be tried.
+    using LayerTemplateLoader = std::function<bool(std::string_view path, bool probe)>;
+    void          SetLayerTemplateLoader(LayerTemplateLoader loader);
     /// Called by the loader when the model at `template_path` exists but is of a shape that
     /// cannot be copied (a passthrough or compose model), so the refusal that follows is
     /// logged as that and not as a missing template.
@@ -1173,7 +1175,7 @@ private:
     void StoreLayerTemplate(std::string path, LayerTemplate value);
     const TemplateEntry* FindLayerTemplate(const std::string& path) const;
     const TemplateEntry* FindWorkshopSiblingTemplate(const std::string& path, std::string_view caller) const;
-    bool TryLoadLayerTemplate(const std::string& path, std::string_view caller);
+    bool TryLoadLayerTemplate(const std::string& path, std::string_view caller, bool probe = false);
     const TemplateEntry* FindOrLoadLayerTemplate(const std::string& path, std::string_view caller);
     const TemplateEntry* ResolveLayerTemplate(std::string_view requested, std::string_view caller,
                                              std::string_view workshop_id);
@@ -1463,7 +1465,7 @@ private:
     mutable bool                                                   m_cursor_blocker_cached { false };
     mutable std::optional<std::size_t>                             m_cursor_blocker_rank;
     PresentedMargins                                               m_presented_margins {};
-    std::function<bool(std::string_view)>                          m_layer_template_loader;
+    LayerTemplateLoader                                           m_layer_template_loader;
     std::unordered_set<std::string>                               m_loading_layer_templates;
     std::unordered_set<std::string>                               m_failed_layer_templates;
     std::unordered_set<std::string>                               m_unsupported_layer_templates;

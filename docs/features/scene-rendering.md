@@ -185,6 +185,9 @@ and writes degrees. Passing a color and size without a layer type creates a
 solid card. Calling `createLayer()` also creates a solid that can be resized.
 Scripts can read the authored `alignment` of an image when positioning a new
 background to match it.
+When a script can also load a template from its Workshop folder, a missing
+unprefixed path is a normal lookup miss. A missing JSON template at the final
+path still produces a diagnostic.
 Passing a registered particle asset creates a particle system with its own emitters,
 children, playback and instance overrides. The requested parent, origin, scale and
 angles are in effect before the engine positions children and simulates the asset's
@@ -422,6 +425,10 @@ the camera plane follows this rule as well. Unknown layers and nonpositive
 receiver dimensions still return no projection. The
 [WE layer reference](https://docs.wallpaperengine.io/en/scene/scenescript/reference/class/ILayer.html)
 describes the public overloads; runtime controls establish the edge behavior above.
+
+Property and scene scripts both get the creation budget (250 ms by default)
+for their one-time `init`, which can create and arrange layers. Each `update`
+keeps the shorter call budget (50 ms by default).
 
 If a SceneScript `update` function or an individual `update` listener throws on
 16 consecutive calls, the host stops calling the owning script and removes

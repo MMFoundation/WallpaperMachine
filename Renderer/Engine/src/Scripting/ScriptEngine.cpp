@@ -2957,7 +2957,7 @@ DynamicValueUniquePtr PropertyScriptProgram::RunInit(const ScriptHostContext& ho
     if (! Valid() || m_destroyed || m_state->started) return nullptr;
     auto&        core   = *m_state;
     auto&        e      = *core.engine;
-    const double budget = e.limits.call_budget_ms;
+    const double budget = e.limits.creation_budget_ms;
     CallScope    scope(e, core.runtime, budget);
     e.RefreshHost(host_context);
     if (core.runtime != nullptr) e.PushProps(core.runtime->projectProperties());

@@ -8862,7 +8862,8 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
         inputs->general           = general;
         const std::weak_ptr<Scene> weak = scene;
         scene->runtime->SetLayerTemplateLoader(
-            [weak, vfs_pointer, inputs](std::string_view template_path) {
+            [weak, vfs_pointer, inputs](std::string_view template_path, bool probe) {
+                if (probe && !vfs_pointer->Contains("/assets/" + std::string(template_path))) return false;
                 return LoadLayerTemplate(weak.lock(), *vfs_pointer, inputs, template_path);
             });
         scene->runtime->ConfigureModelData(

@@ -8,6 +8,7 @@
 
 #include "Fs/MemBinaryStream.h"
 #include "Runtime/RuntimeImageSource.hpp"
+#include "Scripting/ScriptEngine.hpp"
 #include "Scene/SpecTexs.hpp"
 #include "Text/TextGlyphMesh.hpp"
 #include "Text/TextLayer.hpp"
@@ -221,6 +222,52 @@ TEST(CreateLayerFromModel, ACopyableModelOfTheSameShapeIsMadeAsAControl)
     EXPECT_TRUE(run.rt().scriptErrors().empty());
     const auto names = run.RootNames();
     EXPECT_TRUE(std::any_of(names.begin(), names.end(), [](const std::string& name) { return name.rfind("__generated_layer_", 0) == 0; }));
+}
+
+TEST(CreateLayerFromModel, AVisibilityInitializerCanArrangeAFullSetOfWorkshopCopies)
+{
+    FileMap files = BasicAssets();
+    PutJson(files, "/models/workshop/123/bar.json", { { "width", 4 }, { "height", 32 }, { "material", "mat.json" } });
+    const char* script = R"JS(
+export let __workshopId = '123';
+let bars = [];
+export function init() {
+    const index = thisScene.getLayerIndex(thisLayer);
+    for (let i = 1; i < 64; ++i) {
+        const bar = thisScene.createLayer('models/bar.json');
+        thisScene.sortLayer(bar, index);
+        bars.push(bar);
+    }
+}
+export function update(value) {
+    bars[62].origin = new Vec3(63, 1, 0);
+    return value;
+}
+)JS";
+    ErrorLog log;
+    Played run(Json::array({ ScriptOwner(1, script) }), std::move(files), false);
+    ASSERT_TRUE(run.ok());
+    auto& rt = run.rt();
+    auto limits = rt.scriptEngine().Limits();
+    // Charge two milliseconds per copy without depending on this machine's speed.
+    limits.clock_nanoseconds = [&rt] { return static_cast<int64_t>(rt.LayerCount()) * 2'000'000; };
+    rt.scriptEngine().SetLimits(limits);
+    rt.Tick(1.0 / 60.0);
+    rt.Tick(1.0 / 60.0);
+    EXPECT_EQ(rt.LayerCount(), 64u);
+    EXPECT_EQ(rt.scriptErrorCount(), 0u);
+    EXPECT_EQ(ErrorLog::Count("/assets/models/bar.json"), 0u);
+}
+
+TEST(CreateLayerFromModel, AMissingWorkshopTemplateStillReportsTheFinalPath)
+{
+    ErrorLog log;
+    const auto script = "export let __workshopId = '123';\n" + CreateFrom("models/ghost.json");
+    Played run(Json::array({ ScriptOwner(1, script) }));
+    ASSERT_TRUE(run.ok());
+    EXPECT_EQ(ErrorLog::Count("/assets/models/ghost.json"), 0u);
+    EXPECT_EQ(ErrorLog::Count("/assets/models/workshop/123/ghost.json"), 1u);
+    EXPECT_TRUE(run.ErrorMentions("Unable to create layer: models/ghost.json"));
 }
 
 TEST(CreateLayerFromModel, ARegisteredBinaryModelDrawsItsOwnSubmeshesAndEnablesSceneDepth)
