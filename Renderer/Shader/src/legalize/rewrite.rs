@@ -41,6 +41,8 @@ pub(crate) struct StageCx {
     pub textures: HashMap<String, TexCx>,
     /// The name `gl_FragColor` is replaced by (fragment stage only).
     pub frag_out: Option<String>,
+    /// Writable fragment copy of the rasterized position.
+    pub frag_position: Option<String>,
     /// The plane helper of each flagged slot, by slot.
     pub plane_helpers: HashMap<u8, String>,
 }
@@ -49,6 +51,7 @@ pub(crate) struct StageCx {
 #[derive(Default)]
 pub(crate) struct Findings {
     pub used_frag_color: bool,
+    pub used_frag_position: bool,
     pub sampled_planes: BTreeSet<u8>,
     pub errors: Vec<LegalizeError>,
 }
@@ -338,18 +341,26 @@ impl<'a> Rewriter<'a> {
         }
     }
 
+    fn fragment_builtin(&mut self, name: &str) -> Option<&str> {
+        let (replacement, used) = match name {
+            "gl_FragColor" => (self.cx.frag_out.as_deref()?, &mut self.found.used_frag_color),
+            "gl_Position" => (self.cx.frag_position.as_deref()?, &mut self.found.used_frag_position),
+            _ => return None,
+        };
+        *used = true;
+        Some(replacement)
+    }
+
     fn read_ident(&mut self, e: &mut Expr) {
         let ExprKind::Ident(n) = &e.kind else { return };
         if self.is_local(n) {
             return;
         }
         let span = e.span.clone();
-        if self.cx.kind == StageKind::Fragment && n == "gl_FragColor"
-            && let Some(out) = &self.cx.frag_out {
-                self.found.used_frag_color = true;
-                *e = ident(out, &span);
-                return;
-            }
+        if let Some(name) = self.fragment_builtin(n) {
+            *e = ident(name, &span);
+            return;
+        }
         if let Some(tex) = self.cx.textures.get(n) {
             if let Some(slot) = tex.plane {
                 self.refuse(slot, "the texture is used other than as the first argument of a plain sample");

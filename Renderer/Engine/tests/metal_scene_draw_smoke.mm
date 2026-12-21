@@ -19136,6 +19136,27 @@ TEST_F(MetalSceneDraw, AStageThatCannotBeTranslatedIsReplacedByTheFallbackStage)
     }
 }
 
+TEST_F(MetalSceneDraw, FragmentPositionTracksPixelsWithoutTriggeringTheRedFallback)
+{
+    const auto directory = root_ / "fragment-position";
+    const auto project   = WriteFixture(directory);
+    std::ofstream(directory / "shaders/metal_probe.frag") << R"(
+        varying vec2 v_TexCoord;
+        void main() {
+            gl_FragColor = vec4(0.0, gl_Position.x / 384.0, 1.0, 1.0);
+        }
+    )";
+    LoadedScene loaded;
+    std::string error;
+    ASSERT_TRUE(LoadScene(project, root_ / "fragment-position-cache", loaded, error)) << error;
+    ASSERT_TRUE(loaded.scene->shader_fallbacks.empty());
+    const auto picture = DrawWithRenderer(*loaded.scene, 384, 256, 1, 1.0 / 60.0);
+    ASSERT_TRUE(picture.error.empty()) << picture.error;
+    ASSERT_EQ(picture.rgb.size(), 384u * 256u * 3u);
+    EXPECT_NEAR(PixelAt(picture, 96, 128)[1], 64, 2);
+    EXPECT_NEAR(PixelAt(picture, 288, 128)[1], 192, 2);
+}
+
 TEST_F(MetalSceneDraw, ShaderOutputArgumentsWriteBackToIndividualVectorComponents)
 {
     const auto directory = root_ / "component-outputs";
