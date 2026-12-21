@@ -55,6 +55,12 @@ texture is an animated sprite sheet or names no media, a puppet shader is bound 
 mesh without bone weights, or its render graph has a step the native renderer does not
 recognise.
 
+Some effects use `gl_Position.xy` to sample noise at each pixel. In fragment shaders
+with a colour output, the compiler gives `gl_Position` a writable copy of
+`gl_FragCoord`. A helper can change that copy without changing the pixel coordinates
+read through `gl_FragCoord`. In vertex shaders, `gl_Position` remains the clip-space
+output.
+
 A shader can pass one vector component to an `out` or `inout` parameter, as trail
 particles do for their near-camera fade. Metal cannot bind a writable reference to
 that component, so the compiler passes a local scalar and writes it back after the

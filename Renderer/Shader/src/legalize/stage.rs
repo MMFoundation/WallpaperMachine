@@ -95,6 +95,7 @@ pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError>
         members: HashMap::new(),
         textures: HashMap::new(),
         frag_out: None,
+        frag_position: None,
         plane_helpers: HashMap::new(),
     };
     for u in &decls.uniforms {
@@ -112,6 +113,10 @@ pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError>
     }
     if kind == StageKind::Fragment {
         cx.frag_out = Some(fresh("_we_FragColor", &mut taken));
+        // A vertex shader supplied as a fragment must still fail validation.
+        if taken.contains("gl_Position") && (taken.contains("gl_FragColor") || !decls.outputs.is_empty()) {
+            cx.frag_position = Some(fresh("_we_FragPosition", &mut taken));
+        }
     }
     let mut converts: HashMap<u8, String> = HashMap::new();
     for &slot in plane_slots {
@@ -174,15 +179,20 @@ pub(crate) fn finish(input: StageInput<'_>) -> Result<LegalStage, LegalizeError>
         head.push_str(&planes::helper_source(*slot, &texture, &cx.plane_helpers[slot], &converts[slot]));
     }
 
-    // The main prelude: synthesized outputs start from zero (R8).
-    let zero: Vec<String> = interface.vars.iter().filter(|p| p.synthesized).map(|p| p.zero_statement()).collect();
-    if !zero.is_empty() {
+    // Some effects use gl_Position in both stages. In a fragment it denotes the
+    // rasterized position. Shared helpers may write it, so copy the read-only input
+    // before any relocated global initializers run.
+    let mut prelude: Vec<String> = interface.vars.iter().filter(|p| p.synthesized).map(|p| p.zero_statement()).collect();
+    if found.used_frag_position && let Some(position) = &cx.frag_position {
+        head.push_str(&format!("vec4 {position};\n"));
+        prelude.push(format!("{position} = gl_FragCoord;"));
+    }
+    if !prelude.is_empty() {
         for item in rest.items.iter_mut() {
             if let Item::Function(f) = item
                 && f.name == "main"
                 && let Some(body) = &mut f.body {
-                    let stmts: Vec<Stmt> = zero.iter().map(|s| Stmt::Directive(s.clone())).collect();
-                    body.splice(0..0, stmts);
+                    body.splice(0..0, prelude.into_iter().map(Stmt::Directive));
                     break;
                 }
         }
