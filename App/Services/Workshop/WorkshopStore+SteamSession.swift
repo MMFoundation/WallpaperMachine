@@ -198,7 +198,8 @@ extension WorkshopStore {
   }
 
   private func refreshBrowseAfterWebSignIn() {
-    if source.isPersonal || committedQuery != nil || isLoading { search() }
+    if source.isPersonal || isLoading { search(); return }
+    if committedQuery != nil { search() }
   }
 
   private func renewOrMintSteamWebSession(at currentTime: Date) async throws -> SteamWebSession? {

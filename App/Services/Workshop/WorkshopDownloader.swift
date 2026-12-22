@@ -639,11 +639,13 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     private func settleSession(staging: URL, account: String, restoredRevision: UInt64?) async {
         let directory = sessionDirectory
         let authenticated = !isAuthenticating && !authenticationFailed
+        let context = SettledSession(
+            staging: staging, directory: directory, account: account, restoredRevision: restoredRevision)
         do {
             if authenticated {
-                try await storeSettledSession(from: staging, account: account, to: directory)
-            } else if run.cachedCredentialsRejected, let restoredRevision {
-                try await dropRejectedSession(at: directory, account: account, revision: restoredRevision)
+                try await storeSettledSession(context)
+            } else if run.cachedCredentialsRejected {
+                try await dropRejectedSession(context)
             }
         } catch {
             sessionWarning = String(localized: "Steam authentication information retained on this device could not be updated (\(error.localizedDescription)); you may need to sign in again later.")
@@ -651,24 +653,32 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         savedAccount = Self.readSavedAccount(at: directory)
     }
 
-    private func storeSettledSession(from staging: URL, account: String, to directory: URL) async throws {
+    private struct SettledSession: Sendable {
+        let staging: URL
+        let directory: URL
+        let account: String
+        let restoredRevision: UInt64?
+    }
+
+    private func storeSettledSession(_ context: SettledSession) async throws {
         let stored = try await Task.detached(priority: .utility) {
-            try Self.saveSession(from: staging, account: account, to: directory)
+            try Self.saveSession(from: context.staging, account: context.account, to: context.directory)
         }.value
         if stored {
             SteamLocalInstallation.enableAutoImport(in: ClientPreferences.defaults)
-            SteamLocalInstallation.clearIgnoredIfMatching(account, in: ClientPreferences.defaults)
+            SteamLocalInstallation.clearIgnoredIfMatching(context.account, in: ClientPreferences.defaults)
         } else {
             sessionWarning = String(localized: "This Steam sign-in did not provide reusable authentication information, so you may be asked to sign in again later.")
         }
     }
 
-    private func dropRejectedSession(at directory: URL, account: String, revision: UInt64) async throws {
+    private func dropRejectedSession(_ context: SettledSession) async throws {
+        guard let revision = context.restoredRevision else { return }
         let invalidated = try await Task.detached(priority: .utility) {
-            try Self.invalidateSession(at: directory, account: account, revision: revision)
+            try Self.invalidateSession(at: context.directory, account: context.account, revision: revision)
         }.value
         if invalidated {
-            SteamLocalInstallation.ignore(account, in: ClientPreferences.defaults)
+            SteamLocalInstallation.ignore(context.account, in: ClientPreferences.defaults)
         }
     }
 
@@ -1524,16 +1534,6 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     }
 
-    nonisolated private static func isRootSessionFile(_ name: String) -> Bool {
-        name == "registry.vdf" || name == "local.vdf" || name.hasPrefix("ssfn")
-            || (name.hasPrefix("local_") && name.hasSuffix(".vdf"))
-    }
-
-    nonisolated private static func isConfigSessionFile(_ name: String) -> Bool {
-        ["config.vdf", "loginusers.vdf", "local.vdf"].contains(name)
-            || (name.hasPrefix("local_") && name.hasSuffix(".vdf"))
-    }
-
     private struct SessionCopyPolicy {
         let destinationSubpath: [String]
         let privatizeSource: Bool
@@ -1541,6 +1541,19 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         static let staging = SessionCopyPolicy(destinationSubpath: [], privatizeSource: true)
         static let localSteam = SessionCopyPolicy(
             destinationSubpath: ["Library", "Application Support", "Steam"], privatizeSource: false)
+
+        static func acceptsRoot(_ file: URL) -> Bool {
+            let name = file.lastPathComponent
+            if name == "registry.vdf" || name == "local.vdf" { return true }
+            if name.hasPrefix("ssfn") { return true }
+            return name.hasPrefix("local_") && name.hasSuffix(".vdf")
+        }
+
+        static func acceptsConfig(_ file: URL) -> Bool {
+            let name = file.lastPathComponent
+            if ["config.vdf", "loginusers.vdf", "local.vdf"].contains(name) { return true }
+            return name.hasPrefix("local_") && name.hasSuffix(".vdf")
+        }
     }
 
     nonisolated private static func copySessionFiles(
@@ -1566,9 +1579,9 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
             }
             guard present else { continue }
             for (subfolder, accepts) in [
-                (nil as String?, Self.isRootSessionFile),
-                ("config", Self.isConfigSessionFile),
-            ] as [(String?, (String) -> Bool)] {
+                (nil as String?, SessionCopyPolicy.acceptsRoot),
+                ("config", SessionCopyPolicy.acceptsConfig),
+            ] as [(String?, (URL) -> Bool)] {
                 var folder = from
                 var target = to
                 if let subfolder {
@@ -1579,8 +1592,9 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
                     target.appendPathComponent(subfolder, isDirectory: true)
                     try privateDirectory(target)
                 }
-                for name in try files.contentsOfDirectory(atPath: folder.path).sorted() where accepts(name) {
+                for name in try files.contentsOfDirectory(atPath: folder.path).sorted() {
                     let file = folder.appendingPathComponent(name)
+                    guard accepts(file) else { continue }
                     var info = stat()
                     guard lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
                         throw WorkshopFailure(message: String(localized: "Steam sign-in storage contains an unsafe file."))
