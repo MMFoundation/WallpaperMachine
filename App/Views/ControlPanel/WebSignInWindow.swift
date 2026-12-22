@@ -8,6 +8,9 @@ struct WebSignInSite: Sendable {
     let signInURL: URL
     let cookieName: String
     let cookieDomains: Set<String>
+    /// Sibling sign-in domains that set `cookieName` alongside `companionName` when WebKit blocks
+    /// cross-site cookies on `cookieDomains` during a first-party sign-in.
+    var fallbackCookieDomains: Set<String> = []
     /// A second cookie taken along with the session when the page set one, and where it lives.
     var companionName: String?
     var companionDomains: Set<String> = []
@@ -43,8 +46,12 @@ struct WebSignInSite: Sendable {
     static var steam: WebSignInSite {
         WebSignInSite(
             title: String(localized: "Sign in to Steam"),
-            signInURL: URL(string: "https://steamcommunity.com/login/home/?goto=")!,
+            // Signed in on store.steampowered.com so login.steampowered.com shares the first-party
+            // registrable domain (`steampowered.com`) and WebKit keeps `steamRefresh_steam` for
+            // multi-month renewal instead of dropping it as a cross-site cookie.
+            signInURL: URL(string: "https://store.steampowered.com/login/?redir=https%3A%2F%2Fsteamcommunity.com%2Fmy")!,
             cookieName: "steamLoginSecure", cookieDomains: ["steamcommunity.com", ".steamcommunity.com"],
+            fallbackCookieDomains: ["store.steampowered.com", ".store.steampowered.com"],
             companionName: "steamRefresh_steam",
             companionDomains: ["login.steampowered.com", ".login.steampowered.com"],
             accepts: { SteamWebSession(cookie: $0) != nil },
@@ -78,6 +85,7 @@ final class WebSignInWindowController: NSWindowController, NSWindowDelegate, WKN
     /// Covers the blank page when the sign-in page could not load, with why and a way to retry.
     private let failureView = WebSignInFailureView(frame: .zero)
     private var continuation: CheckedContinuation<WebSignInCookies?, Never>?
+    private var settleTask: Task<Void, Never>?
 
     /// The session cookie alone, for a site without a companion.
     static func obtainCookie(for site: WebSignInSite) async -> String? {
@@ -162,6 +170,8 @@ final class WebSignInWindowController: NSWindowController, NSWindowDelegate, WKN
     private func finish(_ session: WebSignInCookies?) {
         guard let continuation else { return }
         self.continuation = nil
+        settleTask?.cancel()
+        settleTask = nil
         if Self.current[site.cookieName] === self { Self.current[site.cookieName] = nil }
         webView.configuration.websiteDataStore.httpCookieStore.remove(self)
         webView.stopLoading()
@@ -171,19 +181,57 @@ final class WebSignInWindowController: NSWindowController, NSWindowDelegate, WKN
         continuation.resume(returning: session)
     }
 
-    private func lookForSession() async {
+    private func lookForSession(settled: Bool = false) async {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard continuation != nil,
-            let session = cookies.first(where: {
-                $0.name == site.cookieName && site.cookieDomains.contains($0.domain.lowercased())
-                    && site.accepts($0.value)
-            })?.value
-        else { return }
-        // Steam sets its renewal cookie before the session, so both are in the same snapshot.
-        let companion = site.companionName.flatMap { name in
-            cookies.first { $0.name == name && site.companionDomains.contains($0.domain.lowercased()) }?.value
+        guard continuation != nil else { return }
+        switch sessionDecision(from: cookies, settled: settled) {
+        case .finish(let result): finish(result)
+        case .wait: scheduleCookieSettle()
+        case .none: break
         }
-        finish(WebSignInCookies(session: session, companion: companion))
+    }
+
+    private enum CookieDecision {
+        case finish(WebSignInCookies)
+        case wait
+        case none
+    }
+
+    private func sessionDecision(from cookies: [HTTPCookie], settled: Bool) -> CookieDecision {
+        let companion = matchingCompanionCookie(in: cookies)
+        if let primary = matchingSessionCookie(in: cookies, domains: site.cookieDomains) {
+            let ready = site.companionName == nil || companion != nil || settled
+            return ready ? .finish(WebSignInCookies(session: primary, companion: companion)) : .wait
+        }
+        guard let companion,
+              let fallback = matchingSessionCookie(in: cookies, domains: site.fallbackCookieDomains)
+        else { return .none }
+        return settled
+            ? .finish(WebSignInCookies(session: fallback, companion: companion, requiresSessionTransfer: true))
+            : .wait
+    }
+
+    private func matchingSessionCookie(in cookies: [HTTPCookie], domains: Set<String>) -> String? {
+        cookies.first {
+            $0.name == site.cookieName && domains.contains($0.domain.lowercased()) && site.accepts($0.value)
+        }?.value
+    }
+
+    private func matchingCompanionCookie(in cookies: [HTTPCookie]) -> String? {
+        guard let name = site.companionName else { return nil }
+        return cookies.first { $0.name == name && site.companionDomains.contains($0.domain.lowercased()) }?.value
+    }
+
+    /// Waits briefly when one of a paired sign-in's cookies arrived first, so WebKit's cookie flush
+    /// or post-login redirect can commit both before the window closes.
+    private func scheduleCookieSettle() {
+        guard settleTask == nil else { return }
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self else { return }
+            self.settleTask = nil
+            await self.lookForSession(settled: true)
+        }
     }
 
     nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {

@@ -8,6 +8,13 @@ struct SteamRefreshToken: Sendable, Equatable, CustomStringConvertible {
     let steamID: UInt64
     let audiences: [String]
     let expiresAt: Date
+    /// The short-lived web access token Steam returned alongside `PollAuthSessionStatus`, if any.
+    let initialAccessToken: String?
+
+    static func == (lhs: SteamRefreshToken, rhs: SteamRefreshToken) -> Bool {
+        lhs.value == rhs.value && lhs.accountName == rhs.accountName && lhs.steamID == rhs.steamID
+            && lhs.audiences == rhs.audiences && lhs.expiresAt == rhs.expiresAt
+    }
 
     struct Invalid: LocalizedError {
         let reason: String
@@ -16,7 +23,7 @@ struct SteamRefreshToken: Sendable, Equatable, CustomStringConvertible {
 
     /// Reads the claims without checking the signature: Steam checks the token when it is
     /// used, and the app only needs to know whose it is, what it is for and until when.
-    init(_ value: String, accountName: String) throws {
+    init(_ value: String, accountName: String, initialAccessToken: String? = nil) throws {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { throw Invalid(reason: "not a JWT") }
         var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -37,6 +44,8 @@ struct SteamRefreshToken: Sendable, Equatable, CustomStringConvertible {
         self.steamID = steamID
         self.audiences = audiences
         self.expiresAt = Date(timeIntervalSince1970: expiry)
+        let trimmedAccess = initialAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.initialAccessToken = trimmedAccess.isEmpty ? nil : trimmedAccess
     }
 
     func isExpired(at date: Date = .now) -> Bool { date >= expiresAt }

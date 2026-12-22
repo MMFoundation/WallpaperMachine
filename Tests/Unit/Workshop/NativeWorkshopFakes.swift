@@ -55,10 +55,13 @@ final class FakeSteam: @unchecked Sendable {
     var logOnResult: Int32 = 1
     /// False leaves every logon unanswered, as a Steam that went silent would.
     var answersLogOn = true
+    /// True holds each logon reply until `releaseLogOn()` is called.
+    var holdsLogOnReply = false
     /// Steam's answer to the depot key; 15 is what an account that does not own the app gets.
     var depotKeyResult: Int32 = 1
     private let lock = NSLock()
     private var opened = 0
+    private var pendingLogOn: (socket: ScriptedCMSocket, reply: Data)?
 
     init(item: UInt64, manifestID: UInt64 = 77, files: [String: Data], failingHost: String? = nil) throws {
         fetcher = FakeSteamContentFetcher(failingHost: failingHost)
@@ -99,6 +102,16 @@ final class FakeSteam: @unchecked Sendable {
     private let manifestID: UInt64
 
     var connectionsOpened: Int { lock.withLock { opened } }
+    var hasPendingLogOn: Bool { lock.withLock { pendingLogOn != nil } }
+
+    func releaseLogOn() {
+        let held = lock.withLock {
+            let next = pendingLogOn
+            pendingLogOn = nil
+            return next
+        }
+        held?.socket.deliver(held!.reply)
+    }
 
     /// `timeout` is how long the connection waits for each answer, the logon's included.
     @MainActor
@@ -114,7 +127,8 @@ final class FakeSteam: @unchecked Sendable {
 
     private func socket() -> ScriptedCMSocket {
         lock.withLock { opened += 1 }
-        return ScriptedCMSocket { [self] packet in
+        weak var created: ScriptedCMSocket?
+        let socket = ScriptedCMSocket { [self] packet in
             let job = packet.header.fixed64(10) ?? SteamCMConnection.noJob
             var body = SteamProto.Writer()
             switch (packet.emsg, packet.header.string(12)) {
@@ -122,7 +136,12 @@ final class FakeSteam: @unchecked Sendable {
                 let token = (try? SteamProto.Message(packet.body))?.string(108) ?? ""
                 let steamID = (try? SteamRefreshToken(token, accountName: "")).map(\.steamID) ?? 0
                 guard answersLogOn else { return [] }
-                return [ScriptedCMSocket.logOnReply(eresult: logOnResult, steamID: steamID)]
+                let reply = ScriptedCMSocket.logOnReply(eresult: logOnResult, steamID: steamID)
+                if holdsLogOnReply, let current = created {
+                    lock.withLock { pendingLogOn = (current, reply) }
+                    return []
+                }
+                return [reply]
             case (_, "PublishedFile.GetDetails#1"):
                 var details = SteamProto.Writer()
                 details.varint(1, 1)
@@ -142,5 +161,7 @@ final class FakeSteam: @unchecked Sendable {
             }
             return [ScriptedCMSocket.frame(SteamCMConnection.EMsg.serviceMethodResponse, jobTarget: job, eresult: 1, body: body)]
         }
+        created = socket
+        return socket
     }
 }

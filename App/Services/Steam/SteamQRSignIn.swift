@@ -19,9 +19,18 @@ struct SteamQRSignIn: Sendable {
         case approved(SteamRefreshToken)
     }
 
+    /// A short-lived Steam web access token minted from a long-lived refresh token, with a rotated
+    /// refresh token when Steam extended it.
+    struct WebAccessToken: Sendable, Equatable {
+        let accessToken: String
+        let renewedRefreshToken: SteamRefreshToken?
+    }
+
     /// `k_EAuthTokenPlatformType_SteamClient`: the only kind of token a connection manager
     /// accepts, which downloads need.
     static let steamClientPlatform: UInt64 = 1
+    /// `k_ETokenRenewalType_Allow`: lets Steam extend the refresh token when minting an access token.
+    static let allowTokenRenewal: UInt64 = 1
     static let service = "IAuthenticationService"
 
     private let api: any SteamWebAPI
@@ -52,7 +61,8 @@ struct SteamQRSignIn: Sendable {
         request.bytes(2, challenge.requestID)
         let response = try await api.call(Self.service, "PollAuthSessionStatus", request: request.data)
         if let token = response.string(3), !token.isEmpty {
-            return .approved(try SteamRefreshToken(token, accountName: response.string(6) ?? ""))
+            return .approved(try SteamRefreshToken(
+                token, accountName: response.string(6) ?? "", initialAccessToken: response.string(4)))
         }
         if let url = response.string(2), !url.isEmpty {
             var renewed = challenge
@@ -61,5 +71,27 @@ struct SteamQRSignIn: Sendable {
             return .renewed(renewed)
         }
         return .waiting(scanned: response.bool(5) ?? false)
+    }
+
+    /// Trades a `SteamRefreshToken` carrying the `"web"` audience for a fresh ~24-hour
+    /// `steamLoginSecure` access token via `IAuthenticationService/GenerateAccessTokenForApp`.
+    func generateWebAccessToken(using token: SteamRefreshToken) async throws -> WebAccessToken {
+        guard token.audiences.contains("web") else {
+            throw SteamRefreshToken.Invalid(reason: "not issued for Steam web")
+        }
+        var request = SteamProto.Writer()
+        request.string(1, token.value)
+        request.fixed64(2, token.steamID)
+        request.varint(3, Self.allowTokenRenewal)
+        let response = try await api.call(Self.service, "GenerateAccessTokenForApp", request: request.data)
+        guard let access = response.string(1), !access.isEmpty else {
+            throw SteamProto.DecodingError(reason: "GenerateAccessTokenForApp without an access token")
+        }
+        let rotated: SteamRefreshToken? = if let next = response.string(2), !next.isEmpty {
+            try? SteamRefreshToken(next, accountName: token.accountName)
+        } else {
+            nil
+        }
+        return WebAccessToken(accessToken: access, renewedRefreshToken: rotated)
     }
 }

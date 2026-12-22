@@ -61,6 +61,8 @@ final class SteamNativeSession {
     @ObservationIgnored private(set) var qrTask: Task<Void, Never>?
     @ObservationIgnored private var users = 0
     @ObservationIgnored private var idleDisconnect: Task<Void, Never>?
+    @ObservationIgnored private var approvedQREventPending = false
+    @ObservationIgnored private var approvedQRWebCookie: String?
     /// Called on the main actor after a QR sign-in was approved and saved, or after sign-out.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
@@ -91,6 +93,7 @@ final class SteamNativeSession {
             return
         }
         token = saved
+        onChange?()
     }
 
     // MARK: - QR sign-in
@@ -145,10 +148,22 @@ final class SteamNativeSession {
         signInChanges += 1
         disconnect()
         token = newToken
+        approvedQREventPending = true
+        approvedQRWebCookie = newToken.initialAccessToken.map { "\(newToken.steamID)%7C%7C\($0)" }
         qr = .idle
         qrTask = nil
-        AppLog.info("Signed in to Steam with a QR code as \(newToken.accountName)")
+        AppLog.info("Signed in to Steam with a QR code")
         onChange?()
+    }
+
+    /// Consumes the one-time notice of a newly approved QR sign-in and any web cookie Steam
+    /// handed back alongside it. Restored tokens from earlier launches return `nil`.
+    func consumeApprovedQRSignIn() -> (steamID: String, webCookie: String?)? {
+        guard approvedQREventPending, let token else { return nil }
+        approvedQREventPending = false
+        let cookie = approvedQRWebCookie
+        approvedQRWebCookie = nil
+        return (String(token.steamID), cookie)
     }
 
     /// Forgets the sign-in on this Mac. Steam keeps the device listed under the account's
@@ -157,6 +172,8 @@ final class SteamNativeSession {
     func signOut() throws {
         try store.remove()
         signInChanges += 1
+        approvedQREventPending = false
+        approvedQRWebCookie = nil
         cancelQRSignIn()
         disconnect()
         token = nil
@@ -198,14 +215,15 @@ final class SteamNativeSession {
         let deviceName = deviceName
         logOnAttempt += 1
         let attempt = logOnAttempt
+        let generation = signInChanges
         let task = Task { [weak self] () throws -> SteamContentClient in
             do {
                 try await connection.logOn(with: token, machineName: deviceName)
             } catch {
-                self?.logOnFailed(error, attempt: attempt, token: token)
+                self?.logOnFailed(error, attempt: attempt, generation: generation, token: token)
                 throw error
             }
-            guard let self, self.adoptLogOn(connection, client, attempt: attempt, token: token) else {
+            guard let self, self.adoptLogOn(connection, client, attempt: attempt, generation: generation) else {
                 await connection.logOff()
                 throw Failure.notSignedIn
             }
@@ -215,19 +233,19 @@ final class SteamNativeSession {
         return task
     }
 
-    private func isCurrent(_ attempt: Int, _ token: SteamRefreshToken) -> Bool {
-        logOnAttempt == attempt && self.token == token
+    private func isCurrentLogOn(_ attempt: Int, generation: Int) -> Bool {
+        logOnAttempt == attempt && signInChanges == generation && token != nil
     }
 
-    private func logOnFailed(_ error: any Error, attempt: Int, token: SteamRefreshToken) {
-        guard isCurrent(attempt, token) else { return }
+    private func logOnFailed(_ error: any Error, attempt: Int, generation: Int, token: SteamRefreshToken) {
+        guard isCurrentLogOn(attempt, generation: generation) else { return }
         connecting = nil
-        if Self.mapped(error) as? Failure == .signInExpired { forgetRejectedToken() }
+        if self.token == token, Self.mapped(error) as? Failure == .signInExpired { forgetRejectedToken() }
     }
 
     private func adoptLogOn(_ connection: SteamCMConnection, _ client: SteamContentClient, attempt: Int,
-                           token: SteamRefreshToken) -> Bool {
-        guard isCurrent(attempt, token) else { return false }
+                           generation: Int) -> Bool {
+        guard isCurrentLogOn(attempt, generation: generation) else { return false }
         connecting = nil
         self.connection = connection
         self.client = client
@@ -282,6 +300,55 @@ final class SteamNativeSession {
         users = max(users - 1, 0)
         guard users == 0 else { return }
         scheduleIdleDisconnect()
+    }
+
+    /// Mints a fresh ~24-hour Steam Community `steamLoginSecure` session from the saved
+    /// `SteamRefreshToken`, rotating the refresh token in the keychain when Steam extends it.
+    func mintWebSession(personaName: String? = nil, at date: Date = .now) async throws -> SteamWebSession {
+        let current = try activeTokenForWebMint(at: date)
+        let attempt = signInChanges
+        do {
+            let minted = try await signIn.generateWebAccessToken(using: current)
+            guard attempt == signInChanges, token == current else { throw Failure.notSignedIn }
+            try Task.checkCancellation()
+            let cookie = "\(current.steamID)%7C%7C\(minted.accessToken)"
+            guard let session = SteamWebSession(cookie: cookie, personaName: personaName) else {
+                throw SteamProto.DecodingError(reason: "GenerateAccessTokenForApp returned an unusable web cookie")
+            }
+            persistRotatedToken(minted.renewedRefreshToken, replacing: current)
+            return session
+        } catch let error as SteamWebAPIError {
+            throw handleWebTokenAPIError(error, current: current, attempt: attempt)
+        }
+    }
+
+    private func activeTokenForWebMint(at date: Date) throws -> SteamRefreshToken {
+        guard let current = token else { throw Failure.notSignedIn }
+        guard !current.isExpired(at: date) else {
+            forgetRejectedToken()
+            throw Failure.signInExpired
+        }
+        return current
+    }
+
+    private func persistRotatedToken(_ rotated: SteamRefreshToken?, replacing current: SteamRefreshToken) {
+        guard let rotated, rotated.steamID == current.steamID, !rotated.isExpired() else { return }
+        do {
+            try store.save(rotated)
+            token = rotated
+        } catch {
+            AppLog.warn("Rotated Steam refresh token could not be saved to the keychain (\(error.localizedDescription))")
+        }
+    }
+
+    private func handleWebTokenAPIError(
+        _ error: SteamWebAPIError, current: SteamRefreshToken, attempt: Int
+    ) -> any Error {
+        guard let code = error.eresult, Self.rejectedTokenResults.contains(code),
+              attempt == signInChanges, token == current
+        else { return error }
+        forgetRejectedToken()
+        return Failure.signInExpired
     }
 
     private func scheduleIdleDisconnect() {

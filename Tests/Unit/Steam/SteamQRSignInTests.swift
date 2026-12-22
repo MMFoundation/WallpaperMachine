@@ -93,4 +93,119 @@ final class SteamQRSignInTests: XCTestCase {
         XCTAssertFalse(token.description.contains(token.value))
         XCTAssertThrowsError(try SteamRefreshToken("not-a-token", accountName: "x"))
     }
+
+    @MainActor
+    func testPollCapturesInitialWebAccessTokenAndNativeSessionMintsAndRotatesWebSession() async throws {
+        let steamID: UInt64 = 76_561_198_000_000_042
+        let api = FakeSteamWebAPI()
+        api.reply("BeginAuthSessionViaQR", challengeReply())
+        let initialWebJWT = SteamTestToken.jwt(steamID: steamID, audiences: ["web"], expires: Date(timeIntervalSinceNow: 3600))
+        var approved = SteamProto.Writer()
+        approved.string(3, SteamTestToken.jwt(steamID: steamID))
+        approved.string(4, initialWebJWT)
+        approved.string(6, "someone")
+        api.reply("PollAuthSessionStatus", approved)
+
+        let signIn = SteamQRSignIn(api: api)
+        let challenge = try await signIn.begin(deviceName: "Test Mac")
+        guard case .approved(let token) = try await signIn.poll(challenge) else {
+            return XCTFail("expected approval")
+        }
+        XCTAssertEqual(token.initialAccessToken, initialWebJWT)
+
+        let nextWebJWT = SteamTestToken.jwt(steamID: steamID, audiences: ["web"], expires: Date(timeIntervalSinceNow: 7200))
+        let rotatedRefresh = SteamTestToken.jwt(steamID: steamID, expires: Date(timeIntervalSinceNow: 86_400 * 180))
+        var mintedReply = SteamProto.Writer()
+        mintedReply.string(1, nextWebJWT)
+        mintedReply.string(2, rotatedRefresh)
+        api.reply("GenerateAccessTokenForApp", mintedReply)
+
+        let store = MemorySteamTokenStore(token)
+        let session = SteamNativeSession(store: store, signIn: signIn)
+        await session.restore()
+        let webSession = try await session.mintWebSession(personaName: "Someone")
+        XCTAssertEqual(webSession.steamID, String(steamID))
+        XCTAssertEqual(webSession.cookie, "\(steamID)%7C%7C\(nextWebJWT)")
+        XCTAssertEqual(webSession.personaName, "Someone")
+        XCTAssertEqual(session.token?.value, rotatedRefresh)
+        XCTAssertEqual(store.token?.value, rotatedRefresh)
+
+        let generateCall = try XCTUnwrap(api.calls.last)
+        XCTAssertEqual(generateCall.method, "GenerateAccessTokenForApp")
+        XCTAssertEqual(generateCall.request.fixed64(2), steamID)
+        XCTAssertEqual(generateCall.request.varint(3), SteamQRSignIn.allowTokenRenewal)
+
+        api.fail("GenerateAccessTokenForApp", eresult: 26)
+        do {
+            _ = try await session.mintWebSession()
+            XCTFail("expected revoked token to expire sign-in")
+        } catch SteamNativeSession.Failure.signInExpired {}
+        XCTAssertFalse(session.isSignedIn)
+        XCTAssertNil(store.token)
+    }
+
+    @MainActor
+    func testWebRenewalCannotReplaceADifferentAccountOrFinishAfterLogout() async throws {
+        let api = FakeSteamWebAPI()
+        let original = SteamTestToken.token()
+        let store = MemorySteamTokenStore(original)
+        let session = SteamNativeSession(store: store, signIn: SteamQRSignIn(api: api))
+        await session.restore()
+        let method = "GenerateAccessTokenForApp"
+        var reply = SteamProto.Writer()
+        reply.string(1, SteamTestToken.jwt(steamID: original.steamID, audiences: ["web"]))
+        reply.string(2, SteamTestToken.jwt(steamID: original.steamID + 1))
+        api.reply(method, reply)
+        _ = try await session.mintWebSession()
+        XCTAssertEqual(store.token?.steamID, original.steamID)
+        api.reply(method, reply)
+        api.hold(method)
+        defer { api.release(method) }
+        let pending = Task { try await session.mintWebSession() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !api.isWaiting(method), ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(api.isWaiting(method))
+        try session.signOut()
+        api.release(method)
+        do {
+            _ = try await pending.value
+            XCTFail("The signed-out account must not mint a web session")
+        } catch SteamNativeSession.Failure.notSignedIn {}
+        XCTAssertNil(store.token)
+    }
+
+    @MainActor
+    func testTokenRotationSaveFailureKeepsPersistedTokenInMemory() async throws {
+        let steamID: UInt64 = 76_561_198_000_000_042
+        let original = try SteamRefreshToken(
+            SteamTestToken.jwt(steamID: steamID, expires: Date(timeIntervalSinceNow: 86_400 * 90)),
+            accountName: "someone")
+        let nextWebJWT = SteamTestToken.jwt(
+            steamID: steamID, audiences: ["web"], expires: Date(timeIntervalSinceNow: 7200))
+        let rotatedRefresh = SteamTestToken.jwt(
+            steamID: steamID, expires: Date(timeIntervalSinceNow: 86_400 * 180))
+
+        let api = FakeSteamWebAPI()
+        var mintedReply = SteamProto.Writer()
+        mintedReply.string(1, nextWebJWT)
+        mintedReply.string(2, rotatedRefresh)
+        api.reply("GenerateAccessTokenForApp", mintedReply)
+
+        let store = FailingSaveSteamTokenStore(original)
+        let session = SteamNativeSession(store: store, signIn: SteamQRSignIn(api: api))
+        await session.restore()
+
+        let webSession = try await session.mintWebSession(personaName: "Someone")
+        XCTAssertEqual(webSession.cookie, "\(steamID)%7C%7C\(nextWebJWT)")
+        XCTAssertEqual(session.token?.value, original.value)
+        XCTAssertEqual(store.load()?.value, original.value)
+    }
+}
+
+private final class FailingSaveSteamTokenStore: SteamClientTokenStoring, @unchecked Sendable {
+    private let saved: SteamRefreshToken?
+    init(_ token: SteamRefreshToken?) { saved = token }
+    func load() -> SteamRefreshToken? { saved }
+    func save(_ token: SteamRefreshToken) throws { throw CocoaError(.fileWriteNoPermission) }
+    func remove() {}
 }

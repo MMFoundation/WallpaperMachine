@@ -101,7 +101,7 @@ final class WorkshopStore {
   private(set) var sourceTitle: String?
   /// The Steam Community session subscriptions are read with. `webSessions` keeps it between
   /// launches; it ends on Sign Out, or when Steam refuses to renew it.
-  private(set) var steamWebSession: SteamWebSession? {
+  internal(set) var steamWebSession: SteamWebSession? {
     // Steam lists nearly every source differently for each account, so the pages Back keeps were
     // read for an account that is no longer the one signed in: Back reads those lists again.
     didSet {
@@ -111,28 +111,30 @@ final class WorkshopStore {
   }
   /// What the signed-in account subscribes to on Steam, which the Workshop tiles mark: read
   /// by `refreshSubscribedIDs`, then kept by what `setSubscribed` changed. Empty signed out.
-  private(set) var subscribedIDs: Set<String> = []
+  internal(set) var subscribedIDs: Set<String> = []
   /// The SteamID whose subscriptions `subscribedIDs` holds since a read of them succeeded.
-  private var subscriptionsReadFor: String?
+  var subscriptionsReadFor: String?
   /// Whether `subscribedIDs` says what the signed-in account subscribes to: Steam has answered a
   /// read for this account. Until then a wallpaper missing from it may be subscribed after all.
   var subscriptionsKnown: Bool {
     steamWebSession.map { $0.steamID == subscriptionsReadFor } ?? false
   }
   /// Where the session is kept between launches; nil keeps it in memory only.
-  @ObservationIgnored private let webSessions: (any SteamWebSessionStoring)?
-  @ObservationIgnored private var webSessionRestore: Task<Void, Never>?
+  @ObservationIgnored let webSessions: (any SteamWebSessionStoring)?
+  @ObservationIgnored var webSessionRestore: Task<Void, Never>?
+  @ObservationIgnored var webSignOutGeneration: UInt64 = 0
+  @ObservationIgnored var nativeSessionRestore: Task<Void, Never>?
   /// Subscription reads in flight, and the changes Steam accepted while any was: a read lays
   /// those made after it started over what Steam sent. Emptied once no read is in flight.
   @ObservationIgnored private var subscriptionReads = 0
   @ObservationIgnored private var editsDuringReads: [(id: String, subscribed: Bool)] = []
   /// The renewal in flight, which every reader of an expired session waits for.
-  @ObservationIgnored private var webSessionRenewal: Task<SteamWebSession, Error>?
+  @ObservationIgnored var webSessionRenewal: Task<SteamWebSession, Error>?
   /// The persona-name fetch in flight and the session cookie it was attempted for, so a missing
   /// or unreachable profile never retries in a loop for the same sign-in.
-  @ObservationIgnored private var personaTask: Task<Void, Never>?
-  @ObservationIgnored private var personaAttemptedCookie: String?
-  private(set) var isSigningInToSteamWeb = false
+  @ObservationIgnored var personaTask: Task<Void, Never>?
+  @ObservationIgnored var personaAttemptedCookie: String?
+  internal(set) var isSigningInToSteamWeb = false
   private(set) var sceneAssetsReady: Bool
   /// Where scene wallpapers read the shared assets from. Finding it probes up to four
   /// folders, so it is found with the readiness, not for every page snapshot.
@@ -175,15 +177,15 @@ final class WorkshopStore {
   let nativeSession: SteamNativeSession?
   /// Which installed Workshop wallpapers have updates; an update downloads like any item.
   let updates: WorkshopUpdateStore
-  @ObservationIgnored private let service: WorkshopService
-  @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored let service: WorkshopService
+  @ObservationIgnored let defaults: UserDefaults
   nonisolated static let concurrentDownloadsKey = "WallpaperMachine.concurrentDownloads"
   /// The sort and filters of the last search, kept across launches (and so across updates).
   static let browseFiltersKey = "WallpaperMachine.workshopBrowseFilters"
   var username = ""
   var selectedDownloadID: String?
   var showsDownloadDetails = false
-  private(set) var downloadRequests: [WorkshopDownloadRequest] = []
+  internal(set) var downloadRequests: [WorkshopDownloadRequest] = []
   private(set) var downloadPersistenceError: String?
   /// Wallpapers whose download was started with **Download and apply**, by item id. Never
   /// written to disk: a relaunch restores jobs paused and unapplied.
@@ -194,7 +196,7 @@ final class WorkshopStore {
   /// How long a click on **Download and apply** stays good. A download that takes longer than
   /// this has outlived whatever the person had in mind.
   static let applyIntentLifetime: TimeInterval = 3600
-  @ObservationIgnored private let now: @MainActor () -> Date
+  @ObservationIgnored let now: @MainActor () -> Date
   @ObservationIgnored private var applyTasks: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let requestFile: URL
   @ObservationIgnored private weak var downloadBridge: BridgeStore?
@@ -293,19 +295,6 @@ final class WorkshopStore {
     downloader.onUnexplainedSignInFailure = { [weak self] job in self?.checkSteamCMD(after: job) }
     downloader.onRateLimit = { [weak self] in self?.pauseQueuedRequests() }
     nativeSession?.onChange = { [weak self] in self?.steamQRSignInChanged() }
-  }
-
-  /// A QR sign-in takes the place of the account form, so requests the queue refused for the
-  /// account they named may go again: the prerequisite observer starts them. One the queue
-  /// refuses once more stays refused, so nothing retries in a loop.
-  private func steamQRSignInChanged() {
-    guard nativeSession?.isSignedIn == true else { return }
-    var changed = false
-    for index in downloadRequests.indices where downloadRequests[index].refused {
-      downloadRequests[index].refused = false
-      changed = true
-    }
-    if changed { persistDownloadRequests() }
   }
 
   func showDownload(_ job: WorkshopDownload) {
@@ -581,7 +570,7 @@ final class WorkshopStore {
   }
 
   @discardableResult
-  private func persistDownloadRequests() -> Bool {
+  func persistDownloadRequests() -> Bool {
     do {
       try FileManager.default.createDirectory(at: requestFile.deletingLastPathComponent(), withIntermediateDirectories: true)
       try JSONEncoder().encode(downloadRequests).write(to: requestFile, options: .atomic)
@@ -740,12 +729,6 @@ final class WorkshopStore {
         username: request.account, executable: runtime.executableURL,
         destination: destination, rememberSession: request.rememberSession, onInstalled: installed)
     }
-  }
-
-  /// Takes back the QR sign-in saved by an earlier launch. The keychain is read off the main thread.
-  func restoreSteamQRSignIn() {
-    guard let nativeSession else { return }
-    Task { await nativeSession.restore() }
   }
 
   /// What follows a Workshop item arriving in the library: record it, rescan, load a replaced
@@ -1018,60 +1001,9 @@ final class WorkshopStore {
     return previous.scrollOffset
   }
 
-  /// Takes back the session saved by an earlier launch, once; a sign-in that finished first wins.
-  /// The keychain is read off the main thread.
-  func restoreSteamWebSession() {
-    guard let webSessions, webSessionRestore == nil, steamWebSession == nil else { return }
-    webSessionRestore = Task { [weak self] in
-      let saved = await Task.detached(priority: .userInitiated) { webSessions.load() }.value
-      // A sign-out while the keychain answered cancels this, and its session stays forgotten.
-      guard let self, !Task.isCancelled, let saved, self.steamWebSession == nil,
-        !self.isSigningInToSteamWeb
-      else { return }
-      self.steamWebSession = saved
-      if self.source.isPersonal { self.search() }
-    }
-  }
-
-  /// Signs in to Steam Community through Steam's own page, so subscriptions can be read. The
-  /// app never sees the password: `obtainCookies` answers the cookies Steam set, or nil when the
-  /// window was closed first. The session is saved for later launches; a save that fails (it is
-  /// logged) leaves it signed in for this one.
-  func signInToSteamWeb(obtainCookies: @MainActor () async -> WebSignInCookies?) async throws {
-    guard !isSigningInToSteamWeb else { return }
-    isSigningInToSteamWeb = true
-    defer { isSigningInToSteamWeb = false }
-    guard let cookies = await obtainCookies() else { return }
-    guard let session = SteamWebSession(cookie: cookies.session, refresh: cookies.companion) else {
-      throw WorkshopFailure(message: String(localized: "Steam’s sign-in finished without a session this app can use. Try signing in again."))
-    }
-    webSessionRenewal?.cancel()
-    webSessionRenewal = nil
-    steamWebSession = session
-    // Steam lists any page differently for the account, so what is on show is read again.
-    if source.isPersonal || committedQuery != nil || isLoading { search() }
-    persist(session)
-  }
-
-  /// Forgets the Steam Community session, here and on this Mac; Steam's own sign-in window keeps
-  /// no cookie either. An account's own list that is loading is stopped, and one on show is
-  /// emptied, while another list already loading in its place goes on. Any other list on show
-  /// is read again as anyone sees it. Throws, still signed in with the list on show, when the
-  /// keychain keeps the saved session: the next launch would restore it.
-  func signOutOfSteamWeb() throws {
-    // First, so a session the keychain keeps stays signed in here too, list and all.
-    try webSessions?.remove()
-    dropSteamWebSession()
-    let loadsPersonal = source.isPersonal
-    let reads = committedQuery != nil || isLoading
-    if loadsPersonal { cancelSearch() }
-    if loadsPersonal || committedQuery?.source.isPersonal == true { clearResults() }
-    if !loadsPersonal && reads { search() }
-  }
-
   /// Empties the grid, so nothing of an earlier list stays on show in place of one that
   /// cannot be read; the panel then offers what the list needs, such as signing in.
-  private func clearResults() {
+  func clearResults() {
     items = []
     page = 1
     totalCount = 0
@@ -1232,80 +1164,6 @@ final class WorkshopStore {
   func missingCollectionItems(id: String, installed: Set<String>) async throws -> [WorkshopItem] {
     let ids = try await service.collectionItemIDs(id: id).filter { !installed.contains($0) }
     return try await service.details(ids: ids).filter { $0.collectionSize == nil }
-  }
-
-  /// The session to read with: the one held, renewed first when its cookie has run out. Readers
-  /// that arrive during a renewal wait for that one. Steam refusing the renewal throws
-  /// `SteamSignInRequired`; the caller forgets the session.
-  func currentSteamWebSession() async throws -> SteamWebSession? {
-    if let webSessionRestore, steamWebSession == nil { await webSessionRestore.value }
-    guard let session = steamWebSession else { return nil }
-    guard session.needsRenewal(at: now()) else { return session }
-    let renewal = webSessionRenewal ?? Task { [service] in try await service.renew(session) }
-    webSessionRenewal = renewal
-    do {
-      let renewed = try await renewal.value
-      if webSessionRenewal == renewal {
-        webSessionRenewal = nil
-        // A sign-out or another sign-in while Steam answered keeps what it set.
-        if let current = steamWebSession, current.hasSameCredentials(as: session) {
-          let merged = current.personaName.map(renewed.withPersonaName) ?? renewed
-          steamWebSession = merged
-          persist(merged)
-        }
-      }
-      return steamWebSession
-    } catch {
-      if webSessionRenewal == renewal { webSessionRenewal = nil }
-      throw error
-    }
-  }
-
-  /// The session a page of `query` is read with. An account's own list needs one; any other is
-  /// read with the session when there is one, so Steam lists what it shows that account (the
-  /// age-rated items its preferences allow, as its region allows), and anonymously without.
-  /// A session Steam refuses to renew is forgotten and such a list read anonymously.
-  private func readingSession(for query: WorkshopQuery) async throws -> SteamWebSession? {
-    if query.source.isPersonal { return try await currentSteamWebSession() }
-    do {
-      return try await currentSteamWebSession()
-    } catch is SteamSignInRequired {
-      if let held = steamWebSession, held.needsRenewal(at: now()) { forgetSteamWebSession(endedWith: held) }
-      return nil
-    }
-  }
-
-  /// Saves `session` for later launches. The store logs a failure.
-  private func persist(_ session: SteamWebSession) {
-    try? webSessions?.save(session)
-  }
-
-  /// Forgets `session` once Steam has ended it, unless another sign-in has replaced it since;
-  /// nil (no request had a session yet) forgets the current one.
-  private func forgetSteamWebSession(endedWith session: SteamWebSession?) {
-    guard session == nil || steamWebSession?.hasSameCredentials(as: session) == true else { return }
-    forgetSteamWebSession()
-  }
-
-  /// Drops the session Steam ended, and the saved one with it.
-  private func forgetSteamWebSession() {
-    dropSteamWebSession()
-    if committedQuery?.source.isPersonal == true { clearResults() }
-    // Steam ended it, so a saved copy the keychain keeps signs no one in; the store logs why.
-    try? webSessions?.remove()
-  }
-
-  /// Drops the session here; the saved one is the caller's.
-  private func dropSteamWebSession() {
-    webSessionRestore?.cancel()
-    webSessionRenewal?.cancel()
-    webSessionRenewal = nil
-    personaTask?.cancel()
-    personaTask = nil
-    personaAttemptedCookie = nil
-    steamWebSession = nil
-    subscribedIDs = []
-    subscriptionsReadFor = nil
   }
 
   func loadPage(_ page: Int) {

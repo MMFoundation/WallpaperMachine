@@ -98,6 +98,8 @@ final class ScriptedCMSocket: SteamCMSocket, SteamCMSocketOpening, @unchecked Se
 
     var isClosed: Bool { lock.withLock { closed } }
 
+    func deliver(_ data: Data) { continuation.yield(data) }
+
     func open(endpoint: String) async throws -> any SteamCMSocket { self }
 
     func send(_ data: Data) async throws {

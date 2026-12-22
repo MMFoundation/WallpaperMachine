@@ -159,6 +159,36 @@ final class NativeWorkshopDownloadTests: DownloaderTestCase {
     XCTAssertNil(store.token)
   }
 
+  func testRefreshTokenRotationDuringPendingLogOnDoesNotInvalidateConnection() async throws {
+    let steam = try FakeSteam(item: itemID, files: [:])
+    steam.holdsLogOnReply = true
+    let original = SteamTestToken.token()
+    let nextWebJWT = SteamTestToken.jwt(
+      steamID: original.steamID, audiences: ["web"], expires: Date(timeIntervalSinceNow: 7200))
+    let rotatedRefresh = SteamTestToken.jwt(
+      steamID: original.steamID, expires: Date(timeIntervalSinceNow: 86_400 * 180))
+    var mintedReply = SteamProto.Writer()
+    mintedReply.string(1, nextWebJWT)
+    mintedReply.string(2, rotatedRefresh)
+    steam.api.reply("GenerateAccessTokenForApp", mintedReply)
+
+    let store = MemorySteamTokenStore(original)
+    let session = steam.session(store: store)
+    await session.restore()
+
+    let clientTask = Task { try await session.contentClient() }
+    try await waitUntil { steam.hasPendingLogOn }
+    let webSession = try await session.mintWebSession()
+    XCTAssertEqual(webSession.cookie, "\(original.steamID)%7C%7C\(nextWebJWT)")
+    XCTAssertEqual(session.token?.value, rotatedRefresh)
+    XCTAssertTrue(steam.hasPendingLogOn, "rotation must happen while the old-token logon is still pending")
+
+    steam.releaseLogOn()
+    _ = try await clientTask.value
+    XCTAssertEqual(steam.connectionsOpened, 1)
+    session.release()
+  }
+
   func testAPausedDownloadStopsWaitingForASilentLogOn() async throws {
     let steam = try FakeSteam(item: itemID, files: [:])
     steam.answersLogOn = false

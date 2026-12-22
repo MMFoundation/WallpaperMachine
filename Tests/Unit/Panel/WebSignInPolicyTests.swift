@@ -16,6 +16,9 @@ final class WebSignInPolicyTests: XCTestCase {
         XCTAssertTrue(WebSignInSite.steam.allows(URL(string: "about:blank"), inPage: true))
         XCTAssertEqual(
             WebSignInSite.steam.companionDomains, ["login.steampowered.com", ".login.steampowered.com"])
+        XCTAssertEqual(WebSignInSite.steam.signInURL.host, "store.steampowered.com")
+        XCTAssertEqual(
+            WebSignInSite.steam.fallbackCookieDomains, ["store.steampowered.com", ".store.steampowered.com"])
     }
 
     func testNothingElseCanStandInForSteamsPage() {
