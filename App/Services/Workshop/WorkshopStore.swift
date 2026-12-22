@@ -177,6 +177,7 @@ final class WorkshopStore {
   let nativeSession: SteamNativeSession?
   /// Which installed Workshop wallpapers have updates; an update downloads like any item.
   let updates: WorkshopUpdateStore
+  let follows: WorkshopFollows
   @ObservationIgnored let service: WorkshopService
   @ObservationIgnored let defaults: UserDefaults
   nonisolated static let concurrentDownloadsKey = "WallpaperMachine.concurrentDownloads"
@@ -264,6 +265,7 @@ final class WorkshopStore {
     requestFile = supportDirectory.appendingPathComponent("Downloads/workshop-requests.json")
     self.downloader = downloader
     self.updates = updates ?? WorkshopUpdateStore(defaults: defaults)
+    follows = WorkshopFollows(defaults: defaults, service: service, now: now)
     self.defaults = defaults
     self.sceneAssetsLocation = sceneAssetsLocation
     self.sceneAssetsAvailable = sceneAssetsAvailable
@@ -1469,6 +1471,7 @@ final class WorkshopStore {
   /// A visit to Discover: shows the list `unload()` left at its page, or starts the first search,
   /// unless a list is already on show or loading.
   func loadIfNeeded() {
+    if updates.checksAutomatically { follows.refresh(ifDue: true) }
     guard !hasLoaded, !isLoading else { return }
     if let resumeRequest { load(resumeRequest) } else { search() }
   }

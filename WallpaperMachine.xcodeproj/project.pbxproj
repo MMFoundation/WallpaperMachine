@@ -108,6 +108,7 @@
 		11853BED7404486363D926AB /* DisplaysCardSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AF2E0E1E2DA8B8440D8CF4 /* DisplaysCardSearch.swift */; };
 		11D73652E392F955E89F448F /* ApplyOffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D986C419D783E7B02F4E7598 /* ApplyOffer.swift */; };
 		11FA787CE215B51B46952488 /* WorkshopSearchLanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90EDBEEB00FE738FC549FCC9 /* WorkshopSearchLanguageTests.swift */; };
+		1293CC808060E44DD32B811B /* WorkshopFollows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE63441F3118B9E2C939CC7 /* WorkshopFollows.swift */; };
 		12C9999AB06BDCD59A80B5A1 /* LibraryTileRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D1EFB53FD7417F74D723DD2 /* LibraryTileRulesTests.swift */; };
 		12E3F2596B9296C376347E80 /* ObservationLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7721DBE4B7BAEE63E7953B5C /* ObservationLoop.swift */; };
 		13334E244EA283F502E125FB /* PixivListSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FAA65ED4FC22012E8777D05 /* PixivListSummary.swift */; };
@@ -1946,6 +1947,7 @@
 		5C77B3407E1AF330E1B8A2DC /* LibraryPreviewFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPreviewFetcher.swift; sourceTree = "<group>"; };
 		5CC0268AE067CBEBC610C4C4 /* PixivModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivModels.swift; sourceTree = "<group>"; };
 		5CC6B968AE6D8C82E8C2C495 /* get.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = get.m; sourceTree = "<group>"; };
+		5CE63441F3118B9E2C939CC7 /* WorkshopFollows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopFollows.swift; sourceTree = "<group>"; };
 		5D28E789E0E33BE2773D1902 /* WorkshopApplyOnArrivalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkshopApplyOnArrivalTests.swift; sourceTree = "<group>"; };
 		5D5ECA1DC1057D28BB011999 /* WallpaperPlaylist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperPlaylist.swift; sourceTree = "<group>"; };
 		5D9FD1EB9EC06A1866B4A340 /* LibraryPreviewAnimations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPreviewAnimations.swift; sourceTree = "<group>"; };
@@ -4431,6 +4433,7 @@
 				80739AE276380DE0C9978E73 /* WorkshopDownloadManager.swift */,
 				F14E78FDA9B579E3532BE701 /* WorkshopDownloadStage.swift */,
 				8C7827EF227B0B77B1383C41 /* WorkshopDownloadWorker.swift */,
+				5CE63441F3118B9E2C939CC7 /* WorkshopFollows.swift */,
 				E44EC53DA20C72B032AE749E /* WorkshopLink.swift */,
 				6F8467B18BC75716D760915E /* WorkshopSearchLanguage.swift */,
 				41AF9333B5E417E6D42459FC /* WorkshopSearchTranslator.swift */,
@@ -6515,6 +6518,7 @@
 				4981D67002E0CAFE0985EF9D /* WorkshopDownloader.swift in Sources */,
 				6B735C7F117034B5AD2E2AE4 /* WorkshopFilterCatalog.swift in Sources */,
 				A893D8BBA4DEBB807F964B08 /* WorkshopFilters.swift in Sources */,
+				1293CC808060E44DD32B811B /* WorkshopFollows.swift in Sources */,
 				4A75CAA365300F6FBBF078B0 /* WorkshopFooter.swift in Sources */,
 				8955C16474BC7CFD32578865 /* WorkshopHeader.swift in Sources */,
 				D3D03B298F4BA3F923B32117 /* WorkshopInspector.swift in Sources */,

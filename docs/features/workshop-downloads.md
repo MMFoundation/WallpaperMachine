@@ -10,6 +10,18 @@ from Installed without any download. Credentials for a download are entered only
 in the app's own local prompts, or not at all with a [QR-code
 sign-in](#signing-in-with-a-qr-code), which downloads without SteamCMD.
 
+## Follow authors and collections
+
+Open an author or collection in Discover and select the star next to its name. The star
+menu above the grid lists saved sources. A bell marks an author with new public uploads
+or a collection whose members or order changed. Open the entry to clear its alert.
+The initial check establishes a baseline. A failed check keeps the previous result.
+
+These bookmarks and alerts stay on this Mac. They use public listings and the existing
+daily Workshop update schedule. The menu also offers a manual check. The collection's
+download button queues missing items through the regular download dialog. Following
+a source never subscribes or downloads on its own.
+
 ## Discover
 
 The **Steam Workshop** page (Discover) searches the Workshop and pages through results with

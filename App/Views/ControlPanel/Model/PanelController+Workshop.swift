@@ -457,6 +457,7 @@ extension PanelController {
   /// Checks the installed Workshop wallpapers against Steam, unless a check is running.
   func checkWorkshopUpdates() async throws {
     try await run(.immediate) {
+      workshop.follows.refresh(ifDue: false)
       workshop.updates.check(
         installed: store.librarySnapshot.wallpapers.map(\.id), library: ClientPaths.libraryURL)
     }

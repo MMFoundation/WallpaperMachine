@@ -2300,6 +2300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// automatic update loop calls this too, since the app can run for weeks.
     private func checkWorkshopUpdatesIfDue() {
         guard let store, !shutdownInProgress, !shutdownComplete, playbackSnapshotCurrent else { return }
+        if workshopStore.updates.checksAutomatically { workshopStore.follows.refresh(ifDue: true) }
         workshopStore.updates.checkIfDue(
             installed: store.librarySnapshot.wallpapers.map(\.id), library: ClientPaths.libraryURL)
     }

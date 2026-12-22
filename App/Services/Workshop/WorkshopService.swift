@@ -619,6 +619,29 @@ actor WorkshopService {
         return listing
     }
 
+    /// Follow checks read public IDs only. A collection is ordered and an author's uploads
+    /// may span several pages. Reuse the same parser as Discover without fetching thumbnails.
+    func followedItemIDs(_ source: WorkshopSource) async throws -> [String] {
+        switch source {
+        case .collection(let id, _): return try await collectionItemIDs(id: id)
+        case .creator(let id, _) where SteamWebSession.isSteamID(id):
+            var ids = Set<String>()
+            var page = 1
+            var pages = 1
+            repeat {
+                try Task.checkCancellation()
+                let html = try await communityPage(Self.profileURL(steamID: id, list: .items, page: page))
+                let listing = try Self.decodeProfileListing(html)
+                ids.formUnion(listing.ids)
+                pages = min(Self.maxPages, max(1, (listing.total + Self.pageSize - 1) / Self.pageSize))
+                if listing.ids.isEmpty { break }
+                page += 1
+            } while page <= pages
+            return ids.sorted()
+        default: throw CancellationError()
+        }
+    }
+
     /// Every item id in a collection, in the collection's own order.
     func collectionItemIDs(id: String) async throws -> [String] {
         let (data, response) = try await fetch(Self.collectionRequest(id: id))

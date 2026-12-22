@@ -338,6 +338,20 @@ final class WorkshopBrowserModel {
 
   /// **More by this author**: the author's wallpapers, with Back returning here as it was left.
   /// Needs an author whose SteamID is known.
+  func openFollowed(_ entry: WorkshopFollows.Entry) {
+    let offset = scrollOffset
+    scrollToTop()
+    controller.launch(PanelActionCoordinator.key("workshopFollow", id: entry.id.uuidString)) { [controller] in
+      switch entry.kind {
+      case .author:
+        try await controller.openWorkshopAuthor(id: entry.itemID, name: entry.name, leavingAt: offset)
+      case .collection:
+        try await controller.openWorkshopCollection(id: entry.itemID, title: entry.name, leavingAt: offset)
+      }
+      controller.workshop.follows.markRead(entry.source)
+    }
+  }
+
   func openAuthor(of item: WorkshopItem) {
     guard let id = item.authorProfileID else { return }
     let offset = scrollOffset

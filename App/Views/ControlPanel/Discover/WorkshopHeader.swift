@@ -27,6 +27,7 @@ struct WorkshopHeader: View {
           .layoutPriority(1)
         Spacer(minLength: 8)
         HStack(spacing: 8) {
+          WorkshopFollowMenu()
           WorkshopTools(isSortable: source.isSortable, iconsOnly: density != .wide)
         }
         .fixedSize()
@@ -62,6 +63,44 @@ struct WorkshopHeader: View {
     .padding(.horizontal, 20)
     .padding(.top, 12)
     .padding(.bottom, 10)
+  }
+}
+
+private struct WorkshopFollowMenu: View {
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    let follows = controller.workshop.follows
+    if !follows.entries.isEmpty {
+      Menu {
+        ForEach(follows.entries) { entry in
+          Button {
+            controller.workshopBrowser.openFollowed(entry)
+          } label: {
+            Label {
+              Text(verbatim: entry.name)
+            } icon: {
+              Image(systemName: entry.unread ? "bell.badge.fill" :
+                (entry.kind == .author ? "person" : "square.stack"))
+            }
+          }
+        }
+        Divider()
+        if !follows.failed.isEmpty { Text("Some updates couldn’t be checked.") }
+        Button("Check for updates") { follows.refresh(ifDue: false) }
+          .disabled(!follows.checking.isEmpty)
+      } label: {
+        Image(systemName: follows.hasUpdates ? "bell.badge.fill" : "star")
+          .symbolRenderingMode(.hierarchical)
+          .frame(width: 20, height: 20)
+      }
+      .menuStyle(.button)
+      .menuIndicator(.hidden)
+      .buttonStyle(.panelCapsule)
+      .help(follows.hasUpdates ? L("New updates from followed authors or collections") : L("Followed authors and collections"))
+      .accessibilityLabel(Text("Followed authors and collections"))
+      .accessibilityIdentifier("workshop-following")
+    }
   }
 }
 
@@ -354,6 +393,19 @@ struct WorkshopSourceBar: View {
     .help(L("Go back"))
     .accessibilityLabel(Text("Go back"))
     // The name is Steam's own, so it is never a catalog key.
+    let follows = controller.workshop.follows
+    let saved = follows.contains(source.source)
+    let label = saved ? L("Unfollow") : L("Follow for updates")
+    Button {
+      follows.toggle(source.source, name: source.name)
+    } label: {
+      Image(systemName: saved ? "star.fill" : "star")
+        .frame(width: 22, height: 22)
+    }
+    .buttonStyle(.panelCapsule)
+    .help(label)
+    .accessibilityLabel(Text(verbatim: label))
+    .accessibilityIdentifier("workshop-follow")
     Text(verbatim: source.heading)
       .font(.system(size: 15, weight: .semibold))
       .foregroundStyle(theme.surface.text.color)

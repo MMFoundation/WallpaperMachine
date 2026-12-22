@@ -328,6 +328,37 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertEqual(second.items.map(\.id), ["1031", "1032", "1033", "1034", "1035"])
   }
 
+  func testFollowingAuthorsAndCollectionsKeepsUnreadUpdatesAcrossRelaunch() async throws {
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    var now = Date()
+    let follows = WorkshopFollows(defaults: defaults, service: fixture.service, now: { now })
+    let author = WorkshopSource.creator(id: Self.author, name: "Artist")
+    let collection = WorkshopSource.collection(id: "123", title: "Library")
+    XCTAssertNil(follows.toggle(.subscriptions, name: nil))
+    XCTAssertNil(follows.toggle(.collection(id: "x", title: ""), name: nil))
+    fixture.profiles[Self.author] = profileHTML(ids: ["1", "2"], name: "Artist", total: "2")
+    fixture.collection = collectionJSON(children: [("1", 0), ("2", 1)])
+    await follows.toggle(author, name: nil)?.value
+    await follows.toggle(collection, name: nil)?.value
+    XCTAssertFalse(follows.hasUpdates)
+    XCTAssertTrue(follows.failed.isEmpty)
+    XCTAssertNil(follows.refresh(ifDue: true))
+    fixture.profiles[Self.author] = profileHTML(ids: ["3", "1"], name: "Artist", total: "2")
+    fixture.collection = collectionJSON(children: [("2", 0), ("1", 1)])
+    now.addTimeInterval(86_401)
+    await follows.refresh(ifDue: true)?.value
+    XCTAssertEqual(follows.entries.map(\.unread), [true, true])
+    let reopened = WorkshopFollows(defaults: defaults, service: fixture.service)
+    XCTAssertTrue(reopened.hasUpdates)
+    reopened.markRead(author)
+    await reopened.refresh(ifDue: false)?.value
+    XCTAssertEqual(reopened.entries.map(\.unread), [false, true])
+    reopened.toggle(collection, name: "Renamed")
+    XCTAssertFalse(reopened.hasUpdates)
+    XCTAssertFalse(reopened.contains(collection))
+    XCTAssertTrue(fixture.cookies.compactMap { $0 }.isEmpty)
+  }
+
   func testAnAuthorsPageIsTitledWithTheirNameAndTheirItemsCarryIt() async throws {
     fixture.profiles[Self.author] = profileHTML(ids: ["1", "2"], name: "Fixture Author", total: "2")
     fixture.details = ["1": detailsRow("1", tags: ["Scene", "Everyone"]), "2": detailsRow("2", tags: ["Scene", "Mature"])]
