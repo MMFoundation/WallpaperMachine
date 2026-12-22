@@ -182,8 +182,6 @@ final class WorkshopStore {
   nonisolated static let concurrentDownloadsKey = "WallpaperMachine.concurrentDownloads"
   /// The sort and filters of the last search, kept across launches (and so across updates).
   static let browseFiltersKey = "WallpaperMachine.workshopBrowseFilters"
-  /// SteamID64 whose automatic Workshop Community session derivation was turned off by **Sign out of Steam**.
-  static let ignoredNativeWebSteamIDKey = "WallpaperMachine.ignoredNativeWebSteamID"
   var username = ""
   var selectedDownloadID: String?
   var showsDownloadDetails = false

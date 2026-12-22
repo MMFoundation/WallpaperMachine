@@ -1334,8 +1334,8 @@ final class WorkshopSourceTests: XCTestCase {
 
     let gatedTokenStore = GatedSteamTokenStore(try SteamRefreshToken(refreshJWT, accountName: "qruser"))
     let native = SteamNativeSession(store: gatedTokenStore, signIn: SteamQRSignIn(api: api))
-    let expiredSession = SteamWebSession(
-      cookie: "\(Self.author)%7C%7C\(expiredWebJWT)", personaName: "QR User")
+    let expiredSession = try XCTUnwrap(SteamWebSession(
+      cookie: "\(Self.author)%7C%7C\(expiredWebJWT)", personaName: "QR User"))
     let webStore = SteamWebMemorySessionStore(expiredSession)
     let store = WorkshopStore(
       service: fixture.service,
@@ -1343,6 +1343,13 @@ final class WorkshopSourceTests: XCTestCase {
       supportDirectory: tempRoot, defaults: tempDefaults,
       webSessions: webStore, nativeSession: native, now: { currentNow })
     defer { store.cancelSearch() }
+
+    store.restoreSteamWebSession()
+    let restoreDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while store.steamWebSession?.cookie != expiredSession.cookie {
+      guard ContinuousClock.now < restoreDeadline else { return XCTFail("expected expired web session to restore") }
+      try await Task.sleep(for: .milliseconds(2))
+    }
 
     store.restoreSteamQRSignIn()
     fixture.subscriptionPages = [1: subscriptionsHTML(ids: ["10"], total: "1")]

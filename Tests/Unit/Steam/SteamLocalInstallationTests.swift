@@ -153,7 +153,21 @@ final class SteamLocalInstallationTests: XCTestCase {
                     "AutoLogin" "1"
                 }
             }
+            """,
+            localVDF: """
+            "MachineUserConfigStore"
+            {
+                "Software" { "Valve" { "Steam" { "ConnectCache" { "abc1" "0123456789abcdef" } } } }
+            }
             """)
+
+        // Verify the fixture is importable when fresh defaults have no prior explicit logout.
+        let (freshDefaults, _) = try TemporaryDefaults.make(for: self)
+        let freshProbe = WorkshopDownloadManager(
+            sessionDirectory: root.appendingPathComponent("Support/FreshProbe", isDirectory: true),
+            localSteamDirectory: steam, defaults: freshDefaults)
+        XCTAssertEqual(freshProbe.savedAccount, "localplayer")
+
         let sessionDir = root.appendingPathComponent("Support/SteamSession", isDirectory: true)
         let existingConfig = sessionDir.appendingPathComponent(
             "Library/Application Support/Steam/config", isDirectory: true)

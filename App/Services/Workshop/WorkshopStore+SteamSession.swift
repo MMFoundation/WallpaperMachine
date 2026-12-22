@@ -4,6 +4,8 @@ import Foundation
 /// deriving and renewing 24-hour `steamLoginSecure` cookies from a QR `SteamRefreshToken`, and
 /// honoring explicit sign-outs.
 extension WorkshopStore {
+  private static let nativeWebAutoAdoptDisabledKey = "WallpaperMachine.nativeWebAutoAdoptDisabled"
+
   /// A QR sign-in takes the place of the account form, so requests the queue refused for the
   /// account they named may go again: the prerequisite observer starts them. One the queue
   /// refuses once more stays refused, so nothing retries in a loop.
@@ -11,7 +13,7 @@ extension WorkshopStore {
     guard let nativeSession, nativeSession.isSignedIn else { return }
     clearRefusedDownloadRequests()
     guard let approved = nativeSession.consumeApprovedQRSignIn() else { return }
-    defaults.removeObject(forKey: Self.ignoredNativeWebSteamIDKey)
+    defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
     if steamWebSession?.steamID != approved.steamID {
       webSessionRenewal?.cancel()
       webSessionRenewal = nil
@@ -53,7 +55,7 @@ extension WorkshopStore {
     defer { isSigningInToSteamWeb = false }
     guard let cookies = await obtainCookies() else { return }
     let session = try await resolvedWebSignInSession(from: cookies)
-    defaults.removeObject(forKey: Self.ignoredNativeWebSteamIDKey)
+    defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
     installSteamWebSession(session)
   }
 
@@ -62,7 +64,7 @@ extension WorkshopStore {
   @discardableResult
   func adoptNativeWebSessionIfAvailable(clearExplicitSignOut: Bool = false) async throws -> Bool {
     if clearExplicitSignOut {
-      defaults.removeObject(forKey: Self.ignoredNativeWebSteamIDKey)
+      defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
     }
     if let webSessionRestore, steamWebSession == nil { await webSessionRestore.value }
     if let nativeSessionRestore { await nativeSessionRestore.value }
@@ -81,9 +83,7 @@ extension WorkshopStore {
   func signOutOfSteamWeb() throws {
     // First, so a session the keychain keeps stays signed in here too, list and all.
     try webSessions?.remove()
-    if let nativeID = nativeSession?.token.map({ String($0.steamID) }) ?? steamWebSession?.steamID {
-      defaults.set(nativeID, forKey: Self.ignoredNativeWebSteamIDKey)
-    }
+    defaults.set(true, forKey: Self.nativeWebAutoAdoptDisabledKey)
     dropSteamWebSession()
     let loadsPersonal = source.isPersonal
     let reads = committedQuery != nil || isLoading
@@ -126,10 +126,9 @@ extension WorkshopStore {
     try? webSessions?.save(session)
   }
 
-  /// Forgets `session` once Steam has ended it, unless another sign-in has replaced it since;
-  /// nil (no request had a session yet) forgets the current one.
+  /// Forgets `session` once Steam has ended it, unless another sign-in has replaced it since.
   func forgetSteamWebSession(endedWith session: SteamWebSession?) {
-    guard session == nil || steamWebSession?.hasSameCredentials(as: session) == true else { return }
+    guard let session, steamWebSession?.hasSameCredentials(as: session) == true else { return }
     forgetSteamWebSession()
   }
 
@@ -216,6 +215,7 @@ extension WorkshopStore {
       return steamWebSession
     } catch {
       if webSessionRenewal == renewal { webSessionRenewal = nil }
+      if error is SteamSignInRequired, let expired { forgetSteamWebSession(endedWith: expired) }
       throw error
     }
   }
@@ -272,9 +272,7 @@ extension WorkshopStore {
     else { return nil }
     let nativeID = String(token.steamID)
     if let steamID, steamID != nativeID { return nil }
-    if steamID == nil, defaults.string(forKey: Self.ignoredNativeWebSteamIDKey) == nativeID {
-      return nil
-    }
+    if steamID == nil, defaults.bool(forKey: Self.nativeWebAutoAdoptDisabledKey) { return nil }
     return nativeSession
   }
 
