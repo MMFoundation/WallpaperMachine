@@ -1345,20 +1345,14 @@ final class WorkshopSourceTests: XCTestCase {
     defer { store.cancelSearch() }
 
     store.restoreSteamWebSession()
-    let restoreDeadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while store.steamWebSession?.cookie != expiredSession.cookie {
-      guard ContinuousClock.now < restoreDeadline else { return XCTFail("expected expired web session to restore") }
-      try await Task.sleep(for: .milliseconds(2))
-    }
+    try await waitUntil(
+      { store.steamWebSession?.cookie == expiredSession.cookie },
+      message: "expected expired web session to restore")
 
     store.restoreSteamQRSignIn()
     fixture.subscriptionPages = [1: subscriptionsHTML(ids: ["10"], total: "1")]
     let refreshTask = Task { try await store.refreshSubscribedIDs() }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    while !gatedTokenStore.isReading {
-      guard ContinuousClock.now < deadline else { return XCTFail("expected gated keychain read") }
-      try await Task.sleep(for: .milliseconds(2))
-    }
+    try await waitUntil({ gatedTokenStore.isReading }, message: "expected gated keychain read")
     gatedTokenStore.gate.open()
 
     let renewed = try await refreshTask.value
@@ -1366,6 +1360,16 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertEqual(renewed?.personaName, "Me")
     XCTAssertEqual(store.subscribedIDs, ["10"])
     XCTAssertEqual(api.calls.map(\.method), ["GenerateAccessTokenForApp"])
+  }
+
+  private func waitUntil(
+    _ condition: @MainActor () -> Bool, message: String, line: UInt = #line
+  ) async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !condition() {
+      guard ContinuousClock.now < deadline else { XCTFail(message, line: line); return }
+      try await Task.sleep(for: .milliseconds(2))
+    }
   }
 
   /// The cookie lasts about a day and the renewal token months: an expired cookie is traded for a
