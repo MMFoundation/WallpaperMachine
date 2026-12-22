@@ -267,12 +267,15 @@ extension PanelController {
   /// held, spends the one-time offer to import the subscriptions: whoever signed in has found the
   /// feature.
   private func signInToSteamCommunity(_ obtain: @MainActor () async -> WebSignInCookies?) async throws {
-    let adopted =
-      if signInToSteamWeb == nil {
-        (try? await workshop.adoptNativeWebSessionIfAvailable(clearExplicitSignOut: true)) == true
-      } else {
-        false
-      }
+    var adopted = false
+    let generation = workshop.webSignOutGeneration
+    if signInToSteamWeb == nil {
+      do {
+        adopted = try await workshop.adoptNativeWebSessionIfAvailable(clearExplicitSignOut: true)
+      } catch is CancellationError { return }
+      catch { /* Offer the normal sign-in window if the saved QR session cannot be used. */ }
+    }
+    guard generation == workshop.webSignOutGeneration, !Task.isCancelled else { return }
     if !adopted {
       try await workshop.signInToSteamWeb(obtainCookies: obtain)
     }

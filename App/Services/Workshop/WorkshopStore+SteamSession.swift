@@ -63,17 +63,19 @@ extension WorkshopStore {
   /// avoiding a separate web sign-in window.
   @discardableResult
   func adoptNativeWebSessionIfAvailable(clearExplicitSignOut: Bool = false) async throws -> Bool {
+    let generation = webSignOutGeneration
     if let webSessionRestore, steamWebSession == nil { await webSessionRestore.value }
     if let nativeSessionRestore { await nativeSessionRestore.value }
+    guard generation == webSignOutGeneration, !Task.isCancelled else { throw CancellationError() }
     if let current = steamWebSession, !current.isExpired(at: now()) { return true }
     guard let account = nativeSession?.token?.steamID,
       canDeriveWebSessionFromNative(for: String(account)) != nil else { return false }
     if defaults.bool(forKey: Self.nativeWebAutoAdoptDisabledKey) {
       guard clearExplicitSignOut else { return false }
-      let generation = webSignOutGeneration
       let session = try await mintMatchingNativeWebSession(
         expectedSteamID: String(account), fallbackPersona: nil, at: now())
-      guard generation == webSignOutGeneration, steamWebSession == nil else { return false }
+      guard generation == webSignOutGeneration, !Task.isCancelled else { throw CancellationError() }
+      guard steamWebSession == nil else { return true }
       defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
       installSteamWebSession(session)
       return true

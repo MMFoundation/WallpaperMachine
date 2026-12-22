@@ -1310,6 +1310,26 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertTrue(native.isSignedIn)
   }
 
+  func testExplicitSignOutWhileAdoptionWaitsForRestoreWins() async throws {
+    let store = fixture.store
+    // Main-actor tasks run in enqueue order: adoption enters first and suspends on restore.
+    var didStart = false
+    let adoption = Task {
+      didStart = true
+      return try await store.adoptNativeWebSessionIfAvailable(clearExplicitSignOut: true)
+    }
+    store.nativeSessionRestore = Task {
+      while !didStart { await Task.yield() }
+      try? store.signOutOfSteamWeb()
+    }
+    defer { store.nativeSessionRestore = nil }
+    do {
+      _ = try await adoption.value
+      XCTFail("An interrupted sign-in must not fall back to a new sign-in window")
+    } catch is CancellationError {}
+    XCTAssertNil(store.steamWebSession)
+  }
+
   /// On relaunch with an expired QR-derived web cookie and a delayed keychain restore of the
   /// native QR token, the store waits for `nativeSessionRestore` before minting a fresh cookie
   /// instead of returning the expired cookie.
