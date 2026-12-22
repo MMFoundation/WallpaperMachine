@@ -127,7 +127,7 @@ final class FakeSteam: @unchecked Sendable {
 
     private func socket() -> ScriptedCMSocket {
         lock.withLock { opened += 1 }
-        var created: ScriptedCMSocket?
+        weak var created: ScriptedCMSocket?
         let socket = ScriptedCMSocket { [self] packet in
             let job = packet.header.fixed64(10) ?? SteamCMConnection.noJob
             var body = SteamProto.Writer()
