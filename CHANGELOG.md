@@ -12,6 +12,116 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.23.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.22.0...v1.23.0) (2026-12-22)
+
+### English
+
+This release gives you more control over how videos play and when your wallpaper changes
+
+#### Highlights
+
+- Let each video finish before the playlist moves on, and jump to any moment when previewing a clip (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- Follow Steam Workshop creators and collections to see what’s new in the app (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- You can keep the current wallpaper playing while the next one loads (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+
+#### Features
+
+- Choose Each time a video finishes under How often to play clips once and keep pictures, scenes and web wallpapers on the usual timer ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [9e97178](https://github.com/MMFoundation/WallpaperMachine/commit/9e971786497bdbbc9f28dbedbde34fc98d165954))
+- Drag the preview timeline, skip ten seconds in either direction or change speed without affecting desktop playback (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- Select the star on a creator or collection page to follow it on this Mac, then look for the bell when new wallpapers appear or a collection changes (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- In Desktop & Lock Screen, optionally prepare the next wallpaper behind the current one on independent displays, using extra memory briefly (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+- Turn off mouse parallax across scenes while keeping each wallpaper’s own setting for later (closes [#413](https://github.com/MMFoundation/WallpaperMachine/issues/413)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- In Settings → Displays, you can have new displays mirror the main wallpaper while previously configured displays keep their settings (closes [#417](https://github.com/MMFoundation/WallpaperMachine/issues/417)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- Library & Steam now offers permanent deletion after confirmation, with the Trash still the default and your original files untouched (closes [#410](https://github.com/MMFoundation/WallpaperMachine/issues/410)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+
+#### Improvements
+
+- Playlists now keep the macOS desktop picture in place by default to limit cache growth, with per-change updates available in Desktop & Lock Screen (closes [#421](https://github.com/MMFoundation/WallpaperMachine/issues/421)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- Workshop browsing can renew your in-app Steam sign-in, and downloads wait at least a minute before another sign-in attempt if Steam limits requests ([4ac721e](https://github.com/MMFoundation/WallpaperMachine/commit/4ac721e561df952e60a0caccfcae21bde6e73026), [5de4992](https://github.com/MMFoundation/WallpaperMachine/commit/5de49924c404a1df0345d000bfbac913bcb72a29))
+- Wallpaper changes no longer wait for macOS to check whether WallpaperMachine launches at login ([b7693fe](https://github.com/MMFoundation/WallpaperMachine/commit/b7693fe99b3d313bb5e199533df4ae2309155507))
+
+#### Bug Fixes
+
+- More animated characters display correctly, and facial features that disappeared during expression changes can reappear ([9af7ecc](https://github.com/MMFoundation/WallpaperMachine/commit/9af7ecc42466bd182e302f606f42a0d90ac13c8a), [75cd2a0](https://github.com/MMFoundation/WallpaperMachine/commit/75cd2a0a127dfab8a87500dbc7eb581a3ff5a6f1))
+- Audio visualizers have time to finish loading their bars, and certain effects no longer turn the scene red (closes [#408](https://github.com/MMFoundation/WallpaperMachine/issues/408)) ([4ffb4d1](https://github.com/MMFoundation/WallpaperMachine/commit/4ffb4d190b4781a3f4881ac83e87539b4360584b), [950035c](https://github.com/MMFoundation/WallpaperMachine/commit/950035c1db3784c83951d170d03a7d4fdb6d1874))
+- Overdue playlist changes resume after unlocking, and clicking the desktop can reveal it again when Finder icons are hidden ([00d7217](https://github.com/MMFoundation/WallpaperMachine/commit/00d7217481e2c6f46b931da8f7743ddd650c826c), [d557594](https://github.com/MMFoundation/WallpaperMachine/commit/d5575949e75919a4935772f48616e6a16a0636e5))
+- Japanese kana in web wallpapers using Chinese fonts now appear as characters instead of empty boxes ([ea3c12b](https://github.com/MMFoundation/WallpaperMachine/commit/ea3c12bb3416efc3ac49b168a21db1c476568307))
+- Background Focus changes no longer bring the control panel or a minimized Library window to the front ([f38cadc](https://github.com/MMFoundation/WallpaperMachine/commit/f38cadc19591c031789337294f2c18935d4dd10f))
+
+Thanks to [@zhangxiao91](https://github.com/zhangxiao91), [@yuwan027](https://github.com/yuwan027), [@Myxer-1](https://github.com/Myxer-1) and [@feeeeling](https://github.com/feeeeling) for contributing to this release.
+
+### 简体中文
+
+这个版本让你更灵活地控制视频播放和壁纸切换时机
+
+#### 亮点
+
+- 播放列表可以在视频播完后自动切换，预览时也能直接跳到想看的片段 (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- 关注 Steam 创意工坊的作者和合集，在应用内查看更新 (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- 现在可以在加载下一张壁纸时继续播放当前壁纸 (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+
+#### 新功能
+
+- 将「更换频率」设为「每个视频播完后」，视频只播放一遍，图片、场景和网页壁纸仍按设定间隔切换 ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [9e97178](https://github.com/MMFoundation/WallpaperMachine/commit/9e971786497bdbbc9f28dbedbde34fc98d165954))
+- 在视频预览中拖动进度条、前后跳转 10 秒或调整倍速，桌面播放不受影响 (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- 点按作者或合集页面的星标即可在这台 Mac 上关注，作者发布新壁纸或合集有变动时会显示铃铛提醒 (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- 在「桌面与锁定屏幕」中可为独立显示器开启后台预加载，当前壁纸继续播放，切换时会短暂占用额外内存 (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+- 可统一关闭所有场景的鼠标视差，重新开启时会恢复每张壁纸原来的设置 (closes [#413](https://github.com/MMFoundation/WallpaperMachine/issues/413)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 在「设置 → 显示器」中，可让新显示器自动镜像主显示器的壁纸，已配置的显示器保持原有模式 (closes [#417](https://github.com/MMFoundation/WallpaperMachine/issues/417)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 「壁纸库与 Steam」新增确认后永久删除壁纸副本的选项，默认仍移到废纸篓，导入前的原始文件不受影响 (closes [#410](https://github.com/MMFoundation/WallpaperMachine/issues/410)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+
+#### 改进
+
+- 轮播时默认保留 macOS 桌面图片以减少缓存增长，如需同步更新，可在「桌面与锁定屏幕」中开启「轮播时更新 macOS 桌面图片」 (closes [#421](https://github.com/MMFoundation/WallpaperMachine/issues/421)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 浏览创意工坊时可自动续期应用内的 Steam 登录，遇到 Steam 限流后，下载任务至少等待一分钟才能再次尝试登录 ([4ac721e](https://github.com/MMFoundation/WallpaperMachine/commit/4ac721e561df952e60a0caccfcae21bde6e73026), [5de4992](https://github.com/MMFoundation/WallpaperMachine/commit/5de49924c404a1df0345d000bfbac913bcb72a29))
+- 切换壁纸时无需再等待 macOS 检查登录时启动的设置 ([b7693fe](https://github.com/MMFoundation/WallpaperMachine/commit/b7693fe99b3d313bb5e199533df4ae2309155507))
+
+#### 问题修复
+
+- 更多场景中的角色和动作能正常显示，切换表情后消失的五官也能重新出现 ([9af7ecc](https://github.com/MMFoundation/WallpaperMachine/commit/9af7ecc42466bd182e302f606f42a0d90ac13c8a), [75cd2a0](https://github.com/MMFoundation/WallpaperMachine/commit/75cd2a0a127dfab8a87500dbc7eb581a3ff5a6f1))
+- 音频可视化效果有更充足的时间加载频谱条，部分特效也不再让整个场景变红 (closes [#408](https://github.com/MMFoundation/WallpaperMachine/issues/408)) ([4ffb4d1](https://github.com/MMFoundation/WallpaperMachine/commit/4ffb4d190b4781a3f4881ac83e87539b4360584b), [950035c](https://github.com/MMFoundation/WallpaperMachine/commit/950035c1db3784c83951d170d03a7d4fdb6d1874))
+- 解锁后会补上错过的轮播切换，隐藏 Finder 图标后也能按系统设置点按墙纸显示桌面 ([00d7217](https://github.com/MMFoundation/WallpaperMachine/commit/00d7217481e2c6f46b931da8f7743ddd650c826c), [d557594](https://github.com/MMFoundation/WallpaperMachine/commit/d5575949e75919a4935772f48616e6a16a0636e5))
+- 使用中文字体的网页壁纸能正确显示日语假名，避免出现方框 ([ea3c12b](https://github.com/MMFoundation/WallpaperMachine/commit/ea3c12bb3416efc3ac49b168a21db1c476568307))
+- 后台切换专注模式时，控制面板和已最小化的壁纸库窗口不再弹出 ([f38cadc](https://github.com/MMFoundation/WallpaperMachine/commit/f38cadc19591c031789337294f2c18935d4dd10f))
+
+感谢 [@zhangxiao91](https://github.com/zhangxiao91)、[@yuwan027](https://github.com/yuwan027)、[@Myxer-1](https://github.com/Myxer-1) 和 [@feeeeling](https://github.com/feeeeling) 为本版本做出的贡献。
+
+### 한국어
+
+이번 버전에서는 동영상 재생 방식과 배경화면 전환 시점을 더 세밀하게 조절할 수 있습니다
+
+#### 주요 변경 사항
+
+- 동영상이 끝나면 재생목록이 다음 배경화면으로 넘어가고, 미리보기에서는 원하는 장면으로 바로 이동할 수 있습니다 (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- Steam 창작마당의 제작자와 모음집을 팔로우하고 앱에서 새 소식을 확인하세요 (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- 다음 배경화면을 불러오는 동안 현재 배경화면을 계속 재생할 수 있습니다 (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+
+#### 새로운 기능
+
+- 변경 주기에서 ‘동영상이 끝날 때마다’를 선택하면 동영상은 한 번씩 재생되고 사진, 장면, 웹 배경화면은 설정한 간격에 따라 바뀝니다 ([516e4cd](https://github.com/MMFoundation/WallpaperMachine/commit/516e4cd2f8fffa826f1507caa84f18761f5be336), [9e97178](https://github.com/MMFoundation/WallpaperMachine/commit/9e971786497bdbbc9f28dbedbde34fc98d165954))
+- 동영상 미리보기에서 재생 막대를 드래그하거나 10초씩 앞뒤로 이동하고, 데스크탑 재생에 영향을 주지 않고 속도를 바꿀 수 있습니다 (closes [#419](https://github.com/MMFoundation/WallpaperMachine/issues/419)) ([ddd7023](https://github.com/MMFoundation/WallpaperMachine/commit/ddd7023aacbc35bbed6a0712995fbcf501bdfbdc))
+- 제작자나 모음집 페이지의 별을 누르면 이 Mac에서 팔로우할 수 있으며, 새 배경화면이 올라오거나 모음집이 바뀌면 종 모양 아이콘이 표시됩니다 (closes [#420](https://github.com/MMFoundation/WallpaperMachine/issues/420)) ([c016ca2](https://github.com/MMFoundation/WallpaperMachine/commit/c016ca207021e209dabe881bf97dc7ebb1a1ee0f), [7157157](https://github.com/MMFoundation/WallpaperMachine/commit/715715778359281937c31a74d82a57d7be95a957))
+- 데스크탑 및 잠금 화면에서 독립 디스플레이의 현재 배경화면을 재생하면서 다음 화면을 미리 불러오도록 설정할 수 있으며, 일시적으로 메모리를 더 사용합니다 (closes [#412](https://github.com/MMFoundation/WallpaperMachine/issues/412)) ([806dfac](https://github.com/MMFoundation/WallpaperMachine/commit/806dfac2d7d30154b73658047097b2fdff8f2fd1))
+- 모든 장면의 마우스 시차 효과를 한 번에 끄고, 다시 켜면 배경화면별 설정을 복원할 수 있습니다 (closes [#413](https://github.com/MMFoundation/WallpaperMachine/issues/413)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 설정 → 디스플레이에서 새 디스플레이가 기본 화면의 배경화면을 미러링하도록 설정할 수 있으며, 기존 디스플레이의 설정은 유지됩니다 (closes [#417](https://github.com/MMFoundation/WallpaperMachine/issues/417)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 보관함 및 Steam에서 확인 후 배경화면 복사본을 영구 삭제하도록 설정할 수 있으며, 기본값은 휴지통으로 이동이고 원본 파일은 유지됩니다 (closes [#410](https://github.com/MMFoundation/WallpaperMachine/issues/410)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+
+#### 개선 사항
+
+- 재생목록 순환 중에는 캐시 증가를 줄이기 위해 기본적으로 macOS 배경 사진을 유지하며, 데스크탑 및 잠금 화면에서 사진 업데이트를 켤 수 있습니다 (closes [#421](https://github.com/MMFoundation/WallpaperMachine/issues/421)) ([bee9469](https://github.com/MMFoundation/WallpaperMachine/commit/bee946989efdf4b4692beeb0c12cc22960953ba5))
+- 창작마당을 탐색할 때 앱 내 Steam 로그인을 갱신할 수 있으며, Steam이 로그인을 제한하면 다운로드 시 최소 1분간 재시도를 보류합니다 ([4ac721e](https://github.com/MMFoundation/WallpaperMachine/commit/4ac721e561df952e60a0caccfcae21bde6e73026), [5de4992](https://github.com/MMFoundation/WallpaperMachine/commit/5de49924c404a1df0345d000bfbac913bcb72a29))
+- 배경화면을 바꿀 때 macOS의 로그인 시 실행 설정 확인을 기다리지 않아도 됩니다 ([b7693fe](https://github.com/MMFoundation/WallpaperMachine/commit/b7693fe99b3d313bb5e199533df4ae2309155507))
+
+#### 버그 수정
+
+- 더 많은 장면에서 캐릭터와 동작이 제대로 표시되고, 표정이 바뀔 때 사라졌던 이목구비도 다시 나타납니다 ([9af7ecc](https://github.com/MMFoundation/WallpaperMachine/commit/9af7ecc42466bd182e302f606f42a0d90ac13c8a), [75cd2a0](https://github.com/MMFoundation/WallpaperMachine/commit/75cd2a0a127dfab8a87500dbc7eb581a3ff5a6f1))
+- 오디오 시각화 막대가 끝까지 로드되며 일부 효과 때문에 장면 전체가 빨갛게 변하던 문제가 해결되었습니다 (closes [#408](https://github.com/MMFoundation/WallpaperMachine/issues/408)) ([4ffb4d1](https://github.com/MMFoundation/WallpaperMachine/commit/4ffb4d190b4781a3f4881ac83e87539b4360584b), [950035c](https://github.com/MMFoundation/WallpaperMachine/commit/950035c1db3784c83951d170d03a7d4fdb6d1874))
+- 잠금을 해제하면 미뤄진 배경화면 전환이 재개되고, Finder 아이콘을 숨겨도 배경화면을 클릭해 데스크탑을 표시할 수 있습니다 ([00d7217](https://github.com/MMFoundation/WallpaperMachine/commit/00d7217481e2c6f46b931da8f7743ddd650c826c), [d557594](https://github.com/MMFoundation/WallpaperMachine/commit/d5575949e75919a4935772f48616e6a16a0636e5))
+- 중국어 글꼴을 쓰는 웹 배경화면에서 일본어 가나가 빈 상자로 표시되던 문제를 해결했습니다 ([ea3c12b](https://github.com/MMFoundation/WallpaperMachine/commit/ea3c12bb3416efc3ac49b168a21db1c476568307))
+- 백그라운드에서 집중 모드가 바뀌어도 제어판이나 최소화한 보관함 창이 앞으로 나오지 않습니다 ([f38cadc](https://github.com/MMFoundation/WallpaperMachine/commit/f38cadc19591c031789337294f2c18935d4dd10f))
+
+이번 릴리스에 기여해 주신 [@zhangxiao91](https://github.com/zhangxiao91), [@yuwan027](https://github.com/yuwan027), [@Myxer-1](https://github.com/Myxer-1), [@feeeeling](https://github.com/feeeeling) 님께 감사드립니다.
+
 ## [1.22.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.21.0...v1.22.0) (2026-12-17)
 
 ### English
