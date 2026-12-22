@@ -184,31 +184,42 @@ final class WebSignInWindowController: NSWindowController, NSWindowDelegate, WKN
     private func lookForSession(settled: Bool = false) async {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         guard continuation != nil else { return }
-        let companion = site.companionName.flatMap { name in
-            cookies.first { $0.name == name && site.companionDomains.contains($0.domain.lowercased()) }?.value
+        switch sessionDecision(from: cookies, settled: settled) {
+        case .finish(let result): finish(result)
+        case .wait: scheduleCookieSettle()
+        case .none: break
         }
-        let primary = cookies.first {
-            $0.name == site.cookieName && site.cookieDomains.contains($0.domain.lowercased()) && site.accepts($0.value)
+    }
+
+    private enum CookieDecision {
+        case finish(WebSignInCookies)
+        case wait
+        case none
+    }
+
+    private func sessionDecision(from cookies: [HTTPCookie], settled: Bool) -> CookieDecision {
+        let companion = matchingCompanionCookie(in: cookies)
+        if let primary = matchingSessionCookie(in: cookies, domains: site.cookieDomains) {
+            let ready = site.companionName == nil || companion != nil || settled
+            return ready ? .finish(WebSignInCookies(session: primary, companion: companion)) : .wait
+        }
+        guard let companion,
+              let fallback = matchingSessionCookie(in: cookies, domains: site.fallbackCookieDomains)
+        else { return .none }
+        return settled
+            ? .finish(WebSignInCookies(session: fallback, companion: companion, requiresSessionTransfer: true))
+            : .wait
+    }
+
+    private func matchingSessionCookie(in cookies: [HTTPCookie], domains: Set<String>) -> String? {
+        cookies.first {
+            $0.name == site.cookieName && domains.contains($0.domain.lowercased()) && site.accepts($0.value)
         }?.value
-        if let primary {
-            if site.companionName == nil || companion != nil || settled {
-                finish(WebSignInCookies(session: primary, companion: companion))
-            } else {
-                scheduleCookieSettle()
-            }
-            return
-        }
-        let fallback = cookies.first {
-            $0.name == site.cookieName && site.fallbackCookieDomains.contains($0.domain.lowercased())
-                && site.accepts($0.value)
-        }?.value
-        if let fallback, let companion {
-            if settled {
-                finish(WebSignInCookies(session: fallback, companion: companion, requiresSessionTransfer: true))
-            } else {
-                scheduleCookieSettle()
-            }
-        }
+    }
+
+    private func matchingCompanionCookie(in cookies: [HTTPCookie]) -> String? {
+        guard let name = site.companionName else { return nil }
+        return cookies.first { $0.name == name && site.companionDomains.contains($0.domain.lowercased()) }?.value
     }
 
     /// Waits briefly when one of a paired sign-in's cookies arrived first, so WebKit's cookie flush

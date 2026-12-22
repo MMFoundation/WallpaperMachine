@@ -94,7 +94,7 @@ final class SteamLocalInstallationTests: XCTestCase {
 
     func testSkipsOfflineAndUnrememberedAccountsAndRefusesSymlinks() throws {
         let root = try makeTemporaryRoot()
-        let steam = try writeLocalSteam(
+        let ineligible = try writeLocalSteam(
             in: root,
             loginUsers: """
             "users"
@@ -114,11 +114,63 @@ final class SteamLocalInstallationTests: XCTestCase {
                 }
             }
             """)
-        XCTAssertNil(SteamLocalInstallation.detect(at: steam))
+        XCTAssertNil(SteamLocalInstallation.detect(at: ineligible))
+
+        let eligibleRoot = try makeTemporaryRoot()
+        let eligible = try writeLocalSteam(
+            in: eligibleRoot,
+            loginUsers: """
+            "users"
+            {
+                "\(Self.steamID)"
+                {
+                    "AccountName" "valid_user"
+                    "RememberPassword" "1"
+                    "AutoLogin" "1"
+                }
+            }
+            """)
+        XCTAssertNotNil(SteamLocalInstallation.detect(at: eligible))
 
         let linked = root.appendingPathComponent("LinkedSteam")
-        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: steam)
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: eligible)
         XCTAssertNil(SteamLocalInstallation.detect(at: linked))
+    }
+
+    func testExplicitLogOutOfDifferentAccountStillDisablesLocalAutoImport() throws {
+        let root = try makeTemporaryRoot()
+        let (defaults, _) = try TemporaryDefaults.make(for: self)
+        let steam = try writeLocalSteam(
+            in: root,
+            loginUsers: """
+            "users"
+            {
+                "\(Self.steamID)"
+                {
+                    "AccountName" "localplayer"
+                    "PersonaName" "Local Player"
+                    "RememberPassword" "1"
+                    "AutoLogin" "1"
+                }
+            }
+            """)
+        let sessionDir = root.appendingPathComponent("Support/SteamSession", isDirectory: true)
+        let existingConfig = sessionDir.appendingPathComponent(
+            "Library/Application Support/Steam/config", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingConfig, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: existingConfig.appendingPathComponent("config.vdf"))
+        try Data("otherplayer".utf8).write(to: sessionDir.appendingPathComponent("account"))
+
+        let manager = WorkshopDownloadManager(
+            sessionDirectory: sessionDir, localSteamDirectory: steam, defaults: defaults)
+        XCTAssertEqual(manager.savedAccount, "otherplayer")
+
+        manager.forgetSavedAccount()
+        XCTAssertNil(manager.savedAccount)
+
+        let relaunched = WorkshopDownloadManager(
+            sessionDirectory: sessionDir, localSteamDirectory: steam, defaults: defaults)
+        XCTAssertNil(relaunched.savedAccount)
     }
 
     func testDownloadManagerImportsLocalSteamSessionWithoutMutatingSourceAndHonorsExplicitLogOut() throws {

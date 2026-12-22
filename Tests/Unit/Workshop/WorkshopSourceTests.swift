@@ -1310,6 +1310,57 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertTrue(native.isSignedIn)
   }
 
+  /// On relaunch with an expired QR-derived web cookie and a delayed keychain restore of the
+  /// native QR token, the store waits for `nativeSessionRestore` before minting a fresh cookie
+  /// instead of returning the expired cookie.
+  func testRelaunchWithExpiredQRWebCookieAwaitsDelayedNativeRestore() async throws {
+    let steamID = UInt64(Self.author)!
+    let currentNow = Date(timeIntervalSince1970: 1_800_090_000)
+    let api = FakeSteamWebAPI()
+    let refreshJWT = SteamTestToken.jwt(
+      steamID: steamID, expires: currentNow.addingTimeInterval(86_400 * 180))
+    let expiredWebJWT = SteamWebFixtures.token(expiresIn: -3600, now: currentNow, salt: "expired")
+    let freshWebJWT = SteamWebFixtures.token(expiresIn: 86_400, now: currentNow, salt: "fresh")
+
+    var mintedReply = SteamProto.Writer()
+    mintedReply.string(1, freshWebJWT)
+    api.reply("GenerateAccessTokenForApp", mintedReply)
+
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "mwe-qr-relaunch-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: tempRoot) }
+    let (tempDefaults, _) = try TemporaryDefaults.make(for: self)
+
+    let gatedTokenStore = GatedSteamTokenStore(try SteamRefreshToken(refreshJWT, accountName: "qruser"))
+    let native = SteamNativeSession(store: gatedTokenStore, signIn: SteamQRSignIn(api: api))
+    let expiredSession = SteamWebSession(
+      cookie: "\(Self.author)%7C%7C\(expiredWebJWT)", personaName: "QR User")
+    let webStore = SteamWebMemorySessionStore(expiredSession)
+    let store = WorkshopStore(
+      service: fixture.service,
+      downloader: WorkshopDownloadManager(sessionDirectory: tempRoot.appendingPathComponent("QRSteamSession")),
+      supportDirectory: tempRoot, defaults: tempDefaults,
+      webSessions: webStore, nativeSession: native, now: { currentNow })
+    defer { store.cancelSearch() }
+
+    store.restoreSteamQRSignIn()
+    fixture.subscriptionPages = [1: subscriptionsHTML(ids: ["10"], total: "1")]
+    let refreshTask = Task { try await store.refreshSubscribedIDs() }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !gatedTokenStore.isReading {
+      guard ContinuousClock.now < deadline else { return XCTFail("expected gated keychain read") }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    gatedTokenStore.gate.open()
+
+    let renewed = try await refreshTask.value
+    XCTAssertEqual(renewed?.cookie, "\(Self.author)%7C%7C\(freshWebJWT)")
+    XCTAssertEqual(renewed?.personaName, "Me")
+    XCTAssertEqual(store.subscribedIDs, ["10"])
+    XCTAssertEqual(api.calls.map(\.method), ["GenerateAccessTokenForApp"])
+  }
+
   /// The cookie lasts about a day and the renewal token months: an expired cookie is traded for a
   /// new one before subscriptions are read, and the new one is saved. Steam refusing the token
   /// ends the session.

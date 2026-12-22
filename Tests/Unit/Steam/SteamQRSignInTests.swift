@@ -143,4 +143,39 @@ final class SteamQRSignInTests: XCTestCase {
         XCTAssertFalse(session.isSignedIn)
         XCTAssertNil(store.token)
     }
+
+    @MainActor
+    func testTokenRotationSaveFailureKeepsPersistedTokenInMemory() async throws {
+        let steamID: UInt64 = 76_561_198_000_000_042
+        let original = try SteamRefreshToken(
+            SteamTestToken.jwt(steamID: steamID, expires: Date(timeIntervalSinceNow: 86_400 * 90)),
+            accountName: "someone")
+        let nextWebJWT = SteamTestToken.jwt(
+            steamID: steamID, audiences: ["web"], expires: Date(timeIntervalSinceNow: 7200))
+        let rotatedRefresh = SteamTestToken.jwt(
+            steamID: steamID, expires: Date(timeIntervalSinceNow: 86_400 * 180))
+
+        let api = FakeSteamWebAPI()
+        var mintedReply = SteamProto.Writer()
+        mintedReply.string(1, nextWebJWT)
+        mintedReply.string(2, rotatedRefresh)
+        api.reply("GenerateAccessTokenForApp", mintedReply)
+
+        let store = FailingSaveSteamTokenStore(original)
+        let session = SteamNativeSession(store: store, signIn: SteamQRSignIn(api: api))
+        await session.restore()
+
+        let webSession = try await session.mintWebSession(personaName: "Someone")
+        XCTAssertEqual(webSession.cookie, "\(steamID)%7C%7C\(nextWebJWT)")
+        XCTAssertEqual(session.token?.value, original.value)
+        XCTAssertEqual(store.load()?.value, original.value)
+    }
+}
+
+private final class FailingSaveSteamTokenStore: SteamClientTokenStoring, @unchecked Sendable {
+    private let saved: SteamRefreshToken?
+    init(_ token: SteamRefreshToken?) { saved = token }
+    func load() -> SteamRefreshToken? { saved }
+    func save(_ token: SteamRefreshToken) throws { throw CocoaError(.fileWriteNoPermission) }
+    func remove() {}
 }

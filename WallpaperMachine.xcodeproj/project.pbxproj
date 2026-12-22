@@ -1290,6 +1290,7 @@
 		EDA5DB962F0BDB6D32E9F77C /* PanelActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0186DE60E90701C2FBFF76FB /* PanelActionCoordinator.swift */; };
 		EDC60598E5174D4BD2235887 /* PanelSettingsTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF1BDCB51E759F11B738D6A /* PanelSettingsTestSupport.swift */; };
 		EDCEA367FBA17D6A52E17BEC /* SteamLocalInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 924C7656234DAC4D0A55E709 /* SteamLocalInstallation.swift */; };
+		EE1553CBCA16CD65E5818DD1 /* WorkshopStore+SteamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD8AE304159C8A330F7DED6 /* WorkshopStore+SteamSession.swift */; };
 		EE34D571A0CB7D29A557D370 /* NativeVideoRecoveryBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68BB66DAE3A091700E655097 /* NativeVideoRecoveryBudget.swift */; };
 		EE35A596845111A15ADBE4B4 /* PanelController+Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963F96F767C94ACF3504AB94 /* PanelController+Library.swift */; };
 		EE40F9737D56A20A9DFEB32B /* EnergyReadout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7CBF537639D3EB0AE0DF05 /* EnergyReadout.swift */; };
@@ -2821,6 +2822,7 @@
 		FFC87F775AA3EB86225BD61E /* WebWallpaperHostLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperHostLifecycleTests.swift; sourceTree = "<group>"; };
 		FFCA81E5103E35BE2D1FB885 /* OnDeviceTranslating.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceTranslating.swift; sourceTree = "<group>"; };
 		FFCBF320BEF2011C7264C27C /* PanelController+DiscoverUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+DiscoverUI.swift"; sourceTree = "<group>"; };
+		FFD8AE304159C8A330F7DED6 /* WorkshopStore+SteamSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WorkshopStore+SteamSession.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -4437,6 +4439,7 @@
 				93CD781A700C6C15D88FEF6B /* WorkshopService.swift */,
 				693AA95FDCEDE1207F2BBCD1 /* WorkshopSource.swift */,
 				03CD178D603A96DE61B44C8F /* WorkshopStore.swift */,
+				FFD8AE304159C8A330F7DED6 /* WorkshopStore+SteamSession.swift */,
 				43A63B42C998EB2C4433B286 /* WorkshopThumbnailCache.swift */,
 				33D2B2CEBC3D8291789B75BD /* WorkshopUpdateStore.swift */,
 			);
@@ -6531,6 +6534,7 @@
 				17358C1E8073833477E3C91F /* WorkshopSearchTrigger.swift in Sources */,
 				4C7AB9F298FE7DB131DA2887 /* WorkshopService.swift in Sources */,
 				C9863B3CED75D033651064EC /* WorkshopSource.swift in Sources */,
+				EE1553CBCA16CD65E5818DD1 /* WorkshopStore+SteamSession.swift in Sources */,
 				E90853142E5CAA1D77E31300 /* WorkshopStore.swift in Sources */,
 				D205D125B93DAA16FF5C78FA /* WorkshopThumbnailCache.swift in Sources */,
 				302214B338486224C0924BD2 /* WorkshopTile.swift in Sources */,

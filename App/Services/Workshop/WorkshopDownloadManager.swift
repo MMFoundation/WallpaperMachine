@@ -411,6 +411,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     let forgotten = savedAccount ?? SteamLocalInstallation.detect(at: localSteamDirectory)?.accountName
     do {
       try WorkshopDownloader.removeSession(at: sessionDirectory)
+      SteamLocalInstallation.disableAutoImport(in: defaults)
       SteamLocalInstallation.ignore(forgotten, in: defaults)
       savedAccount = nil
       errorMessage = nil

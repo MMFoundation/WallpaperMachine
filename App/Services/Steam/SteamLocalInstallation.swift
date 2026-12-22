@@ -14,42 +14,39 @@ struct SteamLocalAccount: Equatable, Sendable {
 /// account again. Symlinks and oversized files are refused.
 enum SteamLocalInstallation {
     static let ignoredAccountKey = "WallpaperMachine.ignoredLocalSteamAccount"
+    static let autoImportDisabledKey = "WallpaperMachine.localSteamAutoImportDisabled"
     private static let maximumLoginUsersBytes = 1_048_576
     private static let maximumConfigBytes = 4_194_304
 
-    static func detect(at steamDirectory: URL?) -> SteamLocalAccount? {
-        guard let steamDirectory, isRegularDirectory(steamDirectory) else { return nil }
-        let usersDirectory = steamDirectory.appendingPathComponent("config", isDirectory: true)
-        guard isRegularDirectory(usersDirectory) else { return nil }
-        let loginUsersFile = usersDirectory.appendingPathComponent("loginusers.vdf")
-        guard let text = readRegularText(at: loginUsersFile, maximumBytes: maximumLoginUsersBytes),
-              let parsed = try? SteamKeyValues.parse(text),
-              case .block(let entries) = parsed["users"]
-        else { return nil }
+    private struct RankedAccount {
+        let account: SteamLocalAccount
+        let preferred: Bool
+        let timestamp: Int64
+    }
 
-        var best: (account: SteamLocalAccount, preferred: Bool, timestamp: Int64)?
+    static func detect(at steamDirectory: URL?) -> SteamLocalAccount? {
+        guard let steamDirectory, let entries = loginUserEntries(in: steamDirectory) else { return nil }
         let cached = hasCachedCredentials(at: steamDirectory)
-        for (steamID, details) in entries where SteamWebSession.isSteamID(steamID) {
-            guard details["RememberPassword"]?.string == "1",
-                  details["WantsOfflineMode"]?.string != "1",
-                  let rawName = details["AccountName"]?.string,
-                  let accountName = WorkshopDownloader.normalizedAccount(rawName)
+        var best: RankedAccount?
+        for (steamID, details) in entries {
+            guard let candidate = eligibleAccount(
+                steamID: steamID, details: details, hasCachedCredentials: cached)
             else { continue }
-            let preferred = details["MostRecent"]?.string == "1" || details["AutoLogin"]?.string == "1"
-            let timestamp = details["timestamp"]?.string.flatMap(Int64.init) ?? 0
-            let persona = SteamWebSession.normalizedPersonaName(details["PersonaName"]?.string)
-            let candidate = SteamLocalAccount(
-                steamID: steamID, accountName: accountName, personaName: persona,
-                hasCachedCredentials: cached)
-            if let current = best {
-                if (preferred && !current.preferred) || (preferred == current.preferred && timestamp > current.timestamp) {
-                    best = (candidate, preferred, timestamp)
-                }
-            } else {
-                best = (candidate, preferred, timestamp)
-            }
+            best = preferredAccount(candidate, over: best)
         }
         return best?.account
+    }
+
+    static func isAutoImportDisabled(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: autoImportDisabledKey)
+    }
+
+    static func disableAutoImport(in defaults: UserDefaults) {
+        defaults.set(true, forKey: autoImportDisabledKey)
+    }
+
+    static func enableAutoImport(in defaults: UserDefaults) {
+        defaults.removeObject(forKey: autoImportDisabledKey)
     }
 
     static func isIgnored(_ accountName: String, in defaults: UserDefaults) -> Bool {
@@ -69,6 +66,44 @@ enum SteamLocalInstallation {
         if isIgnored(accountName, in: defaults) {
             defaults.removeObject(forKey: ignoredAccountKey)
         }
+    }
+
+    private static func loginUserEntries(in steamDirectory: URL) -> [(key: String, value: SteamKeyValues)]? {
+        guard isRegularDirectory(steamDirectory) else { return nil }
+        let configDirectory = steamDirectory.appendingPathComponent("config", isDirectory: true)
+        guard isRegularDirectory(configDirectory) else { return nil }
+        let loginUsersFile = configDirectory.appendingPathComponent("loginusers.vdf")
+        guard let text = readRegularText(at: loginUsersFile, maximumBytes: maximumLoginUsersBytes),
+              let parsed = try? SteamKeyValues.parse(text),
+              case .block(let entries) = parsed["users"]
+        else { return nil }
+        return entries
+    }
+
+    private static func eligibleAccount(
+        steamID: String, details: SteamKeyValues, hasCachedCredentials: Bool
+    ) -> RankedAccount? {
+        guard SteamWebSession.isSteamID(steamID),
+              details["RememberPassword"]?.string == "1",
+              details["WantsOfflineMode"]?.string != "1",
+              let rawName = details["AccountName"]?.string,
+              let accountName = WorkshopDownloader.normalizedAccount(rawName)
+        else { return nil }
+        let preferred = details["MostRecent"]?.string == "1" || details["AutoLogin"]?.string == "1"
+        let timestamp = details["timestamp"]?.string.flatMap(Int64.init) ?? 0
+        let persona = SteamWebSession.normalizedPersonaName(details["PersonaName"]?.string)
+        let account = SteamLocalAccount(
+            steamID: steamID, accountName: accountName, personaName: persona,
+            hasCachedCredentials: hasCachedCredentials)
+        return RankedAccount(account: account, preferred: preferred, timestamp: timestamp)
+    }
+
+    private static func preferredAccount(_ candidate: RankedAccount, over current: RankedAccount?) -> RankedAccount {
+        guard let current else { return candidate }
+        if candidate.preferred != current.preferred {
+            return candidate.preferred ? candidate : current
+        }
+        return candidate.timestamp > current.timestamp ? candidate : current
     }
 
     private static func hasCachedCredentials(at steamDirectory: URL) -> Bool {
