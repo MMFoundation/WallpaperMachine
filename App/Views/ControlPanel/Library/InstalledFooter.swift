@@ -156,6 +156,8 @@ private struct SelectionBar: View {
 
   var body: some View {
     let model = controller.library
+    let removalLabel = controller.permanentlyDeletesWallpapers
+      ? L("Delete Permanently") : (count == 1 ? L("Move to Trash") : L("Move \(count) to Trash"))
     VStack(alignment: .leading, spacing: 6) {
       TagFlow(spacing: 10, centersRows: true) {
         Text("\(count) selected")
@@ -199,7 +201,7 @@ private struct SelectionBar: View {
           model.trashSelection()
         } label: {
           Label {
-            if count == 1 { Text("Move to Trash") } else { Text("Move \(count) to Trash") }
+            Text(verbatim: removalLabel)
           } icon: {
             Image(systemName: "trash")
           }
@@ -208,7 +210,7 @@ private struct SelectionBar: View {
         .modifier(ToolLabel(isCompact: isCompact))
         .buttonStyle(.panelCapsule)
         .disabled(!model.canTrash)
-        .help(count == 1 ? L("Move to Trash") : L("Move \(count) to Trash"))
+        .help(removalLabel)
         .accessibilityIdentifier("installed-trash")
         FooterNotice()
       }

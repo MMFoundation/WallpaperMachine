@@ -333,6 +333,9 @@ pub struct SetSceneQuality {
     pub quality: crate::config::SceneQualityCfg,
 }
 
+pub struct SetMouseParallaxDisabled { pub disabled: bool }
+pub struct SetMirrorNewDisplays { pub enabled: bool }
+
 pub struct SetGlobalColorAdjustments {
     pub colors: Option<crate::config::GlobalColorAdjustments>,
 }

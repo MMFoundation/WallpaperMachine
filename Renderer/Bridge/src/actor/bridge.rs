@@ -2944,6 +2944,34 @@ impl<E: EngineFacade + Clone> Message<SetSceneResolution> for BridgeActor<E> {
     }
 }
 
+impl<E: EngineFacade + Clone> Message<messages::SetMirrorNewDisplays> for BridgeActor<E> {
+    type Reply = messages::AllSnapshotsReply;
+
+    async fn handle(&mut self, msg: messages::SetMirrorNewDisplays, _ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        if self.state.app_config.mirror_new_displays != msg.enabled {
+            let mut candidate = self.state.app_config.clone();
+            candidate.mirror_new_displays = msg.enabled;
+            self.save_app_config(&candidate)?;
+            self.state.app_config = candidate;
+            self.invalidate_operations();
+        }
+        Ok(self.all_snapshots())
+    }
+}
+
+impl<E: EngineFacade + Clone> Message<messages::SetMouseParallaxDisabled> for BridgeActor<E> {
+    type Reply = messages::AllSnapshotsReply;
+
+    async fn handle(&mut self, msg: messages::SetMouseParallaxDisabled, _ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        if self.state.app_config.disable_mouse_parallax == msg.disabled {
+            return Ok(self.all_snapshots());
+        }
+        let mut candidate = self.state.app_config.clone();
+        candidate.disable_mouse_parallax = msg.disabled;
+        self.apply_render_options(candidate, true).await
+    }
+}
+
 impl<E: EngineFacade + Clone> Message<SetGlobalColorAdjustments> for BridgeActor<E> {
     type Reply = messages::AllSnapshotsReply;
 
@@ -2957,9 +2985,15 @@ impl<E: EngineFacade + Clone> Message<SetGlobalColorAdjustments> for BridgeActor
         }
         let mut candidate = self.state.app_config.clone();
         candidate.global_color_adjustments = msg.colors;
+        let changed = candidate.active_colors() != self.state.app_config.active_colors();
+        self.apply_render_options(candidate, changed).await
+    }
+}
+
+impl<E: EngineFacade + Clone> BridgeActor<E> {
+    async fn apply_render_options(&mut self, candidate: crate::config::AppConfig, changed: bool) -> messages::AllSnapshotsReply {
         self.save_app_config(&candidate)?;
-        if candidate.active_colors() != self.state.app_config.active_colors()
-            && !self.state.presentation_unloaded
+        if changed && !self.state.presentation_unloaded
             && self.engine.display_snapshot().iter().any(|display| display.handle.is_some())
         {
             if let Err(error) = self

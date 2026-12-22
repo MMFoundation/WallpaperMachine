@@ -7,62 +7,57 @@ extension PanelController {
     workshop.removeDownloadRequest(id: folder.lastPathComponent)
   }
 
-  /// `delete`: asks first, trashes the managed copy and replaces it on affected displays,
-  /// then forgets its metadata. A panel with no window cannot ask, so it deletes nothing.
-  ///
-  /// The confirmation is asked before queueing, so an open sheet holds up nothing else.
-  func delete(_ id: String) async throws {
-    try await run(.direct) {
-      let id = try installedWallpaperID(id)
-      let title = store.librarySnapshot.wallpapers.first { $0.id == id }?.title ?? id
-      guard
-        await dialogs.confirm(
-          L("Move \(title) to Trash?"),
-          detail: L(
-            "Affected displays switch to another available wallpaper when possible. The original files you imported are not affected."
-          ),
-          button: L("Move to Trash"))
-      else { return }
-      try await store.commands.run(choosing: deletionDisplaySlots) {
-        let report = try await store.deleteWallpapersAsync(ids: [id], recycle: trashLibraryWallpaper(at:))
-        try await forgetLibraryMetadata(report.deleted)
-        if let failure = report.failures.first {
-          throw deletionError(failure.error, playback: report.playbackError)
-        }
-        if let error = report.playbackError { throw error }
-      }
+  /// The mode belongs to the confirmation, even if the preference changes while the
+  /// dialog or the command waits. Automated cleanup always calls trashLibraryWallpaper.
+  private func confirmLibraryRemoval(name: String, count: Int, permanently: Bool) async -> Bool {
+    if permanently {
+      return await dialogs.confirm(
+        count == 1 ? L("Permanently delete \(name)?") : L("Permanently delete \(count) wallpapers?"),
+        detail: L("This cannot be undone. Only the library copies are deleted. Your original files are kept."),
+        button: L("Delete Permanently"))
     }
+    return await dialogs.confirm(
+      count == 1 ? L("Move \(name) to Trash?") : L("Move \(count) wallpapers to Trash?"),
+      detail: L("Affected displays switch to another available wallpaper when possible. The original files you imported are not affected."),
+      button: L("Move to Trash"))
   }
 
-  /// `deleteMany`: the same for a selection. Wallpapers that could not be moved are reported after
-  /// the ones that could have been cleaned up.
+  func delete(_ id: String) async throws {
+    try await removeFromLibrary([id], single: true)
+  }
+
   func deleteMany(_ ids: [String]) async throws {
+    try await removeFromLibrary(ids, single: false)
+  }
+
+  private func removeFromLibrary(_ requested: [String], single: Bool) async throws {
     try await run(.direct) {
-      let ids = try installedWallpaperIDs(ids)
+      let ids = try single ? [installedWallpaperID(requested[0])] : installedWallpaperIDs(requested)
       let name = store.librarySnapshot.wallpapers.first { $0.id == ids[0] }?.title ?? ids[0]
-      let title = ids.count == 1 ? L("Move \(name) to Trash?") : L("Move \(ids.count) wallpapers to Trash?")
-      guard
-        await dialogs.confirm(
-          title,
-          detail: L(
-            "Affected displays switch to another available wallpaper when possible. The original files you imported are not affected."
-          ),
-          button: L("Move to Trash"))
-      else { return }
+      let permanently = permanentlyDeletesWallpapers
+      guard await confirmLibraryRemoval(name: name, count: ids.count, permanently: permanently) else { return }
       try await store.commands.run(choosing: deletionDisplaySlots) {
-        let report = try await store.deleteWallpapersAsync(ids: ids, recycle: trashLibraryWallpaper(at:))
+        let report = try await store.deleteWallpapersAsync(ids: ids) { folder in
+          if permanently {
+            try FileManager.default.removeItem(at: folder)
+            workshop.removeDownloadRequest(id: folder.lastPathComponent)
+          } else {
+            try trashLibraryWallpaper(at: folder)
+          }
+        }
         try await forgetLibraryMetadata(report.deleted)
-        if !report.failures.isEmpty {
+        if let first = report.failures.first {
+          if single { throw deletionError(first.error, playback: report.playbackError) }
           let titles = Dictionary(
             store.librarySnapshot.wallpapers.map { ($0.id, $0.title) },
             uniquingKeysWith: { first, _ in first })
           let details = report.failures.map {
             "\(titles[$0.id] ?? $0.id): \($0.error.localizedDescription)"
-          }
-          throw deletionError(WallpaperActionError(
-            message: L(
-              "Moved \(report.deleted.count) of \(ids.count) wallpapers to Trash. Couldn’t move \(details.joined(separator: "; "))"
-            )), playback: report.playbackError)
+          }.joined(separator: "; ")
+          let message = permanently
+            ? L("Deleted \(report.deleted.count) of \(ids.count) wallpapers. Couldn’t delete \(details)")
+            : L("Moved \(report.deleted.count) of \(ids.count) wallpapers to Trash. Couldn’t move \(details)")
+          throw deletionError(WallpaperActionError(message: message), playback: report.playbackError)
         }
         if let error = report.playbackError { throw error }
       }

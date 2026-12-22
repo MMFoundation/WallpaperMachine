@@ -13,6 +13,14 @@ each wallpaper's existing options for its destination. The user's Play/Pause sta
 unchanged. Playlists and automatic rules keep running, just as after a manual Apply;
 a later scheduled event can change the restored wallpaper.
 
+## New displays
+
+**Settings → Displays → Mirror new displays to the primary display** is off by default.
+The first time an unconfigured secondary display connects, enabling this option
+gives it a mirror assignment to the primary role. Later wallpaper changes follow
+that role. Saved independent, disabled and mirror assignments keep their settings
+across disconnects and preference changes.
+
 ## Automatic apply when displays connect
 
 Each saved layout offers an **Apply automatically when connected** toggle (`autoApplyOnConnect`,

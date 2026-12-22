@@ -147,6 +147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// desktop back; a failed one is retried by quitting, which keeps its suspended sync.
     var desktopPictureRestoreSettled = false
     private var globalHotKeys: GlobalHotKeys?
+    private var playlistPictureObserver: NSObjectProtocol?
+    var heldPictureDisplays = Set<String>()
     private var playbackPreferencesObserver: NSObjectProtocol?
     private var appLanguageObserver: NSObjectProtocol?
     private var wallpaperEnergy: WallpaperEnergyRecorder?
@@ -703,6 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self?.syncPlaybackMonitors()
                     self?.presentationPolicy?.evaluate()
                     self?.desktopWallpaperSync?.refreshesPeriodically = preferences.refreshesDesktopPicturePeriodically
+                    self?.refreshPlaylistPicturePolicy()
                     self?.applyDesktopPicturePreference()
                     self?.publishAutomationStatus()
                 }
@@ -980,6 +983,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.systemConditionMonitor?.refreshBattery()
             }
             powerSourceResampler?.start()
+            refreshPlaylistPicturePolicy()
+            playlistPictureObserver = NotificationCenter.default.addObserver(
+                forName: PlaylistStore.didChangeNotification, object: PlaylistStore.shared, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPlaylistPicturePolicy() }
+            }
             let playlists = startPlaylistScheduler(store: store)
             let presentation = PresentationModeController(
                 isPaused: { [weak store] in store?.appSnapshot.playbackState == .paused },
@@ -1188,7 +1197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let playlists = PlaylistStore.shared
         store.onWallpaperApplied = { [weak self] wallpaper, display in
             playlists.clearFailure(wallpaper, on: display)
-            self?.schedulePosterRefresh()
+            self?.schedulePosterRefresh(capture: self?.heldPictureDisplays.contains(display) == true ? .missingPoster : .all)
         }
         // Nil while wallpapers do not play on the display; otherwise whether it is paused only
         // because it is out of sight (covered, behind a full-screen app, not the display in use).
@@ -2046,6 +2055,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func stopPlaybackMonitoring() {
+        if let playlistPictureObserver {
+            NotificationCenter.default.removeObserver(playlistPictureObserver)
+            self.playlistPictureObserver = nil
+        }
         if let playbackPreferencesObserver {
             NotificationCenter.default.removeObserver(playbackPreferencesObserver)
             self.playbackPreferencesObserver = nil

@@ -256,6 +256,22 @@ final class SettingsEditingModelTests: PanelTestCase {
     }
   }
 
+  func testOptInDisplayAndSceneSwitchesRoundTripAndReset() async throws {
+    try await withRecordingPanel { panel, _ in
+      panel.store.snapshotRevision = 1
+      let controller = panel.controller
+      let keys: [SettingsSwitchKey] = [.disableMouseParallax, .mirrorNewDisplays, .writePlaylistPictures, .permanentlyDeleteWallpapers]
+      for key in keys {
+        XCTAssertFalse(controller.isSwitchOn(key))
+        try await controller.setSwitch(key, to: true)
+        XCTAssertTrue(controller.isSwitchOn(key))
+      }
+      panel.dialogs.confirmAnswer = true
+      try await controller.resetAllSettings()
+      for key in keys { XCTAssertFalse(controller.isSwitchOn(key), key.rawValue) }
+    }
+  }
+
   func testTheMuteRowLeadsPlaybackAndFollowsThePreferenceWhoeverChangesIt() async throws {
     try await withRecordingPanel { panel, _ in
       XCTAssertEqual(PlaybackSettingsSection.items.first?.id, "playback.mute-all", "Mute leads the Playback group")

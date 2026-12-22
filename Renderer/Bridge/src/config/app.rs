@@ -85,6 +85,10 @@ pub struct AppConfig {
     pub quality: QualityCfg,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_color_adjustments: Option<GlobalColorAdjustments>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disable_mouse_parallax: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mirror_new_displays: bool,
     /// The stable identity of the display the `primary` block last described,
     /// so a change of main display can be told apart from a renamed one. Absent
     /// in older configurations and while the main display has no stable
@@ -110,6 +114,8 @@ impl Default for AppConfig {
             experimental: ExperimentalCfg::default(),
             quality: QualityCfg::default(),
             global_color_adjustments: None,
+            disable_mouse_parallax: false,
+            mirror_new_displays: false,
             primary_display: None,
             monitors: Vec::new(),
             monitor_settings: Vec::new(),
@@ -740,6 +746,9 @@ impl AppConfig {
         authored: Option<&EngineOptionsCfg>,
     ) -> std::borrow::Cow<'a, EngineOptionsCfg> {
         let mut options = wallpaper.effective_engine_options(authored);
+        if self.disable_mouse_parallax && options.mouse_parallax && wallpaper.r#type.eq_ignore_ascii_case("scene") {
+            options.to_mut().mouse_parallax = false;
+        }
         if let Some(colors) = self.active_colors() {
             colors.apply(options.to_mut());
         }

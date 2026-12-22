@@ -277,6 +277,28 @@ final class PlaybackPreferencesTests: XCTestCase {
         XCTAssertEqual(posts.value, 1, "A refused level changes nothing")
     }
 
+    func testRotationsKeepTheSystemPictureAcrossLargeRoundsAndRelaunch() {
+        let preferences = PlaybackPreferences(defaults: defaults)
+        let playlists = PlaylistStore(defaults: defaults)
+        playlists.update("first") {
+            $0.mode = .rotate
+            $0.source = .list
+            $0.wallpaperIDs = (1...109).map(String.init)
+            $0.interval = 1
+        }
+        playlists.update("second") { $0.mode = .rotate }
+        XCTAssertFalse(preferences.writesPlaylistPictures)
+        XCTAssertEqual(playlists.heldPictureDisplays(writesPlaylistPictures: false), ["first", "second"])
+        let restored = PlaylistStore(defaults: defaults)
+        restored.setHold(.userPaused, on: "second")
+        XCTAssertEqual(restored.heldPictureDisplays(writesPlaylistPictures: false), ["first"])
+        preferences.writesPlaylistPictures = true
+        XCTAssertTrue(PlaybackPreferences(defaults: defaults).writesPlaylistPictures)
+        XCTAssertTrue(restored.heldPictureDisplays(writesPlaylistPictures: true).isEmpty)
+        restored.update("first") { $0.mode = .off }
+        XCTAssertTrue(restored.heldPictureDisplays(writesPlaylistPictures: false).isEmpty)
+    }
+
     func testWritingTheDesktopPictureIsOnUntilTurnedOff() {
         let preferences = PlaybackPreferences(defaults: defaults)
         XCTAssertTrue(preferences.writesDesktopPicture, "A fresh install keeps installing the Mission Control picture")

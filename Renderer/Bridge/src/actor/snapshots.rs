@@ -581,6 +581,8 @@ impl BridgeActorState {
             audio_response_smoothing: audio_tuning.smoothing,
             audio_response_target_app: audio_target_app,
             global_color_adjustments: candidate.global_color_adjustments,
+            disable_mouse_parallax: candidate.disable_mouse_parallax,
+            mirror_new_displays: candidate.mirror_new_displays,
         }
     }
 }

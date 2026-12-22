@@ -59,6 +59,27 @@ fn display(display_id: u32) -> DisplaySnapshotEntry {
     }
 }
 
+#[test]
+fn only_new_unconfigured_monitors_default_to_mirroring() {
+    use crate::config::{AppConfig, SerializedSelector};
+    let mut config = AppConfig::default();
+    config.sync_known_monitors(&[display(7), display(8)]);
+    assert!(!config.monitors[1].is_mirror());
+    config.mirror_new_displays = true;
+    let displays = [display(7), display(8), display(9)];
+    let projected = config.monitor_rows(&displays);
+    assert!(projected[2].config.is_mirror());
+    assert!(config.sync_known_monitors(&displays));
+    assert!(!config.monitors[0].is_mirror());
+    assert!(!config.monitors[1].is_mirror());
+    assert_eq!(config.monitors[2].mirror_target, Some(SerializedSelector::Primary));
+    assert!(config.monitors[2].wallpaper.is_none());
+    config.mirror_new_displays = false;
+    config.sync_known_monitors(&[display(7)]);
+    config.sync_known_monitors(&displays);
+    assert!(config.monitors[2].is_mirror());
+}
+
 fn bridge(engine: &FakeEngineFacade) -> crate::api::WallpaperBridge {
     engine.set_snapshot(vec![display(7)]);
     BridgeBuilder::new(engine.clone())

@@ -141,11 +141,25 @@ extension AppDelegate {
         }
     }
 
+    func refreshPlaylistPicturePolicy() {
+        let next = PlaylistStore.shared.heldPictureDisplays(
+            writesPlaylistPictures: PlaybackPreferences.shared.writesPlaylistPictures)
+        guard next != heldPictureDisplays else { return }
+        heldPictureDisplays = next
+        if desktopWallpaperSync != nil { schedulePosterRefresh() }
+    }
+
+    private func holdsPlaylistPicture(_ row: BridgeDisplaySettingsRow) -> Bool {
+        let source = row.mode == .mirror ? row.selectedMirrorTarget ?? row.displayId : row.displayId
+        return heldPictureDisplays.contains(source)
+    }
+
     private func desktopPosterScope(_ physicalDisplay: String) -> DesktopPosterScope {
         guard let store else { return .hold }
         guard let row = Self.settingsRow(onPhysicalDisplay: physicalDisplay, in: store) else {
             return WallpaperAutomationStore.shared.configurations.values.contains { $0.usesSpaces } ? .hold : .all
         }
+        if holdsPlaylistPicture(row) { return .hold }
         guard row.isIndependent,
               WallpaperAutomationStore.shared.configuration(for: row.displayId).usesSpaces else { return .all }
         guard store.lockScreenWallpaper?.isRequested != true, store.lockScreenWallpaper?.ownsDesktopProvider != true,
@@ -365,7 +379,7 @@ extension AppDelegate {
     /// the stacked rule target (when active) or Desktop 1's, as it plays it. The current desktop's
     /// own poster comes from the wallpaper playing there once one is taken.
     private func savedDesktopPosters(_ physicalDisplay: String) -> [String: Data] {
-        guard let (row, configuration) = spaceModeDisplay(physicalDisplay),
+        guard let (row, configuration) = spaceModeDisplay(physicalDisplay), !heldPictureDisplays.contains(row),
               let spaces = desktopSpaces, spaces.available,
               let topology = spaces.displays[physicalDisplay] else { return [:] }
         let first = topology.spaces.first?.id
@@ -606,7 +620,9 @@ extension AppDelegate {
     /// of every one (docs/features/desktop-picture.md), so only a change here retakes them all.
     private func desktopPosterLayout() -> DesktopPosterLayout {
         DesktopPosterLayout(
-            monitors: store?.monitorInformationSnapshot.rows ?? [], displays: store?.settingsSnapshot.displays ?? [],
+            monitors: store?.monitorInformationSnapshot.rows.filter {
+                !heldPictureDisplays.contains($0.mirrorTargetDisplayId ?? $0.displayId)
+            } ?? [], displays: store?.settingsSnapshot.displays ?? [],
             screens: NSScreen.screens.map { .init(frame: $0.frame, scale: $0.backingScaleFactor) },
             contentRevision: store?.wallpaperContentRevision ?? 0)
     }

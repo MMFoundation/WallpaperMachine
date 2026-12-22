@@ -18,6 +18,10 @@ struct DisplaysSettingsSection: View {
 
   // MARK: Page
 
+  static let mirrorNew = SettingsItem(
+    id: "displays.mirror-new", section: .displays,
+    title: "Mirror new displays to the primary display",
+    note: "New displays follow the main display’s wallpaper. Displays with saved settings keep their mode.")
   static let refresh = SettingsItem(id: "displays.refresh", section: .displays, title: "Refresh")
 
   // MARK: A display's card
@@ -302,7 +306,7 @@ struct DisplaysSettingsSection: View {
 
   /// The page's order.
   static let items: [SettingsItem] = [
-    refresh, enable, mode, mirrorSource, wallpaper, desktops,
+    refresh, mirrorNew, enable, mode, mirrorSource, wallpaper, desktops,
     playlist, playlistMode, playlistHeld, playlistSource,
     playlistSmartTypes, playlistSmartRequiredTags, playlistSmartExcludedTags,
     playlistSmartRating, playlistSmartEnergy, playlistSmartFavorites, playlistSmartExcludeMature,
@@ -323,6 +327,7 @@ struct DisplaysSettingsSection: View {
     let rows = controller.displayRows
     SettingsPage(.displays) {
       VStack(alignment: .leading, spacing: 22) {
+        SettingsRow(Self.mirrorNew) { SettingsSwitchControl(key: .mirrorNewDisplays) }
         if rows.isEmpty {
           DisplaysNoDisplays()
         } else {

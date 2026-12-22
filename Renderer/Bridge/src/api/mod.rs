@@ -1961,6 +1961,16 @@ impl WallpaperBridge {
         self.actor.ask(crate::actor::messages::PreloadDesktopWallpaper { display_id, wallpaper_id }).await
     }
 
+    /// Override the effective scene option without changing any wallpaper's saved value.
+    pub async fn set_mouse_parallax_disabled(&self, disabled: bool) -> Result<BridgeSnapshotBundle, BridgeError> {
+        self.actor.ask(crate::actor::messages::SetMouseParallaxDisabled { disabled }).await
+    }
+
+    /// Applies only when a display first receives a saved monitor block.
+    pub async fn set_mirror_new_displays(&self, enabled: bool) -> Result<BridgeSnapshotBundle, BridgeError> {
+        self.actor.ask(crate::actor::messages::SetMirrorNewDisplays { enabled }).await
+    }
+
     pub async fn complete_desktop_preload(&self, display_id: u32, wallpaper_id: String, attempt: u64, succeeded: bool) -> Result<(), BridgeError> {
         self.actor.ask(crate::actor::messages::CompleteDesktopPreload { display_id, wallpaper_id, attempt, succeeded }).await
     }

@@ -99,6 +99,15 @@ final class PlaylistStore {
             .flatMap { try? JSONDecoder().decode([String: SettledPeriod].self, from: $0) } ?? [:]
     }
 
+    /// The system picture stays put while a playlist rotates. This also applies when the
+    /// display is covered or the current Space has not settled. Day/night is not a rotation.
+    func heldPictureDisplays(writesPlaylistPictures: Bool) -> Set<String> {
+        guard !writesPlaylistPictures else { return [] }
+        return Set(playlists.compactMap { display, list in
+            list.mode == .rotate && holds[display] == nil ? display : nil
+        })
+    }
+
     func playlist(for display: String) -> DisplayPlaylist {
         playlists[display] ?? DisplayPlaylist()
     }

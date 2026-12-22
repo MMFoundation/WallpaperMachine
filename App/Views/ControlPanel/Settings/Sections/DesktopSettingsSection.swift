@@ -20,6 +20,10 @@ struct DesktopSettingsSection: View {
     keywords: [
       "Animate lock screen sets the desktop picture itself, so this cannot be changed while it is on."
     ])
+  static let playlistPictures = SettingsItem(
+    id: "desktop.playlist-pictures", section: .desktop, group: desktop,
+    title: "Update the macOS picture during playlist rotation",
+    note: "Off keeps the system picture in place while the live wallpaper changes. Frequent updates can fill the macOS wallpaper cache.")
   static let refreshMissionControl = SettingsItem(
     id: "desktop.refresh-mission-control", section: .desktop, group: desktop,
     title: "Update the Mission Control picture every 5 minutes",
@@ -46,6 +50,10 @@ struct DesktopSettingsSection: View {
     note:
       "On displays with a camera notch, the menu bar turns black so the notch disappears into it. The rest of the screen still shows the wallpaper.",
     keywords: ["Menu bar"])
+  static let disableMouseParallax = SettingsItem(
+    id: "desktop.disable-mouse-parallax", section: .desktop, group: desktop,
+    title: "Disable mouse parallax for all scenes",
+    note: "Stop camera movement that follows the pointer. Each wallpaper keeps its own setting.")
   static let livePropertyEdits = SettingsItem(
     id: "desktop.live-property-edits", section: .desktop, group: desktop,
     title: "Show property edits on the desktop as I make them",
@@ -100,8 +108,8 @@ struct DesktopSettingsSection: View {
     title: "Compatibility & permissions")
 
   static let items = [
-    desktopWallpapers, writeDesktopPicture, refreshMissionControl, keepWindowsOnClick, hideDesktopIcons,
-    hideNotch, livePropertyEdits, switchTransitionStyle, switchTransitionDuration,
+    desktopWallpapers, writeDesktopPicture, playlistPictures, refreshMissionControl, keepWindowsOnClick, hideDesktopIcons,
+    hideNotch, disableMouseParallax, livePropertyEdits, switchTransitionStyle, switchTransitionDuration,
     lockScreenSwitch, lockScreenSource, lockScreenPerDisplay, lockScreenStatus, lockScreenContext,
     screenSaverSwitch, screenSaverSource, screenSaverPerDisplay, screenSaverStatus,
     screenSaverContext,
@@ -145,6 +153,7 @@ struct DesktopSettingsSection: View {
         SettingsRow(Self.writeDesktopPicture, note: desktop.lockedNote) {
           SettingsSwitchControl(key: .writeDesktopPicture)
         }
+        SettingsRow(Self.playlistPictures) { SettingsSwitchControl(key: .writePlaylistPictures) }
         SettingsRow(Self.refreshMissionControl) {
           SettingsSwitchControl(key: .refreshDesktopPicture)
         }
@@ -153,6 +162,7 @@ struct DesktopSettingsSection: View {
         }
         SettingsRow(Self.hideDesktopIcons) { SettingsSwitchControl(key: .hideDesktopIcons) }
         SettingsRow(Self.hideNotch) { SettingsSwitchControl(key: .hideNotch) }
+        SettingsRow(Self.disableMouseParallax) { SettingsSwitchControl(key: .disableMouseParallax) }
         SettingsRow(Self.livePropertyEdits) { SettingsSwitchControl(key: .livePropertyEdits) }
         SettingsRow(Self.switchTransitionStyle) {
           SettingsMenuControl(

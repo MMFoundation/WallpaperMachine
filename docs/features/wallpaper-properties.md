@@ -5,6 +5,13 @@ preview window, the authored properties with their presets, image placement, the
 compatibility check and the black-bar check. Selecting and applying a wallpaper, and the inspector's overall
 layout, are in [control panel](control-panel.md#selection-versus-apply).
 
+## Mouse parallax
+
+**Settings → Desktop & Lock Screen → Disable mouse parallax for all scenes** is off
+by default. The renderer applies it after resolving the project's defaults and
+the saved wallpaper options. Turning it off restores the individual choices.
+Other animations, mouse events, and playback speed are independent.
+
 ## Live preview
 
 An installed scene, video or Web wallpaper has a **Preview** button overlaid on

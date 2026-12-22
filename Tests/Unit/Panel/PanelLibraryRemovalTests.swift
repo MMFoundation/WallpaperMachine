@@ -39,6 +39,28 @@ final class PanelLibraryRemovalTests: PanelTestCase {
     panel.store.usage.recordActivations(["a", "b"])
   }
 
+  func testPermanentRemovalRequiresConfirmationAndOnlyDeletesTheManagedCopies() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let controller = panel.controller
+      XCTAssertFalse(controller.isSwitchOn(.permanentlyDeleteWallpapers))
+      try await controller.setSwitch(.permanentlyDeleteWallpapers, to: true)
+      XCTAssertTrue(controller.isSwitchOn(.permanentlyDeleteWallpapers))
+      controller.recycleWallpaperFolder = { _ in XCTFail("A confirmed permanent removal bypasses Trash") }
+      let library = ClientPaths.libraryURL
+      let a = try WallpaperDeletionService.wallpaperURL(id: "a", library: library)
+      let c = try WallpaperDeletionService.wallpaperURL(id: "c", library: library)
+      try await controller.delete("a")
+      XCTAssertTrue(FileManager.default.fileExists(atPath: a.path))
+      XCTAssertEqual(panel.dialogs.confirmations.last?.button, L("Delete Permanently"))
+      panel.dialogs.confirmAnswer = true
+      try await controller.deleteMany(["a", "c", "a"])
+      XCTAssertEqual(panel.dialogs.confirmations.last?.title, L("Permanently delete \(2) wallpapers?"))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: a.path))
+      XCTAssertFalse(FileManager.default.fileExists(atPath: c.path))
+      XCTAssertNoThrow(try WallpaperDeletionService.wallpaperURL(id: "b", library: library))
+    }
+  }
+
   func testDeleteAsksFirstAndAPanelWithNoWindowDeletesNothing() async throws {
     try await withApplyingPanel { panel, bridge, _ in
       let controller = panel.controller

@@ -155,7 +155,7 @@ struct WorkshopItemActions: View {
           try await controller.delete(id)
         }
       } label: {
-        Label("Move to Trash", systemImage: "trash")
+        Label(controller.permanentlyDeletesWallpapers ? L("Delete Permanently") : L("Move to Trash"), systemImage: "trash")
       }
       .buttonStyle(.panelSecondary(size: .regular, expands: true))
       .accessibilityIdentifier("workshop.moveToTrash")

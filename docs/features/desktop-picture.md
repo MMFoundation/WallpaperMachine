@@ -16,6 +16,18 @@ The pieces are `DesktopWallpaperSync` (when to take, encode and apply posters),
 restoration) and `DesktopSpaceWallpaperAPI` (the private per-Space calls), all in
 `App/Services/Desktop/`.
 
+## Rotating playlists
+
+By default an actively rotating playlist keeps the last macOS picture in place. Its live
+wallpaper continues to change. This covers mirrors, Spaces, covered displays and restarts.
+The hold applies before frame requests and when accepting frames, including periodic
+refreshes. Changes on that display do not invalidate another display's settled picture.
+Pausing or stopping rotation resumes picture updates. Day and night schedules are unaffected.
+
+**Settings → Desktop & Lock Screen → Update the macOS picture during playlist rotation**
+restores per-switch updates. Frequent captures can grow the system cache. The app leaves
+macOS cache files alone.
+
 ## What the user sees
 
 Mission Control thumbnails are sampled still frames, not live animation. A poster is

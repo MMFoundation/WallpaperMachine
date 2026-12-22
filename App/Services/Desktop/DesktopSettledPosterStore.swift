@@ -145,6 +145,7 @@ extension DesktopPosterLook {
             settings.sceneOnDemandEnabled, settings.sceneVideoPlaneSamplingEnabled,
         ].map(String.init(describing:))
         if settings.sceneDisplayFramingEnabled { switches.append("framed") }
+        if kind == .projectScene && settings.disableMouseParallax { switches.append("no-parallax") }
         if kind == .projectScene && settings.sceneTextureCompressionEnabled { switches.append("astc") }
         return switches.joined(separator: " ")
     }

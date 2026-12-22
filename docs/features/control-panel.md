@@ -988,8 +988,11 @@ the status panel's tests.
 
 ## Deleting wallpapers
 
-Deletion always moves the managed library copy to the Mac's Trash after a
-confirmation sheet; imported source folders are never touched, and a wallpaper
+By default the confirmation sheet moves the managed library copy to the Mac's Trash.
+**Settings → Library → Permanently delete wallpapers** lets manual deletions skip the
+Trash. The confirmation names the wallpaper or batch size and warns that deletion
+cannot be undone. Linked folder removals and storage cleanup still use the Trash.
+Imported source folders are never touched, and a wallpaper
 playing on a display is ejected first. After successful deletion, each affected
 independent display returns to its most recently used wallpaper that is still
 installed and supported, skipping crash-held wallpapers and every item requested

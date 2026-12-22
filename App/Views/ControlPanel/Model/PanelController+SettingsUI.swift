@@ -4,6 +4,7 @@ import Foundation
 /// name the same key, so both read one saved value, both show one draft and both send through one
 /// typed setter: pressing either moves the other.
 enum SettingsSwitchKey: String, CaseIterable, Sendable {
+  case permanentlyDeleteWallpapers, disableMouseParallax, mirrorNewDisplays
   case launchAtLogin, hideAfterActivating, libraryPreviewsOnHover
   /// Settings › General: whether the wallpaper carousel's focused card plays its animated preview.
   case carouselAnimatedPreviews
@@ -11,7 +12,7 @@ enum SettingsSwitchKey: String, CaseIterable, Sendable {
   case showMenuBarIcon
   /// Settings › General: the menu bar icon carries what the app draws now.
   case menuBarEnergy
-  case writeDesktopPicture, refreshDesktopPicture, keepWindowsOnWallpaperClick, livePropertyEdits
+  case writePlaylistPictures, writeDesktopPicture, refreshDesktopPicture, keepWindowsOnWallpaperClick, livePropertyEdits
   case hideDesktopIcons, hideNotch, globalColorAdjustments
   case lockScreenEnabled, screenSaverEnabled
   case wallpapersMuted, playOnlyOnActiveDisplay, hideWindowsForScreenTime
@@ -33,12 +34,16 @@ extension PanelController {
   /// The value the stores report for `key` right now, without any draft.
   func isSwitchOn(_ key: SettingsSwitchKey) -> Bool {
     switch key {
+    case .disableMouseParallax: store.settingsSnapshot.disableMouseParallax
+    case .mirrorNewDisplays: store.settingsSnapshot.mirrorNewDisplays
+    case .permanentlyDeleteWallpapers: permanentlyDeletesWallpapers
     case .launchAtLogin: generalSettings.launchAtLogin.isOn
     case .hideAfterActivating: generalSettings.hidesAfterActivating
     case .libraryPreviewsOnHover: generalSettings.playsLibraryPreviewsOnHover
     case .carouselAnimatedPreviews: generalSettings.playsCarouselAnimatedPreviews
     case .showMenuBarIcon: generalSettings.showsMenuBarIcon
     case .menuBarEnergy: generalSettings.showsEnergyInMenuBar
+    case .writePlaylistPictures: { _ = revisions.playback; return playback.writesPlaylistPictures }()
     case .writeDesktopPicture: desktopSettings.writesDesktopPicture
     case .refreshDesktopPicture: desktopSettings.refreshesDesktopPicture
     case .keepWindowsOnWallpaperClick: desktopSettings.keepsWindowsOnWallpaperClick
@@ -81,10 +86,13 @@ extension PanelController {
   /// picture being written, a lock screen or screen saver the Mac cannot offer or is changing.
   func isSwitchEnabled(_ key: SettingsSwitchKey) -> Bool {
     switch key {
+    case .disableMouseParallax: store.settingsSnapshot.disableMouseParallax
+    case .mirrorNewDisplays: store.settingsSnapshot.mirrorNewDisplays
+    case .permanentlyDeleteWallpapers: permanentlyDeletesWallpapers
     case .launchAtLogin: generalSettings.launchAtLogin.isAvailable
     case .menuBarEnergy: generalSettings.showsMenuBarIcon
     case .writeDesktopPicture: desktopSettings.canChangeWritesDesktopPicture
-    case .refreshDesktopPicture: desktopSettings.canChangeRefresh
+    case .writePlaylistPictures, .refreshDesktopPicture: desktopSettings.canChangeRefresh
     case .lockScreenEnabled: lockScreenState.isSwitchEnabled
     case .screenSaverEnabled: screenSaverState.isSwitchEnabled
     case .desktopWallpapers: canSwitchDesktopWallpapers
@@ -104,12 +112,16 @@ extension PanelController {
   /// Sends the value to the typed setter of `key`. Queued like every setting.
   func setSwitch(_ key: SettingsSwitchKey, to on: Bool) async throws {
     switch key {
+    case .disableMouseParallax: try await setMouseParallaxDisabled(on)
+    case .mirrorNewDisplays: try await setMirrorNewDisplays(on)
+    case .permanentlyDeleteWallpapers: try await setPermanentlyDeletesWallpapers(on)
     case .launchAtLogin: try await setLaunchAtLogin(on)
     case .hideAfterActivating: try await setHidesAfterActivating(on)
     case .libraryPreviewsOnHover: try await setLibraryPreviewsOnHover(on)
     case .carouselAnimatedPreviews: try await setCarouselAnimatedPreviews(on)
     case .showMenuBarIcon: try await setShowsMenuBarIcon(on)
     case .menuBarEnergy: try await setShowsEnergyInMenuBar(on)
+    case .writePlaylistPictures: try await setWritesPlaylistPictures(on)
     case .writeDesktopPicture: try await setWritesDesktopPicture(on)
     case .refreshDesktopPicture: try await setRefreshesDesktopPicture(on)
     case .keepWindowsOnWallpaperClick: try await setKeepsWindowsOnWallpaperClick(on)

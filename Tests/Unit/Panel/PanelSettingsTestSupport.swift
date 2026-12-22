@@ -100,6 +100,14 @@ final class SettingsRecordingBridge: LayoutSnapshotBridge {
     try await record({ $0.sceneQualityCalls.append(quality) }) { $0.sceneQuality = quality }
   }
 
+  override func setMouseParallaxDisabled(disabled: Bool) async throws -> BridgeSnapshotBundle {
+    try await record({ _ in }) { $0.disableMouseParallax = disabled }
+  }
+
+  override func setMirrorNewDisplays(enabled: Bool) async throws -> BridgeSnapshotBundle {
+    try await record({ _ in }) { $0.mirrorNewDisplays = enabled }
+  }
+
   override func setGlobalColorAdjustments(colors: GlobalColorAdjustments?) async throws -> BridgeSnapshotBundle {
     try await record({ $0.globalColorCalls.append(colors) }) { $0.globalColorAdjustments = colors }
   }

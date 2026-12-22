@@ -181,6 +181,7 @@ impl MonitorCfg {
         selector: SerializedSelector,
         display: &DisplaySnapshotEntry,
         primary_wallpaper: Option<&str>,
+        mirror_new: bool,
     ) -> Self {
         let mut monitor = Self {
             selector,
@@ -189,6 +190,9 @@ impl MonitorCfg {
         if let Some(WallpaperAssignment::Mirror(target)) = display.assignment.as_ref() {
             monitor.mode = "mirror".to_string();
             monitor.mirror_target = Some(SerializedSelector::from_selector(target));
+        } else if mirror_new && monitor.selector != SerializedSelector::Primary && display.assignment.is_none() {
+            monitor.mode = "mirror".to_owned();
+            monitor.mirror_target = Some(SerializedSelector::Primary);
         } else {
             monitor.wallpaper = primary_wallpaper.map(str::to_owned);
         }

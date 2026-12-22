@@ -1447,6 +1447,20 @@ final class BridgeStore {
         apply(bundle)
     }
 
+    func setMouseParallaxDisabledAsync(_ disabled: Bool) async throws {
+        guard disabled != settingsSnapshot.disableMouseParallax else { return }
+        let bundle = try await bridge.setMouseParallaxDisabled(disabled: disabled)
+        scenePosterRefreshPending = true
+        apply(bundle)
+        for id in propertyEditsOnDesktop { showPendingPropertyEditsOnDesktop(id) }
+    }
+
+    func setMirrorNewDisplaysAsync(_ enabled: Bool) async throws {
+        guard enabled != settingsSnapshot.mirrorNewDisplays else { return }
+        let bundle = try await bridge.setMirrorNewDisplays(enabled: enabled)
+        apply(bundle)
+    }
+
     func setGlobalColorAdjustmentsAsync(_ colors: GlobalColorAdjustments?) async throws {
         guard colors != settingsSnapshot.globalColorAdjustments else { return }
         let wasEnabled = settingsSnapshot.globalColorAdjustments?.colorEnabled == true

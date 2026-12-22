@@ -289,6 +289,7 @@ fn settings_row(
         .iter()
         .find(|config| config.selector == row.selector);
     let primary = row.selector == SerializedSelector::Primary;
+    let configured = configured.or_else(|| (!primary && row.config.is_mirror()).then_some(&row.config));
     let mode = match configured {
         Some(config) if !primary && config.is_mirror() => BridgeDisplayMode::Mirror,
         Some(_) => BridgeDisplayMode::Standalone,

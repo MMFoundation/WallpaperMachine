@@ -318,6 +318,29 @@ fn global_colors() -> GlobalColorAdjustments {
 }
 
 #[tokio::test]
+async fn global_parallax_suppression_keeps_saved_options_and_reaches_new_scenes() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    h.running_on_display("one", SCENE).await;
+    let original = engine.rendered_scenes()[0].user_options.clone();
+    assert!(original.mouse_parallax);
+    let draft = h.options("one").await;
+    let bundle = h.bridge.set_mouse_parallax_disabled(true).await.unwrap();
+    assert!(bundle.settings.disable_mouse_parallax);
+    let mut expected = original.clone();
+    expected.mouse_parallax = false;
+    assert_eq!(engine.rendered_scenes()[0].user_options, expected);
+    assert_eq!(h.options("one").await, draft);
+    let calls = engine.reconcile_call_count();
+    h.bridge.set_mouse_parallax_disabled(true).await.unwrap();
+    assert_eq!(engine.reconcile_call_count(), calls);
+    h.running_on_display("two", SCENE).await;
+    assert!(!engine.rendered_scenes()[0].user_options.mouse_parallax);
+    h.bridge.set_mouse_parallax_disabled(false).await.unwrap();
+    assert_eq!(engine.rendered_scenes()[0].user_options, original);
+}
+
+#[tokio::test]
 async fn global_colors_override_playback_not_the_wallpaper_or_its_draft() {
     use BridgeEngineOptionId as Id;
     let (engine, _release) = new_engine();

@@ -226,6 +226,8 @@ fn app_with_preferences(mode: BatteryModeCfg, resolution: SceneResolutionCfg, op
         audio_response_noise_floor_db: if optional { -60.0 } else { -36.0 },
         audio_response_smoothing: if optional { 0.45 } else { 0.0 },
         audio_response_target_app: optional.then(|| "com.spotify.client".to_owned()),
+        disable_mouse_parallax: optional,
+        mirror_new_displays: optional,
         global_color_adjustments: optional.then(|| GlobalColorAdjustments {
             color_enabled: true, brightness: 12.0, contrast: 80.0, saturation: 50.0, hue_shift: 34.0,
         }),

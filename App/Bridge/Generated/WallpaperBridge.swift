@@ -1355,6 +1355,11 @@ public protocol WallpaperBridgeProtocol : AnyObject {
     func setMirrorMuted(displayId: String, muted: Bool) async throws  -> BridgeDisplayMutationBundle
 
     /**
+     * Applies only when a display first receives a saved monitor block.
+     */
+    func setMirrorNewDisplays(enabled: Bool) async throws  -> BridgeSnapshotBundle
+
+    /**
      * # Errors
      *
      * Returns an error when the display id is unknown, not in mirror mode, the
@@ -1393,6 +1398,11 @@ public protocol WallpaperBridgeProtocol : AnyObject {
      * volume is invalid, or the display update fails.
      */
     func setMirrorVolume(displayId: String, volume: Float) async throws  -> BridgeDisplayMutationBundle
+
+    /**
+     * Override the effective scene option without changing any wallpaper's saved value.
+     */
+    func setMouseParallaxDisabled(disabled: Bool) async throws  -> BridgeSnapshotBundle
 
     /**
      * # Errors
@@ -3613,6 +3623,26 @@ open func setMirrorMuted(displayId: String, muted: Bool)async throws  -> BridgeD
 }
 
     /**
+     * Applies only when a display first receives a saved monitor block.
+     */
+open func setMirrorNewDisplays(enabled: Bool)async throws  -> BridgeSnapshotBundle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_wallpaper_bridge_fn_method_wallpaperbridge_set_mirror_new_displays(
+                    self.uniffiClonePointer(),
+                    FfiConverterBool.lower(enabled)
+                )
+            },
+            pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBridgeSnapshotBundle.lift,
+            errorHandler: FfiConverterTypeBridgeError.lift
+        )
+}
+
+    /**
      * # Errors
      *
      * Returns an error when the display id is unknown, not in mirror mode, the
@@ -3723,6 +3753,26 @@ open func setMirrorVolume(displayId: String, volume: Float)async throws  -> Brid
             completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
             freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeBridgeDisplayMutationBundle.lift,
+            errorHandler: FfiConverterTypeBridgeError.lift
+        )
+}
+
+    /**
+     * Override the effective scene option without changing any wallpaper's saved value.
+     */
+open func setMouseParallaxDisabled(disabled: Bool)async throws  -> BridgeSnapshotBundle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_wallpaper_bridge_fn_method_wallpaperbridge_set_mouse_parallax_disabled(
+                    self.uniffiClonePointer(),
+                    FfiConverterBool.lower(disabled)
+                )
+            },
+            pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBridgeSnapshotBundle.lift,
             errorHandler: FfiConverterTypeBridgeError.lift
         )
 }
@@ -9257,6 +9307,8 @@ public struct BridgeSettingsSnapshot {
      */
     public var audioResponseTargetApp: String?
     public var globalColorAdjustments: GlobalColorAdjustments?
+    public var disableMouseParallax: Bool
+    public var mirrorNewDisplays: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9370,7 +9422,7 @@ public struct BridgeSettingsSnapshot {
         /**
          * Optional target application bundle identifier for per-app system audio
          * capture (`None` = all system audio excluding this app).
-         */audioResponseTargetApp: String?, globalColorAdjustments: GlobalColorAdjustments? = nil) {
+         */audioResponseTargetApp: String?, globalColorAdjustments: GlobalColorAdjustments? = nil, disableMouseParallax: Bool = false, mirrorNewDisplays: Bool = false) {
         self.displays = displays
         self.launchAtLoginAvailable = launchAtLoginAvailable
         self.launchAtLoginEnabled = launchAtLoginEnabled
@@ -9409,6 +9461,8 @@ public struct BridgeSettingsSnapshot {
         self.audioResponseSmoothing = audioResponseSmoothing
         self.audioResponseTargetApp = audioResponseTargetApp
         self.globalColorAdjustments = globalColorAdjustments
+        self.disableMouseParallax = disableMouseParallax
+        self.mirrorNewDisplays = mirrorNewDisplays
     }
 }
 
@@ -9530,6 +9584,12 @@ extension BridgeSettingsSnapshot: Equatable, Hashable {
         if lhs.globalColorAdjustments != rhs.globalColorAdjustments {
             return false
         }
+        if lhs.disableMouseParallax != rhs.disableMouseParallax {
+            return false
+        }
+        if lhs.mirrorNewDisplays != rhs.mirrorNewDisplays {
+            return false
+        }
         return true
     }
 
@@ -9572,6 +9632,8 @@ extension BridgeSettingsSnapshot: Equatable, Hashable {
         hasher.combine(audioResponseSmoothing)
         hasher.combine(audioResponseTargetApp)
         hasher.combine(globalColorAdjustments)
+        hasher.combine(disableMouseParallax)
+        hasher.combine(mirrorNewDisplays)
     }
 }
 
@@ -9620,7 +9682,9 @@ public struct FfiConverterTypeBridgeSettingsSnapshot: FfiConverterRustBuffer {
                 audioResponseNoiseFloorDb: FfiConverterFloat.read(from: &buf),
                 audioResponseSmoothing: FfiConverterFloat.read(from: &buf),
                 audioResponseTargetApp: FfiConverterOptionString.read(from: &buf),
-                globalColorAdjustments: FfiConverterOptionTypeGlobalColorAdjustments.read(from: &buf)
+                globalColorAdjustments: FfiConverterOptionTypeGlobalColorAdjustments.read(from: &buf),
+                disableMouseParallax: FfiConverterBool.read(from: &buf),
+                mirrorNewDisplays: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9663,6 +9727,8 @@ public struct FfiConverterTypeBridgeSettingsSnapshot: FfiConverterRustBuffer {
         FfiConverterFloat.write(value.audioResponseSmoothing, into: &buf)
         FfiConverterOptionString.write(value.audioResponseTargetApp, into: &buf)
         FfiConverterOptionTypeGlobalColorAdjustments.write(value.globalColorAdjustments, into: &buf)
+        FfiConverterBool.write(value.disableMouseParallax, into: &buf)
+        FfiConverterBool.write(value.mirrorNewDisplays, into: &buf)
     }
 }
 
@@ -14160,6 +14226,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_mirror_muted() != 46663) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_mirror_new_displays() != 27906) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_mirror_scaling_factor() != 13557) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -14173,6 +14242,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_mirror_volume() != 44604) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_mouse_parallax_disabled() != 14497) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_set_muted() != 46581) {

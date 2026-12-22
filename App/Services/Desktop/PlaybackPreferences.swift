@@ -241,6 +241,7 @@ final class PlaybackPreferences {
     nonisolated static let lowBatteryThresholdKey = "WallpaperMachine.lowBatteryThreshold"
     nonisolated static let inactivityActionKey = "WallpaperMachine.inactivityAction"
     nonisolated static let inactivityMinutesKey = "WallpaperMachine.inactivityMinutes"
+    private static let playlistDesktopPictureKey = "WallpaperMachine.writePlaylistPictures"
     private static let periodicDesktopPictureKey = "WallpaperMachine.refreshDesktopPicturePeriodically"
     private static let writeDesktopPictureKey = "WallpaperMachine.writeDesktopPicture"
     nonisolated static let playOnlyOnActiveDisplayKey = "WallpaperMachine.playOnlyOnActiveDisplay"
@@ -429,6 +430,16 @@ final class PlaybackPreferences {
         }
     }
 
+    /// Opt in to replacing the system picture on every rotation. Recent macOS versions
+    /// keep a full-size copy of each distinct frame, even after the playlist wraps around.
+    var writesPlaylistPictures: Bool {
+        get { defaults.bool(forKey: Self.playlistDesktopPictureKey) }
+        set {
+            defaults.set(newValue, forKey: Self.playlistDesktopPictureKey)
+            postChange()
+        }
+    }
+
     /// Off by default: the still picture Mission Control shows is otherwise
     /// taken again only when a wallpaper starts, changes or resumes.
     var refreshesDesktopPicturePeriodically: Bool {
@@ -529,7 +540,7 @@ final class PlaybackPreferences {
         for key in [
             Self.displaySleepKey, Self.otherAudioKey, Self.otherAudioVolumeKey, Self.otherAppInFrontKey, Self.desktopCoveredKey, Self.appRulesKey,
             Self.lowPowerModeKey, Self.thermalKey, Self.lowBatteryActionKey, Self.lowBatteryThresholdKey,
-            Self.inactivityActionKey, Self.inactivityMinutesKey, Self.periodicDesktopPictureKey, Self.writeDesktopPictureKey, Self.playOnlyOnActiveDisplayKey,
+            Self.inactivityActionKey, Self.inactivityMinutesKey, Self.periodicDesktopPictureKey, Self.playlistDesktopPictureKey, Self.writeDesktopPictureKey, Self.playOnlyOnActiveDisplayKey,
             Self.hideWindowsForScreenTimeKey,
             Self.wallpapersMutedKey, Self.switchTransitionStyleKey, Self.switchTransitionDurationKey,
         ] {

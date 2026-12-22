@@ -1055,6 +1055,10 @@ pub struct BridgeSettingsSnapshot {
     pub audio_response_target_app: Option<String>,
     #[uniffi(default = None)]
     pub global_color_adjustments: Option<crate::config::GlobalColorAdjustments>,
+    #[uniffi(default = false)]
+    pub disable_mouse_parallax: bool,
+    #[uniffi(default = false)]
+    pub mirror_new_displays: bool,
 }
 
 /// Everything the panel shows, in one answer.

@@ -2818,6 +2818,34 @@ final class DesktopWallpaperTests: XCTestCase {
     }
 
     @MainActor
+    func testLargeRotationIgnoresUnsolicitedFramesAndResumesAfterOptIn() async throws {
+        let workspace = MemoryDesktopWorkspace()
+        workspace.pictures = [one: original("one"), two: original("two")]
+        let center = NotificationCenter(), layer = CAMetalLayer()
+        let preferences = try TemporaryDefaults.make(for: self).defaults
+        let playlist = PlaylistStore(defaults: preferences)
+        playlist.update("primary") { $0.mode = .rotate }
+        var optIn = false
+        let sync = try DesktopWallpaperSync(
+            folder: root, workspace: workspace, surfaces: { [.init(layer: layer, display: "1")] },
+            frameCenter: center, scope: { _ in
+                playlist.heldPictureDisplays(writesPlaylistPictures: optIn).contains("primary") ? .hold : .all
+            }, encode: { $0.pixels })
+        sync.start()
+        defer { drain(sync.stop()) }
+        for index in 1...218 {
+            sync.surfacesChanged()
+            post(Data([UInt8(index)]), layer: layer, center: center)
+        }
+        await sync.drainPendingWrites()
+        XCTAssertTrue(workspace.writes.isEmpty)
+        optIn = true
+        sync.refresh()
+        post(Data([81]), layer: layer, center: center)
+        try await waitUntil { Set(workspace.writes) == [self.one, self.two] }
+    }
+
+    @MainActor
     func testFirstReadyFrameUpdatesAllSpacesWithoutRefreshEvent() async throws {
         let workspace = MemoryDesktopWorkspace()
         workspace.pictures = [one: original("one"), two: original("two")]

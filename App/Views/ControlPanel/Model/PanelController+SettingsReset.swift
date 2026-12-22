@@ -60,6 +60,7 @@ extension PanelController {
     if store.settingsSnapshot.launchAtLoginEnabled {
       await attempt { try await store.setLaunchAtLoginAsync(enabled: false) }
     }
+    defaults.removeObject(forKey: Self.permanentRemovalKey)
     defaults.removeObject(forKey: PanelPreferences.hideAfterActivatingKey)
     defaults.removeObject(forKey: PanelPreferences.carouselBrowsingKey)
     PanelPreferences.setLibraryPreviewsOnHover(nil, in: defaults)
@@ -121,6 +122,12 @@ extension PanelController {
   private func resetEngineSettings(_ attempt: (() async throws -> Void) async -> Void) async {
     typealias D = EngineSettingDefaults
     let current = { self.store.settingsSnapshot }
+    if current().disableMouseParallax {
+      await attempt { try await store.setMouseParallaxDisabledAsync(false) }
+    }
+    if current().mirrorNewDisplays {
+      await attempt { try await store.setMirrorNewDisplaysAsync(false) }
+    }
     if current().globalColorAdjustments != nil {
       await attempt { try await store.setGlobalColorAdjustmentsAsync(nil) }
     }

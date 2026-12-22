@@ -52,6 +52,20 @@ extension PanelController {
     }
   }
 
+  static let permanentRemovalKey = "WallpaperMachine.permanentlyDeleteWallpapers"
+
+  var permanentlyDeletesWallpapers: Bool {
+    _ = systemReadingsRevision
+    return defaults.bool(forKey: Self.permanentRemovalKey)
+  }
+
+  func setPermanentlyDeletesWallpapers(_ enabled: Bool) async throws {
+    try await change {
+      defaults.set(enabled, forKey: Self.permanentRemovalKey)
+      refreshSystemReadings()
+    }
+  }
+
   // MARK: General
 
   /// `launchAtLogin`. A login item the user switched off in System Settings stays off however often it is
@@ -115,7 +129,19 @@ extension PanelController {
     }
   }
 
-  /// `writeDesktopPicture`. Refused in both directions while the animated lock screen owns the picture.
+  func setWritesPlaylistPictures(_ enabled: Bool) async throws {
+    try await change { playback.writesPlaylistPictures = enabled }
+  }
+
+  func setMouseParallaxDisabled(_ disabled: Bool) async throws {
+    try await change { try await store.setMouseParallaxDisabledAsync(disabled) }
+  }
+
+  func setMirrorNewDisplays(_ enabled: Bool) async throws {
+    try await change { try await store.setMirrorNewDisplaysAsync(enabled) }
+  }
+
+  /// Refused in both directions while the animated lock screen owns the picture.
   func setWritesDesktopPicture(_ writes: Bool) async throws {
     try await change {
       if store.lockScreenWallpaper?.locksDesktopPictureChoice == true {

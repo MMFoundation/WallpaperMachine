@@ -150,7 +150,7 @@ struct WallpaperActionItems: View {
         try await controller.delete(row.id)
       }
     } label: {
-      Label("Move wallpaper to Trash", systemImage: "trash")
+      Label(controller.permanentlyDeletesWallpapers ? L("Delete Permanently") : L("Move wallpaper to Trash"), systemImage: "trash")
     }
     .disabled(!controller.canMoveToTrash(row.id))
   }

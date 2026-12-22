@@ -12,6 +12,10 @@ struct LibrarySettingsSection: View {
   private static let previews = SettingsItem.Group("previews", title: "Sharper previews")
   private static let account = SettingsItem.Group("account")
 
+  static let permanentRemoval = SettingsItem(
+    id: "library.permanent-removal", section: .library, group: folder,
+    title: "Permanently delete wallpapers",
+    note: "Skip the Trash when you confirm a library deletion. Linked folders and storage cleanup still use the Trash.")
   static let libraryFolder = SettingsItem(
     id: "library.folder", section: .library, group: folder, title: "Wallpaper library",
     keywords: ["Show in Finder", "Change in Storage…"])
@@ -98,7 +102,7 @@ struct LibrarySettingsSection: View {
     keywords: ["Wallpaper Engine on Steam", "macOS app security"])
 
   static let items = [
-    libraryFolder, linkedFolders, steamStatus, steamActions, steamCandidate, sceneStatus, sceneActions,
+    libraryFolder, permanentRemoval, linkedFolders, steamStatus, steamActions, steamCandidate, sceneStatus, sceneActions,
     updatesDaily, updatesCheck, downloadsAtOnce, stillRendering, steamAccount, workshopAccount, context,
   ]
 
@@ -106,7 +110,10 @@ struct LibrarySettingsSection: View {
 
   var body: some View {
     SettingsPage(.library) {
-      SettingsGroup(Self.folder, in: .library) { LibraryFolderRow() }
+      SettingsGroup(Self.folder, in: .library) {
+        LibraryFolderRow()
+        SettingsRow(Self.permanentRemoval) { SettingsSwitchControl(key: .permanentlyDeleteWallpapers) }
+      }
       SettingsGroup(Self.linked, in: .library) { LibraryLinkedFolderRows() }
       SettingsGroup(Self.steamCMD, in: .library) { LibrarySteamCMDRows() }
       SettingsGroup(Self.scene, in: .library) { LibrarySceneRows() }

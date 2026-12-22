@@ -146,11 +146,7 @@ impl AppConfig {
                 .find(|config| config.selector == selector)
                 .cloned()
                 .unwrap_or_else(|| {
-                    MonitorCfg::for_connected_display(
-                        selector.clone(),
-                        display,
-                        self.primary_wallpaper(),
-                    )
+                    self.new_monitor(selector.clone(), display)
                 });
             rows.push(MonitorRow {
                 selector,
@@ -179,6 +175,12 @@ impl AppConfig {
             });
         }
         rows
+    }
+
+    fn new_monitor(&self, selector: SerializedSelector, display: &DisplaySnapshotEntry) -> MonitorCfg {
+        let mirror = self.mirror_new_displays
+            && !self.monitor_settings.iter().any(|saved| saved.selector == selector);
+        MonitorCfg::for_connected_display(selector, display, self.primary_wallpaper(), mirror)
     }
 
     pub fn sync_known_monitors(&mut self, displays: &[DisplaySnapshotEntry]) -> bool {
@@ -245,8 +247,7 @@ impl AppConfig {
             {
                 continue;
             }
-            let config =
-                MonitorCfg::for_connected_display(selector, display, self.primary_wallpaper());
+            let config = self.new_monitor(selector, display);
             self.monitors.push(config);
         }
         previous_monitors != self.monitors
