@@ -123,7 +123,11 @@ final class WorkshopFollows {
       failed.remove(id)
       save()
     } catch {
-      if !Task.isCancelled, entries.contains(where: { $0.id == id }) { failed.insert(id) }
+      // A failed automatic check must not send another request on every visit to Discover.
+      guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id }) else { return }
+      entries[index].checkedAt = now()
+      failed.insert(id)
+      save()
     }
   }
 

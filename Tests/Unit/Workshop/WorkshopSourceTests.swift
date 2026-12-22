@@ -353,6 +353,11 @@ final class WorkshopSourceTests: XCTestCase {
     reopened.markRead(author)
     await reopened.refresh(ifDue: false)?.value
     XCTAssertEqual(reopened.entries.map(\.unread), [false, true])
+    fixture.collection = Data("bad response".utf8)
+    await reopened.refresh(ifDue: false)?.value
+    XCTAssertEqual(reopened.failed.count, 1)
+    XCTAssertTrue(reopened.hasUpdates)
+    XCTAssertNil(reopened.refresh(ifDue: true))
     reopened.toggle(collection, name: "Renamed")
     XCTAssertFalse(reopened.hasUpdates)
     XCTAssertFalse(reopened.contains(collection))

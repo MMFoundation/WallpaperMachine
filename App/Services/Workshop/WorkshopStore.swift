@@ -1380,6 +1380,7 @@ final class WorkshopStore {
   /// Steam's own `total_pages` is already clamped to 1,000; clamping again keeps the panel's
   /// page count within that limit whatever a page says, so no page beyond it is ever offered.
   private func publish(_ result: WorkshopPage, for request: WorkshopRequest, cacheID: UUID) {
+    if request.page == 1, !request.query.searchesAuthor { follows.markRead(request.query.source) }
     var seen = Set<String>()
     items = result.items.filter { seen.insert($0.id).inserted }
     totalCount = cache.authorTotals?.count ?? result.totalCount

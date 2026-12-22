@@ -348,7 +348,6 @@ final class WorkshopBrowserModel {
       case .collection:
         try await controller.openWorkshopCollection(id: entry.itemID, title: entry.name, leavingAt: offset)
       }
-      controller.workshop.follows.markRead(entry.source)
     }
   }
 
