@@ -778,6 +778,20 @@ final class PlaylistScheduler {
         evaluate()
     }
 
+    /// Reuse the prepared draw only if it still belongs to the same clip and playlist.
+    /// The command can have waited behind user edits or a collection change.
+    private func rotationPick(on display: String, revision: UInt64, excluding tried: Set<String>) -> String? {
+        let playlist = store.playlist(for: display)
+        let candidates = availableCandidates(for: playlist, on: display).filter { !tried.contains($0) }
+        if playlist.order == .shuffle, let next = upcoming[display], next.revision == revision,
+           next.after == current(display), candidates.contains(next.wallpaper) {
+            return next.wallpaper
+        }
+        return PlaylistPlanner.next(
+            after: current(display), in: candidates, order: playlist.order, recent: store.recent[display] ?? [],
+            preferHigherRated: playlist.preferHigherRated, ratings: metadata.ratings, using: &random)
+    }
+
     /// Changes `display` to its next wallpaper for `reason`, which says whether what the display
     /// is doing still lets the change run when its turn comes (`PlaylistChangeReason.mayRun`).
     private func rotate(_ display: String, playlist: DisplayPlaylist, reason: PlaylistChangeReason = .timer) {
@@ -818,7 +832,6 @@ final class PlaylistScheduler {
                 var selected: String?
                 var selectedOutOfSight = false
                 var command: UInt64?
-                var candidates: [String] = []
                 do {
                     let applied = try await activate(display) { [self] in
                         guard !observers.isEmpty, (store.revisions[display] ?? 0) == revision,
@@ -828,19 +841,7 @@ final class PlaylistScheduler {
                             // The user may have emptied the display or paused the playlist while this change waited.
                             mayRunWithHold(display, reason: reason)
                         else { return nil }
-                        // Resolve membership when the command runs, not when its timer fired.
-                        let latest = store.playlist(for: display)
-                        candidates = self.availableCandidates(for: latest, on: display).filter { !tried.contains($0) }
-                        if latest.order == .shuffle, let next = upcoming[display], next.revision == revision,
-                           next.after == current(display), candidates.contains(next.wallpaper) {
-                            selected = next.wallpaper
-                        } else {
-                            selected = PlaylistPlanner.next(
-                                after: current(display), in: candidates, order: latest.order,
-                                recent: store.recent[display] ?? [],
-                                preferHigherRated: latest.preferHigherRated, ratings: metadata.ratings,
-                                using: &random)
-                        }
+                        selected = rotationPick(on: display, revision: revision, excluding: tried)
                         selectedOutOfSight = !isRunning(display) && isUnseen(display)
                         command = commandRevision(display)
                         attempted = attempted || selected != nil
