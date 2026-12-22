@@ -488,7 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let applying = self.store?.activatingWallpaperID
                     return !policy.isSuspended && !policy.suspendedDisplayIDs.contains(display)
                         && !self.switchResumesKeptWallpaper(on: display)
-                        && applying.map { self.nativeVideoHost?.showsNext($0, on: display) == true } != true
+                        && applying.map { self.nativeVideoHost?.preparations.showsNext($0, on: display) == true } != true
                 },
                 reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
                 // A display hidden while its desktop's wallpaper loads shows no veil to transition.
@@ -824,10 +824,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                     Task {
                         do {
-                            self.nativeVideoHost?.soundPolicyChanged()
+                            self.nativeVideoHost?.preparations.soundPolicyChanged()
                             try await store.setAudioSuppressedAsync(suppressed)
                             // Also for a clip prepared while the bridge made the change.
-                            self.nativeVideoHost?.soundPolicyChanged()
+                            self.nativeVideoHost?.preparations.soundPolicyChanged()
                             completion(.success(()))
                         } catch {
                             AppLog.error("audio suppress failed: \(error.localizedDescription)")
@@ -845,10 +845,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // `onSnapshotApplied`, as a volume the user saves does.
                     Task {
                         do {
-                            self.nativeVideoHost?.soundPolicyChanged()
+                            self.nativeVideoHost?.preparations.soundPolicyChanged()
                             try await store.setAudioGainAsync(gain)
                             // Also for a clip prepared while the bridge made the change.
-                            self.nativeVideoHost?.soundPolicyChanged()
+                            self.nativeVideoHost?.preparations.soundPolicyChanged()
                             completion(.success(()))
                         } catch {
                             AppLog.error("audio gain failed: \(error.localizedDescription)")
@@ -1264,7 +1264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let host = nativeVideoHost,
               let row = store.settingsSnapshot.displays.first(where: { $0.displayId == display }),
               let physical = ResolvedDisplayTitles.liveDisplayID(display, title: row.title) else { return }
-        host.discardNext(on: physical)
+        host.preparations.discardNext(on: physical)
         guard let wallpaper, memoryPressureMonitor?.underPressure != true, spaceParkingPlan()[physical] == nil,
               store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind == .video else { return }
         nextVideoTasks[display] = Task { [weak self, weak host] in
@@ -1273,7 +1273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 var hasPicture = false
                 if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil, let host {
                     await host.prepareNext(video)
-                    hasPicture = await host.nextHasPicture(video.wallpaperId, on: physical)
+                    hasPicture = await host.preparations.nextHasPicture(video.wallpaperId, on: physical)
                 }
                 try await store.completeDesktopPreloadAsync(
                     displayID: physical, wallpaperID: wallpaper, attempt: content.attempt, succeeded: hasPicture)
@@ -1289,7 +1289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func releaseNextVideos() {
         for task in nextVideoTasks.values { task.cancel() }
         nextVideoTasks.removeAll()
-        nativeVideoHost?.discardEveryNext()
+        nativeVideoHost?.preparations.discardEveryNext()
     }
 
     /// Whether a playing display is merely out of sight. A pause or an unresolved display

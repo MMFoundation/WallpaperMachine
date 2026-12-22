@@ -36,6 +36,16 @@ enum IntervalChoice: Hashable, Sendable {
   /// Change each time the video on screen finishes.
   case clipEnd
 
+  func apply(to playlist: inout DisplayPlaylist) {
+    switch self {
+    case .unlock: playlist.trigger = .unlock
+    case .clipEnd: playlist.trigger = .clipEnd
+    case .preset(let minutes), .custom(let minutes):
+      playlist.interval = minutes
+      playlist.trigger = .interval
+    }
+  }
+
   /// The times the menu offers, in minutes: 5 minutes to a day.
   static let presets = DisplayPlaylist.intervals
   /// The minutes a custom interval can take: a minute to a week.

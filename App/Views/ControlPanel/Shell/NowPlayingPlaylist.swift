@@ -289,40 +289,18 @@ struct NowPlayingPlaylistDetails: View {
           .lineLimit(1)
         Spacer(minLength: 8)
         Menu {
-          ForEach(IntervalChoice.presets, id: \.self) { minutes in
+          ForEach(IntervalChoice.presets.map(IntervalChoice.preset) + [.clipEnd, .unlock], id: \.self) { choice in
             Toggle(
               isOn: Binding(
-                get: { state.interval == .preset(minutes) },
+                get: { state.interval == choice },
                 set: { _ in
                   controller.launch(intervalKey) { [controller] in
-                    try await controller.editPlaylist(.interval(.preset(minutes)), display: display)
+                    try await controller.editPlaylist(.interval(choice), display: display)
                   }
                 })
             ) {
-              Text(verbatim: IntervalChoice.title(minutes: minutes))
+              Text(verbatim: choice.title)
             }
-          }
-          Toggle(
-            isOn: Binding(
-              get: { state.interval == .clipEnd },
-              set: { _ in
-                controller.launch(intervalKey) { [controller] in
-                  try await controller.editPlaylist(.interval(.clipEnd), display: display)
-                }
-              })
-          ) {
-            Text("Each time a video finishes")
-          }
-          Toggle(
-            isOn: Binding(
-              get: { state.interval == .unlock },
-              set: { _ in
-                controller.launch(intervalKey) { [controller] in
-                  try await controller.editPlaylist(.interval(.unlock), display: display)
-                }
-              })
-          ) {
-            Text("Each time the Mac is unlocked")
           }
           if case .custom(let minutes) = state.interval {
             Divider()

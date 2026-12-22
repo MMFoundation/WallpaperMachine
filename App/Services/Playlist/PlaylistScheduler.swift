@@ -435,31 +435,8 @@ final class PlaylistScheduler {
                 }
             case .rotate:
                 settle(display, nil)
-                let revision = store.revisions[display] ?? 0
-                // Showing again ends the stretch out of sight a change was made in.
-                let changedOutOfSight = (running ? changedUnseen.removeValue(forKey: display) : changedUnseen[display]) == revision
-                let facts = PlaylistRotationStep.Facts(
-                    now: date, interval: Self.seconds(playlist.interval), due: store.nextChange[display],
-                    playing: running, changeUnderWay: inFlight.contains(display), changedOutOfSight: changedOutOfSight)
-                switch PlaylistRotationStep.classify(facts, isOutOfSight: { isUnseen(display) }) {
-                case .date(let next):
-                    store.schedule(display, at: next)
-                    earliest = min(earliest ?? next, next)
-                case .wait(let due):
-                    earliest = min(earliest ?? due, due)
-                case .changeUnderWay, .waitForDisplay:
-                    break
-                case .dueWhilePlaying(let due):
-                    if let until = clipWait(on: display, playlist: playlist, due: due, revision: revision, at: date) {
-                        waitingForClip.insert(display)
-                        earliest = min(earliest ?? until, until)
-                    } else {
-                        rotate(display, playlist: playlist)
-                    }
-                case .dueOutOfSight:
-                    AppLog.info("playlist: display \(display) is out of sight, so it changes behind the windows")
-                    rotate(display, playlist: playlist)
-                }
+                evaluateTimer(display, playlist: playlist, running: running, at: date,
+                              earliest: &earliest, waitingForClip: &waitingForClip)
             case .dayNight:
                 let (phase, until) = PlaylistPlanner.phase(
                     at: date, dayStart: playlist.dayStart, nightStart: playlist.nightStart, calendar: calendar)
@@ -480,6 +457,37 @@ final class PlaylistScheduler {
         }
         warmManifestTagsIfNeeded()
         arm(earliest)
+    }
+
+    private func evaluateTimer(
+        _ display: String, playlist: DisplayPlaylist, running: Bool, at date: Date,
+        earliest: inout Date?, waitingForClip: inout Set<String>
+    ) {
+        let revision = store.revisions[display] ?? 0
+        // Showing again ends the stretch out of sight a change was made in.
+        let changedOutOfSight = (running ? changedUnseen.removeValue(forKey: display) : changedUnseen[display]) == revision
+        let facts = PlaylistRotationStep.Facts(
+            now: date, interval: Self.seconds(playlist.interval), due: store.nextChange[display],
+            playing: running, changeUnderWay: inFlight.contains(display), changedOutOfSight: changedOutOfSight)
+        switch PlaylistRotationStep.classify(facts, isOutOfSight: { isUnseen(display) }) {
+        case .date(let next):
+            store.schedule(display, at: next)
+            earliest = min(earliest ?? next, next)
+        case .wait(let due):
+            earliest = min(earliest ?? due, due)
+        case .changeUnderWay, .waitForDisplay:
+            break
+        case .dueWhilePlaying(let due):
+            if let until = clipWait(on: display, playlist: playlist, due: due, revision: revision, at: date) {
+                waitingForClip.insert(display)
+                earliest = min(earliest ?? until, until)
+            } else {
+                rotate(display, playlist: playlist)
+            }
+        case .dueOutOfSight:
+            AppLog.info("playlist: display \(display) is out of sight, so it changes behind the windows")
+            rotate(display, playlist: playlist)
+        }
     }
 
     /// What a display in a rotation that changes when videos finish does after an evaluation.
@@ -637,6 +645,20 @@ final class PlaylistScheduler {
         return candidates.contains { $0 != current(display) }
     }
 
+    private func scheduleAfterDeletion(_ display: String, playlist: DisplayPlaylist, revision: UInt64) {
+        if (store.revisions[display] ?? 0) == revision {
+            if playlist.hasTimer {
+                store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
+            } else if playlist.advancesAtClipEnd {
+                store.schedule(display, at: nil)
+            } else if playlist.mode == .dayNight {
+                let period = PlaylistPlanner.phase(at: now(), dayStart: playlist.dayStart,
+                    nightStart: playlist.nightStart, calendar: calendar).until
+                settle(display, (period, revision))
+            }
+        }
+    }
+
     /// The library deletion already owns the command queue. Apply inline so it can finish
     /// before the next queued choice, and use the old order to find the deleted item's successor.
     func continueAfterDeletion(
@@ -652,17 +674,7 @@ final class PlaylistScheduler {
         answerUnlock(display)
         defer {
             recoveringDeletions.remove(display)
-            if (store.revisions[display] ?? 0) == revision {
-                if playlist.hasTimer {
-                    store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
-                } else if playlist.advancesAtClipEnd {
-                    store.schedule(display, at: nil)
-                } else if playlist.mode == .dayNight {
-                    let period = PlaylistPlanner.phase(at: now(), dayStart: playlist.dayStart,
-                        nightStart: playlist.nightStart, calendar: calendar).until
-                    settle(display, (period, revision))
-                }
-            }
+            scheduleAfterDeletion(display, playlist: playlist, revision: revision)
             evaluate()
         }
         let playable = Set(available)
@@ -752,6 +764,20 @@ final class PlaylistScheduler {
         evaluate()
     }
 
+    private func scheduleAfterRotation(
+        _ display: String, playlist: DisplayPlaylist, revision: UInt64, justApplied: Bool, attempted: Bool
+    ) {
+        let current = (store.revisions[display] ?? 0) == revision && store.holds[display] == nil
+        if current, playlist.hasTimer, attempted || isRunning(display) || isUnseen(display) {
+            store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
+            return
+        }
+        if current, justApplied, !attempted, !isRunning(display) {
+            store.schedule(display, at: .distantPast)
+        }
+        evaluate()
+    }
+
     /// Changes `display` to its next wallpaper for `reason`, which says whether what the display
     /// is doing still lets the change run when its turn comes (`PlaylistChangeReason.mayRun`).
     private func rotate(_ display: String, playlist: DisplayPlaylist, reason: PlaylistChangeReason = .timer) {
@@ -777,20 +803,9 @@ final class PlaylistScheduler {
                 if case .unlock(let unlockID) = reason, !attempted, handledUnlock[display] == unlockID, !isRunning(display) {
                     handledUnlock[display] = nil
                 }
-                if remade {
-                    // That change schedules the next interval once it is made.
-                } else if playlist.hasTimer, (attempted || isRunning(display) || isUnseen(display)),
-                          (store.revisions[display] ?? 0) == revision,
-                          store.holds[display] == nil {
-                    // An eligible display with no alternative still needs another deadline.
-                    // Otherwise its next attempt would depend on an unrelated notification.
-                    store.schedule(display, at: now().addingTimeInterval(Self.seconds(playlist.interval)))
-                } else {
-                    if justApplied, !attempted, !isRunning(display),
-                       (store.revisions[display] ?? 0) == revision, store.holds[display] == nil {
-                        store.schedule(display, at: .distantPast)
-                    }
-                    evaluate()
+                if !remade {
+                    scheduleAfterRotation(display, playlist: playlist, revision: revision,
+                                          justApplied: justApplied, attempted: attempted)
                 }
             }
             let latestBeforeActivation = store.playlist(for: display)
