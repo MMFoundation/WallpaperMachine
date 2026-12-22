@@ -171,6 +171,30 @@ final class WebMPlayer {
 
   /// The clock the picture and the sound follow. Runs on past the file's end at every loop.
   var currentTime: CMTime { synchronizer.currentTime() }
+
+  /// Move the preview within the current pass without changing its loop bounds or pause state.
+  func seekInPass(to seconds: Double) {
+    guard started, !stopped, !failureLatched, seconds.isFinite else { return }
+    let window = WebMFeeder.effectiveWindow(in: file, loopRange: loopRange)
+    let length = window.length.seconds
+    guard length.isFinite, length > 0 else { return }
+    let offset = min(max(0, seconds), max(0, length - 0.001))
+    let target = CMTimeAdd(window.start, CMTime(seconds: offset, preferredTimescale: 1_000_000))
+    stopFeeding()
+    synchronizer.setRate(0, time: target)
+    layer.sampleBufferRenderer.flush(removingDisplayedImage: false, completionHandler: nil)
+    audioRenderer?.flush()
+    pendingClockResetTime = target
+    restartAfterReposition = true
+    reposition(video: true, at: target)
+  }
+
+  func observePreviewTime(_ update: @escaping @MainActor @Sendable () -> Void) -> () -> Void {
+    let observer = synchronizer.addPeriodicTimeObserver(
+      forInterval: CMTime(value: 1, timescale: 4), queue: .main
+    ) { _ in MainActor.assumeIsolated { update() } }
+    return { [synchronizer] in synchronizer.removeTimeObserver(observer) }
+  }
   var videoSamplesFed: UInt64 { feeder.videoSamplesEnqueued }
   var audioBuffersFed: UInt64 { feeder.audioBuffersEnqueued }
   var isReadyForDisplay: Bool { !stopped && layer.isReadyForDisplay }
@@ -361,11 +385,7 @@ final class WebMPlayer {
   /// Applies Wallpaper Engine's options. Switching the colour pipeline on or off rebuilds the
   /// feed from the clock (not a repair: no recovery allowance is spent).
   func setEngineOptions(_ options: WallpaperEngineOptions, lut: VideoLut?, borderColor: CGColor?) {
-    let rate = Float(max(10, min(options.playbackRate, 200)) / 100)
-    if rate != playRate {
-      playRate = rate
-      if started, !paused, !stopped, pendingClockResetTime == nil { synchronizer.rate = rate }
-    }
+    setPlaybackRate(Float(max(10, min(options.playbackRate, 200)) / 100))
     let parameters = VideoColorPipeline.Parameters(options: options, lut: lut)
     let wasFiltered = filteredSink != nil
     colorPipeline.update(parameters)
@@ -390,6 +410,14 @@ final class WebMPlayer {
       filteredSink = nil
     }
     if started, !stopped, !failureLatched { rebuild() }
+  }
+
+  func setPlaybackRate(_ rate: Float) {
+    guard rate.isFinite, (0.1...2).contains(rate) else { return }
+    if rate != playRate {
+      playRate = rate
+      if started, !paused, !stopped, pendingClockResetTime == nil { synchronizer.rate = rate }
+    }
   }
 
   var rateForTest: Float { playRate }

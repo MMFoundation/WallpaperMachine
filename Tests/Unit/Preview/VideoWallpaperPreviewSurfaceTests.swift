@@ -74,6 +74,39 @@ final class VideoWallpaperPreviewSurfaceTests: XCTestCase {
     try XCTUnwrap(surface.view.layer?.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
   }
 
+  func testPreviewSeekingClampsToClipAndSpeedPreservesPauseAndDraft() async throws {
+    let url = try await SyntheticVideoFixture.write(
+      .constantRate(name: "seek", numerator: 30, denominator: 1, frames: 60), into: root)
+    let surface = try surface(entry: url.lastPathComponent)
+    defer { surface.stop() }
+    try surface.setPaused(true)
+    try await surface.start()
+    let player = try XCTUnwrap(try videoLayer(of: surface).player)
+    let ready = ContinuousClock.now.advanced(by: .seconds(5))
+    while player.currentItem?.status != .readyToPlay && ContinuousClock.now < ready {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(player.currentItem?.status, .readyToPlay)
+    XCTAssertEqual(surface.duration, 2, accuracy: 0.05)
+    XCTAssertNil(surface.seek(to: .nan))
+    XCTAssertEqual(surface.seek(to: -20), 0)
+    XCTAssertLessThan(try XCTUnwrap(surface.seek(to: 30)), 2)
+    XCTAssertEqual(surface.seek(to: 1), 1)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+    while abs(surface.position - 1) > 0.05 && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    XCTAssertEqual(surface.position, 1, accuracy: 0.05)
+    surface.setPreviewSpeed(1.5)
+    surface.setPreviewSpeed(.infinity)
+    try surface.applyEngineOptions(.identity)
+    XCTAssertEqual(player.defaultRate, 1.5)
+    XCTAssertEqual(player.rate, 0)
+    XCTAssertEqual(WallpaperPreviewWindowController.clockLabel(63.9), "1:03")
+    surface.stop()
+    XCTAssertNil(surface.seek(to: 1))
+  }
+
   func testIdentityOptionsDoNotAddAVideoCompositionToThePreview() async throws {
     let url = try await SyntheticVideoFixture.write(
       .constantRate(name: "identity", numerator: 30, denominator: 1, frames: 4), into: root)

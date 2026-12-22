@@ -26,6 +26,12 @@ final class WallpaperPreviewWindowController: NSWindowController, NSWindowDelega
     private let reloadButton = NSButton()
     private let applyButton = NSButton()
     private let status = NSTextField(wrappingLabelWithString: "")
+    private let timeline = NSSlider()
+    private let position = NSTextField(labelWithString: "")
+    private let speed = NSPopUpButton()
+    private var transport: NSStackView?
+    private var transportSpacing: NSLayoutConstraint?
+    private weak var observedVideo: VideoWallpaperPreviewSurface?
     private let progress = NSProgressIndicator()
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var screensAwake = true
@@ -271,13 +277,21 @@ final class WallpaperPreviewWindowController: NSWindowController, NSWindowDelega
         note.textColor = .secondaryLabelColor
         note.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(controls)
+        let transport = makeVideoControls()
+        self.transport = transport
+        root.addSubview(transport)
+        let spacing = container.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -12)
+        transportSpacing = spacing
         root.addSubview(status)
         root.addSubview(note)
         NSLayoutConstraint.activate([
             container.topAnchor.constraint(equalTo: root.topAnchor),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            container.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -12),
+            spacing,
+            transport.leadingAnchor.constraint(equalTo: controls.leadingAnchor),
+            transport.trailingAnchor.constraint(equalTo: controls.trailingAnchor),
+            transport.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -6),
             controls.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             controls.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
             controls.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -8),
@@ -323,6 +337,85 @@ final class WallpaperPreviewWindowController: NSWindowController, NSWindowDelega
         stage.addSubview(view)
     }
 
+    private func makeVideoControls() -> NSStackView {
+        func skip(_ delta: Int, _ symbol: String, _ title: String) -> NSButton {
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: title)!,
+                                  target: self, action: #selector(skipVideo(_:)))
+            button.tag = delta
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.bezelStyle = .accessoryBarAction
+            return button
+        }
+        timeline.identifier = NSUserInterfaceItemIdentifier("preview-seek")
+        timeline.setAccessibilityLabel(String(localized: "Preview position"))
+        timeline.isContinuous = false
+        timeline.target = self
+        timeline.action = #selector(scrubVideo)
+        timeline.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        position.textColor = .secondaryLabelColor
+        speed.identifier = NSUserInterfaceItemIdentifier("preview-speed")
+        speed.setAccessibilityLabel(String(localized: "Preview speed"))
+        speed.target = self
+        speed.action = #selector(changeSpeed)
+        let row = NSStackView(views: [
+            skip(-10, "gobackward.10", String(localized: "Back 10 seconds")), timeline, position,
+            skip(10, "goforward.10", String(localized: "Forward 10 seconds")), speed,
+        ])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        return row
+    }
+
+    private func updateTransport() {
+        guard let transport else { return }
+        let video = playButton.isEnabled ? session.surface as? VideoWallpaperPreviewSurface : nil
+        transport.isHidden = video == nil
+        transportSpacing?.constant = video == nil ? -12 : -46
+        if observedVideo !== video {
+            observedVideo?.onTimeChanged = nil
+            observedVideo = video
+            video?.onTimeChanged = { [weak self] in self?.updatePosition() }
+        }
+        guard let video else { return }
+        speed.removeAllItems()
+        for rate in Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, video.speed]).sorted() {
+            speed.addItem(withTitle: rate.formatted(.number.precision(.fractionLength(0...2))) + "×")
+            speed.lastItem?.representedObject = rate
+            if rate == video.speed { speed.select(speed.lastItem) }
+        }
+        timeline.isEnabled = video.duration > 0
+        timeline.maxValue = max(0.001, video.duration)
+        updatePosition()
+    }
+
+    private func updatePosition(_ target: Double? = nil) {
+        guard let video = observedVideo, timeline.cell?.isHighlighted != true else { return }
+        let current = target ?? video.position
+        timeline.doubleValue = current
+        position.stringValue = Self.clockLabel(current) + " / " + Self.clockLabel(video.duration)
+    }
+
+    static func clockLabel(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "–:––" }
+        return String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+    }
+
+    @objc private func scrubVideo() { updatePosition(observedVideo?.seek(to: timeline.doubleValue)) }
+
+    @objc private func skipVideo(_ sender: NSButton) {
+        guard let video = observedVideo else { return }
+        updatePosition(video.seek(to: video.position + Double(sender.tag)))
+    }
+
+    @objc private func changeSpeed() {
+        guard let rate = speed.selectedItem?.representedObject as? Double else { return }
+        observedVideo?.setPreviewSpeed(rate)
+    }
+
     private func render() {
         if session.selection != lastSelection || session.phase != lastPhase {
             applyNotice = nil
@@ -335,6 +428,7 @@ final class WallpaperPreviewWindowController: NSWindowController, NSWindowDelega
         playButton.toolTip = session.userPaused ? String(localized: "Play preview") : String(localized: "Pause preview")
         playButton.setAccessibilityLabel(playButton.toolTip)
         playButton.isEnabled = session.phase == .playing || session.phase == .paused
+        updateTransport()
         muteButton.title = session.muted ? String(localized: "Unmute") : String(localized: "Mute")
         muteButton.toolTip = session.muted ? String(localized: "Turn preview sound on") : String(localized: "Mute preview")
         muteButton.setAccessibilityLabel(muteButton.toolTip)

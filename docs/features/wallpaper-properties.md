@@ -14,6 +14,12 @@ Other animations, mouse events, and playback speed are independent.
 
 ## Live preview
 
+Video previews show a timeline, elapsed and total time, ten-second skip buttons and a
+speed menu. Seeking keeps the preview paused if it was paused. Changing speed affects
+only this preview, including for WebM. Reloading or opening another wallpaper starts
+from its own saved or draft rate. The preview clock drives the time readout.
+
+
 An installed scene, video or Web wallpaper has a **Preview** button overlaid on
 its artwork in the inspector header (as well as **Preview wallpaper** in the
 more menu and tile context menu). It opens one ordinary, resizable **Wallpaper

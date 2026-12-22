@@ -38,6 +38,66 @@ final class VideoWallpaperPreviewSurface: WallpaperPreviewSurface {
     private var avAsset: AVURLAsset?
     private var loopRange = CMTimeRange.invalid
     private var webM: WebMPlayer?
+    private var previewRate: Double?
+    private var stopObservingTime: (() -> Void)?
+    var onTimeChanged: (@MainActor @Sendable () -> Void)? {
+        didSet {
+            stopObservingTime?()
+            stopObservingTime = nil
+            guard let update = onTimeChanged, !stopped else { return }
+            if let player = avPlayer {
+                let observer = player.addPeriodicTimeObserver(
+                    forInterval: CMTime(value: 1, timescale: 4), queue: .main
+                ) { _ in MainActor.assumeIsolated { update() } }
+                stopObservingTime = { player.removeTimeObserver(observer) }
+            } else {
+                stopObservingTime = webM?.observePreviewTime(update)
+            }
+        }
+    }
+
+    var duration: Double {
+        let value = webM?.file.duration.seconds ?? loopRange.duration.seconds
+        return !stopped && value.isFinite && value > 0 ? value : 0
+    }
+
+    var position: Double {
+        guard duration > 0 else { return 0 }
+        if let webM {
+            let elapsed = (webM.currentTime - webM.file.firstPresentationTime).seconds
+            return elapsed.isFinite ? max(0, elapsed.truncatingRemainder(dividingBy: duration)) : 0
+        }
+        guard let player = avPlayer else { return 0 }
+        let elapsed = (player.currentTime() - loopRange.start).seconds
+        return elapsed.isFinite ? min(duration, max(0, elapsed)) : 0
+    }
+
+    @discardableResult
+    func seek(to seconds: Double) -> Double? {
+        guard duration > 0, seconds.isFinite, webM != nil || avPlayer?.currentItem?.status == .readyToPlay else { return nil }
+        let offset = min(max(0, seconds), max(0, duration - 0.001))
+        if let webM { webM.seekInPass(to: offset) }
+        if let player = avPlayer {
+            let target = loopRange.start + CMTime(seconds: offset, preferredTimescale: 1_000_000)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        return offset
+    }
+
+    var speed: Double { previewRate ?? max(0.1, min(options.playbackRate / 100, 2)) }
+
+    func setPreviewSpeed(_ rate: Double) {
+        guard !stopped, rate.isFinite, (0.1...2).contains(rate) else { return }
+        previewRate = rate
+        applyRate()
+    }
+
+    private func applyRate() {
+        let rate = Float(speed)
+        avPlayer?.defaultRate = rate
+        if let avPlayer, avPlayer.rate > 0 { avPlayer.rate = rate }
+        if let webM { webM.setPlaybackRate(rate) }
+    }
     /// The corrected copy an `hev1` clip plays from, held until the preview stops.
     private var copyLease: DerivedVideoCache.Lease?
     private let derivedVideos: DerivedVideoCache
@@ -135,7 +195,7 @@ final class VideoWallpaperPreviewSurface: WallpaperPreviewSurface {
         try await colorPipeline.configure(item)
         try Task.checkCancellation()
         guard !stopped else { throw CancellationError() }
-        player.defaultRate = Float(max(10, min(options.playbackRate, 200)) / 100)
+        player.defaultRate = Float(speed)
         avAsset = asset
         loopRange = range
         looper = AVPlayerLooper(player: player, templateItem: item, timeRange: range)
@@ -253,11 +313,11 @@ final class VideoWallpaperPreviewSurface: WallpaperPreviewSurface {
         let wasFiltered = VideoColorPipeline.needsComposition(colorPipeline.current)
         let parameters = VideoColorPipeline.Parameters(options: options, lut: lut)
         colorPipeline.update(parameters)
-        let rate = Float(max(10, min(options.playbackRate, 200)) / 100)
-        avPlayer?.defaultRate = rate
-        if let avPlayer, avPlayer.rate > 0 { avPlayer.rate = rate }
         placeAVLayer()
-        webM?.setEngineOptions(options, lut: lut, borderColor: nil)
+        var effective = options
+        effective.playbackRate = speed * 100
+        webM?.setEngineOptions(effective, lut: lut, borderColor: nil)
+        applyRate()
         if wasFiltered != VideoColorPipeline.needsComposition(parameters) { reloadComposition() }
     }
 
@@ -277,6 +337,7 @@ final class VideoWallpaperPreviewSurface: WallpaperPreviewSurface {
     func stop() {
         guard !stopped else { return }
         stopped = true
+        onTimeChanged = nil
         onReady = nil
         onFailure = nil
         content.resized = nil
