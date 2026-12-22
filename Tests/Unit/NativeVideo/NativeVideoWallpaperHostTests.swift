@@ -282,6 +282,8 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         let opened = Task { answer = await host.preparations.nextHasPicture("301", on: 7, limit: .milliseconds(50)) }
         for _ in 0..<50 { await Task.yield() }
         await host.apply([wallpaper(id: "301", admissionKey: 2)])
+        XCTAssertEqual(host.hostStatesForTest[7]?.wallpaperID, "301")
+        XCTAssertEqual(host.hostStatesForTest[7]?.phase, .loading)
         // Preparing the clip after it cancels the task that prepared this one.
         opened.cancel()
         try await Task.sleep(for: .milliseconds(250))
@@ -289,6 +291,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         next.isReadyForDisplay = true
         next.onReadyForDisplay?()
         await opened.value
+        XCTAssertEqual(host.hostStatesForTest[7]?.phase, .ready)
         XCTAssertEqual(answer, true)
     }
 
@@ -326,7 +329,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         let next = wallpaper(id: "301", admissionKey: 2, mediaPath: path)
         let preparation = wallpaper(id: "301", paused: true, admissionKey: 2, mediaPath: path)
         let ahead = Task { await host.prepareNext(preparation) }
-        for _ in 0..<1_000 where gate.waitingCount == 0 { await Task.yield() }
+        await gate.waitUntilWaiting()
         XCTAssertEqual(gate.waitingCount, 1)
 
         let change = Task { await host.apply([next]) }

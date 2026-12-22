@@ -524,6 +524,9 @@ final class NativeVideoWallpaperHost {
         surfaces[displayID] = surface
         descriptors[displayID] = wallpaper
         logLoads[displayID] = nil
+        // Closing the previous surface clears its state. An adopted player can still
+        // be decoding, and must own the new assignment before its callbacks run.
+        if !surface.isReadyForDisplay { recordState(wallpaper, phase: .loading) }
         installCallbacks(on: surface, wallpaper: wallpaper, displayID: displayID)
         guard surfaces[displayID] === surface else { return true }
         if let frame = currentFrame(of: displayID) { surface.setScreenFrame(frame) }
@@ -1665,6 +1668,9 @@ final class NativeVideoWallpaperHost {
         surfaces[displayID] = clip.surface
         descriptors[displayID] = clip.descriptor
         logLoads[displayID] = clip.load
+        // Closing the previous surface clears its state. An adopted player can still
+        // be decoding, and must own the new assignment before its callbacks run.
+        if !clip.surface.isReadyForDisplay { recordState(wallpaper, phase: .loading) }
         installCallbacks(on: clip.surface, wallpaper: wallpaper, displayID: displayID)
         guard surfaces[displayID] === clip.surface else { return true }
         if let frame = currentFrame(of: displayID) { clip.surface.setScreenFrame(frame) }
