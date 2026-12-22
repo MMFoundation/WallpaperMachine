@@ -519,9 +519,17 @@ final class DownloadQueueTests: DownloaderTestCase {
       exit 1
       """)
     defer { try? FileManager.default.removeItem(at: root) }
-    let manager = WorkshopDownloadManager(
-      sessionDirectory: root.appendingPathComponent("SteamSession"),
-      runtimeProvider: ShellRuntimeProvider(), maximumConcurrentDownloads: 1, downloadRegion: { .steamsChoice })
+    var now = Date()
+    let queue = root.appendingPathComponent("queue")
+    func makeManager() -> WorkshopDownloadManager {
+      let manager = WorkshopDownloadManager(
+        sessionDirectory: root.appendingPathComponent("SteamSession"),
+        runtimeProvider: ShellRuntimeProvider(), maximumConcurrentDownloads: 1, now: { now },
+        downloadRegion: { .steamsChoice })
+      manager.configurePersistence(at: queue)
+      return manager
+    }
+    let manager = makeManager()
     let jobs = try ["1", "2", "3"].map { id in
       manager.start(
         item: WorkshopItem(
@@ -542,6 +550,22 @@ final class DownloadQueueTests: DownloaderTestCase {
       XCTAssertNil(jobs[1].errorMessage, "a job held back is not a failure")
       try await Task.sleep(for: .milliseconds(300))
       XCTAssertEqual(["1", "2", "3"].filter(launched), ["1"], "no sign-in after Steam's limit")
+      manager.start(
+        item: WorkshopItem(id: "4", title: "4", creator: "Test", summary: "", previewURL: nil,
+                           tags: ["Video"], size: 0, subscriptions: 0),
+        username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+        library: root.appendingPathComponent("Library"), onImported: {})
+      XCTAssertEqual(manager.errorMessage, SteamCMDReportedFailure.rateLimited.message)
+      try await waitUntil { !manager.isRunning }
+      XCTAssertFalse(launched("4"), "A new click must not send another login during the hold")
+      let restored = makeManager()
+      now.addTimeInterval(59)
+      XCTAssertFalse(restored.permitsNewDownload())
+      now.addTimeInterval(1)
+      XCTAssertTrue(restored.permitsNewDownload())
+      XCTAssertNil(restored.errorMessage)
+      XCTAssertFalse(restored.isRunning)
+      await restored.shutdown()
       try assertNoStaging(in: root)
     } catch {
       await manager.shutdown()

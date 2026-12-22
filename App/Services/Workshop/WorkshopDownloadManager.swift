@@ -111,6 +111,25 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   @ObservationIgnored var onUnexplainedSignInFailure: (@MainActor (WorkshopDownload) -> Void)?
   @ObservationIgnored var onRateLimit: (@MainActor () -> Void)?
 
+  // Steam gives no expiry. A short local hold stops repeated clicks, including after relaunch.
+  // Only an explicit action can resume a paused request. No timer sends another sign-in.
+  @ObservationIgnored private var limitedAt: Date?
+  @ObservationIgnored private let now: @MainActor () -> Date
+  private var limitFile: URL? { persistenceDirectory?.appendingPathComponent("sign-in-limit.json") }
+
+  func permitsNewDownload() -> Bool {
+    guard let limitedAt else { return true }
+    let elapsed = now().timeIntervalSince(limitedAt)
+    guard elapsed >= 60 || elapsed < 0 else {
+      errorMessage = SteamCMDReportedFailure.rateLimited.message
+      return false
+    }
+    self.limitedAt = nil
+    if let limitFile { try? FileManager.default.removeItem(at: limitFile) }
+    if errorMessage == SteamCMDReportedFailure.rateLimited.message { errorMessage = nil }
+    return true
+  }
+
   private struct SavedDownload: Codable {
     let id: String
     let item: WorkshopItem?
@@ -122,6 +141,9 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   func configurePersistence(at directory: URL) {
     guard persistenceDirectory == nil else { return }
     persistenceDirectory = directory
+    if let limitFile, let stamp = try? Data(contentsOf: limitFile) {
+      limitedAt = try? JSONDecoder().decode(Date.self, from: stamp)
+    }
     guard downloads.isEmpty, let data = try? Data(contentsOf: directory.appendingPathComponent("queue.json")),
       let saved = try? JSONDecoder().decode([SavedDownload].self, from: data)
     else { return }
@@ -190,12 +212,14 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     maximumConcurrentDownloads: Int = WorkshopDownloadManager.defaultConcurrentDownloads,
     networkMonitorFactory: (@MainActor () -> any ProcessNetworkMonitoring)? = nil,
     wakeCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+    now: @escaping @MainActor () -> Date = Date.init,
     downloadRegion: @escaping @Sendable () -> SteamCMDDownloadRegion = { .current }
   ) {
     self.sessionDirectory = sessionDirectory
     self.downloadRegion = downloadRegion
     self.runtimeProvider = runtimeProvider
     self.networkMonitorFactory = networkMonitorFactory
+    self.now = now
     self.wakeCenter = wakeCenter
     failureLog = SteamCMDFailureLog(
       url: sessionDirectory.deletingLastPathComponent().appendingPathComponent(SteamCMDFailureLog.fileName))
@@ -425,6 +449,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     worker: any WorkshopDownloadWorker, begin: @escaping (String) -> Void
   ) {
     guard !isShuttingDown, downloads.first(where: { $0.id == id })?.isPending != true else { return }
+    guard permitsNewDownload() else { return }
     guard let account = WorkshopDownloader.normalizedAccount(username) else {
       errorMessage =
         String(localized: "Enter your Steam account login name (not your display name). An account that owns Wallpaper Engine is required.")
@@ -502,6 +527,9 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// another sign-in; running ones finish on their own and a person resumes the rest.
   private func settleRateLimit(for job: WorkshopDownload) {
     guard job.worker.endedByRateLimit, !isShuttingDown else { return }
+    let stamp = now()
+    limitedAt = stamp
+    if let limitFile { try? JSONEncoder().encode(stamp).write(to: limitFile, options: .atomic) }
     onRateLimit?()
     let waiting = downloads.filter { $0.isQueued && !$0.isPaused }
     guard !waiting.isEmpty else { return }

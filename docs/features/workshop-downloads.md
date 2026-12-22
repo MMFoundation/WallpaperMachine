@@ -857,7 +857,9 @@ work.
   still waiting is paused instead of starting a sign-in of its own, which Steam
   would refuse as well and which keeps the limit in place
   (`WorkshopDownloadManager.settleRateLimit`). Downloads already running finish on
-  their own. The job that met the limit says so; once Steam's limit has passed,
+  their own. New downloads and retries also wait for at least one minute, even after
+  relaunch. This local delay does not predict when Steam will lift the limit.
+  It never retries a sign-in automatically. Once Steam's limit has passed,
   **Resume download** starts a paused row again, and **Download the ones not in
   your library** on the Subscriptions page asks for all of them at once. The paused
   jobs are saved with the queue like any other.

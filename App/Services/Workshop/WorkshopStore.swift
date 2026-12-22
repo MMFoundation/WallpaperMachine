@@ -634,6 +634,15 @@ final class WorkshopStore {
   }
 
   private func resolve(_ request: WorkshopDownloadRequest, bridge: BridgeStore) {
+    guard downloader.permitsNewDownload() else {
+      // Preserve any existing failed row or partial transfer in place.
+      if downloader.download(for: request.item?.id) == nil {
+        var waiting = request
+        waiting.isPaused = true
+        retain(waiting)
+      }
+      return
+    }
     startDownloadLifecycle(bridge: bridge)
     let native = nativeEngine(for: request)
     // Downloads never let SteamCMD update itself, and Steam stops accepting a client that falls
