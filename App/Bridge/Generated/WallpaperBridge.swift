@@ -669,7 +669,7 @@ public protocol WallpaperBridgeProtocol : AnyObject {
      */
     func clearShaderCache() async throws  -> BridgeSettingsSnapshot
 
-    func completeDesktopPreload(displayId: UInt32, wallpaperId: String, succeeded: Bool) async throws
+    func completeDesktopPreload(displayId: UInt32, wallpaperId: String, attempt: UInt64, succeeded: Bool) async throws
 
     /**
      * Every retained media event as a JSON array, in replay order, or `None`
@@ -2056,13 +2056,13 @@ open func clearShaderCache()async throws  -> BridgeSettingsSnapshot {
         )
 }
 
-open func completeDesktopPreload(displayId: UInt32, wallpaperId: String, succeeded: Bool)async throws  {
+open func completeDesktopPreload(displayId: UInt32, wallpaperId: String, attempt: UInt64, succeeded: Bool)async throws  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_wallpaper_bridge_fn_method_wallpaperbridge_complete_desktop_preload(
                     self.uniffiClonePointer(),
-                    FfiConverterUInt32.lower(displayId),FfiConverterString.lower(wallpaperId),FfiConverterBool.lower(succeeded)
+                    FfiConverterUInt32.lower(displayId),FfiConverterString.lower(wallpaperId),FfiConverterUInt64.lower(attempt),FfiConverterBool.lower(succeeded)
                 )
             },
             pollFunc: ffi_wallpaper_bridge_rust_future_poll_void,
@@ -5001,12 +5001,14 @@ public func FfiConverterTypeBridgeComboOption_lower(_ value: BridgeComboOption) 
  * Host-rendered content to prepare for an unvisited desktop; scenes are prepared by the engine.
  */
 public struct BridgeDesktopPreload {
+    public var attempt: UInt64
     public var web: BridgeWebWallpaper?
     public var video: BridgeNativeVideoWallpaper?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(web: BridgeWebWallpaper?, video: BridgeNativeVideoWallpaper?) {
+    public init(attempt: UInt64, web: BridgeWebWallpaper?, video: BridgeNativeVideoWallpaper?) {
+        self.attempt = attempt
         self.web = web
         self.video = video
     }
@@ -5016,6 +5018,9 @@ public struct BridgeDesktopPreload {
 
 extension BridgeDesktopPreload: Equatable, Hashable {
     public static func ==(lhs: BridgeDesktopPreload, rhs: BridgeDesktopPreload) -> Bool {
+        if lhs.attempt != rhs.attempt {
+            return false
+        }
         if lhs.web != rhs.web {
             return false
         }
@@ -5026,6 +5031,7 @@ extension BridgeDesktopPreload: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(attempt)
         hasher.combine(web)
         hasher.combine(video)
     }
@@ -5039,12 +5045,14 @@ public struct FfiConverterTypeBridgeDesktopPreload: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BridgeDesktopPreload {
         return
             try BridgeDesktopPreload(
+                attempt: FfiConverterUInt64.read(from: &buf),
                 web: FfiConverterOptionTypeBridgeWebWallpaper.read(from: &buf),
                 video: FfiConverterOptionTypeBridgeNativeVideoWallpaper.read(from: &buf)
         )
     }
 
     public static func write(_ value: BridgeDesktopPreload, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.attempt, into: &buf)
         FfiConverterOptionTypeBridgeWebWallpaper.write(value.web, into: &buf)
         FfiConverterOptionTypeBridgeNativeVideoWallpaper.write(value.video, into: &buf)
     }
@@ -13963,7 +13971,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_clear_shader_cache() != 31799) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_complete_desktop_preload() != 17264) {
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_complete_desktop_preload() != 23114) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_current_system_media_state() != 5722) {

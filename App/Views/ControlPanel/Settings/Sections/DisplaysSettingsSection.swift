@@ -111,7 +111,7 @@ struct DisplaysSettingsSection: View {
     keywords: [
       "Every \(5) minutes", "Every \(10) minutes", "Every \(15) minutes", "Every \(30) minutes",
       "Every hour", "Every \(2) hours", "Every \(3) hours", "Every \(6) hours",
-      "Every \(12) hours", "Every day", "Each time the Mac is unlocked", "Custom",
+      "Every \(12) hours", "Every day", "Each time a video finishes", "Each time the Mac is unlocked", "Custom",
     ])
   static let playlistCustom = SettingsItem(
     id: "displays.playlist-custom", section: .displays, inside: playlist,
@@ -126,6 +126,7 @@ struct DisplaysSettingsSection: View {
     id: "displays.playlist-next", section: .displays, inside: playlist, title: "Next change",
     keywords: [
       "Change now", "Changes when you unlock the Mac, while wallpapers are playing.",
+      "Changes when the video finishes, while wallpapers are playing.",
       "Around \("12:00"), if wallpapers are playing then.",
       "When the video finishes, by \("12:00") at the latest.",
       "Starts counting once wallpapers play.",

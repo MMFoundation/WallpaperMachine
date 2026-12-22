@@ -53,6 +53,9 @@ struct PlaylistState: Equatable, Sendable {
     if playlist.trigger == .unlock {
       return L("Changes when you unlock the Mac, while wallpapers are playing.")
     }
+    if playlist.trigger == .clipEnd, nextChange == nil || nextChange == .distantPast {
+      return L("Changes when the video finishes, while wallpapers are playing.")
+    }
     // The deadline has passed while the video plays: the change comes when the clip ends.
     if let limit = clipWaitLimit {
       let time = Self.changeTime(limit, locale: PanelLocale.shared.locale)
@@ -65,9 +68,11 @@ struct PlaylistState: Equatable, Sendable {
   }
 
   /// `nextChange` as the page worded it: the time alone when it falls today, with the short weekday
-  /// otherwise, in `locale`'s language and conventions. Nil when the change is not dated.
+  /// otherwise, in `locale`'s language and conventions. Nil when the change is not dated, or only
+  /// marked as due at once (`.distantPast`, a playlist just applied) and waiting for playback.
   func nextChangeText(now: Date = Date(), locale: Locale, calendar: Calendar = .current) -> String? {
-    nextChange.map { Self.changeTime($0, now: now, locale: locale, calendar: calendar) }
+    guard let nextChange, nextChange != .distantPast else { return nil }
+    return Self.changeTime(nextChange, now: now, locale: locale, calendar: calendar)
   }
 
   static func changeTime(_ date: Date, now: Date = Date(), locale: Locale, calendar: Calendar = .current) -> String {

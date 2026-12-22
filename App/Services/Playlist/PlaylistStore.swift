@@ -381,7 +381,7 @@ final class PlaylistStore {
         recent[display] = nil
         // Choosing a playlist is asking for it to run.
         holds[display] = nil
-        nextChange[display] = playlist.hasTimer ? .distantPast : nil
+        nextChange[display] = playlist.hasTimer || playlist.advancesAtClipEnd ? .distantPast : nil
         persist()
     }
 

@@ -48,6 +48,7 @@ final class PlaylistSchedulerTests: XCTestCase {
         presentation: WallpaperPresentationPolicy? = nil,
         commandRevision: @escaping @MainActor (String) -> UInt64 = { _ in 0 },
         watchClipEnd: @escaping PlaylistScheduler.WatchClipEnd = { _, _, _ in nil },
+        prepareNext: @escaping @MainActor (String, String?) -> Void = { _, _ in },
         activate: PlaylistScheduler.Activate? = nil,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in try await Task.sleep(for: .seconds(3600)) },
         lastUsedDates: @escaping @MainActor () -> [String: Date] = { [:] },
@@ -64,7 +65,7 @@ final class PlaylistSchedulerTests: XCTestCase {
             current: { self.shown[$0] },
             isRunning: { _ in presentation.map { $0.isOutOfSight(displayID: 1) == false } ?? self.running },
             isUnseen: { _ in presentation.map { $0.isOutOfSight(displayID: 1) == true } ?? self.unseen },
-            watchClipEnd: watchClipEnd,
+            watchClipEnd: watchClipEnd, prepareNext: prepareNext,
             activate: activate ?? { display, choose in
                 guard let id = choose() else { return nil }
                 self.shown[display] = id
@@ -1711,12 +1712,12 @@ final class PlaylistSchedulerTests: XCTestCase {
     @MainActor
     private final class ClipWatcher {
         var videos: Set<String> = []
-        private(set) var watches: [String: (wallpaper: String, ended: @MainActor () -> Void)] = [:]
+        private(set) var watches: [String: (wallpaper: String, ended: @MainActor (Bool) -> Void)] = [:]
         private(set) var started = 0
         private(set) var cancelled = 0
 
         func watch(
-            _ display: String, _ wallpaper: String, _ ended: @escaping @MainActor () -> Void
+            _ display: String, _ wallpaper: String, _ ended: @escaping @MainActor (Bool) -> Void
         ) -> (@MainActor () -> Void)? {
             guard videos.contains(wallpaper) else { return nil }
             started += 1
@@ -1727,9 +1728,10 @@ final class PlaylistSchedulerTests: XCTestCase {
             }
         }
 
-        /// The clip on `display` starts over.
+        /// The clip on `display` reaches its end, or fails when it is not in `videos` any more.
         func finish(_ display: String) {
-            watches.removeValue(forKey: display)?.ended()
+            guard let watch = watches.removeValue(forKey: display) else { return }
+            watch.ended(videos.contains(watch.wallpaper))
         }
     }
 
@@ -1883,7 +1885,7 @@ final class PlaylistSchedulerTests: XCTestCase {
         scheduler.noteManualChoice("primary")
         await settle()
         XCTAssertEqual(watcher.cancelled, 1)
-        ended()
+        ended(true)
         await settle()
         XCTAssertTrue(applied.isEmpty, "the end of a clip that is gone changes nothing")
         XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(PlaylistScheduler.manualGrace))
@@ -1933,12 +1935,344 @@ final class PlaylistSchedulerTests: XCTestCase {
         scheduler.evaluate()
         await settle()
         let ended = try XCTUnwrap(watcher.watches["primary"]?.ended)
-        ended()
-        ended()
+        ended(true)
+        ended(true)
         await settle()
         XCTAssertEqual(applied, ["b"], "one change for one end")
         XCTAssertEqual(shown["second"], "a", "the other display still waits for its clip")
         XCTAssertNotNil(watcher.watches["second"])
+    }
+
+    // MARK: Changing each time a video finishes
+
+    /// A rotation that changes when videos finish, over the videos `videos`, showing "a".
+    private func makeClipEndScheduler(
+        videos: Set<String> = ["a", "b", "c"], library: [String] = ["a", "b", "c"]
+    ) -> PlaylistScheduler {
+        store.update("primary") {
+            $0.mode = .rotate
+            $0.interval = 30
+            $0.trigger = .clipEnd
+        }
+        watcher.videos = videos
+        return makeScheduler(library: library, watchClipEnd: watcher.watch,
+                             prepareNext: { self.prepared.append("\($0):\($1 ?? "-")") })
+    }
+
+    /// What the scheduler asked to open ahead, as `display:wallpaper`, or `display:-` to let go.
+    private var prepared: [String] = []
+
+    func testTheVideoThatFollowsIsPreparedOnceWhileTheOneBeforeItPlays() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(prepared, ["primary:b"], "asked for once, however often it is evaluated")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(prepared, ["primary:b", "primary:c"])
+
+        running = false
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:-", "nothing is kept open behind a paused display")
+        running = true
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:c", "and it is prepared again when it plays")
+        store.update("primary") { $0.mode = .off }
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:-")
+    }
+
+    func testAShuffleShowsTheVideoItPreparedAndDoesNotDrawAgain() async {
+        let ids = (0..<30).map { "v\($0)" }
+        let scheduler = makeClipEndScheduler(videos: Set(ids + ["a"]), library: ["a"] + ids)
+        store.update("primary") { $0.order = .shuffle }
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        for _ in 0..<6 {
+            let next = prepared.last
+            watcher.finish("primary")
+            await settle()
+            XCTAssertEqual("primary:\(applied.last ?? "")", next)
+        }
+    }
+
+    func testEachVideoPlaysOnceAndTheNextOneFollowsInOrder() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a", "the clip is watched from the start")
+        XCTAssertNil(store.nextChange["primary"], "nothing is dated while a video plays")
+        XCTAssertNil(store.clipWaits["primary"], "and there is no latest time to name")
+        clock.addTimeInterval(5 * 60 * 60)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty, "a long video is never cut")
+
+        for next in ["b", "c", "a"] {
+            watcher.finish("primary")
+            await settle()
+            XCTAssertEqual(applied.last, next)
+            XCTAssertEqual(watcher.watches["primary"]?.wallpaper, next, "the next clip is watched in turn")
+        }
+        XCTAssertEqual(applied, ["b", "c", "a"], "one change for each end")
+    }
+
+    func testAWallpaperWithNoEndStaysForTheIntervalBetweenVideos() async {
+        let scheduler = makeClipEndScheduler(videos: ["a", "c"])
+        scheduler.start()
+        defer { scheduler.stop() }
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
+        clock.addTimeInterval(30 * 60 - 1)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        clock.addTimeInterval(1)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(applied, ["b", "c"])
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "c")
+        XCTAssertNil(store.nextChange["primary"])
+    }
+
+    /// Right after a switch the host may still be opening the new file. The app evaluates again
+    /// when the clip has its picture.
+    func testAVideoStillOpeningIsNotSkippedAndIsWatchedOnceItPlays() async {
+        let scheduler = makeClipEndScheduler(videos: [])
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertNotNil(store.nextChange["primary"])
+        watcher.videos = ["a"]
+        scheduler.evaluate()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a")
+        XCTAssertNil(store.nextChange["primary"], "its own end decides from now on")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    func testAVideoOutOfSightOrPausedStaysAndCarriesOnLater() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        running = false
+        unseen = true
+        clock.addTimeInterval(5 * 60 * 60)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertNil(watcher.watches["primary"], "a paused clip is not watched")
+        running = true
+        unseen = false
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty, "showing again does not change it")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    func testAWallpaperWithNoEndGetsAWholeIntervalWhenItShowsAgain() async {
+        let scheduler = makeClipEndScheduler(videos: [])
+        scheduler.start()
+        defer { scheduler.stop() }
+        running = false
+        scheduler.evaluate()
+        clock.addTimeInterval(5 * 60 * 60)
+        scheduler.evaluate()
+        running = true
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60))
+    }
+
+    func testAPlaylistOfBrokenVideosDoesNotRaceThroughThem() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        for _ in 0..<20 {
+            // The clip stops playing: its watch is answered, and it cannot be watched again.
+            watcher.videos = []
+            watcher.finish("primary")
+            watcher.videos = ["a", "b", "c"]
+            await settle()
+        }
+        XCTAssertEqual(applied.count, PlaylistScheduler.maximumAttempts - 1)
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(30 * 60), "then it waits an interval")
+    }
+
+    func testAVideoAloneInItsPlaylistKeepsLooping() async {
+        let scheduler = makeClipEndScheduler(library: ["a"])
+        scheduler.start()
+        defer { scheduler.stop() }
+        for _ in 0..<3 {
+            watcher.finish("primary")
+            await settle()
+        }
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a")
+    }
+
+    func testAWallpaperChosenByHandPlaysToItsOwnEnd() async throws {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        let ended = try XCTUnwrap(watcher.watches["primary"]?.ended)
+        shown["primary"] = "c"
+        scheduler.noteManualChoice("primary")
+        scheduler.evaluate()
+        ended(true)
+        await settle()
+        XCTAssertTrue(applied.isEmpty, "the end of the clip it replaced changes nothing")
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "c")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["a"])
+    }
+
+    /// The change waits for its turn behind another command, and windows cover the display meanwhile.
+    func testAChangeWhoseTurnComesOutOfSightIsNotMadeBehindTheWindows() async {
+        let turn = AsyncGate()
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
+        watcher.videos = ["a", "b", "c"]
+        let scheduler = makeScheduler(watchClipEnd: watcher.watch, activate: { display, choose in
+            await turn.wait()
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            self.applied.append(id)
+            return id
+        })
+        scheduler.start()
+        defer { scheduler.stop() }
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(turn.waitingCount, 1)
+        running = false
+        unseen = true
+        turn.open()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+
+        running = true
+        unseen = false
+        scheduler.evaluate()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a", "it carries on when the display shows again")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    func testAPlaylistJustAppliedStartsWhenTheDisplayItWasCoveredOnShowsAgain() async throws {
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
+        let plan = try store.savePlan(from: "primary", name: "Clips")
+        let turn = AsyncGate()
+        watcher.videos = ["a", "b", "c"]
+        let scheduler = makeScheduler(watchClipEnd: watcher.watch, activate: { display, choose in
+            await turn.wait()
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            self.applied.append(id)
+            return id
+        })
+        scheduler.start()
+        defer { scheduler.stop() }
+        try store.applyPlan(plan.id, to: "primary")
+        await settle()
+        XCTAssertEqual(turn.waitingCount, 1)
+        running = false
+        unseen = true
+        turn.open()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+
+        running = true
+        unseen = false
+        scheduler.evaluate()
+        await settle()
+        XCTAssertEqual(applied, ["b"], "it does not wait for the end of what played before it")
+        XCTAssertNil(store.nextChange["primary"])
+    }
+
+    /// Applying what plays already changes nothing, so no later report starts the watch again.
+    func testApplyingTheVideoThatPlaysAlreadyKeepsThePlaylistGoing() async {
+        let scheduler = makeClipEndScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        scheduler.noteManualChoice("primary")
+        await settle()
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "a")
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+    }
+
+    func testEditingTheCollectionChangesWhatFollowsTheVideoPlaying() async throws {
+        let collection = try collections.create(name: "Clips", wallpaperIDs: ["a", "b"])
+        let scheduler = makeClipEndScheduler()
+        store.update("primary") { $0.source = .collection; $0.collectionID = collection.id }
+        shown["primary"] = "b"
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:a", "the list starts again after its last one")
+        try collections.add(["c"], to: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:c", "the new one comes after the one playing")
+        try collections.remove(["c"], from: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.last, "primary:a", "one that was removed is not kept open")
+        try collections.add(["c"], to: collection.id)
+        await settle()
+        watcher.finish("primary")
+        await settle()
+        XCTAssertEqual(applied, ["c"])
+    }
+
+    func testAShuffleDrawsAgainOnlyWhenTheVideoItPreparedIsRemoved() async throws {
+        let ids = (0..<30).map { "v\($0)" }
+        let collection = try collections.create(name: "Clips", wallpaperIDs: ["a"] + ids)
+        let scheduler = makeClipEndScheduler(videos: Set(ids + ["a", "new"]), library: ["a", "new"] + ids)
+        store.update("primary") { $0.source = .collection; $0.collectionID = collection.id; $0.order = .shuffle }
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        let drawn = try XCTUnwrap(prepared.last)
+        try collections.add(["new"], to: collection.id)
+        await settle()
+        XCTAssertEqual(prepared, [drawn], "the draw stands while its video is a member")
+        let removed = String(drawn.dropFirst("primary:".count))
+        try collections.remove([removed], from: collection.id)
+        await settle()
+        XCTAssertEqual(prepared.count, 2)
+        XCTAssertNotEqual(prepared.last, drawn)
+        XCTAssertNotEqual(prepared.last, "primary:-")
+    }
+
+    func testApplyingASavedPlaylistThatChangesWhenVideosFinishStartsAtOnce() async throws {
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .clipEnd }
+        let plan = try store.savePlan(from: "primary", name: "Clips")
+        watcher.videos = ["a", "b", "c"]
+        let scheduler = makeScheduler(watchClipEnd: watcher.watch)
+        scheduler.start()
+        defer { scheduler.stop() }
+        try store.applyPlan(plan.id, to: "primary")
+        await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(watcher.watches["primary"]?.wallpaper, "b")
     }
 
     // MARK: - Smart Dynamic Playlists, Exclusion, Skip Recent, Sleep Timer

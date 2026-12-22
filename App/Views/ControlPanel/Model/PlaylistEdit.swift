@@ -25,7 +25,7 @@ enum PlaylistEdit: Equatable, Sendable {
   case nightStart(ClockMinute)
 }
 
-/// What the How often menu can choose: a time, a number of minutes, or the unlock.
+/// What the How often menu can choose: a time, a number of minutes, the unlock or the end of a video.
 enum IntervalChoice: Hashable, Sendable {
   /// One of `presets`, the times the menu lists.
   case preset(Int)
@@ -33,16 +33,29 @@ enum IntervalChoice: Hashable, Sendable {
   case custom(Int)
   /// Change each time the Mac is unlocked, not on a timer.
   case unlock
+  /// Change each time the video on screen finishes.
+  case clipEnd
+
+  func apply(to playlist: inout DisplayPlaylist) {
+    switch self {
+    case .unlock: playlist.trigger = .unlock
+    case .clipEnd: playlist.trigger = .clipEnd
+    case .preset(let minutes), .custom(let minutes):
+      playlist.interval = minutes
+      playlist.trigger = .interval
+    }
+  }
 
   /// The times the menu offers, in minutes: 5 minutes to a day.
   static let presets = DisplayPlaylist.intervals
   /// The minutes a custom interval can take: a minute to a week.
   static let range = DisplayPlaylist.intervalRange
 
-  /// What the menu shows for `playlist`: the unlock, else the stored time when it is a preset, else
-  /// Custom with the stored minutes.
+  /// What the menu shows for `playlist`: the unlock or the end of a video, else the stored time when
+  /// it is a preset, else Custom with the stored minutes.
   static func current(for playlist: DisplayPlaylist) -> IntervalChoice {
     if playlist.trigger == .unlock { return .unlock }
+    if playlist.trigger == .clipEnd { return .clipEnd }
     return presets.contains(playlist.interval) ? .preset(playlist.interval) : .custom(playlist.interval)
   }
 
@@ -51,7 +64,7 @@ enum IntervalChoice: Hashable, Sendable {
     switch self {
     case .preset(let minutes): Self.presets.contains(minutes)
     case .custom(let minutes): Self.range.contains(minutes)
-    case .unlock: true
+    case .unlock, .clipEnd: true
     }
   }
 
@@ -60,6 +73,7 @@ enum IntervalChoice: Hashable, Sendable {
     switch self {
     case .preset(let minutes), .custom(let minutes): Self.title(minutes: minutes)
     case .unlock: L("Each time the Mac is unlocked")
+    case .clipEnd: L("Each time a video finishes")
     }
   }
 

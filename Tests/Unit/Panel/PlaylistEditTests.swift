@@ -17,6 +17,8 @@ final class PlaylistEditTests: XCTestCase {
     XCTAssertEqual(IntervalChoice.current(for: playlist), .custom(45), "a time the menu does not list is Custom")
     playlist.trigger = .unlock
     XCTAssertEqual(IntervalChoice.current(for: playlist), .unlock, "the unlock wins over the stored minutes")
+    playlist.trigger = .clipEnd
+    XCTAssertEqual(IntervalChoice.current(for: playlist), .clipEnd, "and so does the end of a video")
     XCTAssertEqual(IntervalChoice.presets, [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440])
     XCTAssertEqual(IntervalChoice.range, 1...10_080)
   }
@@ -28,6 +30,7 @@ final class PlaylistEditTests: XCTestCase {
     XCTAssertFalse(IntervalChoice.custom(0).isOffered)
     XCTAssertFalse(IntervalChoice.custom(10_081).isOffered)
     XCTAssertTrue(IntervalChoice.unlock.isOffered)
+    XCTAssertTrue(IntervalChoice.clipEnd.isOffered)
   }
 
   func testATimeIsNamedInTheLargestWholeUnitItFillsAndTheUnlockHasItsOwnName() {
@@ -41,6 +44,7 @@ final class PlaylistEditTests: XCTestCase {
     XCTAssertEqual(IntervalChoice.title(minutes: 5), L("Every \(5) minutes"))
     XCTAssertEqual(IntervalChoice.title(minutes: 90), L("Every \(90) minutes"), "an hour and a half is not whole hours")
     XCTAssertEqual(IntervalChoice.unlock.title, L("Each time the Mac is unlocked"))
+    XCTAssertEqual(IntervalChoice.clipEnd.title, L("Each time a video finishes"))
     XCTAssertEqual(IntervalChoice.custom(180).title, IntervalChoice.preset(180).title)
   }
 

@@ -160,9 +160,16 @@ final class NativeVideoWallpaperHost {
     /// display. `serial` tells a watch from the one that replaced it.
     private struct ClipEndWatch {
         let serial: UInt64
-        let ended: @MainActor () -> Void
+        let ended: @MainActor (_ finished: Bool) -> Void
     }
     private var clipEndWatches: [UInt32: ClipEndWatch] = [:]
+    let preparations = NativeVideoPreparations()
+    /// The metadata reads made for clips prepared ahead, by path. The display may change to such a
+    /// clip before its read is over, and that change waits for the read under way
+    /// (`admission(for:wallpaper:load:)`) instead of failing because the file is being read.
+    private var readsAhead: [String: Task<NativeVideoRefusal?, Never>] = [:]
+    /// How long a next clip stays shown without the bridge offering it: the change failed.
+    static let nextClipLimit = Duration.seconds(2)
     private var clipEndSerial: UInt64 = 0
 
     init(
@@ -234,6 +241,10 @@ final class NativeVideoWallpaperHost {
             guard let leaderWindow = leaderSurface as? NativeVideoWallpaperWindow else { return nil }
             return NativeVideoSpanFollowerWindow(frame: frame, displayID: displayID, leader: leaderWindow.player)
         }
+        preparations.refreshSound = { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.refreshAudioOutputs()
+        }
     }
 
     convenience init(bridge: WallpaperBridge, switchHold: WallpaperSwitchHold? = nil) {
@@ -246,7 +257,12 @@ final class NativeVideoWallpaperHost {
     var isEmpty: Bool { surfaces.isEmpty }
 
     /// The windows of the clips kept paused for other desktops.
-    var keptWindowNumbers: Set<Int> { Set(kept.values.flatMap(\.values).map(\.surface.windowNumber)) }
+    var keptWindowNumbers: Set<Int> {
+        Set(kept.values.flatMap(\.values).map(\.surface.windowNumber)).union(nextWindowNumbers)
+    }
+
+    /// The windows of the next clips nobody sees yet.
+    var nextWindowNumbers: Set<Int> { Set(preparations.nextClips.values.filter { !$0.shown }.map(\.surface.windowNumber)) }
 
     /// The wallpapers the display keeps paused for its other desktops.
     func keptWallpapers(on displayID: UInt32) -> Set<String> {
@@ -317,6 +333,7 @@ final class NativeVideoWallpaperHost {
         for clips in kept.values {
             for (wallpaper, clip) in clips { wallpapers[clip.surface.windowNumber] = wallpaper }
         }
+        for clip in preparations.nextClips.values { wallpapers[clip.surface.windowNumber] = clip.descriptor.wallpaperId }
         return wallpapers
     }
 
@@ -365,14 +382,16 @@ final class NativeVideoWallpaperHost {
     // MARK: Clip end
 
     /// Calls `ended` once, later, when the clip `wallpaperID` on `displayID` reaches the end of
-    /// the pass it is in and starts over, or when it stops playing there first: it failed, the
-    /// display moved on to another wallpaper or desktop, or the host shut down. Only this
+    /// the pass it is in (`finished`), or when it stops playing there first: it failed, the
+    /// display moved on to another wallpaper or desktop, or the host shut down. A clip that
+    /// finished stands on its last frame for a moment, so a change made at once does not show its
+    /// opening again; watching it again starts it over. Only this
     /// display's own clip is watched, so a mirror's copy of it never answers. Answers nil, and
     /// never calls `ended`, when the display does not play that wallpaper here or its clip has no
     /// end to wait for (a still picture, a file still being opened); otherwise a closure that ends
     /// the watch without calling it. A newer watch on the display replaces the older one.
     func watchClipEnd(
-        displayID: UInt32, wallpaperID: String, ended: @escaping @MainActor () -> Void
+        displayID: UInt32, wallpaperID: String, ended: @escaping @MainActor (_ finished: Bool) -> Void
     ) -> (@MainActor () -> Void)? {
         guard !stopped, let surface = surfaces[displayID], descriptors[displayID]?.wallpaperId == wallpaperID
         else { return nil }
@@ -391,7 +410,117 @@ final class NativeVideoWallpaperHost {
     private func clipEndReached(_ displayID: UInt32, serial: UInt64) {
         guard let watch = clipEndWatches[displayID], watch.serial == serial else { return }
         clipEndWatches[displayID] = nil
-        watch.ended()
+        showNext(on: displayID)
+        watch.ended(true)
+    }
+
+    // MARK: Next clip
+
+    /// Opens the clip a playlist shows next behind the one playing on its display, paused on its
+    /// first frame and silent. When the clip playing reaches a watched end, this one is put in
+    /// front, runs and is heard at once, before the change is even asked for; the pass that offers
+    /// it then takes the window over as it is. One at a time for each display; a clip already
+    /// showing is left to that pass.
+    func prepareNext(_ wallpaper: BridgeNativeVideoWallpaper) async {
+        let displayID = wallpaper.displayId
+        guard let serial = preparations.begin(wallpaper), mayPrepareNext(wallpaper),
+              let soundBefore = descriptors[displayID].map(NativeVideoPreparations.ClipSound.init) else { return }
+        let soundRevision = preparations.soundRevision
+        let url = URL(fileURLWithPath: wallpaper.mediaPath)
+        // A clip that cannot play is reported when its turn comes, not now.
+        guard await admissionAhead(for: url, wallpaper: wallpaper) == nil,
+              preparations.nextClipRequests[displayID] == serial, mayPrepareNext(wallpaper),
+              let current = surfaces[displayID], let frame = currentFrame(of: displayID) else { return }
+        surfaceGeneration += 1
+        let key = RuntimeSurfaceKey(kind: .desktopNativeVideo, displayID: displayID, generation: surfaceGeneration)
+        let file = derivedVideos.playableFile(for: url)
+        if case .gone = file { return }
+        defer { if case .copy(let lease) = file { lease.release() } }
+        let surface = makeSurface(url, frame, key, true)
+        preparations.nextClips[displayID] = NativeVideoPreparations.NextClip(
+            surface: surface, descriptor: wallpaper, soundBefore: soundBefore, soundRevision: soundRevision)
+        surface.onPreparationFailure = { [weak self, weak surface] _, _, _ in
+            guard let self, let surface, self.preparations.nextClips[displayID]?.surface === surface else { return }
+            self.preparations.removeNext(on: displayID)
+        }
+        guard preparations.nextClips[displayID]?.surface === surface else { return }
+        surface.onReadyForDisplay = { [weak self, weak surface] in
+            guard let surface else { return }
+            self?.preparations.finishPictureWait(for: surface, ready: true)
+        }
+        surface.setVolume(wallpaper.volume, muted: true)
+        applyAppearance(to: surface, wallpaper: wallpaper)
+        surface.present(behind: current)
+    }
+
+    private func mayPrepareNext(_ wallpaper: BridgeNativeVideoWallpaper) -> Bool {
+        let displayID = wallpaper.displayId
+        guard !stopped, !presentationHidden, !suspended, !suspendedDisplays.contains(displayID),
+              surfaces[displayID] != nil, let playing = descriptors[displayID] else { return false }
+        // A picture spread over several displays changes on all of them together.
+        return playing.wallpaperId != wallpaper.wallpaperId && kept[displayID]?[wallpaper.wallpaperId] == nil
+            && spanFollowerLeaders[displayID] == nil && followers(of: displayID).isEmpty
+    }
+
+    /// An explicit display command already in the queue owns the next visible frame.
+    var mayShowNext: @MainActor (UInt32) -> Bool = { _ in true }
+
+    private func showNext(on displayID: UInt32) {
+        guard var next = preparations.nextClips[displayID], !next.shown, next.surface.isReadyForDisplay, mayShowNext(displayID),
+              !presentationHidden, !suspended, !suspendedDisplays.contains(displayID) else { return }
+        let surface = next.surface
+        let sleep = self.sleep
+        next.shown = true
+        next.expiry = Task { [weak self] in
+            // A pass under way may be about to offer it, and can be held up by another display's file.
+            repeat {
+                do { try await sleep(Self.nextClipLimit) } catch { return }
+            } while self?.reconcileInFlight == true
+            guard let self, self.preparations.nextClips[displayID]?.surface === surface else { return }
+            AppLog.warn("native video wallpaper \(next.descriptor.wallpaperId): shown as the next clip on "
+                + "\(DiagnosticEnvironment.display(displayID)) but not applied; taken away again")
+            self.preparations.removeNext(on: displayID)
+        }
+        preparations.nextClips[displayID] = next
+        refreshAudioOutputs()
+        runShownNext(on: displayID)
+        surface.present()
+        AppLog.info("native video wallpaper \(next.descriptor.wallpaperId): took over at the end of the clip "
+            + "before it on \(DiagnosticEnvironment.display(displayID))")
+    }
+
+    /// Makes the prepared clip the display's live one when it is the file offered; any other is
+    /// let go, since what it was prepared to follow is gone.
+    private func adoptNext(_ wallpaper: BridgeNativeVideoWallpaper, displayID: UInt32) -> Bool {
+        preparations.nextClipRequests[displayID] = nil
+        guard let next = preparations.nextClips[displayID] else { return false }
+        guard next.descriptor.wallpaperId == wallpaper.wallpaperId,
+              next.descriptor.admissionKey == wallpaper.admissionKey else {
+            preparations.removeNext(on: displayID)
+            return false
+        }
+        next.expiry?.cancel()
+        preparations.nextClips[displayID] = nil
+        let surface = next.surface
+        surfaces[displayID] = surface
+        descriptors[displayID] = wallpaper
+        logLoads[displayID] = nil
+        installCallbacks(on: surface, wallpaper: wallpaper, displayID: displayID)
+        guard surfaces[displayID] === surface else { return true }
+        if let frame = currentFrame(of: displayID) { surface.setScreenFrame(frame) }
+        update(surface: surface, with: wallpaper, displayID: displayID)
+        let holding = adoptHeldPicture(into: surface, displayID: displayID)
+        if !next.shown, !presentationHidden { surface.present() }
+        if surface.isReadyForDisplay {
+            preparations.finishPictureWait(for: surface, ready: true)
+            if holding { switchHold?.contentReady(displayID: displayID) }
+        } else {
+            armFirstFrameWatch(displayID: displayID, surface: surface,
+                               url: URL(fileURLWithPath: wallpaper.mediaPath), restarted: false)
+        }
+        AppLog.info("native video wallpaper \(wallpaper.wallpaperId): runs on "
+            + "\(DiagnosticEnvironment.display(displayID)) as prepared")
+        return true
     }
 
     private func cancelClipEndWatch(_ displayID: UInt32) {
@@ -404,7 +533,7 @@ final class NativeVideoWallpaperHost {
     private func clipLeft(_ displayID: UInt32, surface: NativeVideoSurface) {
         guard let watch = clipEndWatches.removeValue(forKey: displayID) else { return }
         surface.cancelLoopWatch()
-        Task { @MainActor in watch.ended() }
+        Task { @MainActor in watch.ended(false) }
     }
 
     var surfaceGenerationForTest: UInt64 { surfaceGeneration }
@@ -471,8 +600,10 @@ final class NativeVideoWallpaperHost {
             else { continue }
             surface.setTrimRange(trimStore.trimRange(for: descriptor.wallpaperId))
         }
-        for clips in kept.values {
-            for (keptID, clip) in clips where wallpaperID == nil || keptID == wallpaperID {
+        preparations.refreshTrimRange(wallpaperID, store: trimStore)
+        for clip in kept.values.flatMap(\.values) {
+            let keptID = clip.descriptor.wallpaperId
+            if wallpaperID == nil || keptID == wallpaperID {
                 clip.surface.setTrimRange(trimStore.trimRange(for: keptID))
             }
         }
@@ -597,12 +728,7 @@ final class NativeVideoWallpaperHost {
             }
         }
         noteUnseen(unseen, screenIDs: screenIDs)
-        for (displayID, var state) in states where wanted[displayID] == nil {
-            state.phase = .closed
-            onStateChanged?(state)
-            states.removeValue(forKey: displayID)
-        }
-
+        retireMissingStates(wanted)
         releaseKeptClips()
         // Close first. A wallpaper that moved to another backend, or to another
         // display, must stop playing here before anything else starts, so the
@@ -611,44 +737,7 @@ final class NativeVideoWallpaperHost {
         for (displayID, surface) in surfaces where wanted[displayID] == nil {
             if !keep(displayID: displayID, surface: surface) { closeVacated(displayID: displayID, surface: surface) }
         }
-        // A surface is bound to the admission key it was accepted under, not
-        // just to a wallpaper id. When the key changes the decision that
-        // allowed this player to run no longer applies to what is being asked
-        // for: replacing the media at the same path leaves the id untouched.
-        // Keeping the player would show the stale file — so the surface is
-        // torn down and the new identity goes through admission from the
-        // start. A frame-rate target is not part of the identity: the clip
-        // plays at its own rate, whatever the target.
-        //
-        // The decision is taken first and the old surface closed after it. Reading
-        // the file can take seconds, and a surface closed before that read would
-        // leave the display without a picture for as long (the system picture
-        // shows through, or black). The verdict is cached by admission key, so
-        // `open` below reuses it, and the old player is still stopped before any
-        // new one exists: nothing is decoded or heard twice. Old stops and new
-        // surfaces then follow each other without waiting for a file, which is
-        // what lets a held picture bridge them.
-        var replaced: [(displayID: UInt32, surface: NativeVideoSurface)] = []
-        for (displayID, wallpaper) in wanted.sorted(by: { $0.key < $1.key }) {
-            guard let existing = descriptors[displayID], let surface = surfaces[displayID] else {
-                continue
-            }
-            if existing.wallpaperId != wallpaper.wallpaperId
-                || existing.admissionKey != wallpaper.admissionKey
-            {
-                // A clip kept for this display was admitted when it opened.
-                if kept[displayID]?[wallpaper.wallpaperId]?.descriptor.admissionKey == wallpaper.admissionKey {
-                    replaced.append((displayID, surface))
-                    continue
-                }
-                _ = await admission(
-                    for: URL(fileURLWithPath: wallpaper.mediaPath), wallpaper: wallpaper, load: nil)
-                // The read may have been long; a newer pass or a shutdown took over
-                // meanwhile, and what is left of this list is out of date.
-                guard !stopped, generation == applyGeneration else { return }
-                replaced.append((displayID, surface))
-            }
-        }
+        guard let replaced = await replacements(in: wanted, generation: generation) else { return }
         for (displayID, surface) in replaced where surfaces[displayID] === surface {
             if !keep(displayID: displayID, surface: surface) { close(displayID: displayID, surface: surface) }
         }
@@ -742,6 +831,7 @@ final class NativeVideoWallpaperHost {
                 continue
             }
             guard currentFrame(of: displayID) != nil else { continue }
+            if adoptNext(wallpaper, displayID: displayID) { continue }
             if resumeKept(wallpaper, displayID: displayID) { continue }
             // A file already found to fail is not opened again for every snapshot: the failure
             // stays what the display and the panel show, and is restated under this offer's
@@ -767,6 +857,49 @@ final class NativeVideoWallpaperHost {
         notifySurfacesChanged()
     }
 
+    /// Read metadata while the previous clip is still moving. The admission cache serves
+    /// the subsequent open. A newer pass invalidates the entire replacement list.
+    private func replacements(
+        in wanted: [UInt32: BridgeNativeVideoWallpaper], generation: UInt64
+    ) async -> [(UInt32, NativeVideoSurface)]? {
+        var result: [(UInt32, NativeVideoSurface)] = []
+        for (id, wallpaper) in wanted.sorted(by: { $0.key < $1.key }) {
+            guard let old = descriptors[id], let surface = surfaces[id],
+                  old.wallpaperId != wallpaper.wallpaperId || old.admissionKey != wallpaper.admissionKey
+            else { continue }
+            let parked = kept[id]?[wallpaper.wallpaperId]?.descriptor.admissionKey == wallpaper.admissionKey
+            if !parked && !preparations.matches(wallpaper) {
+                _ = await admission(for: URL(fileURLWithPath: wallpaper.mediaPath), wallpaper: wallpaper, load: nil)
+                guard !stopped, generation == applyGeneration else { return nil }
+            }
+            result.append((id, surface))
+        }
+        return result
+    }
+
+    private func retireMissingStates(_ wanted: [UInt32: BridgeNativeVideoWallpaper]) {
+        for (displayID, var state) in states where wanted[displayID] == nil {
+            state.phase = .closed
+            onStateChanged?(state)
+            states.removeValue(forKey: displayID)
+        }
+    }
+
+    private func markReadyFollowers(of displayID: UInt32) {
+        if spanFollowerLeaders[displayID] == nil {
+            for followerID in followers(of: displayID) {
+                guard states[followerID]?.phase == .loading,
+                      let followerDescriptor = descriptors[followerID],
+                      effectiveUserPaused(for: displayID)
+                        || suspended || suspendedDisplays.contains(followerID)
+                else { continue }
+                cancelFirstFrameWatch(followerID)
+                recordState(followerDescriptor, phase: .ready)
+                switchHold?.contentReady(displayID: followerID)
+            }
+        }
+    }
+
     private func installCallbacks(on surface: NativeVideoSurface, wallpaper: BridgeNativeVideoWallpaper, displayID: UInt32) {
         // Admission read metadata; this covers the asset failing when it is
         // actually played. The generation is checked on the way back in, so a
@@ -787,6 +920,7 @@ final class NativeVideoWallpaperHost {
         surface.onReadyForDisplay = { [weak self, weak surface] in
             guard let self, let surface, self.surfaces[displayID] === surface,
                   let current = self.descriptors[displayID] else { return }
+            self.preparations.finishPictureWait(for: surface, ready: true)
             self.cancelFirstFrameWatch(displayID)
             self.recordState(current, phase: .ready)
             // The clip has a picture: the held one, if this window carries it, goes. A window
@@ -796,18 +930,7 @@ final class NativeVideoWallpaperHost {
                 if request.reading { request.readyDuringRead = true }
                 else { self.readPoster(displayID: displayID, surface: surface, request: request) }
             }
-            if self.spanFollowerLeaders[displayID] == nil {
-                for followerID in self.followers(of: displayID) {
-                    guard self.states[followerID]?.phase == .loading,
-                          let followerDescriptor = self.descriptors[followerID],
-                          self.effectiveUserPaused(for: displayID)
-                            || self.suspended || self.suspendedDisplays.contains(followerID)
-                    else { continue }
-                    self.cancelFirstFrameWatch(followerID)
-                    self.recordState(followerDescriptor, phase: .ready)
-                    self.switchHold?.contentReady(displayID: followerID)
-                }
-            }
+            self.markReadyFollowers(of: displayID)
         }
         surface.onHealthEvent = { [weak self, weak surface] event in
             guard let self, let surface, self.surfaces[displayID] === surface else { return }
@@ -1233,6 +1356,35 @@ final class NativeVideoWallpaperHost {
         for url: URL, wallpaper: BridgeNativeVideoWallpaper, load: UInt64?
     ) async -> NativeVideoRefusal? {
         if let cached = admissionCache[wallpaper.admissionKey] { return cached }
+        if let ahead = readsAhead[url.path] {
+            // Bounded like a read of its own, and it leaves its verdict in the cache.
+            _ = await ahead.value
+            guard !stopped, !Task.isCancelled else { return Self.probeAbandoned }
+            if let cached = admissionCache[wallpaper.admissionKey] { return cached }
+        }
+        return await readAdmission(for: url, wallpaper: wallpaper, load: load)
+    }
+
+    /// `admission` for a clip prepared ahead of its turn. The read is entered in `readsAhead`, and
+    /// runs to its end even when the clip is no longer wanted, so whoever waits for it is answered.
+    private func admissionAhead(
+        for url: URL, wallpaper: BridgeNativeVideoWallpaper
+    ) async -> NativeVideoRefusal? {
+        let path = url.path
+        guard admissionCache[wallpaper.admissionKey] == nil, readsAhead[path] == nil else {
+            return await admission(for: url, wallpaper: wallpaper, load: nil)
+        }
+        let read = Task {
+            defer { readsAhead[path] = nil }
+            return await readAdmission(for: url, wallpaper: wallpaper, load: nil)
+        }
+        readsAhead[path] = read
+        return await read.value
+    }
+
+    private func readAdmission(
+        for url: URL, wallpaper: BridgeNativeVideoWallpaper, load: UInt64?
+    ) async -> NativeVideoRefusal? {
         // At most one read per file. The earlier one is still blocked, and
         // starting another would only add a second blocked call on the same
         // volume.
@@ -1407,6 +1559,7 @@ final class NativeVideoWallpaperHost {
             surface.setUserPaused(effectiveUserPaused(for: displayID))
             surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
         }
+        runShownNext(on: displayID)
         if surface.isReadyForDisplay { recordState(wallpaper, phase: .ready) }
         else if let prior = states[displayID], prior.startupRevision != wallpaper.startupRevision {
             recordState(wallpaper, phase: prior.phase, message: prior.message)
@@ -1448,6 +1601,8 @@ final class NativeVideoWallpaperHost {
     private func closeVacated(displayID: UInt32, surface: NativeVideoSurface) {
         let layer = surface.posterLayer
         close(displayID: displayID, surface: surface)
+        preparations.nextClipRequests[displayID] = nil
+        preparations.removeNext(on: displayID)
         switchHold?.windowClosed(layer, displayID: displayID)
     }
 
@@ -1464,6 +1619,7 @@ final class NativeVideoWallpaperHost {
         posterRequests.removeValue(forKey: displayID)
         cancelFirstFrameWatch(displayID)
         clipLeft(displayID, surface: surface)
+        preparations.finishPictureWait(for: surface, ready: true)
         recordState(descriptor, phase: .closed)
         states.removeValue(forKey: displayID)
         surface.setUserPaused(true)
@@ -1530,6 +1686,7 @@ final class NativeVideoWallpaperHost {
         posterRequests.removeValue(forKey: displayID)
         cancelFirstFrameWatch(displayID)
         clipLeft(displayID, surface: surface)
+        preparations.finishPictureWait(for: surface, ready: false)
         if let wallpaper = descriptors[displayID] { recordState(wallpaper, phase: .closed) }
         states.removeValue(forKey: displayID)
         surface.stop()
@@ -1630,30 +1787,33 @@ final class NativeVideoWallpaperHost {
     /// sound would never line up. A hidden member hands the sound to one that is still in sight.
     /// Independent assignments of the same clip stay independent.
     private func refreshAudioOutputs() {
-        let owners = MirrorAudioOwnership.owners(in: descriptors) { displayID in
-            surfaces[displayID] != nil && !suspended && !suspendedDisplays.contains(displayID)
+        var playing = surfaces
+        var offers = descriptors
+        preparations.overlaySound(on: &offers, surfaces: &playing, paused: effectiveUserPaused(for:))
+        let owners = MirrorAudioOwnership.owners(in: offers) { displayID in
+            playing[displayID] != nil && !suspended && !suspendedDisplays.contains(displayID)
         }
         // A member that is not its group's owner is silent, whether another member is heard or
         // none can be. Those that lose the sound go first, so it never plays twice for a moment.
-        for (displayID, surface) in surfaces {
+        for (displayID, surface) in playing {
             guard spanFollowerLeaders[displayID] == nil,
-                  let wallpaper = descriptors[displayID] else { continue }
+                  let wallpaper = offers[displayID] else { continue }
             let groupMembers = [displayID] + followers(of: displayID)
             let groupHasOwner = groupMembers.contains { memberID in
-                guard let memberWallpaper = descriptors[memberID] else { return false }
+                guard let memberWallpaper = offers[memberID] else { return false }
                 return owners[memberWallpaper.audioSourceDisplayId] == memberID
             }
             if !groupHasOwner {
                 surface.setVolume(wallpaper.volume, muted: true)
             }
         }
-        for (displayID, surface) in surfaces {
+        for (displayID, surface) in playing {
             guard spanFollowerLeaders[displayID] == nil else { continue }
             let groupMembers = [displayID] + followers(of: displayID)
             if let owningMember = groupMembers.first(where: { memberID in
-                guard let memberWallpaper = descriptors[memberID] else { return false }
+                guard let memberWallpaper = offers[memberID] else { return false }
                 return owners[memberWallpaper.audioSourceDisplayId] == memberID
-            }), let ownerWallpaper = descriptors[owningMember] {
+            }), let ownerWallpaper = offers[owningMember] {
                 surface.setVolume(ownerWallpaper.volume, muted: ownerWallpaper.muted)
             }
         }
@@ -1665,10 +1825,18 @@ final class NativeVideoWallpaperHost {
         for (displayID, surface) in surfaces where spanFollowerLeaders[displayID] == nil {
             surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
         }
+        for displayID in preparations.nextClips.keys { runShownNext(on: displayID) }
         refreshAudioOutputs()
         if !value {
             for displayID in Array(firstFrameWatches.keys) { resumeParkedFirstFrameWatch(displayID) }
         }
+    }
+
+    /// A next clip already on screen stops and runs on with its display, like the live one.
+    private func runShownNext(on displayID: UInt32) {
+        guard let next = preparations.nextClips[displayID], next.shown else { return }
+        next.surface.setUserPaused(effectiveUserPaused(for: displayID))
+        next.surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
     }
 
     /// Withdraws or restores every hosted native video wallpaper window
@@ -1677,15 +1845,14 @@ final class NativeVideoWallpaperHost {
         guard hidden != presentationHidden else { return }
         presentationHidden = hidden
         if hidden {
+            preparations.closeAll()
             for surface in surfaces.values { surface.setHidden(true) }
-            for clips in kept.values {
-                for entry in clips.values { entry.surface.setHidden(true) }
-            }
-        } else {
-            // Order kept windows first so the current desktop's active window stays on top.
-            for clips in kept.values {
-                for entry in clips.values { entry.surface.setHidden(false) }
-            }
+        }
+        for clips in kept.values {
+            for entry in clips.values { entry.surface.setHidden(hidden) }
+        }
+        if !hidden {
+            // Restore the active windows last so they stay on top.
             for surface in surfaces.values { surface.setHidden(false) }
         }
     }
@@ -1703,6 +1870,7 @@ final class NativeVideoWallpaperHost {
         } else if let surface = surfaces[displayID] {
             surface.setPresentationSuspended(effectivePresentationSuspended(for: displayID))
         }
+        runShownNext(on: displayID)
         refreshAudioOutputs()
         if !value { resumeParkedFirstFrameWatch(displayID) }
     }
@@ -1715,18 +1883,12 @@ final class NativeVideoWallpaperHost {
         }
         for observer in wakeObservers { workspaceCenter.removeObserver(observer) }
         wakeObservers.removeAll()
-        if let copiesObserver {
-            NotificationCenter.default.removeObserver(copiesObserver)
-            self.copiesObserver = nil
+        for token in [copiesObserver, trimObserver, spanObserver].compactMap({ $0 }) {
+            NotificationCenter.default.removeObserver(token)
         }
-        if let trimObserver {
-            NotificationCenter.default.removeObserver(trimObserver)
-            self.trimObserver = nil
-        }
-        if let spanObserver {
-            NotificationCenter.default.removeObserver(spanObserver)
-            self.spanObserver = nil
-        }
+        copiesObserver = nil
+        trimObserver = nil
+        spanObserver = nil
         wakeTask?.cancel()
         wakeTask = nil
         // Close followers before leaders so every follower detaches cleanly while its leader exists.
@@ -1742,6 +1904,7 @@ final class NativeVideoWallpaperHost {
         surfaces.removeAll()
         descriptors.removeAll()
         clipEndWatches.removeAll()
+        preparations.closeAll()
         for clip in kept.values.flatMap(\.values) { clip.surface.stop() }
         kept.removeAll()
         keepPlan.removeAll()
@@ -1752,6 +1915,8 @@ final class NativeVideoWallpaperHost {
         failures.removeAll()
         rechecks.removeAll()
         outstandingProbes.removeAll()
+        // Each removes itself as it ends.
+        for read in readsAhead.values { read.cancel() }
         offeredButUnseenDisplayIDsForTest.removeAll()
         warnedUnseen.removeAll()
     }

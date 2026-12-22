@@ -32,6 +32,15 @@ final class PlaylistChangeReasonTests: XCTestCase {
         (.timer, [.askedMeanwhile, .outOfSight], true, []),
         (.timer, [.askedMeanwhile, .playing], true, []),
         (.timer, [.askedMeanwhile, .playing, .outOfSight], true, []),
+        // A change at the end of a video waits until the display shows, like one for an unlock.
+        (.clipEnd, [], false, [.playing]),
+        (.clipEnd, [.outOfSight], false, [.playing]),
+        (.clipEnd, [.playing], true, [.playing]),
+        (.clipEnd, [.playing, .outOfSight], true, [.playing]),
+        (.clipEnd, [.askedMeanwhile], true, []),
+        (.clipEnd, [.askedMeanwhile, .outOfSight], true, []),
+        (.clipEnd, [.askedMeanwhile, .playing], true, []),
+        (.clipEnd, [.askedMeanwhile, .playing, .outOfSight], true, []),
         // A change for an unlock waits until the display shows: whether it is out of sight is
         // never asked.
         (.unlock(7), [], false, [.playing]),
@@ -63,7 +72,7 @@ final class PlaylistChangeReasonTests: XCTestCase {
     }
 
     func testEveryReasonAndStateIsMadeOrDroppedAndAsksNoMoreThanItNeeds() {
-        XCTAssertEqual(Set(Self.rows.map(Self.name)).count, 3 * 8, "every row, once")
+        XCTAssertEqual(Set(Self.rows.map(Self.name)).count, 4 * 8, "every row, once")
         for row in Self.rows {
             var asked: [Question] = []
             let runs = row.reason.mayRun(

@@ -114,7 +114,7 @@ pub struct BridgeActor<E: EngineFacade> {
     /// Which wallpapers were being opened, so one that killed the app twice
     /// in a row is held back. See [`LoadJournal`].
     load_journal: LoadJournal,
-    desktop_preloads: BTreeMap<(u32, String), crate::engine::LoadTicket>,
+    desktop_preloads: BTreeMap<(u32, String, u64), crate::engine::LoadTicket>,
     /// Scenes a position drag has shown at a position nobody committed, so
     /// that finishing the drag back where it began still puts the renderer on
     /// the saved position instead of being skipped as already held.
@@ -2832,7 +2832,8 @@ impl<E: EngineFacade + Clone> Message<SetDisplayParkedWallpapers> for BridgeActo
             .set_parked_scenes(display_id, scene_paths)
             .await
             .map_err(engine_error)?;
-        self.desktop_preloads.retain(|(display, wallpaper), _| *display != display_id || msg.wallpaper_ids.contains(wallpaper));
+        // The host completes each attempt after the surface is ready or gone. A Space plan
+        // change must not close an overlapping playlist preparation on the same display.
         log::info!(
             "display {display_id} keeps {} wallpaper(s) paused when it moves on",
             msg.wallpaper_ids.len()
@@ -2858,7 +2859,7 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
         // Resolve the saved rendering options through the ordinary activation builder, against a
         // temporary assignment. Neither the user's selected item nor any persisted config changes.
         let ticket = self.load_journal.begin(vec![(msg.wallpaper_id.clone(), msg.display_id)]);
-        let target = (msg.display_id, msg.wallpaper_id.clone());
+        let target = (msg.display_id, msg.wallpaper_id.clone(), ticket.attempt());
         let mut config = self.state.app_config.clone();
         let selector = config.monitors.iter().find(|monitor| {
             monitor.enabled && !monitor.is_mirror()
@@ -2885,8 +2886,13 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
             }
         }
         let result = crate::api::BridgeDesktopPreload {
+            attempt: ticket.attempt(),
             web: self.web_wallpapers_from(inputs())?.into_iter().next(),
-            video: self.native_video_wallpapers_from(inputs())?.into_iter().next(),
+            // The host keeps the prepared clip silent itself, and needs to know whether it may be
+            // heard: one a playlist prepared is put on screen before its assignment is committed.
+            video: self.native_video_wallpapers_from(ActivationInputs {
+                audio_suppressed: self.state.audio_suppressed, ..inputs()
+            })?.into_iter().next(),
         };
         self.desktop_preloads.insert(target, ticket);
         Ok(result)
@@ -2896,7 +2902,7 @@ impl<E: EngineFacade + Clone> Message<messages::PreloadDesktopWallpaper> for Bri
 impl<E: EngineFacade + Clone> Message<messages::CompleteDesktopPreload> for BridgeActor<E> {
     type Reply = Result<(), BridgeError>;
     async fn handle(&mut self, msg: messages::CompleteDesktopPreload, _ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        if let Some(ticket) = self.desktop_preloads.remove(&(msg.display_id, msg.wallpaper_id)) {
+        if let Some(ticket) = self.desktop_preloads.remove(&(msg.display_id, msg.wallpaper_id, msg.attempt)) {
             if msg.succeeded { ticket.succeed(); }
         }
         Ok(())

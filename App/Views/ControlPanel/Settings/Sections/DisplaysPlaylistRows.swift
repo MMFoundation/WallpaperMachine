@@ -218,6 +218,7 @@ private struct DisplaysRotateRows: View {
           switch interval.wrappedValue {
           case .preset(let minutes): IntervalChoice.title(minutes: minutes)
           case .unlock: L("Each time the Mac is unlocked")
+          case .clipEnd: L("Each time a video finishes")
           case .custom: L("Custom")
           }
         }(), width: 220
@@ -225,6 +226,7 @@ private struct DisplaysRotateRows: View {
         ForEach(IntervalChoice.presets, id: \.self) { minutes in
           Text(verbatim: IntervalChoice.title(minutes: minutes)).tag(DisplaysIntervalOption.preset(minutes))
         }
+        Text("Each time a video finishes").tag(DisplaysIntervalOption.clipEnd)
         Text("Each time the Mac is unlocked").tag(DisplaysIntervalOption.unlock)
         Text("Custom").tag(DisplaysIntervalOption.custom)
       }

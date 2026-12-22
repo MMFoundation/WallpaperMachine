@@ -14,7 +14,7 @@ the mode:
 | Mode | Rows | What happens |
 | --- | --- | --- |
 | **Off** | — | The wallpaper changes only when the user changes it. |
-| **Rotate wallpapers** | **Wallpapers** (All wallpapers, Favorites, This display's list, **Smart playlist**, or a local collection), **Order** (In order, Shuffle, with optional **Prefer higher-rated wallpapers**), **Skip recently used** (Off, 1, 3, 7 or 30 days), **How often** (every 5, 10, 15 or 30 minutes, every hour, every 2, 3, 6 or 12 hours, every day, **Each time the Mac is unlocked**, or **Custom**: any whole number of minutes from 1 to 10,080, one week), and for a time, **Wait for the video to finish** | After each interval, or each time the Mac is unlocked, the display moves to the next wallpaper. |
+| **Rotate wallpapers** | **Wallpapers** (All wallpapers, Favorites, This display's list, **Smart playlist**, or a local collection), **Order** (In order, Shuffle, with optional **Prefer higher-rated wallpapers**), **Skip recently used** (Off, 1, 3, 7 or 30 days), **How often** (every 5, 10, 15 or 30 minutes, every hour, every 2, 3, 6 or 12 hours, every day, **Each time a video finishes**, **Each time the Mac is unlocked**, or **Custom**: any whole number of minutes from 1 to 10,080, one week), and for a time, **Wait for the video to finish** | After each interval, each time a video finishes, or each time the Mac is unlocked, the display moves to the next wallpaper. |
 | **Day and night** | **Day wallpaper**, **Day starts at**, **Night wallpaper**, **Night starts at** | The day wallpaper takes over at the day time and the night wallpaper at the night time. |
 
 A new rotation defaults to every 30 minutes, in order, and does not wait for videos; day
@@ -232,14 +232,17 @@ later visual defect in a wallpaper that was accepted successfully.
 **Wait for the video to finish** (a rotation on a timer; `DisplayPlaylist.waitsForClipEnd`,
 off by default) keeps a timed change from cutting a clip. When a change falls due while a
 video wallpaper plays on the display, the change waits until that clip reaches the end of
-the pass it is in and starts over, then happens through the display's command slot as usual,
+the pass it is in, then happens through the display's command slot as usual,
 and the next interval counts from then. Only a plain video (the
 [video player](performance.md#video-playback) or the WebM player) has an end to wait
 for: a scene, a web page or a picture changes on time, and so does a rotation that changes when
 the Mac is unlocked, which has no row for it. The video host tells the scheduler about the
 display's own clip only (`PlaylistScheduler.WatchClipEnd`, wired to
 `NativeVideoWallpaperHost.watchClipEnd`), so a mirror's copy never adds a change, and a second
-report of the same end changes nothing. Nothing is polled.
+report of the same end changes nothing. Nothing is polled. The video player stands on the clip's
+last frame while the change is made, so its opening does not show again; with nothing to change to
+it loops on, after two seconds at most (`NativeVideoPlayer.holdLimit`). A clip that spans displays
+and one in the WebM player loop on at once.
 
 The wait has a limit, `PlaylistScheduler.clipEndLimit(minutes:)`: as long as the interval, but
 at least 10 minutes and at most an hour. A longer clip, or one that stopped advancing without
@@ -306,11 +309,48 @@ not substitute an unrelated wallpaper from history. Failed replacements report
 their error and wait for the next normal change instead of trying a series of
 wallpapers during the delete command.
 
+### Each time a video finishes
+
+**How often → Each time a video finishes** plays every video once and then moves on
+(`DisplayPlaylist.trigger` is `clipEnd`). `PlaylistScheduler` watches the clip on screen from
+the start, through the same `WatchClipEnd` as
+[Wait for the video to finish](#waiting-for-a-video-to-finish), and changes when the clip reaches
+its end. There is no deadline and no limit, so a long video is never cut.
+
+The next video follows without a gap. While one plays, the scheduler chooses the one after it (a
+shuffle then shows that one, and does not draw again) and `NativeVideoWallpaperHost.prepareNext`
+opens it behind the one playing, silent and paused on its first frame. At the end it is put in
+front and heard at once, and the change that follows takes that window over; if the change fails it
+is taken away after two seconds. When the sound of the one before it, or of every wallpaper,
+changed after it was prepared (a mute, another volume), it stays silent until that change. A clip that ends while the file of the
+next one is still being read waits for that read. The load of a prepared video stays in the crash
+journal until it has its picture. Each preparation owns a distinct load ticket, even when a
+Space starts preparing the same video. An active display command takes precedence over
+showing the next video early. Adding or removing wallpapers meanwhile chooses
+again: in order, what comes next now; shuffled, only when the video drawn is no longer a member.
+The cost is one more open video per display. Nothing is prepared for a
+display that is paused or out of sight, under memory pressure, for a picture that spans displays,
+or for a wallpaper that is not a plain video: there the last frame stays on screen until the next
+wallpaper is ready.
+
+A scene, a web page or a picture has no end to wait for and stays for the playlist's interval,
+the one last chosen (30 minutes in a new playlist). A video whose file is still being opened counts
+as one of these only until it has its picture: the app delegate evaluates the scheduler again then,
+and the clip's own end takes over. A clip that fails ends its turn at once; after
+`maximumAttempts` failures in a row the display waits an interval, so a playlist of broken videos
+does not race through them.
+
+While the display is paused or out of sight its clip is paused too, so nothing changes, not even
+behind the windows, also when a change was waiting for its turn as the display was covered; the clip
+carries on when the display shows again. A wallpaper chosen by hand, also the one playing already,
+plays to its own end before the rotation carries on. A build that does not know this trigger rotates
+on the interval.
+
 ### Each time the Mac is unlocked
 
 **How often → Each time the Mac is unlocked** makes a rotation change when the Mac is
-unlocked instead of on a timer (`DisplayPlaylist.trigger` is `unlock`; every other choice
-is `interval`, and so is a stored trigger this build does not know). Such a display has no next-change date and no timer, its
+unlocked instead of on a timer (`DisplayPlaylist.trigger` is `unlock`; a time is
+`interval`, and so is a stored trigger this build does not know). Such a display has no next-change date and no timer, its
 row's note reads "Changes when you unlock the Mac, while wallpapers are playing.", and
 its interval is kept unused, so **Custom** shows it again. Locking the Mac, a screen
 saver or display sleep never changes a wallpaper; only the lock clearing does.
@@ -448,7 +488,7 @@ the shuffle round it was in without repeating a wallpaper, an unlock changing an
 rotation once and ignoring a double report, waiting for a display that cannot play yet but
 only for the 30-second window, leaving timed rotations, cleared displays and a hand-chosen
 wallpaper alone, and never dating a display, and a rotation that waits for videos: the change
-waiting for the clip and made when it starts over, its limit reached through the scheduler's own
+waiting for the clip and made when it ends, its limit reached through the scheduler's own
 timer, the wait noted for the panel and cleared, a wallpaper that is not a video
 changing on time, nothing watched with the option off, a pause ending the wait and playing again
 waiting once more, a display out of sight changing without waiting, a hand-chosen wallpaper,

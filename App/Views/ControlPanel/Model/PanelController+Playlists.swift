@@ -319,14 +319,8 @@ extension PanelController {
       }
     case .order(let order):
       playlists.update(display) { $0.order = order }
-    case .interval(.unlock):
-      playlists.update(display) { $0.trigger = .unlock }
-    case .interval(.preset(let minutes)), .interval(.custom(let minutes)):
-      // Choosing a time is choosing to change on a timer again.
-      playlists.update(display) {
-        $0.interval = minutes
-        $0.trigger = .interval
-      }
+    case .interval(let choice):
+      playlists.update(display) { choice.apply(to: &$0) }
     case .waitsForClipEnd(let waits):
       playlists.update(display) { $0.waitsForClipEnd = waits }
     case .skipRecentDays(let days):

@@ -400,6 +400,11 @@ impl fmt::Debug for LoadTicket {
 }
 
 impl LoadTicket {
+    /// Identifies one opening, even when a second client opens the same project on the same display.
+    pub(crate) fn attempt(&self) -> u64 {
+        self.attempt.unwrap_or_default()
+    }
+
     /// The scenes opened and the work that follows them finished. The entries
     /// stay on record for the settle window, then they and the wallpapers'
     /// strikes are cleared.
