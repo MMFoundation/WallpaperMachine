@@ -241,6 +241,7 @@ final class PlaybackPreferences {
     nonisolated static let lowBatteryThresholdKey = "WallpaperMachine.lowBatteryThreshold"
     nonisolated static let inactivityActionKey = "WallpaperMachine.inactivityAction"
     nonisolated static let inactivityMinutesKey = "WallpaperMachine.inactivityMinutes"
+    private static let prepareSwitchKey = "WallpaperMachine.prepareWallpaperSwitch"
     private static let playlistDesktopPictureKey = "WallpaperMachine.writePlaylistPictures"
     private static let periodicDesktopPictureKey = "WallpaperMachine.refreshDesktopPicturePeriodically"
     private static let writeDesktopPictureKey = "WallpaperMachine.writeDesktopPicture"
@@ -440,6 +441,15 @@ final class PlaybackPreferences {
         }
     }
 
+    /// One extra surface may exist until the incoming wallpaper has its first frame.
+    var preparesWallpaperSwitch: Bool {
+        get { defaults.bool(forKey: Self.prepareSwitchKey) }
+        set {
+            defaults.set(newValue, forKey: Self.prepareSwitchKey)
+            postChange()
+        }
+    }
+
     /// Off by default: the still picture Mission Control shows is otherwise
     /// taken again only when a wallpaper starts, changes or resumes.
     var refreshesDesktopPicturePeriodically: Bool {
@@ -540,7 +550,7 @@ final class PlaybackPreferences {
         for key in [
             Self.displaySleepKey, Self.otherAudioKey, Self.otherAudioVolumeKey, Self.otherAppInFrontKey, Self.desktopCoveredKey, Self.appRulesKey,
             Self.lowPowerModeKey, Self.thermalKey, Self.lowBatteryActionKey, Self.lowBatteryThresholdKey,
-            Self.inactivityActionKey, Self.inactivityMinutesKey, Self.periodicDesktopPictureKey, Self.playlistDesktopPictureKey, Self.writeDesktopPictureKey, Self.playOnlyOnActiveDisplayKey,
+            Self.inactivityActionKey, Self.inactivityMinutesKey, Self.periodicDesktopPictureKey, Self.playlistDesktopPictureKey, Self.prepareSwitchKey, Self.writeDesktopPictureKey, Self.playOnlyOnActiveDisplayKey,
             Self.hideWindowsForScreenTimeKey,
             Self.wallpapersMutedKey, Self.switchTransitionStyleKey, Self.switchTransitionDurationKey,
         ] {

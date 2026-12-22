@@ -811,6 +811,30 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
 
     // MARK: Clips kept paused for another desktop
 
+    func testSwitchPreparationKeepsTheOldPlayerRunningUntilTheReadyClipIsPromoted() async throws {
+        let recorder = Recorder()
+        surfaceReadyAtBirth = true
+        let host = makeHost(wallpapers: [], recorder: recorder)
+        defer { host.shutdown() }
+        await host.apply([wallpaper(id: "300", admissionKey: 1)])
+        let previous = try XCTUnwrap(surfacesMade[7])
+        host.setSwitchTarget("301", on: 7)
+        try await host.preload(wallpaper(id: "301", admissionKey: 2))
+        let incoming = try XCTUnwrap(surfacesMade[7])
+        XCTAssertTrue(previous.isPlaying)
+        XCTAssertFalse(incoming.isPlaying)
+        XCTAssertTrue(incoming.muted)
+        XCTAssertEqual(recorder.presented, 1)
+        host.setKeptWallpapers([:])
+        await host.apply([wallpaper(id: "301", admissionKey: 2)])
+        XCTAssertEqual(recorder.made.count, 2)
+        XCTAssertTrue(previous.isStopped)
+        XCTAssertTrue(incoming.isPlaying)
+        XCTAssertEqual(recorder.presented, 2)
+        host.setSwitchTarget(nil, on: 7)
+        XCTAssertFalse(incoming.isStopped)
+    }
+
     func testUnvisitedClipIsPreloadedMutedAndPausedWithoutReplacingTheCurrentClip() async throws {
         let recorder = Recorder()
         surfaceReadyAtBirth = true

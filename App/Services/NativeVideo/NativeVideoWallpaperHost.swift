@@ -148,6 +148,19 @@ final class NativeVideoWallpaperHost {
     /// The wallpapers each display may keep paused for a desktop the person left
     /// (`WallpaperSpaceParking`), by display.
     private var keepPlan: [UInt32: Set<String>] = [:]
+    /// Temporary targets are separate from the saved Spaces plan and never keep the outgoing wallpaper.
+    private var switchTargets: [UInt32: String] = [:]
+
+    func setSwitchTarget(_ wallpaper: String?, on display: UInt32) {
+        guard switchTargets[display] != wallpaper else { return }
+        switchTargets[display] = wallpaper
+        releaseKeptClips()
+    }
+
+    private func retains(_ wallpaper: String, on display: UInt32) -> Bool {
+        keepPlan[display]?.contains(wallpaper) == true || switchTargets[display] == wallpaper
+    }
+
     /// A clip a display keeps paused in its own window for a desktop the person left, so the
     /// clip runs on from there when that desktop comes back instead of opening again.
     private struct KeptClip {
@@ -288,7 +301,7 @@ final class NativeVideoWallpaperHost {
     /// registered among the kept clips before presentation so pinning places it on its own desktop.
     func preload(_ wallpaper: BridgeNativeVideoWallpaper) async throws {
         let display = wallpaper.displayId
-        guard !stopped, keepPlan[display]?.contains(wallpaper.wallpaperId) == true,
+        guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display) else { return }
         let url = URL(fileURLWithPath: wallpaper.mediaPath)
         if let refusal = await admission(for: url, wallpaper: wallpaper, load: nil) {
@@ -296,7 +309,7 @@ final class NativeVideoWallpaperHost {
             throw PreloadError.refused
         }
         try Task.checkCancellation()
-        guard !stopped, keepPlan[display]?.contains(wallpaper.wallpaperId) == true,
+        guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display), let frame = currentFrame(of: display) else { return }
         surfaceGeneration += 1
         let key = RuntimeSurfaceKey(kind: .desktopNativeVideo, displayID: display, generation: surfaceGeneration)
@@ -319,7 +332,13 @@ final class NativeVideoWallpaperHost {
         }
         guard kept[display]?[wallpaper.wallpaperId]?.surface === surface else { throw PreloadError.refused }
         notifySurfacesChanged()
-        if !presentationHidden { surface.present() }
+        if !presentationHidden {
+            if switchTargets[display] == wallpaper.wallpaperId {
+                (surface as? NSWindow)?.orderBack(nil)
+            } else {
+                surface.present()
+            }
+        }
     }
 
     private enum PreloadError: Error { case refused }
@@ -1650,6 +1669,12 @@ final class NativeVideoWallpaperHost {
         guard surfaces[displayID] === clip.surface else { return true }
         if let frame = currentFrame(of: displayID) { clip.surface.setScreenFrame(frame) }
         update(surface: clip.surface, with: wallpaper, displayID: displayID)
+        if switchTargets[displayID] == wallpaper.wallpaperId {
+            switchTargets[displayID] = nil
+            let held = adoptHeldPicture(into: clip.surface, displayID: displayID)
+            if !presentationHidden { clip.surface.present() }
+            if held, clip.surface.isReadyForDisplay { switchHold?.contentReady(displayID: displayID) }
+        }
         if !clip.surface.isReadyForDisplay {
             armFirstFrameWatch(
                 displayID: displayID, surface: clip.surface,
@@ -1666,7 +1691,7 @@ final class NativeVideoWallpaperHost {
         for (displayID, clips) in kept {
             let frame = currentFrame(of: displayID)
             for (wallpaper, clip) in clips {
-                if let frame, keepPlan[displayID]?.contains(wallpaper) == true {
+                if let frame, retains(wallpaper, on: displayID) {
                     clip.surface.setScreenFrame(frame)
                     continue
                 }
@@ -1908,6 +1933,7 @@ final class NativeVideoWallpaperHost {
         for clip in kept.values.flatMap(\.values) { clip.surface.stop() }
         kept.removeAll()
         keepPlan.removeAll()
+        switchTargets.removeAll()
         for watch in firstFrameWatches.values { watch.task?.cancel() }
         firstFrameWatches.removeAll()
         admissionCache.removeAll()

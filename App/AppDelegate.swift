@@ -85,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var presentationPolicy: WallpaperPresentationPolicy?
     /// Keeps the previous picture on screen while a switched wallpaper loads.
     private var switchHold: WallpaperSwitchHold?
+    private var stagedSwitch: (display: UInt32, wallpaper: String, scene: Bool)?
+    private var stagedCleanup: [UInt32: Task<Void, Never>] = [:]
     private var windowAuditor: WallpaperWindowAuditor?
     /// Settings › Desktop & Lock Screen › Hide the notch.
     private var notchMask: NotchMaskController?
@@ -412,7 +414,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The wallpapers kept paused for other desktops are let go while pressure lasts.
         pressure.onPressureChanged = { [weak self] in
             self?.spaceParking?.setUnderPressure($0)
-            if $0 { self?.releaseNextVideos() }
+            if $0, let self {
+                self.releaseNextVideos()
+                for display in Array(self.stagedCleanup.keys) { self.clearSwitchTargets(display) }
+            }
         }
         memoryPressureMonitor = pressure
         pressure.start()
@@ -489,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // Nor does changing to the clip a playlist already put on screen.
                     let applying = self.store?.activatingWallpaperID
                     return !policy.isSuspended && !policy.suspendedDisplayIDs.contains(display)
-                        && !self.switchResumesKeptWallpaper(on: display)
+                        && (self.stagedSwitch?.display == display || !self.switchResumesKeptWallpaper(on: display))
                         && applying.map { self.nativeVideoHost?.preparations.showsNext($0, on: display) == true } != true
                 },
                 reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
@@ -504,9 +509,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // A hidden display is shown again once its successor no longer needs the veil.
             hold.onReleased = { [weak self] _ in self?.spacePinning?.update() }
             hold.start()
-            store.willSwitchWallpaper = { [weak self] displays in await self?.switchHold?.begin(displays: displays) }
-            store.didSettleWallpaperSwitch = { [weak self] displays in self?.switchHold?.engineSettled(displays: displays) }
-            store.didAbandonWallpaperSwitch = { [weak self] displays in self?.switchHold?.cancel(displays: displays) }
+            store.willSwitchWallpaper = { [weak self] displays in await self?.beginWallpaperSwitch(displays) }
+            store.didSettleWallpaperSwitch = { [weak self] displays in await self?.finishWallpaperSwitch(displays, committed: true) }
+            store.didAbandonWallpaperSwitch = { [weak self] displays in await self?.finishWallpaperSwitch(displays, committed: false) }
             // The panel's pictures of the desktop: the wallpaper's own frame once it has settled.
             wireDesktopWallpaperFrames(for: store)
 
@@ -1855,6 +1860,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         spacePinning = nil
         spaceParking?.stop()
         spaceParking = nil
+        for display in Array(stagedCleanup.keys) { clearSwitchTargets(display) }
         switchHold?.stop()
         switchHold = nil
         if restoringDesktop { desktopWallpaperSync?.stop() }
@@ -3073,4 +3079,130 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+}
+
+/// A normal activation already owns BridgeStore's activation lane. Prepare its target on that
+/// lane so the outgoing renderer keeps drawing until the successor has produced a picture.
+extension AppDelegate {
+    private func beginWallpaperSwitch(_ displays: [UInt32]) async {
+        guard let hold = switchHold else { return }
+        for display in displays where stagedCleanup[display] != nil { clearSwitchTargets(display) }
+        if let display = displays.first, displays.count == 1, let store,
+           let id = store.activatingWallpaperID, canPrepareSwitch(on: display, wallpaper: id, store: store) {
+            await stageWallpaper(on: display, wallpaper: id, store: store)
+        }
+        // Capture only after preparation. A slow file must not leave an old still on top.
+        await hold.begin(displays: displays)
+        guard let staged = stagedSwitch, staged.scene, displays.contains(staged.display),
+              let number = store?.sceneWindows().first(where: {
+                  $0.parked && $0.displayId == staged.display && $0.wallpaperId == staged.wallpaper
+              })?.windowNumber,
+              let layer = WallpaperPresentationPolicy.wallpaperWindows().first(where: {
+                  $0.windowNumber == Int(number)
+              })?.contentView?.layer else { return }
+        hold.adopt(into: layer, displayID: staged.display)
+    }
+
+    private func canPrepareSwitch(on display: UInt32, wallpaper: String, store: BridgeStore) -> Bool {
+        guard PlaybackPreferences.shared.preparesWallpaperSwitch, !shutdownInProgress,
+              !DisplaySpanStore.shared.isEnabled, memoryPressureMonitor?.underPressure != true,
+              let policy = presentationPolicy, !policy.isSuspended, !policy.suspendedDisplayIDs.contains(display),
+              store.appSnapshot.playbackState == .playing, store.wallpaperOptionsSnapshot?.dirty == false,
+              let row = store.settingsSnapshot.displays.first(where: {
+                  ResolvedDisplayTitles.liveDisplayID($0.displayId, title: $0.title) == display
+              }), row.isIndependent, !WallpaperAutomationStore.shared.configuration(for: row.displayId).usesSpaces,
+              let current = store.shownWallpaperID(on: row.displayId), !current.isEmpty, current != wallpaper,
+              !store.heldWallpaperIDs.contains(wallpaper), !desktopWallpaperIsLoaded(display: display, wallpaper: wallpaper),
+              nativeVideoHost?.preparations.nextClips[display] == nil else { return false }
+        return !Self.wallpaperWindows(on: display, excluding: keptWallpaperWindows()).isEmpty
+    }
+
+    private func stageWallpaper(on display: UInt32, wallpaper: String, store: BridgeStore) async {
+        guard let kind = store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind,
+              kind == .projectScene || kind == .video || kind == .webpage else { return }
+        let scene = kind == .projectScene
+        stagedSwitch = (display, wallpaper, scene)
+        do {
+            if scene {
+                try await store.bridge.setDisplayParkedWallpapers(
+                    displayId: String(display), wallpaperIds: [wallpaper])
+            }
+            let content = try await store.bridge.preloadDesktopWallpaper(
+                displayId: display, wallpaperId: wallpaper)
+            var ready = false
+            do {
+                try Task.checkCancellation()
+                if let video = content.video {
+                    nativeVideoHost?.setSwitchTarget(wallpaper, on: display)
+                    try await nativeVideoHost?.preload(video)
+                }
+                if let web = content.web {
+                    webWallpaperHost?.setSwitchTarget(wallpaper, on: display)
+                    try await webWallpaperHost?.preload(web)
+                }
+                ready = await waitForSwitchFrame(on: display, wallpaper: wallpaper, store: store)
+            } catch {
+                AppLog.info("switch preparation: continuing with normal loading")
+            }
+            try await store.completeDesktopPreloadAsync(
+                displayID: display, wallpaperID: wallpaper, attempt: content.attempt, succeeded: ready)
+            if ready { return }
+        } catch {
+            AppLog.info("switch preparation: falling back to the normal transition")
+        }
+        await releaseStagedSwitch(store: store)
+    }
+
+    private func waitForSwitchFrame(on display: UInt32, wallpaper: String, store: BridgeStore) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !Task.isCancelled && !shutdownInProgress && ContinuousClock.now < deadline {
+            guard memoryPressureMonitor?.underPressure != true, presentationPolicy?.isSuspended == false,
+                  presentationPolicy?.suspendedDisplayIDs.contains(display) == false,
+                  desktopWallpaperIsLoaded(display: display, wallpaper: wallpaper) else { return false }
+            if store.sceneWindows().contains(where: { $0.parked && $0.ready && $0.displayId == display && $0.wallpaperId == wallpaper })
+                || webWallpaperHost?.wallpaperIsReady(wallpaper, on: display) == true
+                || nativeVideoHost?.wallpaperIsReady(wallpaper, on: display) == true { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    private func finishWallpaperSwitch(_ displays: [UInt32], committed: Bool) async {
+        if committed { switchHold?.engineSettled(displays: displays) }
+        else { switchHold?.cancel(displays: displays) }
+        guard let staged = stagedSwitch, displays.contains(staged.display), let store else { return }
+        if committed, staged.scene { switchHold?.contentReady(displayID: staged.display) }
+        // Hosts promote their prepared window on the next reconciliation. Release an unclaimed
+        // preparation if the offer never arrives, or immediately on a failed activation.
+        if committed, !staged.scene {
+            stagedSwitch = nil
+            let display = staged.display
+            stagedCleanup[display]?.cancel()
+            stagedCleanup[display] = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                self?.clearSwitchTargets(display)
+            }
+        } else {
+            await releaseStagedSwitch(store: store)
+        }
+    }
+
+    private func clearSwitchTargets(_ display: UInt32) {
+        stagedCleanup.removeValue(forKey: display)?.cancel()
+        nativeVideoHost?.setSwitchTarget(nil, on: display)
+        webWallpaperHost?.setSwitchTarget(nil, on: display)
+    }
+
+    private func releaseStagedSwitch(store: BridgeStore) async {
+        guard let staged = stagedSwitch else { return }
+        stagedSwitch = nil
+        clearSwitchTargets(staged.display)
+        if staged.scene {
+            let keep = spaceParking?.current[staged.display] ?? []
+            do {
+                try await store.bridge.setDisplayParkedWallpapers(
+                    displayId: String(staged.display), wallpaperIds: Array(keep))
+            } catch { AppLog.warn("switch preparation: could not restore the parked scene list") }
+        }
+    }
 }

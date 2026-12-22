@@ -369,7 +369,13 @@ fn open_native(display: &DisplayDesc, style: PlaceholderStyle, preloaded: Option
         preloaded.as_deref(),
     );
     if !DESKTOP_WINDOWS_HIDDEN.load(Ordering::Acquire) {
-        window.orderFrontRegardless();
+        // A prepared scene may share the active Space with a wallpaper that is still playing.
+        // Order it in behind the live window so it can draw without exposing its loading frame.
+        if preloaded.is_some() {
+            window.orderBack(None);
+        } else {
+            window.orderFrontRegardless();
+        }
     }
     let number = window.windowNumber();
 

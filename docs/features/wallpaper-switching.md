@@ -1,6 +1,6 @@
 # Switching wallpapers without a black gap
 
-Choosing another wallpaper tears the old renderer down before the new one has drawn a
+By default, choosing another wallpaper tears the old renderer down before the new one has drawn a
 frame, and the window between the two is black. The **switch hold** covers that gap: it
 takes a still of what the display shows just before the switch, carries it over the window
 that shows the new wallpaper, and animates it away once the new wallpaper has drawn. The
@@ -15,6 +15,22 @@ The pieces are `WallpaperSwitchHold` (the per-display state and its timers),
 `SwitchHoldVeil` (the layer that carries the still and runs the Core Animation dismissal),
 `SwitchTransitionStyle` in `PlaybackPreferences` (all in `App/Services/Desktop/`), and
 three hooks on `BridgeStore` that tell the hold when a switch starts, settles or fails.
+
+## Keep playing during loading
+
+**Settings → Desktop & Lock Screen → Keep playing while the next wallpaper loads**
+is off by default. When enabled, an independent display prepares the incoming scene,
+video or web page behind the current wallpaper with its sound muted. The live wallpaper
+keeps playing while the new one loads. The app waits up to three seconds for the first
+frame after opening the new surface, then takes the outgoing picture for the selected
+transition. The normal activation adopts the prepared surface. A failed activation
+releases its preparation. A host that never receives its matching offer has eight
+seconds to claim the window.
+
+Two renderers may briefly use memory. Memory pressure, hidden or paused displays,
+mirrored groups, multi-display span, different wallpapers for each desktop, unsaved
+options and unready replacements use the normal switch. A video already prepared by a
+clip-end playlist is not prepared again. No switch work runs between activations.
 
 ## What the user sees
 

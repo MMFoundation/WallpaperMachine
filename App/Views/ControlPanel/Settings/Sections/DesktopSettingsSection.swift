@@ -60,6 +60,10 @@ struct DesktopSettingsSection: View {
     note:
       "While you edit a wallpaper’s properties, your displays follow each change before you press Apply changes, and Revert puts the saved look back. Pictures, options that switch an effect on or off, and a video’s Wallpaper Engine options still wait for Apply changes. The lock screen and the Mission Control picture keep the saved look until you apply."
   )
+  static let prepareSwitch = SettingsItem(
+    id: "desktop.prepare-switch", section: .desktop, group: desktop,
+    title: "Keep playing while the next wallpaper loads",
+    note: "Prepare the first frame behind the current wallpaper. Uses extra memory briefly on independent displays.")
   static let switchTransitionStyle = SettingsItem(
     id: "desktop.switch-transition-style", section: .desktop, group: desktop,
     title: "Wallpaper transition",
@@ -109,7 +113,7 @@ struct DesktopSettingsSection: View {
 
   static let items = [
     desktopWallpapers, writeDesktopPicture, playlistPictures, refreshMissionControl, keepWindowsOnClick, hideDesktopIcons,
-    hideNotch, disableMouseParallax, livePropertyEdits, switchTransitionStyle, switchTransitionDuration,
+    hideNotch, disableMouseParallax, livePropertyEdits, prepareSwitch, switchTransitionStyle, switchTransitionDuration,
     lockScreenSwitch, lockScreenSource, lockScreenPerDisplay, lockScreenStatus, lockScreenContext,
     screenSaverSwitch, screenSaverSource, screenSaverPerDisplay, screenSaverStatus,
     screenSaverContext,
@@ -164,6 +168,7 @@ struct DesktopSettingsSection: View {
         SettingsRow(Self.hideNotch) { SettingsSwitchControl(key: .hideNotch) }
         SettingsRow(Self.disableMouseParallax) { SettingsSwitchControl(key: .disableMouseParallax) }
         SettingsRow(Self.livePropertyEdits) { SettingsSwitchControl(key: .livePropertyEdits) }
+        SettingsRow(Self.prepareSwitch) { SettingsSwitchControl(key: .prepareWallpaperSwitch) }
         SettingsRow(Self.switchTransitionStyle) {
           SettingsMenuControl(
             key: "switchTransitionStyle", saved: desktop.switchTransitionStyle,

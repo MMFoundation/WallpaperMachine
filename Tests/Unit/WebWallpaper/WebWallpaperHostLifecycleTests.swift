@@ -189,6 +189,23 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
     XCTAssertTrue(current.page.hostSuspended)
   }
 
+  func testCancellingASwitchReleasesOnlyTheIncomingPage() async throws {
+    let fixture = try Fixture()
+    defer { fixture.close() }
+    await fixture.host.apply([fixture.descriptor])
+    try await wait { fixture.model.states.last?.phase == .ready }
+    let previous = try XCTUnwrap(fixture.model.surfaces.last)
+    fixture.host.setSwitchTarget("replacement", on: 7)
+    try await fixture.host.preload(fixture.replacement())
+    try await wait { fixture.host.wallpaperIsReady("replacement", on: 7) }
+    let prepared = try XCTUnwrap(fixture.model.surfaces.last)
+    XCTAssertFalse(previous.page.hostSuspended)
+    XCTAssertTrue(prepared.page.hostSuspended)
+    fixture.host.setSwitchTarget(nil, on: 7)
+    XCTAssertTrue(prepared.retired)
+    XCTAssertFalse(previous.retired)
+  }
+
   func testUnvisitedPageIsPreparedWithoutReplacingTheLivePageAndMemoryPressureRetiresIt() async throws {
     let fixture = try Fixture()
     defer { fixture.close() }

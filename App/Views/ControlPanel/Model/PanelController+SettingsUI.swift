@@ -12,7 +12,7 @@ enum SettingsSwitchKey: String, CaseIterable, Sendable {
   case showMenuBarIcon
   /// Settings › General: the menu bar icon carries what the app draws now.
   case menuBarEnergy
-  case writePlaylistPictures, writeDesktopPicture, refreshDesktopPicture, keepWindowsOnWallpaperClick, livePropertyEdits
+  case prepareWallpaperSwitch, writePlaylistPictures, writeDesktopPicture, refreshDesktopPicture, keepWindowsOnWallpaperClick, livePropertyEdits
   case hideDesktopIcons, hideNotch, globalColorAdjustments
   case lockScreenEnabled, screenSaverEnabled
   case wallpapersMuted, playOnlyOnActiveDisplay, hideWindowsForScreenTime
@@ -43,6 +43,7 @@ extension PanelController {
     case .carouselAnimatedPreviews: generalSettings.playsCarouselAnimatedPreviews
     case .showMenuBarIcon: generalSettings.showsMenuBarIcon
     case .menuBarEnergy: generalSettings.showsEnergyInMenuBar
+    case .prepareWallpaperSwitch: { _ = revisions.playback; return playback.preparesWallpaperSwitch }()
     case .writePlaylistPictures: { _ = revisions.playback; return playback.writesPlaylistPictures }()
     case .writeDesktopPicture: desktopSettings.writesDesktopPicture
     case .refreshDesktopPicture: desktopSettings.refreshesDesktopPicture
@@ -121,6 +122,7 @@ extension PanelController {
     case .carouselAnimatedPreviews: try await setCarouselAnimatedPreviews(on)
     case .showMenuBarIcon: try await setShowsMenuBarIcon(on)
     case .menuBarEnergy: try await setShowsEnergyInMenuBar(on)
+    case .prepareWallpaperSwitch: try await setPreparesWallpaperSwitch(on)
     case .writePlaylistPictures: try await setWritesPlaylistPictures(on)
     case .writeDesktopPicture: try await setWritesDesktopPicture(on)
     case .refreshDesktopPicture: try await setRefreshesDesktopPicture(on)

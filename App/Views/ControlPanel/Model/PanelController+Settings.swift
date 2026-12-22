@@ -129,6 +129,10 @@ extension PanelController {
     }
   }
 
+  func setPreparesWallpaperSwitch(_ enabled: Bool) async throws {
+    try await change { playback.preparesWallpaperSwitch = enabled }
+  }
+
   func setWritesPlaylistPictures(_ enabled: Bool) async throws {
     try await change { playback.writesPlaylistPictures = enabled }
   }

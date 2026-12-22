@@ -98,6 +98,19 @@ final class WebWallpaperHost {
     /// The wallpapers each display may keep paused for a desktop the person left
     /// (`WallpaperSpaceParking`), by display.
     private var keepPlan: [UInt32: Set<String>] = [:]
+    /// Temporary targets are separate from the saved Spaces plan and never keep the outgoing wallpaper.
+    private var switchTargets: [UInt32: String] = [:]
+
+    func setSwitchTarget(_ wallpaper: String?, on display: UInt32) {
+        guard switchTargets[display] != wallpaper else { return }
+        switchTargets[display] = wallpaper
+        releaseKeptPages()
+    }
+
+    private func retains(_ wallpaper: String, on display: UInt32) -> Bool {
+        keepPlan[display]?.contains(wallpaper) == true || switchTargets[display] == wallpaper
+    }
+
     /// A page a display keeps suspended in its own window for a desktop the person left, so it
     /// runs on from there when that desktop comes back instead of loading again.
     private struct KeptPage {
@@ -423,7 +436,7 @@ final class WebWallpaperHost {
 
     func preload(_ wallpaper: BridgeWebWallpaper) async throws {
         let display = wallpaper.displayId
-        guard !stopped, keepPlan[display]?.contains(wallpaper.wallpaperId) == true,
+        guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display),
               let frame = screens().first(where: { $0.id == display })?.frame else { return }
         let project = URL(fileURLWithPath: wallpaper.projectPath, isDirectory: true)
@@ -437,7 +450,7 @@ final class WebWallpaperHost {
             ? staged.json
             : try imagePlacement.effectivePropertiesJSON(staged.json, wallpaperID: wallpaper.wallpaperId, displayID: wallpaper.displayKey)
         try Task.checkCancellation()
-        guard !stopped, keepPlan[display]?.contains(wallpaper.wallpaperId) == true,
+        guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display) else { return }
         surfaceGeneration += 1
         let surface = RuntimeSurfaceKey(kind: .desktopWeb, displayID: display, generation: surfaceGeneration)
@@ -490,7 +503,13 @@ final class WebWallpaperHost {
         // Publish ownership before ordering in; the app pins this window to its assigned Spaces.
         onSurfacesChanged?()
         page.load()
-        if !presentationHidden { window.present() }
+        if !presentationHidden {
+            if switchTargets[display] == wallpaper.wallpaperId {
+                (window as? NSWindow)?.orderBack(nil)
+            } else {
+                window.present()
+            }
+        }
     }
 
     /// The wallpaper each of this host's windows shows, live and kept, by window number.
@@ -608,6 +627,12 @@ final class WebWallpaperHost {
                 page.window.page.applyDisplayRefreshRate(displayRefreshRate)
                 await push(wallpaper, into: page.window.page, previous: page.descriptor)
                 guard !stopped, generation == applyGeneration else { return }
+                if switchTargets[displayID] == wallpaper.wallpaperId {
+                    switchTargets[displayID] = nil
+                    adoptHeldPicture(into: page.window, displayID: displayID)
+                    if !presentationHidden { page.window.present() }
+                    if page.ready { switchHold?.contentReady(displayID: displayID) }
+                }
                 AppLog.info("web wallpaper \(wallpaper.wallpaperId) runs again on display \(displayID) without a load",
                             load: page.window.page.logLoad)
                 changed = true
@@ -744,7 +769,7 @@ final class WebWallpaperHost {
         let frames = Dictionary(screens().map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
         for (displayID, pages) in kept {
             for (wallpaper, page) in pages {
-                if let frame = frames[displayID], keepPlan[displayID]?.contains(wallpaper) == true {
+                if let frame = frames[displayID], retains(wallpaper, on: displayID) {
                     if page.window.frame != frame { page.window.setScreenFrame(frame) }
                     continue
                 }
@@ -1004,6 +1029,7 @@ final class WebWallpaperHost {
         for page in kept.values.flatMap(\.values) { retire(page.window) }
         kept.removeAll()
         keepPlan.removeAll()
+        switchTargets.removeAll()
         audioPump.removeAllSubscribers()
         mediaRelay.removeListener(mediaListenerKey)
         mediaRelay.removeAllConsumers()

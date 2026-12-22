@@ -181,8 +181,8 @@ final class BridgeStore {
     /// follows, `didSettle` once the engine has applied the wallpaper and `didAbandon` when the
     /// apply failed or was cancelled.
     @ObservationIgnored var willSwitchWallpaper: (@MainActor ([UInt32]) async -> Void)?
-    @ObservationIgnored var didSettleWallpaperSwitch: (@MainActor ([UInt32]) -> Void)?
-    @ObservationIgnored var didAbandonWallpaperSwitch: (@MainActor ([UInt32]) -> Void)?
+    @ObservationIgnored var didSettleWallpaperSwitch: (@MainActor ([UInt32]) async -> Void)?
+    @ObservationIgnored var didAbandonWallpaperSwitch: (@MainActor ([UInt32]) async -> Void)?
     /// A settled picture of what the wallpaper on a display (its live CoreGraphics id) draws, its
     /// longer edge at most the given pixels, or why there is none ([DesktopWallpaperFrames]).
     /// Unset, as in tests, nothing is asked of the desktop.
@@ -545,14 +545,14 @@ final class BridgeStore {
             try await setDisplayConfigEnabledAsync(wallpaperId: id, displayId: displayId, enabled: true)
             try await applyValidatedWallpaperOptionsAsync(wallpaperId: id, userInitiated: userInitiated)
             applyCompleted = true
-            didSettleWallpaperSwitch?(held)
+            await didSettleWallpaperSwitch?(held)
             settled = true
             try validateActivationTarget(displayId)
             guard isWallpaperActive(id: id, displayId: displayId) else {
                 throw WallpaperActionError(message: String(localized: "The display did not report this wallpaper as active. Refresh Displays and retry."))
             }
         } catch {
-            if !settled { didAbandonWallpaperSwitch?(held) }
+            if !settled { await didAbandonWallpaperSwitch?(held) }
             // A bridge error may happen after reconciliation. Never infer rollback from a stale bundle.
             try await resyncAfterFailedApplyAsync(cause: error)
             if isWallpaperActive(id: id, displayId: displayId), applyCompleted || !previouslyActive {

@@ -260,7 +260,7 @@ final class SettingsEditingModelTests: PanelTestCase {
     try await withRecordingPanel { panel, _ in
       panel.store.snapshotRevision = 1
       let controller = panel.controller
-      let keys: [SettingsSwitchKey] = [.disableMouseParallax, .mirrorNewDisplays, .writePlaylistPictures, .permanentlyDeleteWallpapers]
+      let keys: [SettingsSwitchKey] = [.disableMouseParallax, .mirrorNewDisplays, .writePlaylistPictures, .permanentlyDeleteWallpapers, .prepareWallpaperSwitch]
       for key in keys {
         XCTAssertFalse(controller.isSwitchOn(key))
         try await controller.setSwitch(key, to: true)
