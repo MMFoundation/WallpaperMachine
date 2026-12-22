@@ -223,6 +223,30 @@ final class WebMPlayerTests: XCTestCase {
     XCTAssertTrue(resumed, player.stateSummary)
   }
 
+  func testPreviewSeekAndSpeedLeavePausedWebMStillsPaused() async throws {
+    let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: true)
+    let root = CALayer()
+    root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+    player.attach(to: root)
+    player.start()
+    defer { player.stop() }
+    let ready = await waitUntil { player.isReadyForDisplay }
+    XCTAssertTrue(ready)
+    let middle = player.file.duration.seconds / 2
+    let remove = player.observePreviewTime {}
+    defer { remove() }
+    player.seekInPass(to: middle)
+    player.setPlaybackRate(1.5)
+    player.seekInPass(to: .infinity)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(player.currentTime.seconds, player.file.firstPresentationTime.seconds + middle, accuracy: 0.02)
+    XCTAssertEqual(player.rateForTest, 1.5)
+    XCTAssertFalse(player.isPlaying)
+    player.setPaused(false)
+    let advancing = await waitUntil { player.currentTime.seconds > middle + 0.1 }
+    XCTAssertTrue(advancing)
+  }
+
   func testAPlayerStartedPausedShowsItsFirstPictureWithoutRunning() async throws {
     let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: true)
     let root = CALayer()
