@@ -55,6 +55,12 @@ texture is an animated sprite sheet or names no media, a puppet shader is bound 
 mesh without bone weights, or its render graph has a step the native renderer does not
 recognise.
 
+Some effects use `gl_Position.xy` to sample noise at each pixel. In fragment shaders
+with a colour output, the compiler gives `gl_Position` a writable copy of
+`gl_FragCoord`. A helper can change that copy without changing the pixel coordinates
+read through `gl_FragCoord`. In vertex shaders, `gl_Position` remains the clip-space
+output.
+
 A shader can pass one vector component to an `out` or `inout` parameter, as trail
 particles do for their near-camera fade. Metal cannot bind a writable reference to
 that component, so the compiler passes a local scalar and writes it back after the
@@ -136,8 +142,11 @@ Shared effect targets that span multiple sorted objects keep bounded storage for
 possible overlap, and ordered dependencies can require additional render batches.
 Per-object temporary targets still share images when their lifetimes permit it.
 
-The model reader accepts `MDLV0004` alongside versions 13–23. Version 4 uses the
-file header's vertex layout for every mesh. Older material passes can also map a
+The model reader accepts `MDLV0004`, versions 13–23 and `MDLV0026`. Version 4 uses the
+file header's vertex layout for every mesh. Version 26 puppets can carry `MDLA0007`
+animations. The reader handles the empty per-animation extension and zero padding
+at the end of the block. An unknown extension leaves the puppet in its bind pose
+and the reader resumes at the next block. Older material passes can also map a
 project property to a shader parameter with `usershadervalues` (property name →
 material alias). These bindings follow property edits just like the `user` field
 of `constantshadervalues`; explicit bindings, scripts and animations take priority.
@@ -179,6 +188,9 @@ and writes degrees. Passing a color and size without a layer type creates a
 solid card. Calling `createLayer()` also creates a solid that can be resized.
 Scripts can read the authored `alignment` of an image when positioning a new
 background to match it.
+When a script can also load a template from its Workshop folder, a missing
+unprefixed path is a normal lookup miss. A missing JSON template at the final
+path still produces a diagnostic.
 Passing a registered particle asset creates a particle system with its own emitters,
 children, playback and instance overrides. The requested parent, origin, scale and
 angles are in effect before the engine positions children and simulates the asset's
@@ -416,6 +428,10 @@ the camera plane follows this rule as well. Unknown layers and nonpositive
 receiver dimensions still return no projection. The
 [WE layer reference](https://docs.wallpaperengine.io/en/scene/scenescript/reference/class/ILayer.html)
 describes the public overloads; runtime controls establish the edge behavior above.
+
+Property and scene scripts both get the creation budget (250 ms by default)
+for their one-time `init`, which can create and arrange layers. Each `update`
+keeps the shorter call budget (50 ms by default).
 
 If a SceneScript `update` function or an individual `update` listener throws on
 16 consecutive calls, the host stops calling the owning script and removes
@@ -879,10 +895,11 @@ in stack order over the reference pose, a whole layer replacing what is below it
 partial one lerped toward (rotations as a normalised lerp), an additive one adding its
 weighted offset from the reference, and a bone outside a clip keeping the value below
 it. A puppet whose first mesh is flagged for per-bone alpha (flag-word bit 4) is drawn with
-`SKINNING_ALPHA`: each bone's alpha starts at 1 every frame and every layer pulls it toward its
-clip's per-bone curve by its weight, and the author's shader fades the bone's vertices by it
-(`g_BonesAlpha`). A clip can play another clip's frames from a start frame on (an MDLA clip
-record). A 3D model with `rootmotion` set whose clip carries root-motion bits keeps its root bone
+`SKINNING_ALPHA`: each bone starts opaque every frame. An additive layer applies the weighted
+difference from opaque. A non-additive layer blends the alpha below it toward its curve,
+so it can reveal a bone that an earlier clip hid. The shader fades the bone's vertices
+with the result (`g_BonesAlpha`). A clip can play another clip's frames from a start frame on
+(an MDLA clip record). A 3D model with `rootmotion` set whose clip carries root-motion bits keeps its root bone
 where the clip starts on the locked axes, takes the clip's turn about y out of the root, and moves
 the model layer itself by what the root would have moved: its origin by the model's world matrix
 times the distance, its yaw by the turn, weighted by the layer and by what the layers above leave of
@@ -897,6 +914,9 @@ pose: in the layer's world space, starting from where the bone was drawn last fr
 where it was by the inertia setting, a spring pulls the turn and the offset back to the animated pose,
 friction damps the velocity, held axes, angle limits, the turn rate limit and the offset cap apply, and
 gravity pulls when it is on; the bone's model matrix takes the result and the bones below follow.
+If a long frame would make a translation spring oscillate without settling or grow unstable,
+the solver uses implicit Euler for that step. This keeps stiff springs attached to moving
+layers at low frame rates without running extra simulation steps.
 `applyBonePhysicsImpulse` adds to a simulating bone's velocity (world units a second) and turns its
 angular velocity by degrees; `resetBonePhysicsSimulation` puts its state back at rest. A script that
 drags a bone with `setBoneTransform` leaves it where the simulation starts next frame, so it springs

@@ -45,7 +45,7 @@ struct ScriptHostContext {
 struct ScriptLimits {
     // Wall-clock budget of one host-initiated call into a script (a tick of one
     // program, an event, a notification, a timer pass) and of program creation
-    // (compile, top level and, for a scene program, `init` and its notices).
+    // (compile, top level, either kind of program's `init` and scene init notices).
     double      call_budget_ms { 50.0 };
     double      creation_budget_ms { 250.0 };
     // A program interrupted on this many consecutive calls is disabled for good.

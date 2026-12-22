@@ -234,18 +234,18 @@ extension AppDelegate {
     func preloadDesktopWallpaper(display: UInt32, wallpaper: String) async throws {
         guard let store else { throw CancellationError() }
         let wallpaper = store.canonicalWallpaperID(wallpaper)
+        let content = try await store.preloadDesktopWallpaperAsync(displayID: display, wallpaperID: wallpaper)
         do {
-            try await prepareDesktopWallpaper(display: display, wallpaper: wallpaper, store: store)
-            try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, succeeded: true)
+            try await prepareDesktopWallpaper(content, display: display, wallpaper: wallpaper, store: store)
+            try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, attempt: content.attempt, succeeded: true)
         } catch {
-            do { try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, succeeded: false) }
+            do { try await store.completeDesktopPreloadAsync(displayID: display, wallpaperID: wallpaper, attempt: content.attempt, succeeded: false) }
             catch { AppLog.warn("space preload: could not close the load journal entry: \(error.localizedDescription)") }
             throw error
         }
     }
 
-    private func prepareDesktopWallpaper(display: UInt32, wallpaper: String, store: BridgeStore) async throws {
-        let content = try await store.preloadDesktopWallpaperAsync(displayID: display, wallpaperID: wallpaper)
+    private func prepareDesktopWallpaper(_ content: BridgeDesktopPreload, display: UInt32, wallpaper: String, store: BridgeStore) async throws {
         try Task.checkCancellation()
         if let web = content.web { try await webWallpaperHost?.preload(web) }
         if let video = content.video { try await nativeVideoHost?.preload(video) }

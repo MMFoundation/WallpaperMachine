@@ -94,7 +94,7 @@ void SceneRuntimeContext::StoreLayerTemplate(std::string path, LayerTemplate val
     m_layer_templates.insert_or_assign(std::move(path), std::move(value));
 }
 
-void SceneRuntimeContext::SetLayerTemplateLoader(std::function<bool(std::string_view)> loader) {
+void SceneRuntimeContext::SetLayerTemplateLoader(LayerTemplateLoader loader) {
     m_layer_template_loader = std::move(loader);
     m_failed_layer_templates.clear();
     m_unsupported_layer_templates.clear();
@@ -138,10 +138,10 @@ const SceneRuntimeContext::TemplateEntry* SceneRuntimeContext::FindWorkshopSibli
     return FindLayerTemplate(path.substr(0, slash + 1) + "workshop/" + workshop->id + "/" + rest);
 }
 
-bool SceneRuntimeContext::TryLoadLayerTemplate(const std::string& path, std::string_view caller) {
+bool SceneRuntimeContext::TryLoadLayerTemplate(const std::string& path, std::string_view caller, bool probe) {
     if (!m_layer_template_loader || m_failed_layer_templates.contains(path)) return false;
     if (!m_loading_layer_templates.insert(path).second) return false;
-    const bool loaded = m_layer_template_loader(path);
+    const bool loaded = m_layer_template_loader(path, probe);
     m_loading_layer_templates.erase(path);
     if (loaded) return true;
     if (m_failed_layer_templates.insert(path).second && m_unsupported_layer_templates.contains(path)) {
@@ -164,8 +164,12 @@ const SceneRuntimeContext::TemplateEntry* SceneRuntimeContext::ResolveLayerTempl
     const auto path = NormalizeTemplatePath(requested);
     if (path.empty()) return nullptr;
     const auto* entry = FindWorkshopSiblingTemplate(path, caller);
-    if (!entry) entry = FindOrLoadLayerTemplate(path, caller);
-    if (!entry) entry = FindOrLoadLayerTemplate(MakeWorkshopAssetPath(path, workshop_id), caller);
+    if (!entry) entry = FindLayerTemplate(path);
+    if (!entry) {
+        const auto fallback = MakeWorkshopAssetPath(path, workshop_id);
+        if (TryLoadLayerTemplate(path, caller, !fallback.empty())) entry = FindLayerTemplate(path);
+        if (!entry) entry = FindOrLoadLayerTemplate(fallback, caller);
+    }
     if (!entry || !entry->second.NeedsReload()) return entry;
 
     if (!TryLoadLayerTemplate(entry->first, caller)) return nullptr;

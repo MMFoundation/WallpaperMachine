@@ -260,6 +260,16 @@ class LayoutSnapshotBridge: WallpaperBridge {
   /// How many times the store re-read every snapshot from the bridge.
   var snapshotReads = 0
 
+  @MainActor var settingsReads = 0
+
+  override func settingsSnapshot() async throws -> BridgeSettingsSnapshot {
+    try await MainActor.run {
+      settingsReads += 1
+      guard let snapshot else { throw CancellationError() }
+      return snapshot.settings
+    }
+  }
+
   override func allSnapshots() async throws -> BridgeSnapshotBundle {
     snapshotReads += 1
     guard let snapshot else { throw CancellationError() }

@@ -251,6 +251,37 @@ async fn the_native_descriptor_is_turned_down_by_the_audio_gain_and_restored() {
     assert_eq!(bridge.native_video_wallpapers().await.unwrap()[0].volume, 0.8);
 }
 
+#[tokio::test]
+async fn a_stale_preparation_and_a_space_change_leave_the_newer_video_on_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = FakeEngineFacade::default();
+    engine.set_snapshot(vec![display_snapshot(7)]);
+    let paths = BridgePaths::for_home(temp.path().to_path_buf());
+    workshop_with_videos(&paths);
+    let bridge = BridgeBuilder::new(engine.clone())
+        .with_config_store(crate::config::ConfigStore::open(temp.path().to_path_buf()))
+        .with_paths(paths).build().unwrap();
+    commit(&bridge, "500", "7").await;
+    commit(&bridge, "300", "7").await;
+    let pending = || {
+        let bytes = fs::read(temp.path().join("load-journal.json")).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        doc["in_flight"].as_array().unwrap().iter().filter(|entry|
+            entry["wallpaper"] == "500" && entry["settled_until"].is_null()
+        ).count()
+    };
+    let first = bridge.preload_desktop_wallpaper(7, "500".into()).await.unwrap();
+    let second = bridge.preload_desktop_wallpaper(7, "500".into()).await.unwrap();
+    assert_ne!(first.attempt, second.attempt);
+    assert_eq!(pending(), 2);
+    bridge.set_display_parked_wallpapers("7".into(), vec![]).await.unwrap();
+    bridge.complete_desktop_preload(7, "500".into(), first.attempt, false).await.unwrap();
+    bridge.complete_desktop_preload(7, "500".into(), first.attempt, true).await.unwrap();
+    assert_eq!(pending(), 1);
+    bridge.complete_desktop_preload(7, "500".into(), second.attempt, true).await.unwrap();
+    assert_eq!(pending(), 0);
+}
+
 /// A playlist puts the clip it prepared on screen before the assignment is committed, so the
 /// preparation has to say whether that clip may be heard.
 #[tokio::test]

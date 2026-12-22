@@ -232,6 +232,47 @@ fn a_written_array_input_keeps_its_array_suffix_in_the_copy() {
 }
 
 #[test]
+fn fragment_position_uses_the_pixel_input_and_leaves_vertex_position_alone() {
+    let v = "attribute vec3 a_Position; void main() { gl_Position = vec4(a_Position, 1.0); }";
+    let f = "varying vec4 gl_Position;
+             vec2 pixel() { return gl_Position.xy; }
+             void main() { gl_FragColor = vec4(pixel(), gl_FragCoord.zw); }";
+    let both = compile_program(v, f);
+    assert!(both.program.layout.varyings.is_empty());
+    assert!(both.program.vertex.unwrap().text.contains("gl_Position = vec4(a_Position, 1.0)"));
+    let text = both.program.fragment.unwrap().text;
+    assert!(!text.contains("gl_Position"), "{text}");
+    assert_eq!(count(&both.fragment.msl, "[[position]]"), 1, "{}", both.fragment.msl);
+}
+
+#[test]
+fn fragment_position_is_writable_without_modifying_the_pixel_input() {
+    let f = "out vec4 color;
+             void offset() { gl_Position.x += 1.0; }
+             void main() { offset(); color = gl_Position - gl_FragCoord; }";
+    let text = frag(f);
+    assert!(text.contains("_we_FragPosition = gl_FragCoord;"), "{text}");
+    assert!(text.contains("_we_FragPosition.x += 1.0;"), "{text}");
+    compile_frag(f);
+}
+
+#[test]
+fn a_shadowed_fragment_position_does_not_add_a_pixel_input() {
+    let f = "vec4 shade(vec4 gl_Position) { return gl_Position; }
+             void main() { gl_FragColor = shade(CAST4(1.0)); }";
+    assert!(!compile_frag(f).msl.contains("[[position]]"));
+}
+
+#[test]
+fn a_global_fragment_position_keeps_its_declared_value() {
+    let f = "vec4 gl_Position = vec4(0.25, 0.5, 0.75, 1.0);
+             void main() { gl_FragColor = gl_Position; }";
+    let text = frag(f);
+    assert!(text.contains("_we_FragColor = gl_Position;"), "{text}");
+    assert!(!compile_frag(f).msl.contains("[[position]]"));
+}
+
+#[test]
 fn the_fragment_colour_output_exists_only_when_referenced() {
     let t = frag("varying vec4 v;\nvoid main() { gl_FragColor = v; }");
     assert!(t.contains("layout(location = 0) out vec4 _we_FragColor;") && t.contains("_we_FragColor = v;") && !t.contains("gl_FragColor"), "{t}");

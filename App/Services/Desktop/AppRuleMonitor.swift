@@ -53,7 +53,14 @@ final class AppRuleMonitor {
     var onChange: (@MainActor () -> Void)?
     var onWallpaperSwitchChange: (@MainActor () -> Void)?
     private(set) var actions: Set<AppRuleAction> = []
+    /// Withdrawing the desktop suspends rendering, but unlike a Pause rule it still
+    /// allows one timed playlist change behind the other app's windows.
+    private var hidesDesktopForScreenTime = false
     private(set) var wallpaperSwitches: [AppWallpaperSwitch] = []
+
+    func shouldHideWindowsForScreenTime(whilePaused paused: Bool) -> Bool {
+        hidesDesktopForScreenTime || (paused && preferences.hidesWindowsForScreenTime)
+    }
 
     /// Highest-priority active app-driven wallpaper switch for `display`: frontmost rules beat
     /// background running rules, display-specific rules beat global rules, and later rules in the
@@ -239,15 +246,14 @@ final class AppRuleMonitor {
         }
         // No app in front (a moment between activations) is not another app, nor is one
         // left in front with every window minimized or closed.
+        var hideDesktop = false
         if let frontmost, !desktopBundleIDs.contains(frontmost), !frontmostIsWindowless {
             if let action = preferences.otherAppInFrontAction.ruleAction(onBattery: onBattery()) {
                 next.insert(action)
             }
-            if preferences.hidesWindowsForScreenTime {
-                next.insert(.pause)
-            }
+            hideDesktop = preferences.hidesWindowsForScreenTime
         }
-        publish(next, wallpaperSwitches: nextSwitches)
+        publish(next, wallpaperSwitches: nextSwitches, hideDesktop: hideDesktop)
     }
 
     /// Whether the process has a window on screen in the current Space at a level where people
@@ -270,11 +276,13 @@ final class AppRuleMonitor {
         }
     }
 
-    private func publish(_ next: Set<AppRuleAction>, wallpaperSwitches nextSwitches: [AppWallpaperSwitch]) {
-        let actionsChanged = next != actions
+    private func publish(_ next: Set<AppRuleAction>, wallpaperSwitches nextSwitches: [AppWallpaperSwitch],
+                         hideDesktop: Bool = false) {
+        let actionsChanged = next != actions || hidesDesktopForScreenTime != hideDesktop
         let switchesChanged = nextSwitches != wallpaperSwitches
         if actionsChanged {
             actions = next
+            hidesDesktopForScreenTime = hideDesktop
             onChange?()
         }
         if switchesChanged {

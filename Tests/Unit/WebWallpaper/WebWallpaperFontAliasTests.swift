@@ -96,6 +96,68 @@ final class WebWallpaperFontAliasTests: XCTestCase {
       result["hidden"] as? Bool, true, "the guard must not show up when a page lists its globals")
   }
 
+  func testChineseCanvasStackDrawsDistinctKanaAlongsideHan() async throws {
+    let view = try await load("""
+      <!doctype html><html lang="zh-CN"><head><style>
+      @font-face { font-family: ExpectedKana; src: local("HiraginoSans-W6"); font-weight: 700; }
+      @font-face { font-family: ExpectedHan; src: local("PingFangSC-Semibold"); font-weight: 700; }
+      </style></head><body></body></html>
+      """)
+    let result = try await evaluate(
+      view,
+      """
+      const stack = '700 11px "Consolas", "Microsoft YaHei UI", sans-serif';
+      const label = kana => draw(stack, 'CV. 北大路' + kana + '   //   FILE 02');
+      return {
+        referenceFaces: has("ExpectedKana", "mmmlli 0123") && has("ExpectedHan", "mmmlli 0123"),
+        kana: differ(label("ゆき"), label("きゆ")),
+        katakana: differ(label("ユキ"), label("キユ")),
+        halfWidth: differ(label("ﾕｷ"), label("ｷﾕ")),
+        hiraFace: differ(draw(stack, "ゆき"), draw('700 11px Consolas, ExpectedKana', "ゆき")),
+        han: differ(draw(stack, "北大路"), draw('700 11px Consolas, ExpectedHan', "北大路")),
+        regular: differ(draw('11px Consolas, SimHei', "ゆき"), draw('11px Consolas, SimHei', "きゆ")),
+      };
+      """)
+    XCTAssertGreaterThan(try XCTUnwrap(result["kana"] as? Int), 0)
+    XCTAssertGreaterThan(try XCTUnwrap(result["katakana"] as? Int), 0)
+    XCTAssertGreaterThan(try XCTUnwrap(result["halfWidth"] as? Int), 0)
+    XCTAssertGreaterThan(try XCTUnwrap(result["regular"] as? Int), 0)
+    guard result["referenceFaces"] as? Bool == true else { throw XCTSkip("Reference faces unavailable") }
+    XCTAssertEqual(result["hiraFace"] as? Int, 0)
+    XCTAssertEqual(result["han"] as? Int, 0)
+  }
+
+  /// WebKit can substitute a local family even for the Latin text in a font probe.
+  /// The substitute still needs a kana face in both kinds of canvas.
+  func testSubstitutedWindowsFamiliesDrawKanaInBothCanvasContexts() async throws {
+    let view = try await load("<!doctype html><html lang='zh-CN'><body></body></html>")
+    let result = try await evaluate(
+      view,
+      """
+      const canvases = [document.createElement("canvas")];
+      if (typeof OffscreenCanvas === "function") canvases.push(new OffscreenCanvas(128, 64));
+      const missing = [];
+      for (const canvas of canvases) {
+        canvas.width = 128; canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        const pixels = text => {
+          ctx.clearRect(0, 0, 128, 64);
+          ctx.fillText(text, 4, 36);
+          return ctx.getImageData(0, 0, 128, 64).data;
+        };
+        for (const family of ["Microsoft JhengHei", "SimSun", "宋体"]) {
+          ctx.font = '24px Consolas, "' + family + '", sans-serif';
+          for (const text of ["ゆき", "ﾕｷ"]) {
+            const a = pixels(text), b = pixels(text[1] + text[0]);
+            if (!a.some((v, i) => v !== b[i])) missing.push([canvas.constructor.name, family, text].join(" "));
+          }
+        }
+      }
+      return { missing };
+      """)
+    XCTAssertEqual(result["missing"] as? [String], [])
+  }
+
   /// SimHei is a Han font: its Latin stays on the page's next family, as on Windows.
   func testAFamilyStockWindowsLacksLeavesLatinToTheNextFamily() async throws {
     let view = try await load(page)
@@ -259,6 +321,6 @@ final class WebWallpaperFontAliasTests: XCTestCase {
     let simHei = WebWallpaperFontAliases.aliases.first { $0.families.contains("SimHei") }
     XCTAssertEqual(simHei?.unicodeRange, WebWallpaperFontAliases.cjkRange)
     let yaHei = WebWallpaperFontAliases.aliases.first { $0.families.contains("Microsoft YaHei") }
-    XCTAssertNil(yaHei?.unicodeRange)
+    XCTAssertEqual(yaHei?.unicodeRange, WebWallpaperFontAliases.nonKanaRange)
   }
 }

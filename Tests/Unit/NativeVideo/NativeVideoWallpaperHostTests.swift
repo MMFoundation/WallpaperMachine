@@ -30,6 +30,20 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         return (playing, next)
     }
 
+    func testPendingManualChoicePreventsAnEarlyPlaylistHandoff() async throws {
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let (playing, next) = try await prepareNextClip(host)
+        host.mayShowNext = { _ in false }
+        var notified = false
+        XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { notified = $0 })
+        playing.startOver()
+        XCTAssertTrue(notified)
+        XCTAssertFalse(host.showsNext("301", on: 7))
+        XCTAssertFalse(next.isPlaying)
+        XCTAssertTrue(next.muted)
+    }
+
     func testThePreparedClipTakesOverAtTheEndAndBecomesTheLiveOne() async throws {
         let recorder = Recorder()
         let host = makeHost(wallpapers: [], recorder: recorder)
@@ -105,6 +119,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertFalse(next.isPlaying, "a clip without a picture would show black")
         XCTAssertFalse(host.showsNext("301", on: 7))
         next.isReadyForDisplay = true
+        next.onReadyForDisplay?()
         host.setPresentationSuspended(true, forDisplay: 7)
         XCTAssertNotNil(host.watchClipEnd(displayID: 7, wallpaperID: "300") { _ in })
         playing.startOver()
@@ -226,6 +241,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         let opened = Task { await host.nextHasPicture("301", on: 7) }
         for _ in 0..<50 { await Task.yield() }
         next.isReadyForDisplay = true
+        next.onReadyForDisplay?()
         let hasPicture = await opened.value
         XCTAssertTrue(hasPicture)
         let atOnce = await host.nextHasPicture("301", on: 7)
@@ -271,6 +287,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertNil(answer, "neither the change, the cancellation nor the limit of a preparation is an answer")
         next.isReadyForDisplay = true
+        next.onReadyForDisplay?()
         await opened.value
         XCTAssertEqual(answer, true)
     }

@@ -288,7 +288,7 @@ pub struct SetDisplayParkedWallpapers {
 }
 
 pub struct PreloadDesktopWallpaper { pub display_id: u32, pub wallpaper_id: String }
-pub struct CompleteDesktopPreload { pub display_id: u32, pub wallpaper_id: String, pub succeeded: bool }
+pub struct CompleteDesktopPreload { pub display_id: u32, pub wallpaper_id: String, pub attempt: u64, pub succeeded: bool }
 
 pub struct SetAudioSuppressed {
     pub suppressed: bool,

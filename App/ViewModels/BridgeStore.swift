@@ -1300,6 +1300,19 @@ final class BridgeStore {
         apply(bundle)
     }
 
+    /// Apply only the login fields, leaving other settings and any newer toggle intact.
+    func refreshLoginItemAsync() async throws {
+        let previous = settingsSnapshot
+        let current = try await bridge.settingsSnapshot()
+        guard !Task.isCancelled,
+              settingsSnapshot.launchAtLoginEnabled == previous.launchAtLoginEnabled,
+              settingsSnapshot.launchAtLoginNeedsApproval == previous.launchAtLoginNeedsApproval,
+              settingsSnapshot.launchAtLoginAvailable == previous.launchAtLoginAvailable else { return }
+        settingsSnapshot.launchAtLoginEnabled = current.launchAtLoginEnabled
+        settingsSnapshot.launchAtLoginNeedsApproval = current.launchAtLoginNeedsApproval
+        settingsSnapshot.launchAtLoginAvailable = current.launchAtLoginAvailable
+    }
+
     func setLaunchAtLoginAsync(enabled: Bool) async throws {
         let bundle = try await bridge.setLaunchAtLogin(enabled: enabled)
         apply(bundle)
@@ -1653,16 +1666,16 @@ final class BridgeStore {
 
     func preloadDesktopWallpaperAsync(displayID: UInt32, wallpaperID: String) async throws -> BridgeDesktopPreload {
         let wallpaperID = canonicalWallpaperID(wallpaperID)
-        var result = BridgeDesktopPreload(web: nil, video: nil)
+        var result = BridgeDesktopPreload(attempt: 0, web: nil, video: nil)
         try await updatePlaybackEnvironment {
             result = try await bridge.preloadDesktopWallpaper(displayId: displayID, wallpaperId: wallpaperID)
         }
         return result
     }
 
-    func completeDesktopPreloadAsync(displayID: UInt32, wallpaperID: String, succeeded: Bool) async throws {
+    func completeDesktopPreloadAsync(displayID: UInt32, wallpaperID: String, attempt: UInt64, succeeded: Bool) async throws {
         let wallpaperID = canonicalWallpaperID(wallpaperID)
-        try await bridge.completeDesktopPreload(displayId: displayID, wallpaperId: wallpaperID, succeeded: succeeded)
+        try await bridge.completeDesktopPreload(displayId: displayID, wallpaperId: wallpaperID, attempt: attempt, succeeded: succeeded)
     }
 
     /// The window of every open scene wallpaper, live and kept paused, read without a round trip.

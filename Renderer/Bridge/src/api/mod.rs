@@ -1961,8 +1961,8 @@ impl WallpaperBridge {
         self.actor.ask(crate::actor::messages::PreloadDesktopWallpaper { display_id, wallpaper_id }).await
     }
 
-    pub async fn complete_desktop_preload(&self, display_id: u32, wallpaper_id: String, succeeded: bool) -> Result<(), BridgeError> {
-        self.actor.ask(crate::actor::messages::CompleteDesktopPreload { display_id, wallpaper_id, succeeded }).await
+    pub async fn complete_desktop_preload(&self, display_id: u32, wallpaper_id: String, attempt: u64, succeeded: bool) -> Result<(), BridgeError> {
+        self.actor.ask(crate::actor::messages::CompleteDesktopPreload { display_id, wallpaper_id, attempt, succeeded }).await
     }
 
     /// The window of every open scene wallpaper, live and parked, so the host

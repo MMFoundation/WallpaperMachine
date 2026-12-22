@@ -644,6 +644,84 @@ TEST(MdlSkeleton, TruncatedMorphAnimationCurveDropsAnimationWithoutLosingSkeleto
     EXPECT_TRUE(p.mdl.puppet->anims.empty());
 }
 
+TEST(MdlSkeleton, Version26PuppetKeepsConsecutiveVersionSevenAnimationsAndWorldBinds) {
+    MeshSpec mesh;
+    mesh.flag = kSkinned | kNormal | kTangent;
+    mesh.extras = 1;
+    mesh.payload = true;
+    mesh.parts = { { 1, 0, 3 } };
+    auto f = mdlFile(26, { mesh }, kSkinned);
+    f.fill(8, 0);
+    writeSkeleton(f, 4, { { "root", kNone }, { "child", 0 }, { "tip", 1 } });
+
+    const auto animations = beginBlock(f, "MDLA", 7);
+    f.u32(2);
+    for (int id : { 11, 22 }) {
+        f.i32(id).u32(0).cstr("move").cstr("loop").f32(1).i32(1).u32(4).u32(3);
+        for (int bone = 0; bone < 3; ++bone) {
+            f.u32(0).u32(72);
+            for (int frame : { 0, 1 }) {
+                f.f32(bone == 0 ? static_cast<float>(id * frame) : 0).f32(0).f32(0);
+                f.f32(0).f32(0).f32(0).f32(1).f32(1).f32(1);
+            }
+        }
+        f.u32(0).u8(0).u8(0); // no texture, alpha or morph channels
+        f.fill(24, 0).u8(0);   // bounds, no scalar curves
+        f.u32(0).u32(0);       // no events, empty version 7 extension
+    }
+    f.fill(12, 0);
+    endBlock(f, animations);
+    const auto extra = beginBlock(f, "MDLE", 2);
+    f.u32(192).matrix(0, 0, 0).matrix(1, 2, 3).matrix(4, 5, 6);
+    endBlock(f, extra);
+    f.u8(0);
+
+    const auto p = parse(f);
+    ASSERT_TRUE(p.ok);
+    EXPECT_EQ(p.mdl.mdlv, 26);
+    ASSERT_EQ(p.mdl.meshes.size(), 1u);
+    EXPECT_EQ(p.mesh().part_uv2.size(), 3u);
+    EXPECT_EQ(p.mesh().parts.size(), 1u);
+    ASSERT_NE(p.mdl.puppet, nullptr);
+    EXPECT_EQ(p.mdl.mdla, 7);
+    const auto& puppet = *p.mdl.puppet;
+    ASSERT_EQ(puppet.bones.size(), 3u);
+    EXPECT_TRUE(puppet.bones[2].has_file_world_bind);
+    EXPECT_FLOAT_EQ(puppet.bones[2].file_world_bind.translation().z(), 6.0f);
+    ASSERT_EQ(puppet.anims.size(), 2u);
+    EXPECT_EQ(puppet.anims[0].id, 11);
+    EXPECT_EQ(puppet.anims[1].id, 22);
+    EXPECT_FALSE(p.logged(kInfo, "do not end"));
+    WPPuppetLayer layer(p.mdl.puppet);
+    WPPuppetLayer::AnimationLayer stack[] { { .id = 22 } };
+    layer.prepared(stack);
+    ASSERT_EQ(layer.genFrame(0).size(), 3u);
+    EXPECT_FLOAT_EQ(layer.genFrame(0.5)[0].translation().x(), 11.0f);
+}
+
+TEST(MdlSkeleton, ARejectedVersionSevenExtensionCannotConsumeTheNextBlock) {
+    for (bool truncated : { true, false }) {
+        SCOPED_TRACE(truncated);
+        auto f = withSkeleton(4, one());
+        const auto animations = beginBlock(f, "MDLA", 7);
+        f.u32(1);
+        writeAnim6(f, { .id = 1 });
+        if (truncated) f.fill(3, 0);
+        else f.u32(1);
+        endBlock(f, animations);
+        const auto extra = beginBlock(f, "MDLE", 2);
+        f.u32(64).matrix(1, 2, 3);
+        endBlock(f, extra);
+        const auto p = parse(f);
+        ASSERT_TRUE(p.ok);
+        ASSERT_NE(p.mdl.puppet, nullptr);
+        EXPECT_TRUE(p.mdl.puppet->anims.empty());
+        EXPECT_TRUE(p.logged(kError, truncated ? "extension is cut short" : "extension is not supported"));
+        ASSERT_EQ(p.mdl.puppet->bones.size(), 1u);
+        EXPECT_TRUE(p.mdl.puppet->bones[0].has_file_world_bind);
+    }
+}
+
 TEST(MdlSkeleton, AnimationBlockVersionSixParsesFully) {
     const Bytes f = withAnimBlock(one(), [](Bytes& b) {
         b.u32(2);

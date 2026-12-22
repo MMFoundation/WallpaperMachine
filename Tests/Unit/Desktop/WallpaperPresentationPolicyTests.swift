@@ -60,6 +60,7 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
     private func makePolicy(
         _ probe: PolicyProbe,
         settle: Duration = .milliseconds(20),
+        displaysAsleepProbe: (@MainActor () -> Bool)? = nil,
         counters: RuntimeCounters? = nil
     ) -> WallpaperPresentationPolicy {
         WallpaperPresentationPolicy(
@@ -71,6 +72,7 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
                 probe.lockReads += 1
                 return .init(locked: probe.sessionLocked, onConsole: probe.onConsole)
             },
+            displaysAsleepProbe: displaysAsleepProbe,
             desktopCoveredAction: { probe.coveredAction },
             coveredDisplays: { probe.covered },
             nonDesktopDisplays: { probe.nonDesktop },
@@ -200,6 +202,47 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         probe.sessionLocked = false
         lockCenter.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
         XCTAssertEqual(probe.applied, [true, false])
+    }
+
+    func testUnlockWithAwakeExternalDisplaysAfterMissingTheScreenWake() async {
+        let probe = PolicyProbe()
+        var asleep = false
+        let policy = makePolicy(probe, settle: .zero, displaysAsleepProbe: { asleep })
+        let resumed = expectation(description: "An external display woke after unlock")
+        policy.onResumed = { resumed.fulfill() }
+        policy.start()
+        defer { policy.stop() }
+        probe.sessionLocked = true
+        lockCenter.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        asleep = true
+        workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        probe.surfaces = [.init(displayID: 2, isVisible: false), .init(displayID: 3, isVisible: false)]
+        windowCenter.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        probe.sessionLocked = false
+        lockCenter.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        XCTAssertTrue(policy.desktopWindowsHidden, "the external displays have not yet woken")
+        asleep = false
+        await fulfillment(of: [resumed], timeout: 2)
+        XCTAssertEqual(policy.globalPresentation, .running)
+        XCTAssertFalse(policy.desktopWindowsHidden)
+        XCTAssertEqual(policy.suspendedDisplayIDs, [2, 3])
+        XCTAssertEqual(probe.applied, [true, false])
+    }
+
+    func testANewSleepCancelsTheLateWakeCheck() async throws {
+        let probe = PolicyProbe()
+        var reads = 0
+        let policy = makePolicy(probe, displaysAsleepProbe: { reads += 1; return true })
+        policy.start()
+        defer { policy.stop() }
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        let readsAtSleep = reads
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(reads, readsAtSleep)
+        XCTAssertTrue(policy.desktopWindowsHidden)
+        XCTAssertNil(policy.isOutOfSight(displayID: 1))
     }
 
     func testSwitchingUsersAsksForTheLockStateAgain() {

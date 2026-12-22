@@ -1102,6 +1102,7 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
     func testHideWindowsForScreenTimeWithdrawsOnGlobalPauseOrStopAndRestoresImmediately() {
         let probe = CompositionProbe()
         var hidesForScreenTime = false
+        var anotherAppInFront = false
         var hiddenCalls: [Bool] = []
         let policy = WallpaperPresentationPolicy(
             workspaceCenter: workspaceCenter,
@@ -1110,8 +1111,10 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
             surfaces: { probe.surfaces },
             sessionState: { .init(locked: probe.sessionLocked) },
             displaySleepAction: { probe.sleepAction },
-            hidesWindowsForScreenTime: { hidesForScreenTime },
+            hidesWindowsForScreenTime: { paused in hidesForScreenTime && (paused || anotherAppInFront) },
             appRuleActions: { probe.rules },
+            otherAudioActive: { probe.otherAudio },
+            otherAudioAction: { probe.otherAudioAction },
             occlusionSettleDelay: .zero,
             applyGlobal: { presentation, completion in
                 probe.presentations.append(presentation)
@@ -1138,9 +1141,31 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
         XCTAssertTrue(policy.desktopWindowsHidden)
         XCTAssertEqual(hiddenCalls, [true])
 
-        // Returning to the desktop restores desktop windows and resumes presentation.
+        // Removing an explicit pause allows a hidden change, even though the bridge
+        // stays suspended throughout. An additional audio pause must hold it again.
+        var rechecks = 0
+        policy.onPlaylistBecameEligible = { rechecks += 1 }
+        anotherAppInFront = true
+        policy.evaluate()
+        XCTAssertNil(policy.isOutOfSight(displayID: 1))
+        XCTAssertEqual(rechecks, 0)
         probe.rules = []
         policy.evaluate()
+        policy.evaluate()
+        XCTAssertEqual(policy.isOutOfSight(displayID: 1), true)
+        XCTAssertEqual(rechecks, 1)
+        probe.otherAudioAction = .pause
+        probe.otherAudio = true
+        policy.evaluate()
+        XCTAssertNil(policy.isOutOfSight(displayID: 1))
+        XCTAssertEqual(probe.presentations, [.suspended])
+        XCTAssertEqual(hiddenCalls, [true])
+
+        // Returning to the desktop restores desktop windows and resumes presentation.
+        anotherAppInFront = false
+        probe.otherAudio = false
+        policy.evaluate()
+        XCTAssertEqual(policy.isOutOfSight(displayID: 1), false)
         XCTAssertEqual(policy.globalPresentation, .running)
         XCTAssertFalse(policy.desktopWindowsHidden)
         XCTAssertEqual(hiddenCalls, [true, false])

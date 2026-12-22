@@ -157,12 +157,15 @@ rule or a Focus paused every wallpaper, the screen is locked or the displays sle
 waits, and happens once when it can play again; missed intervals are not caught up one by one.
 
 A display that is only out of sight (windows cover it, a full-screen app or a hidden
-Space is in front of it, or it is not the one in use; see
+Space is in front of it, Screen Time hides the desktop while another app is in
+front, or it is not the one in use; see
 [Playback](performance.md#playback)) is not waited for: its change happens behind
 the windows, so the desktop already shows the new wallpaper when you come back to it,
 instead of switching in front of you. It changes once while it stays out of sight, so
-a long full-screen session does not load a wallpaper every interval; when it shows
-again, the next change is a whole interval later rather than at once. A saved
+a long full-screen session does not load a wallpaper every interval. If the timer
+expired during a lock, unlocking can make that one change while Screen Time keeps
+the windows hidden and rendering suspended. A separate Pause or Stop rule still
+holds the change. Showing the desktop again starts a full interval. A saved
 playlist chosen meanwhile still applies at once, and an edited one may change it
 again. Only a successful switch counts as that out-of-sight change: if playback
 pauses before selection, the due change waits until playback can resume, even if
@@ -321,7 +324,9 @@ front and heard at once, and the change that follows takes that window over; if 
 is taken away after two seconds. When the sound of the one before it, or of every wallpaper,
 changed after it was prepared (a mute, another volume), it stays silent until that change. A clip that ends while the file of the
 next one is still being read waits for that read. The load of a prepared video stays in the crash
-journal until it has its picture. Adding or removing wallpapers meanwhile chooses
+journal until it has its picture. Each preparation owns a distinct load ticket, even when a
+Space starts preparing the same video. An active display command takes precedence over
+showing the next video early. Adding or removing wallpapers meanwhile chooses
 again: in order, what comes next now; shuffled, only when the video drawn is no longer a member.
 The cost is one more open video per display. Nothing is prepared for a
 display that is paused or out of sight, under memory pressure, for a picture that spans displays,

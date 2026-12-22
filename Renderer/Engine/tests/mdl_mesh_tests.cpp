@@ -1,4 +1,4 @@
-// Mesh records of .mdl models (versions 4 and 13 to 23) and the geometry generated from them.
+// Mesh records of .mdl models (versions 4, 13 to 23 and 26) and the geometry generated from them.
 #include <gtest/gtest.h>
 
 #include "mdl_fixtures.hpp"
@@ -10,7 +10,7 @@ using namespace mdltest;
 namespace
 {
 
-constexpr int kVersions[] = { 13, 14, 16, 17, 20, 21, 23 };
+constexpr int kVersions[] = { 13, 14, 16, 17, 20, 21, 23, 26 };
 
 // Version 16 surface mesh used by the truncation rows.
 Bytes surfaceFile(int version) {
@@ -836,7 +836,7 @@ TEST(MdlGeometry, MaskedPartsDrawRightAfterTheirHighestMaskSourceInPartOrder) {
 TEST(MdlMesh, UnsupportedStampsAreRejectedWithTheirReason) {
     MeshSpec m;
     m.flag = kSkinned;
-    for (int version : { 12, 24, 0 }) {
+    for (int version : { 0, 12, 24, 25, 27 }) {
         SCOPED_TRACE("version " + std::to_string(version));
         const auto p = parse(mdlFile(version, { m }));
         EXPECT_FALSE(p.ok);

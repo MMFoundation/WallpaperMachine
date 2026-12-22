@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var controlPanelWindow: NSWindow?
     private var controlPanelInFullScreenTransition = false
     private let activationGate = RegularActivationGate()
+    private var panelPresentation = ControlPanelPresentation()
     private var previewWindow: WallpaperPreviewWindowController?
     /// The window that introduces a feature once after an update (`FeatureIntroductionStore`).
     private var featureIntroWindow: NSWindow?
@@ -78,14 +79,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) var nativeVideoHost: NativeVideoWallpaperHost?
     /// The opening of each display's next playlist video, by settings row.
     private var nextVideoTasks: [String: Task<Void, Never>] = [:]
-    /// The latest preparation of each video on each display. The bridge keeps one load record for
-    /// the two, so only the latest one may close it.
-    private var nextVideoLoads: [NextVideoLoad: UInt64] = [:]
-    private var nextVideoSerial: UInt64 = 0
-    private struct NextVideoLoad: Hashable {
-        let display: UInt32
-        let wallpaper: String
-    }
     private var wallpaperHosts: WallpaperHosts {
         WallpaperHosts(web: webWallpaperHost, native: nativeVideoHost, stillImageSpan: stillImageSpanHost)
     }
@@ -95,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var windowAuditor: WallpaperWindowAuditor?
     /// Settings › Desktop & Lock Screen › Hide the notch.
     private var notchMask: NotchMaskController?
+    private let desktopClickReveal = DesktopClickRevealMonitor()
     /// Settings › Desktop Widgets: the clocks, dates and other widgets drawn on the desktop.
     private var desktopWidgets: DesktopWidgetController?
     /// Temporarily hides desktop widgets via automation/Presentation Mode without editing individual widget settings.
@@ -341,11 +335,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let notchMask = NotchMaskController()
         self.notchMask = notchMask
         notchMask.start()
+        startDesktopMonitoring(spaces: .shared)
         // Keeps no window and no timer until a widget is added.
         let desktopWidgets = DesktopWidgetController()
         self.desktopWidgets = desktopWidgets
         desktopWidgets.pruneUnusedImagesOnLaunch()
         desktopWidgets.start()
+    }
+
+    /// The menu can hide icons even when the library drive is missing. Read the current
+    /// Space before accepting any clicks and keep tracking it while the drive is away.
+    func startDesktopMonitoring(spaces: WallpaperSpaceMonitor) {
+        guard desktopSpaces == nil else { return }
+        desktopSpaces = spaces
+        spaces.start()
+        desktopClickReveal.start(spaces: spaces)
+    }
+
+    func stopDesktopMonitoring() {
+        desktopClickReveal.stop()
+        desktopSpaces?.stop()
+        desktopSpaces = nil
+    }
+
+    private func startNativeVideoHost(
+        store: BridgeStore, hold: WallpaperSwitchHold, lockScreen: LockScreenWallpaperService?
+    ) {
+        // Plays every plain video. The bridge returns nothing for a library
+        // with no video wallpaper assigned, so this host opens no window and
+        // starts no player then.
+        let nativeVideo = NativeVideoWallpaperHost(bridge: store.bridge, switchHold: hold)
+        nativeVideoHost = nativeVideo
+        nativeVideo.mayShowNext = { [weak store] physical in
+            guard let store, let display = store.settingsSnapshot.displays.first(where: {
+                ResolvedDisplayTitles.liveDisplayID($0.displayId, title: $0.title) == physical
+            }) else { return false }
+            return !store.commands.isActive(slot: BridgeStore.activationSlot(displayId: display.displayId))
+        }
+        nativeVideo.onStateChanged = { [weak self, weak store] state in
+            store?.receiveHostState(state)
+            // A playlist that changes when videos finish can watch this clip from now on.
+            if state.phase == .ready { self?.playlistScheduler?.evaluate() }
+        }
+        nativeVideo.onError = { [weak self] message in
+            self?.lastError = WallpaperActionError(message: message)
+            self?.rebuildMenu()
+        }
+        nativeVideo.onSurfacesChanged = { [weak self, weak lockScreen] in
+            guard let self, !self.shutdownInProgress else { return }
+            self.presentationPolicy?.evaluate()
+            self.observeWallpaperSettling()
+            self.windowAuditor?.windowsMayHaveChanged()
+            self.spacePinning?.update()
+            guard lockScreen?.claimsDesktopPicture != true else { return }
+            // The host opens and closes its windows after the snapshot that asked for posters,
+            // once it has read the clip: the window that opened is asked for one, and a display
+            // left without a window gets its own picture back.
+            do { try self.startDesktopWallpaperSync(.surfacesChanged) } catch {
+                AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
+            }
+        }
+        nativeVideo.start()
+    }
+
+    private func startMemoryPressureMonitor(store: BridgeStore) -> MemoryPressureMonitor {
+        // Records the system's memory-pressure events beside the app's footprint;
+        // it never unloads or pauses anything.
+        let pressure = MemoryPressureMonitor(presentingScenes: { [weak store] in
+            MemoryPressureMonitor.presentingSceneCount(store?.settingsSnapshot.sceneUpdateModes ?? [])
+        }, report: { [weak self] report in
+            if report.isWarning { AppLog.warn(report.message) } else { AppLog.info(report.message) }
+            self?.telemetry?.recordPressure(report)
+        })
+        // The wallpapers kept paused for other desktops are let go while pressure lasts.
+        pressure.onPressureChanged = { [weak self] in
+            self?.spaceParking?.setUnderPressure($0)
+            if $0 { self?.releaseNextVideos() }
+        }
+        memoryPressureMonitor = pressure
+        pressure.start()
+        return pressure
     }
 
     /// Starts every service that works over the opened library, then loads it: at launch, and
@@ -566,35 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
             webHost.start()
-            // Plays every plain video. The bridge returns nothing for a library
-            // with no video wallpaper assigned, so this host opens no window and
-            // starts no player then.
-            let nativeVideo = NativeVideoWallpaperHost(bridge: store.bridge, switchHold: hold)
-            nativeVideoHost = nativeVideo
-            nativeVideo.onStateChanged = { [weak self, weak store] state in
-                store?.receiveHostState(state)
-                // A playlist that changes when videos finish can watch this clip from now on.
-                if state.phase == .ready { self?.playlistScheduler?.evaluate() }
-            }
-            nativeVideo.onError = { [weak self] message in
-                self?.lastError = WallpaperActionError(message: message)
-                self?.rebuildMenu()
-            }
-            nativeVideo.onSurfacesChanged = { [weak self, weak lockScreen] in
-                guard let self, !self.shutdownInProgress else { return }
-                self.presentationPolicy?.evaluate()
-                self.observeWallpaperSettling()
-                self.windowAuditor?.windowsMayHaveChanged()
-                self.spacePinning?.update()
-                guard lockScreen?.claimsDesktopPicture != true else { return }
-                // The host opens and closes its windows after the snapshot that asked for posters,
-                // once it has read the clip: the window that opened is asked for one, and a display
-                // left without a window gets its own picture back.
-                do { try self.startDesktopWallpaperSync(.surfacesChanged) } catch {
-                    AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
-                }
-            }
-            nativeVideo.start()
+            startNativeVideoHost(store: store, hold: hold, lockScreen: lockScreen)
             store.onSnapshotApplied = { [weak self, weak lockScreen, weak store] in
                 guard let self, !self.shutdownInProgress else { return }
                 if let store { self.recordSceneDrawVerdicts(store) }
@@ -675,15 +716,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                 }
             }
-            // Seed the Space snapshot before presentation first evaluates, including a launch
-            // from a full-screen Space. Later topology changes re-evaluate the policy themselves.
-            let spaces = WallpaperSpaceMonitor.shared
-            desktopSpaces = spaces
-            spaces.start()
             let policy = WallpaperPresentationPolicy(
                 displaysAsleepProbe: { DisplayPowerProbe.system.displaysAsleep(for: nil) },
                 displaySleepAction: { preferences.displaySleepAction },
-                hidesWindowsForScreenTime: { preferences.hidesWindowsForScreenTime },
+                hidesWindowsForScreenTime: { appRules.shouldHideWindowsForScreenTime(whilePaused: $0) },
                 // Low Power Mode, a hot Mac and a Focus filter act exactly as app rules do, and so
                 // does the library's drive going away, as a Stop.
                 appRuleActions: { [weak self] in
@@ -921,6 +957,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self, !self.shutdownInProgress else { return }
                 self.playlistScheduler?.noteUnlock()
             }
+            policy.onPlaylistBecameEligible = { [weak self] in
+                guard let self, !self.shutdownInProgress else { return }
+                self.playlistScheduler?.evaluate()
+            }
             policy.onAttendanceChanged = { [weak self, weak policy] in
                 guard let self, let policy else { return }
                 self.attendanceChanged(unattended: policy.isUnattended)
@@ -928,21 +968,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // The policy started above, so a session locked at launch is already known.
             menuBarEnergy.setUnattended(policy.isUnattended)
             store.syncUsage()
-            // Records the system's memory-pressure events beside the app's footprint;
-            // it never unloads or pauses anything.
-            let pressure = MemoryPressureMonitor(presentingScenes: { [weak store] in
-                MemoryPressureMonitor.presentingSceneCount(store?.settingsSnapshot.sceneUpdateModes ?? [])
-            }, report: { [weak self] report in
-                if report.isWarning { AppLog.warn(report.message) } else { AppLog.info(report.message) }
-                self?.telemetry?.recordPressure(report)
-            })
-            // The wallpapers kept paused for other desktops are let go while pressure lasts.
-            pressure.onPressureChanged = { [weak self] in
-                self?.spaceParking?.setUnderPressure($0)
-                if $0 { self?.releaseNextVideos() }
-            }
-            memoryPressureMonitor = pressure
-            pressure.start()
+            let pressure = startMemoryPressureMonitor(store: store)
             // A plug or unplug during sleep may never be reported. On wake the bridge reads
             // the source again; so do the power source monitor (it refreshes the hosts'
             // snapshot when the source differs from the one it last reported) and the
@@ -969,7 +995,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.rebuildMenu()
             }
             presentationMode = presentation
-            startAutomaticWallpapers(store: store, playlists: playlists, spaces: spaces, pressure: pressure)
+            startAutomaticWallpapers(store: store, playlists: playlists, spaces: .shared, pressure: pressure)
             let statusWriter = AutomationStatusWriter(fileURL: ClientPaths.automationStatusURL)
             automationStatusWriter = statusWriter
             let topologyAutoApplier = DisplayTopologyLayoutAutoApplier(
@@ -1241,30 +1267,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.discardNext(on: physical)
         guard let wallpaper, memoryPressureMonitor?.underPressure != true, spaceParkingPlan()[physical] == nil,
               store.librarySnapshot.wallpapers.first(where: { $0.id == wallpaper })?.kind == .video else { return }
-        nextVideoSerial &+= 1
-        let serial = nextVideoSerial
-        let load = NextVideoLoad(display: physical, wallpaper: wallpaper)
-        nextVideoLoads[load] = serial
         nextVideoTasks[display] = Task { [weak self, weak host] in
-            var hasPicture = false
             do {
                 let content = try await store.preloadDesktopWallpaperAsync(displayID: physical, wallpaperID: wallpaper)
-                // Memory pressure cancels this task; the desktops may keep their own by now.
+                var hasPicture = false
                 if !Task.isCancelled, let video = content.video, self?.spaceParkingPlan()[physical] == nil, let host {
                     await host.prepareNext(video)
                     hasPicture = await host.nextHasPicture(video.wallpaperId, on: physical)
                 }
-            } catch {
-                AppLog.info("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
-            }
-            // The load stays on record until now, so a crash while the clip opens is counted.
-            guard let self, self.nextVideoLoads[load] == serial else { return }
-            self.nextVideoLoads[load] = nil
-            do {
                 try await store.completeDesktopPreloadAsync(
-                    displayID: physical, wallpaperID: wallpaper, succeeded: hasPicture)
+                    displayID: physical, wallpaperID: wallpaper, attempt: content.attempt, succeeded: hasPicture)
+            } catch is CancellationError {
+                // No load started if the activation lane was cancelled.
             } catch {
-                AppLog.warn("playlist: could not close the load journal entry: \(error.localizedDescription)")
+                AppLog.warn("playlist: \(wallpaper) could not be prepared ahead: \(error.localizedDescription)")
             }
         }
     }
@@ -1276,15 +1292,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         nativeVideoHost?.discardEveryNext()
     }
 
-    /// Nil unless wallpapers play, presentation runs and the settings row `display` resolves to a
-    /// display id; otherwise whether that display alone is suspended (covered, behind a
-    /// full-screen app, not the display in use).
+    /// Whether a playing display is merely out of sight. A pause or an unresolved display
+    /// holds scheduled changes until playback can continue.
     private func ownSuspension(ofDisplay display: String, store: BridgeStore) -> Bool? {
         guard store.appSnapshot.playbackState == .playing,
-              let policy = presentationPolicy, policy.globalPresentation == .running,
+              let policy = presentationPolicy,
               let row = store.settingsSnapshot.displays.first(where: { $0.displayId == display }),
               let physical = ResolvedDisplayTitles.liveDisplayID(display, title: row.title) else { return nil }
-        return policy.suspendedDisplayIDs.contains(physical)
+        return policy.isOutOfSight(displayID: physical)
     }
 
     /// Reconciles cached posters and window placement after automatic-selection inputs or results change.
@@ -1549,7 +1564,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         presentUpdateReminderIfNeeded()
         guard !shutdownInProgress, !shutdownComplete, !updates.isPresentingUpdate,
-              let window = controlPanelWindow, !window.isVisible || window.isMiniaturized else { return }
+              let window = controlPanelWindow else { return }
+        let background = ControlPanelLaunch.isBackgroundAutomationReopen(NSAppleEventManager.shared().currentAppleEvent)
+        guard panelPresentation.shouldRestoreOnActivation(
+            background: background, visible: window.isVisible, minimized: window.isMiniaturized
+        ) else { return }
         if ControlPanelQuitLifecycle.needsRecreationToShow(window) {
             showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
             return
@@ -1782,7 +1801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AppAutomation.shared.displayLayouts = nil
         AppAutomation.shared.propertyPresets = nil
         automaticWallpapers?.scheduler.stop()
-        desktopSpaces?.stop()
+        stopDesktopMonitoring()
         playlistScheduler?.stop()
         stopPlaybackMonitoring()
         wallpaperEnergy?.stop()
@@ -1805,6 +1824,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         telemetry = nil
         activeCount?.stop()
         activeCount = nil
+        tearDownWallpaperServices(restoringDesktop: restoringDesktop)
+        updateActivity?.invalidate()
+        updateActivity = nil
+    }
+
+    private func tearDownWallpaperServices(restoringDesktop: Bool) {
         presentationPolicy?.stop()
         presentationPolicy = nil
         windowAuditor?.stop()
@@ -1839,8 +1864,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stillImageSpanHost = nil
         nativeVideoHost?.shutdown()
         nativeVideoHost = nil
-        updateActivity?.invalidate()
-        updateActivity = nil
     }
 
     /// The desktop could not be restored in time or at all, so the app keeps running:
@@ -2096,6 +2119,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// A click on the Dock icon returns to the section the panel last showed. The delegate has
     /// handled the reopen itself, so it answers false and AppKit adds nothing of its own.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let background = ControlPanelLaunch.isBackgroundAutomationReopen(event)
+        guard panelPresentation.shouldOpenOnReopen(background: background) else {
+            // Activation can outlive currentAppleEvent. Never suppress a later unrelated activation.
+            DispatchQueue.main.async { [weak self] in self?.panelPresentation.endReopenTurn() }
+            return false
+        }
         showControlPanel(selection: controlPanelNavigation.selection ?? .wallpaper)
         return false
     }

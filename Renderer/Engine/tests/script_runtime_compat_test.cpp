@@ -1918,7 +1918,7 @@ TEST(ScriptRuntimeCompat, ScriptsLoadedByAnEventStartWithTheFollowingEvent) {
                    "+=1; n.origin=p;";
         };
         int loads = 0;
-        runtime->SetLayerTemplateLoader([&](std::string_view path) {
+        runtime->SetLayerTemplateLoader([&](std::string_view path, bool) {
             ++loads;
             auto source = std::make_shared<SceneNode>();
             auto mesh = std::make_shared<SceneMesh>();
@@ -1965,7 +1965,7 @@ TEST(ScriptRuntimeCompat, LazyTemplateScriptsStartOnTheFollowingTickAndLoadedGeo
     scene.sceneGraph->AppendChild(owner);
     std::shared_ptr<SceneMesh> loaded_mesh;
     int loads = 0;
-    runtime->SetLayerTemplateLoader([&](std::string_view path) {
+    runtime->SetLayerTemplateLoader([&](std::string_view path, bool) {
         ++loads;
         auto source = std::make_shared<SceneNode>();
         loaded_mesh = std::make_shared<SceneMesh>();
@@ -2015,7 +2015,7 @@ TEST(ScriptRuntimeCompat, NestedTemplateAsyncBodiesKeepTheirOwnLayer) {
         runtime->RegisterNode("owner", owner.get());
         runtime->RegisterNode("loaded", loaded.get());
         scene.sceneGraph->AppendChild(owner);
-        runtime->SetLayerTemplateLoader([&](std::string_view path) {
+        runtime->SetLayerTemplateLoader([&](std::string_view path, bool) {
             auto mesh = std::make_shared<SceneMesh>();
             mesh->AddMaterial(SceneMaterial {});
             loaded->AddMesh(mesh);
@@ -2055,7 +2055,7 @@ TEST(ScriptRuntimeCompat, RecursiveTemplateLoadsAreGuardedAndMissingAssetsAreNot
     Scene scene;
     auto runtime = MakeRuntimeWithScene(scene);
     int loads = 0;
-    runtime->SetLayerTemplateLoader([&](std::string_view path) {
+    runtime->SetLayerTemplateLoader([&](std::string_view path, bool) {
         ++loads;
         EXPECT_TRUE(runtime->CreateLayerFromTemplate(path, "").empty());
         if (path == "models/missing.json") return false;
@@ -2091,7 +2091,7 @@ struct WorkshopTemplateScene {
     explicit WorkshopTemplateScene(std::vector<std::string> loadable) {
         scene.sceneGraph->AppendChild(owner);
         runtime->RegisterNode("owner", owner.get());
-        runtime->SetLayerTemplateLoader([this, loadable](std::string_view path) {
+        runtime->SetLayerTemplateLoader([this, loadable](std::string_view path, bool) {
             requested.emplace_back(path);
             if (std::find(loadable.begin(), loadable.end(), path) == loadable.end()) return false;
             auto source = std::make_shared<SceneNode>();
@@ -2200,7 +2200,7 @@ TEST(ScriptRuntimeCompat, CreateLayerDoesNotReloadAModelThatLoadsIntoALayerItCan
     };
     runtime->RegisterLayerTemplate("models/fx.json", uncopyable(), linalg::Vector2f(8, 8));
     int loads = 0;
-    runtime->SetLayerTemplateLoader([&](std::string_view path) {
+    runtime->SetLayerTemplateLoader([&](std::string_view path, bool) {
         ++loads;
         runtime->RegisterLayerTemplate(std::string(path), uncopyable(), linalg::Vector2f(8, 8));
         return true;

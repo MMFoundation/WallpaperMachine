@@ -172,6 +172,7 @@ pub struct BridgeSceneFrameCount {
 /// Host-rendered content to prepare for an unvisited desktop; scenes are prepared by the engine.
 #[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct BridgeDesktopPreload {
+    pub attempt: u64,
     pub web: Option<BridgeWebWallpaper>,
     pub video: Option<BridgeNativeVideoWallpaper>,
 }

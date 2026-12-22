@@ -183,6 +183,11 @@ final class NativeVideoWallpaperHost {
         }
     }
     private var nextClips: [UInt32: NextClip] = [:]
+    private struct PictureWait {
+        var listeners: [CheckedContinuation<Bool, Never>]
+        let expiry: Task<Void, Never>
+    }
+    private var pictureWaits: [ObjectIdentifier: PictureWait] = [:]
     private var nextClipRequests: [UInt32: UInt64] = [:]
     private var nextClipSerial: UInt64 = 0
     /// Moves when the sound of every wallpaper changes (`soundPolicyChanged()`).
@@ -461,6 +466,9 @@ final class NativeVideoWallpaperHost {
               let current = surfaces[displayID], let frame = currentFrame(of: displayID) else { return }
         surfaceGeneration += 1
         let key = RuntimeSurfaceKey(kind: .desktopNativeVideo, displayID: displayID, generation: surfaceGeneration)
+        let file = derivedVideos.playableFile(for: url)
+        if case .gone = file { return }
+        defer { if case .copy(let lease) = file { lease.release() } }
         let surface = makeSurface(url, frame, key, true)
         nextClips[displayID] = NextClip(
             surface: surface, descriptor: wallpaper, soundBefore: soundBefore, soundRevision: soundRevision)
@@ -469,6 +477,10 @@ final class NativeVideoWallpaperHost {
             self.removeNext(on: displayID)
         }
         guard nextClips[displayID]?.surface === surface else { return }
+        surface.onReadyForDisplay = { [weak self, weak surface] in
+            guard let surface else { return }
+            self?.finishPictureWait(for: surface, ready: true)
+        }
         surface.setVolume(wallpaper.volume, muted: true)
         applyAppearance(to: surface, wallpaper: wallpaper)
         surface.present(behind: current)
@@ -484,18 +496,28 @@ final class NativeVideoWallpaperHost {
     ) async -> Bool {
         guard let next = nextClips[displayID], next.descriptor.wallpaperId == wallpaper else { return false }
         let surface = next.surface
-        return await Task {
-            let deadline = ContinuousClock.now + limit
-            while nextClips[displayID]?.surface === surface || surfaces[displayID] === surface {
-                if surface.isReadyForDisplay { return true }
-                if nextClips[displayID]?.surface === surface, ContinuousClock.now >= deadline {
-                    removeNext(on: displayID)
-                    return false
-                }
-                try? await Task.sleep(for: .milliseconds(100))
+        if surface.isReadyForDisplay { return true }
+        let key = ObjectIdentifier(surface)
+        return await withCheckedContinuation { continuation in
+            if pictureWaits[key] != nil {
+                pictureWaits[key]?.listeners.append(continuation)
+                return
             }
-            return false
-        }.value
+            let expiry = Task { @MainActor [weak self, weak surface] in
+                do { try await Task.sleep(for: limit) } catch { return }
+                guard let self, let surface, self.nextClips[displayID]?.surface === surface else { return }
+                self.removeNext(on: displayID)
+            }
+            pictureWaits[key] = PictureWait(listeners: [continuation], expiry: expiry)
+        }
+    }
+
+    /// Adoption moves the callbacks to the live surface. Its own first-frame timeout then owns
+    /// failure. Both paths answer the same wait without polling or ending a later preparation.
+    private func finishPictureWait(for surface: NativeVideoSurface, ready: Bool) {
+        guard let wait = pictureWaits.removeValue(forKey: ObjectIdentifier(surface)) else { return }
+        wait.expiry.cancel()
+        for listener in wait.listeners { listener.resume(returning: ready) }
     }
 
     private func mayPrepareNext(_ wallpaper: BridgeNativeVideoWallpaper) -> Bool {
@@ -520,6 +542,7 @@ final class NativeVideoWallpaperHost {
     private func removeNext(on displayID: UInt32) {
         guard let next = nextClips.removeValue(forKey: displayID) else { return }
         next.expiry?.cancel()
+        finishPictureWait(for: next.surface, ready: false)
         next.surface.stop()
         // The clip before it is heard again.
         if next.shown, !stopped { refreshAudioOutputs() }
@@ -551,8 +574,11 @@ final class NativeVideoWallpaperHost {
         return next.shown && next.descriptor.wallpaperId == wallpaper
     }
 
+    /// An explicit display command already in the queue owns the next visible frame.
+    var mayShowNext: @MainActor (UInt32) -> Bool = { _ in true }
+
     private func showNext(on displayID: UInt32) {
-        guard var next = nextClips[displayID], !next.shown, next.surface.isReadyForDisplay,
+        guard var next = nextClips[displayID], !next.shown, next.surface.isReadyForDisplay, mayShowNext(displayID),
               !presentationHidden, !suspended, !suspendedDisplays.contains(displayID) else { return }
         let surface = next.surface
         let sleep = self.sleep
@@ -598,6 +624,7 @@ final class NativeVideoWallpaperHost {
         let holding = adoptHeldPicture(into: surface, displayID: displayID)
         if !next.shown, !presentationHidden { surface.present() }
         if surface.isReadyForDisplay {
+            finishPictureWait(for: surface, ready: true)
             if holding { switchHold?.contentReady(displayID: displayID) }
         } else {
             armFirstFrameWatch(displayID: displayID, surface: surface,
@@ -1007,6 +1034,7 @@ final class NativeVideoWallpaperHost {
         surface.onReadyForDisplay = { [weak self, weak surface] in
             guard let self, let surface, self.surfaces[displayID] === surface,
                   let current = self.descriptors[displayID] else { return }
+            self.finishPictureWait(for: surface, ready: true)
             self.cancelFirstFrameWatch(displayID)
             self.recordState(current, phase: .ready)
             // The clip has a picture: the held one, if this window carries it, goes. A window
@@ -1716,6 +1744,7 @@ final class NativeVideoWallpaperHost {
         posterRequests.removeValue(forKey: displayID)
         cancelFirstFrameWatch(displayID)
         clipLeft(displayID, surface: surface)
+        finishPictureWait(for: surface, ready: true)
         recordState(descriptor, phase: .closed)
         states.removeValue(forKey: displayID)
         surface.setUserPaused(true)
@@ -1782,6 +1811,7 @@ final class NativeVideoWallpaperHost {
         posterRequests.removeValue(forKey: displayID)
         cancelFirstFrameWatch(displayID)
         clipLeft(displayID, surface: surface)
+        finishPictureWait(for: surface, ready: false)
         if let wallpaper = descriptors[displayID] { recordState(wallpaper, phase: .closed) }
         states.removeValue(forKey: displayID)
         surface.stop()

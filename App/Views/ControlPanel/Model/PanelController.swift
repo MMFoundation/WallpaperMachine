@@ -135,8 +135,8 @@ final class PanelController {
   var userAssetsReleasedBytes: UInt64?
   @ObservationIgnored var imagePlacementRequestSequence: UInt64 = 0
   @ObservationIgnored var imagePlacementRequests: [String: UInt64] = [:]
-  /// The status read that follows the user's return to the panel while a Login Items note is
-  /// showing; one at a time, so repeated focus changes do not stack bridge round trips.
+  /// Snapshot updates also run the visibility loop. Only entering Settings needs a new read.
+  @ObservationIgnored private var settingsWereVisible = false
   @ObservationIgnored var loginItemRefresh: Task<Void, Never>?
   /// Reads the favorites again when the menu bar panel saved them, while the panel is started.
   @ObservationIgnored private var favoritesObserver: NSObjectProtocol?
@@ -498,6 +498,7 @@ final class PanelController {
     if navigation.tileZoomTarget === self { navigation.tileZoomTarget = nil }
     importPicker.cancel()
     energyUsage.setActive(false)
+    settingsWereVisible = false
     surfaceDiagnostics.setActive(false)
     loginItemRefresh?.cancel()
     loginItemRefresh = nil
@@ -529,12 +530,15 @@ final class PanelController {
     presentation.onClose = nil
   }
 
-  /// Re-evaluates what is gated on the window being visible and Settings being open: the energy
-  /// sampler, the per-display options fetch and the day the panel counts as used. The lifecycle
+  /// Re-evaluates the login item, energy sampler, display options and panel usage. The lifecycle
   /// observation calls this whenever one of its inputs changes (visibility, navigation, a new
   /// snapshot); tests call it directly after `presentation.show()` or a navigation.
   func refreshVisibilityGatedWork() {
-    updateEnergyMonitoring()
+    let settingsVisible = isStarted && showsSettings && presentation.isVisible
+    if settingsVisible && !settingsWereVisible { refreshLoginItem() }
+    settingsWereVisible = settingsVisible
+    // Sampling costs about 3 ms of kernel calls every two seconds, only while Settings is visible.
+    energyUsage.setActive(settingsVisible)
     displayOptions.refresh()
     // A day the panel was on screen, for the star prompt; each calendar day counts once.
     if isStarted, presentation.isVisible {
@@ -544,13 +548,6 @@ final class PanelController {
     }
   }
 
-  /// Sampling costs about 3 ms of kernel calls every two seconds, so it runs only while the panel
-  /// is visible on Settings. The sampler does not know which section is open, so every Settings
-  /// section samples; that costs less than reporting them.
-  private func updateEnergyMonitoring() {
-    energyUsage.setActive(isStarted && showsSettings && presentation.isVisible)
-  }
-
   /// The panel's window became key. Assets Steam installed, or someone removed, while the panel was
   /// away show up when the user comes back to it, and so do a Login Items approval, background
   /// energy ratings recorded while the window was away, and the system readings that post no change
@@ -558,20 +555,19 @@ final class PanelController {
   func windowDidBecomeKey() {
     guard isStarted else { return }
     workshop.refreshSceneAssetsReadiness()
-    refreshLoginItemApproval()
+    if showsSettings || store.settingsSnapshot.launchAtLoginNeedsApproval { refreshLoginItem() }
     refreshSystemReadings()
     refreshEnergyRatings()
     refreshUsage()
   }
 
-  /// A login item waiting for approval is allowed in System Settings, which does not tell the app.
-  /// The bridge keeps its status for two seconds, so the read the user's return triggers sees
-  /// their change. Nothing is read while no approval is pending, and never two reads at once.
-  func refreshLoginItemApproval() {
-    guard isStarted, store.settingsSnapshot.launchAtLoginNeedsApproval, loginItemRefresh == nil
-    else { return }
+  /// macOS doesn't notify us of Login Items changes. Wallpaper replies may still carry the
+  /// previous value, even after the bridge has updated its own cache.
+  private func refreshLoginItem() {
+    guard loginItemRefresh == nil else { return }
     loginItemRefresh = Task { @MainActor [weak self] in
-      try? await self?.store.refreshAllAsync()
+      try? await self?.store.refreshLoginItemAsync()
+      guard !Task.isCancelled else { return }
       self?.loginItemRefresh = nil
     }
   }

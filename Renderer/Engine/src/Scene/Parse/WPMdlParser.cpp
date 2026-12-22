@@ -139,12 +139,13 @@ namespace
 {
 static_assert(std::endian::native == std::endian::little, "mdl files are little-endian");
 
+bool SupportedMeshVersion(int version) {
+    return version == 4 || (version >= 13 && version <= 23) || version == 26;
+}
+
 // Sanity caps. They sit well above anything a real file needs (a file holds up
 // to 64 meshes; the biggest known mesh has 3,144,456 vertices and 2,137,728
 // triangles) and are always applied together with the bytes actually present.
-constexpr int      kLegacyVersion     = 4;
-constexpr int      kMinModernVersion  = 13;
-constexpr int      kMaxVersion        = 23;
 constexpr uint64_t kMaxVertices       = 1ull << 25;
 constexpr uint64_t kMaxTriangles      = 1ull << 24;
 constexpr uint64_t kMaxParts          = 1ull << 20;
@@ -974,7 +975,7 @@ AnimationDecode DecodeAnimations(Cursor c, uint32_t count, int version, uint32_t
             for (float& v : anim.aabb_max) v = c.f32();
             anim.has_aabb = c.ok;
         }
-        if (version == 6) {
+        if (version >= 6) {
             if (! ReadCurveBlock(c, bone_count, anim.scalar_curves, error)) {
                 return fail(error.empty() ? "MDLA curve block is cut short" : error);
             }
@@ -1015,8 +1016,18 @@ AnimationDecode DecodeAnimations(Cursor c, uint32_t count, int version, uint32_t
             event.event_json = c.cstr();
         }
         if (! c.ok) return fail("MDLA animation is cut short");
+        // MDLA 7 has an extra word on each record, including clips with no events.
+        // Only the empty extension is understood. Never read its data as the next clip.
+        if (version == 7) {
+            const uint32_t extension = c.u32();
+            if (! c.ok) return fail("MDLA animation extension is cut short");
+            if (extension != 0) return fail("MDLA animation extension is not supported");
+        }
         result.anims.push_back(std::move(anim));
     }
+    // Version 7 may end in zero padding inside the declared block.
+    if (version == 7 && std::all_of(c.data + c.pos, c.data + c.limit, [](uint8_t b) { return b == 0; }))
+        c.pos = c.limit;
     result.ok    = true;
     result.exact = c.pos == c.limit;
     return result;
@@ -1061,7 +1072,7 @@ bool ReadAnimations(const std::vector<uint8_t>& file, uint64_t& pos, int version
         pos = next;
         return true;
     };
-    if (version > 6) {
+    if (version > 7) {
         return drop("MDLA version " + std::to_string(version) + " is not supported");
     }
     Cursor c { file.data(), pos + 13, next };
@@ -1204,7 +1215,7 @@ bool ParseModel(const std::vector<uint8_t>& file, const char* path, WPMdl& mdl) 
             LOG_ERROR("model %s is not an MDL file (bad MDLV stamp)", path);
             return false;
         }
-        if (version != kLegacyVersion && (version < kMinModernVersion || version > kMaxVersion)) {
+        if (! SupportedMeshVersion(version)) {
             LOG_ERROR("model %s has the unsupported MDL version %d", path, version);
             return false;
         }

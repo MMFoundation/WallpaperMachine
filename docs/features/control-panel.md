@@ -290,11 +290,12 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   again: the switch stays usable but off, a note says to allow it there, and
   **Open Login Items…** opens that pane. Switching it on again while the note is
   showing changes nothing, because only the user can allow the item there; turning
-  the switch off unregisters the item only while it is on. System Settings does not
-  tell the app when the user allows it, so while the note is showing the panel reads
-  the status again each time it becomes the key window: allowing the item there and
-  coming back clears the note and the button. The first-run Preferences page carries
-  the same note.
+  the switch off unregisters the item only while it is on. The panel checks the login
+  item when Settings becomes visible or regains focus, so changes made in macOS
+  appear even when the last wallpaper switch used a cached status. On other pages
+  the panel checks on return only while approval is pending. Allowing the item in
+  macOS clears the note and the button. The first-run Preferences page carries the
+  same note.
 - **Appearance** holds the window's look: appearance, accent color, surface tone,
   window style (**Solid** or **Liquid Glass** with a transparency slider), app icon,
   the Halloween and Christmas seasonal looks and **Reset appearance** ([appearance](appearance.md)).
@@ -401,6 +402,14 @@ on every Space as before, unless the display has a
 [different wallpaper for each desktop](spaces.md): then only the desktop you are on plays.
 
 ### Reopening the panel
+
+The first Focus filter delivery after launch can ask macOS to reopen the running app.
+The reopen and activation handlers leave the panel alone while handling a background
+reopen from the system `siriactionsd` or `linkd` agent. The event identifies the agent,
+so this also covers other automations from those agents unless they request foreground
+activation. A minimized Library stays minimized if activation follows in the same main
+queue turn, even after the Apple event clears. A Dock or Finder reopen still brings the panel forward,
+even immediately after a Focus change. If the sender is unknown, the panel opens as usual.
 
 Installed's model reports its filters and the grid's scroll offset to
 `ControlPanelNavigation.viewState` as they change: a click on a box, view or the sort menu at

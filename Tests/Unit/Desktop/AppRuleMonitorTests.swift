@@ -365,7 +365,7 @@ final class AppRuleMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.wallpaperSwitches.isEmpty)
     }
 
-    func testHideWindowsForScreenTimePausesWhileAnotherAppIsInFront() {
+    func testScreenTimeWithdrawalIsIndependentOfPlaybackRules() {
         XCTAssertFalse(AppRuleMonitor.isNeeded(for: preferences))
         preferences.hidesWindowsForScreenTime = true
         XCTAssertTrue(AppRuleMonitor.isNeeded(for: preferences))
@@ -374,29 +374,34 @@ final class AppRuleMonitorTests: XCTestCase {
         let monitor = makeMonitor()
         monitor.start()
         defer { monitor.stop() }
-        XCTAssertTrue(monitor.actions.isEmpty, "Finder counts as the desktop")
+        XCTAssertFalse(monitor.shouldHideWindowsForScreenTime(whilePaused: false), "Finder counts as the desktop")
+        XCTAssertTrue(monitor.shouldHideWindowsForScreenTime(whilePaused: true))
 
         activate("com.example.Editor")
-        XCTAssertEqual(monitor.actions, [.pause], "Screen Time mode pauses even when otherAppInFrontAction is keepRunning")
+        XCTAssertTrue(monitor.shouldHideWindowsForScreenTime(whilePaused: false))
+        XCTAssertTrue(monitor.actions.isEmpty, "hiding alone must not introduce an explicit pause rule")
+        preferences.otherAppInFrontAction = .pause
+        XCTAssertEqual(monitor.actions, [.pause])
+        preferences.otherAppInFrontAction = .keepRunning
 
         activate("com.example.Self")
-        XCTAssertTrue(monitor.actions.isEmpty, "WallpaperMachine itself counts as the desktop")
+        XCTAssertFalse(monitor.shouldHideWindowsForScreenTime(whilePaused: false), "the app counts as the desktop")
 
         activate("com.example.Browser")
-        XCTAssertEqual(monitor.actions, [.pause])
+        XCTAssertTrue(monitor.shouldHideWindowsForScreenTime(whilePaused: false))
 
         showsWindow = false
         windowsChanged()
-        XCTAssertTrue(monitor.actions.isEmpty, "Closing or minimizing the other app's last window resumes")
+        XCTAssertFalse(monitor.shouldHideWindowsForScreenTime(whilePaused: false))
 
         showsWindow = true
         windowsChanged()
-        XCTAssertEqual(monitor.actions, [.pause])
+        XCTAssertTrue(monitor.shouldHideWindowsForScreenTime(whilePaused: false))
 
         preferences.hidesWindowsForScreenTime = false
-        XCTAssertTrue(monitor.actions.isEmpty, "Turning Screen Time mode off clears the pause")
+        XCTAssertFalse(monitor.shouldHideWindowsForScreenTime(whilePaused: true))
         activate("com.example.Editor")
-        XCTAssertTrue(monitor.actions.isEmpty, "Turning it off with no other rules stops watching activations")
+        XCTAssertFalse(monitor.shouldHideWindowsForScreenTime(whilePaused: false))
     }
 }
 

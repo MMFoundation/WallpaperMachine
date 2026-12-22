@@ -92,11 +92,11 @@ final class BatchDeletionTests: XCTestCase {
             // Preload + completion round-trip must close the load-journal ticket on both success and failure.
             _ = try await store.preloadDesktopWallpaperAsync(displayID: 1, wallpaperID: callerID)
             XCTAssertEqual(bridge.openPreloads.count, 1)
-            try await store.completeDesktopPreloadAsync(displayID: 1, wallpaperID: callerID, succeeded: true)
+            try await store.completeDesktopPreloadAsync(displayID: 1, wallpaperID: callerID, attempt: 1, succeeded: true)
             XCTAssertTrue(bridge.openPreloads.isEmpty)
 
             _ = try await store.preloadDesktopWallpaperAsync(displayID: 1, wallpaperID: callerID)
-            try await store.completeDesktopPreloadAsync(displayID: 1, wallpaperID: callerID, succeeded: false)
+            try await store.completeDesktopPreloadAsync(displayID: 1, wallpaperID: callerID, attempt: 1, succeeded: false)
             XCTAssertTrue(bridge.openPreloads.isEmpty)
 
             var recycledPaths: [String] = []
@@ -217,10 +217,10 @@ private final class ByteExactBridge: WallpaperBridge {
     override func preloadDesktopWallpaper(displayId: UInt32, wallpaperId: String) async throws -> BridgeDesktopPreload {
         try requireExactInstalled(wallpaperId, operation: "preloadDesktopWallpaper")
         openPreloads.append((displayId, wallpaperId))
-        return BridgeDesktopPreload(web: nil, video: nil)
+        return BridgeDesktopPreload(attempt: 1, web: nil, video: nil)
     }
 
-    override func completeDesktopPreload(displayId: UInt32, wallpaperId: String, succeeded: Bool) async throws {
+    override func completeDesktopPreload(displayId: UInt32, wallpaperId: String, attempt: UInt64, succeeded: Bool) async throws {
         receivedIDs.append(wallpaperId)
         guard let index = openPreloads.firstIndex(where: { $0.0 == displayId && $0.1.utf8.elementsEqual(wallpaperId.utf8) }) else {
             throw WallpaperActionError(message: "completeDesktopPreload: no open preload matching UTF-8 bytes for \(wallpaperId)")

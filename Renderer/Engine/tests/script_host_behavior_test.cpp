@@ -786,6 +786,34 @@ void InstallSharedBudgetWork(SceneRuntimeContext& rt)
     engine.SetLimits(limits);
 }
 
+TEST(ScriptHost, PropertyInitGetsTheCreationBudgetButUpdateKeepsTheCallBudget)
+{
+    auto rt = MakeRuntime();
+    auto& engine = rt->scriptEngine();
+    ASSERT_NO_FATAL_FAILURE(InstallSharedBudgetWork(*rt));
+    auto limits = engine.Limits();
+    limits.creation_budget_ms = 2 * limits.call_budget_ms;
+    engine.SetLimits(limits);
+
+    // Two units fit the creation budget only. Four exceed even that budget.
+    auto program = Start(engine, rt.get(), R"js(
+        export function init() { shared.spend(2); return 42; }
+        export function update() { shared.spend(2); return 99; }
+    )js");
+    ASSERT_NE(program, nullptr);
+    const auto result = program->RunInit({}, DynamicValue(0.0f));
+    ASSERT_NE(result, nullptr);
+    EXPECT_FLOAT_EQ(result->getFloat(), 42.0f);
+    EXPECT_EQ(rt->scriptErrorCount(), 0u);
+    EXPECT_FLOAT_EQ(Frame(*program, kFrame), 0.0f);
+    EXPECT_EQ(rt->scriptErrorCount(), 1u);
+
+    auto slow = Start(engine, rt.get(), "export function init() { shared.spend(4); return 42; }");
+    ASSERT_NE(slow, nullptr);
+    EXPECT_EQ(slow->RunInit({}, DynamicValue(0.0f)), nullptr);
+    EXPECT_EQ(rt->scriptErrorCount(), 2u);
+}
+
 TEST(ScriptHost, AListenerThatFitsItsOwnBudgetSurvivesASlowPrecedingUpdate)
 {
     auto rt = MakeRuntime();
