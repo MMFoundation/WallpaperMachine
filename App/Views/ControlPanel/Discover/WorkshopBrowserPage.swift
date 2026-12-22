@@ -249,7 +249,7 @@ struct WorkshopEmptyStateView: View {
       description: L("Sign in on Steam’s own page. This Mac remembers your Workshop session.")
     ) {
       VStack(spacing: 12) {
-        Text("Workshop browsing uses a separate sign-in from downloads.")
+        Text("Workshop browsing can use your QR sign-in. SteamCMD signs in separately.")
           .font(.callout)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)

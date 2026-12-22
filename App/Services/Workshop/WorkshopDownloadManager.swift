@@ -96,8 +96,6 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// The user's ceiling; `slotLimit` is what applies right now.
   private(set) var maximumConcurrentDownloads: Int
   @ObservationIgnored private let sessionDirectory: URL
-  @ObservationIgnored private let localSteamDirectory: URL?
-  @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private let runtimeProvider: any SteamCMDRuntimeProviding
   @ObservationIgnored private let networkMonitorFactory: (@MainActor () -> any ProcessNetworkMonitoring)?
   /// Where each SteamCMD run starts looking for download servers (`SteamCMDDownloadRegion`).
@@ -188,8 +186,6 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
 
   init(
     sessionDirectory: URL = ClientPaths.steamSessionURL(),
-    localSteamDirectory: URL? = nil,
-    defaults: UserDefaults = ClientPreferences.defaults,
     runtimeProvider: any SteamCMDRuntimeProviding = SteamCMDRuntimeService(),
     maximumConcurrentDownloads: Int = WorkshopDownloadManager.defaultConcurrentDownloads,
     networkMonitorFactory: (@MainActor () -> any ProcessNetworkMonitoring)? = nil,
@@ -197,8 +193,6 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     downloadRegion: @escaping @Sendable () -> SteamCMDDownloadRegion = { .current }
   ) {
     self.sessionDirectory = sessionDirectory
-    self.localSteamDirectory = localSteamDirectory
-    self.defaults = defaults
     self.downloadRegion = downloadRegion
     self.runtimeProvider = runtimeProvider
     self.networkMonitorFactory = networkMonitorFactory
@@ -206,8 +200,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     failureLog = SteamCMDFailureLog(
       url: sessionDirectory.deletingLastPathComponent().appendingPathComponent(SteamCMDFailureLog.fileName))
     self.maximumConcurrentDownloads = Self.clampedConcurrentDownloads(maximumConcurrentDownloads)
-    savedAccount = WorkshopDownloader.importLocalSessionIfNeeded(
-      from: localSteamDirectory, to: sessionDirectory, defaults: defaults)
+    savedAccount = WorkshopDownloader.readSavedAccount(at: sessionDirectory)
     // A connection often dies with the sleep; each running transfer checks that bytes still arrive.
     wakeObserver = wakeCenter.addObserver(
       forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -408,11 +401,8 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
         localized: "Wait for active and queued downloads to finish before logging out of Steam.")
       return
     }
-    let forgotten = savedAccount ?? SteamLocalInstallation.detect(at: localSteamDirectory)?.accountName
     do {
       try WorkshopDownloader.removeSession(at: sessionDirectory)
-      SteamLocalInstallation.disableAutoImport(in: defaults)
-      SteamLocalInstallation.ignore(forgotten, in: defaults)
       savedAccount = nil
       errorMessage = nil
     } catch {

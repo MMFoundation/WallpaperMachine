@@ -145,6 +145,36 @@ final class SteamQRSignInTests: XCTestCase {
     }
 
     @MainActor
+    func testWebRenewalCannotReplaceADifferentAccountOrFinishAfterLogout() async throws {
+        let api = FakeSteamWebAPI()
+        let original = SteamTestToken.token()
+        let store = MemorySteamTokenStore(original)
+        let session = SteamNativeSession(store: store, signIn: SteamQRSignIn(api: api))
+        await session.restore()
+        let method = "GenerateAccessTokenForApp"
+        var reply = SteamProto.Writer()
+        reply.string(1, SteamTestToken.jwt(steamID: original.steamID, audiences: ["web"]))
+        reply.string(2, SteamTestToken.jwt(steamID: original.steamID + 1))
+        api.reply(method, reply)
+        _ = try await session.mintWebSession()
+        XCTAssertEqual(store.token?.steamID, original.steamID)
+        api.reply(method, reply)
+        api.hold(method)
+        defer { api.release(method) }
+        let pending = Task { try await session.mintWebSession() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !api.isWaiting(method), ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(api.isWaiting(method))
+        try session.signOut()
+        api.release(method)
+        do {
+            _ = try await pending.value
+            XCTFail("The signed-out account must not mint a web session")
+        } catch SteamNativeSession.Failure.notSignedIn {}
+        XCTAssertNil(store.token)
+    }
+
+    @MainActor
     func testTokenRotationSaveFailureKeepsPersistedTokenInMemory() async throws {
         let steamID: UInt64 = 76_561_198_000_000_042
         let original = try SteamRefreshToken(

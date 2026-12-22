@@ -122,6 +122,7 @@ final class WorkshopStore {
   /// Where the session is kept between launches; nil keeps it in memory only.
   @ObservationIgnored let webSessions: (any SteamWebSessionStoring)?
   @ObservationIgnored var webSessionRestore: Task<Void, Never>?
+  @ObservationIgnored var webSignOutGeneration: UInt64 = 0
   @ObservationIgnored var nativeSessionRestore: Task<Void, Never>?
   /// Subscription reads in flight, and the changes Steam accepted while any was: a read lays
   /// those made after it started over what Steam sent. Emptied once no read is in flight.
@@ -178,7 +179,6 @@ final class WorkshopStore {
   let updates: WorkshopUpdateStore
   @ObservationIgnored let service: WorkshopService
   @ObservationIgnored let defaults: UserDefaults
-  @ObservationIgnored let localSteamDirectory: URL?
   nonisolated static let concurrentDownloadsKey = "WallpaperMachine.concurrentDownloads"
   /// The sort and filters of the last search, kept across launches (and so across updates).
   static let browseFiltersKey = "WallpaperMachine.workshopBrowseFilters"
@@ -238,12 +238,8 @@ final class WorkshopStore {
   }
 
   convenience init(service: WorkshopService = WorkshopService()) {
-    let localSteam = ClientPaths.localSteamURL
     self.init(
-      service: service,
-      downloader: WorkshopDownloadManager(localSteamDirectory: localSteam),
-      storageDirectory: ClientPaths.storageURL,
-      localSteamDirectory: localSteam,
+      service: service, downloader: WorkshopDownloadManager(), storageDirectory: ClientPaths.storageURL,
       webSessions: KeychainSteamWebSessionStore(), nativeSession: SteamNativeSession())
   }
 
@@ -252,7 +248,6 @@ final class WorkshopStore {
   init(
     service: WorkshopService = WorkshopService(), downloader: WorkshopDownloadManager,
     supportDirectory: URL = ClientPaths.supportURL, storageDirectory: URL? = nil,
-    localSteamDirectory: URL? = nil,
     defaults: UserDefaults = ClientPreferences.defaults,
     runtimeProvider: any SteamCMDRuntimeProviding = SteamCMDRuntimeService(),
     updates: WorkshopUpdateStore? = nil,
@@ -263,7 +258,6 @@ final class WorkshopStore {
     now: @escaping @MainActor () -> Date = Date.init
   ) {
     self.service = service
-    self.localSteamDirectory = localSteamDirectory
     self.webSessions = webSessions
     self.nativeSession = nativeSession
     self.now = now
@@ -558,14 +552,7 @@ final class WorkshopStore {
   var suggestedAccount: String {
     if let active = downloader.downloads.last(where: { $0.isPending })?.account { return active }
     let typed = username.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !typed.isEmpty { return typed }
-    if let saved = downloader.savedAccount ?? nativeSession?.accountName, !saved.isEmpty { return saved }
-    if let local = SteamLocalInstallation.detect(at: localSteamDirectory),
-      !SteamLocalInstallation.isIgnored(local.accountName, in: defaults)
-    {
-      return local.accountName
-    }
-    return ""
+    return typed.isEmpty ? downloader.savedAccount ?? "" : typed
   }
 
   private var sharedAssetsPending: Bool { downloader.download(for: nil)?.isPending == true }

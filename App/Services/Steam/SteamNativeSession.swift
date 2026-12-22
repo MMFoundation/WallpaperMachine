@@ -152,7 +152,7 @@ final class SteamNativeSession {
         approvedQRWebCookie = newToken.initialAccessToken.map { "\(newToken.steamID)%7C%7C\($0)" }
         qr = .idle
         qrTask = nil
-        AppLog.info("Signed in to Steam with a QR code as \(newToken.accountName)")
+        AppLog.info("Signed in to Steam with a QR code")
         onChange?()
     }
 
@@ -309,11 +309,13 @@ final class SteamNativeSession {
         let attempt = signInChanges
         do {
             let minted = try await signIn.generateWebAccessToken(using: current)
-            persistRotatedToken(minted.renewedRefreshToken, replacing: current, attempt: attempt)
+            guard attempt == signInChanges, token == current else { throw Failure.notSignedIn }
+            try Task.checkCancellation()
             let cookie = "\(current.steamID)%7C%7C\(minted.accessToken)"
             guard let session = SteamWebSession(cookie: cookie, personaName: personaName) else {
                 throw SteamProto.DecodingError(reason: "GenerateAccessTokenForApp returned an unusable web cookie")
             }
+            persistRotatedToken(minted.renewedRefreshToken, replacing: current)
             return session
         } catch let error as SteamWebAPIError {
             throw handleWebTokenAPIError(error, current: current, attempt: attempt)
@@ -329,8 +331,8 @@ final class SteamNativeSession {
         return current
     }
 
-    private func persistRotatedToken(_ rotated: SteamRefreshToken?, replacing current: SteamRefreshToken, attempt: Int) {
-        guard let rotated, attempt == signInChanges, token == current else { return }
+    private func persistRotatedToken(_ rotated: SteamRefreshToken?, replacing current: SteamRefreshToken) {
+        guard let rotated, rotated.steamID == current.steamID, !rotated.isExpired() else { return }
         do {
             try store.save(rotated)
             token = rotated

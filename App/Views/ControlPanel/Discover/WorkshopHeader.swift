@@ -544,7 +544,7 @@ private struct WorkshopWebAccountBadge: View {
       Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.surface.approved.color)
     }
     .font(.panel(.label))
-    .help(L("Workshop browsing uses a separate sign-in from downloads."))
+    .help(L("Workshop browsing can use your QR sign-in. SteamCMD signs in separately."))
     .accessibilityIdentifier("workshop-web-account")
   }
 }

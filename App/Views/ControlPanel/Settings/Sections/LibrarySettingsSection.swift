@@ -90,7 +90,7 @@ struct LibrarySettingsSection: View {
     note: "You sign in when a download starts.", keywords: ["Log out…", "Not signed in"])
   static let workshopAccount = SettingsItem(
     id: "library.workshop-account", section: .library, group: account, title: "Steam Workshop account",
-    note: "Workshop browsing uses a separate sign-in from downloads.",
+    note: "Workshop browsing can use your QR sign-in. SteamCMD signs in separately.",
     keywords: ["Sign in to Steam…", "Show sign-in window", "Sign out of Steam"])
   static let context = SettingsItem(
     id: "library.context", section: .library, group: account,

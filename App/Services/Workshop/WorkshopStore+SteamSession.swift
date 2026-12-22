@@ -13,11 +13,9 @@ extension WorkshopStore {
     guard let nativeSession, nativeSession.isSignedIn else { return }
     clearRefusedDownloadRequests()
     guard let approved = nativeSession.consumeApprovedQRSignIn() else { return }
-    defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
-    if steamWebSession?.steamID != approved.steamID {
-      webSessionRenewal?.cancel()
-      webSessionRenewal = nil
-    }
+    // A download sign-in must not undo a browsing sign-out or change a different web account.
+    guard !defaults.bool(forKey: Self.nativeWebAutoAdoptDisabledKey),
+      steamWebSession == nil || steamWebSession?.steamID == approved.steamID else { return }
     adoptApprovedQRWebCookie(approved.webCookie, steamID: approved.steamID)
   }
 
@@ -53,8 +51,10 @@ extension WorkshopStore {
     guard !isSigningInToSteamWeb else { return }
     isSigningInToSteamWeb = true
     defer { isSigningInToSteamWeb = false }
+    let generation = webSignOutGeneration
     guard let cookies = await obtainCookies() else { return }
     let session = try await resolvedWebSignInSession(from: cookies)
+    guard generation == webSignOutGeneration else { return }
     defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
     installSteamWebSession(session)
   }
@@ -63,13 +63,21 @@ extension WorkshopStore {
   /// avoiding a separate web sign-in window.
   @discardableResult
   func adoptNativeWebSessionIfAvailable(clearExplicitSignOut: Bool = false) async throws -> Bool {
-    if clearExplicitSignOut {
-      defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
-    }
     if let webSessionRestore, steamWebSession == nil { await webSessionRestore.value }
     if let nativeSessionRestore { await nativeSessionRestore.value }
     if let current = steamWebSession, !current.isExpired(at: now()) { return true }
-    guard canDeriveWebSessionFromNative(for: steamWebSession?.steamID) != nil else { return false }
+    guard let account = nativeSession?.token?.steamID,
+      canDeriveWebSessionFromNative(for: String(account)) != nil else { return false }
+    if defaults.bool(forKey: Self.nativeWebAutoAdoptDisabledKey) {
+      guard clearExplicitSignOut else { return false }
+      let generation = webSignOutGeneration
+      let session = try await mintMatchingNativeWebSession(
+        expectedSteamID: String(account), fallbackPersona: nil, at: now())
+      guard generation == webSignOutGeneration, steamWebSession == nil else { return false }
+      defaults.removeObject(forKey: Self.nativeWebAutoAdoptDisabledKey)
+      installSteamWebSession(session)
+      return true
+    }
     guard try await currentSteamWebSession() != nil else { return false }
     refreshBrowseAfterWebSignIn()
     return true
@@ -83,6 +91,7 @@ extension WorkshopStore {
   func signOutOfSteamWeb() throws {
     // First, so a session the keychain keeps stays signed in here too, list and all.
     try webSessions?.remove()
+    webSignOutGeneration &+= 1
     defaults.set(true, forKey: Self.nativeWebAutoAdoptDisabledKey)
     dropSteamWebSession()
     let loadsPersonal = source.isPersonal
@@ -166,10 +175,10 @@ extension WorkshopStore {
 
   private func adoptApprovedQRWebCookie(_ cookie: String?, steamID: String) {
     guard let cookie,
-      let base = SteamWebSession(cookie: cookie, personaName: localPersonaName(for: steamID))
+      let base = SteamWebSession(cookie: cookie), base.steamID == steamID
     else { return }
     let existingName = steamWebSession?.steamID == base.steamID ? steamWebSession?.personaName : nil
-    let session = base.personaName == nil ? existingName.map(base.withPersonaName) ?? base : base
+    let session = existingName.map(base.withPersonaName) ?? base
     installSteamWebSession(session)
   }
 
@@ -180,10 +189,8 @@ extension WorkshopStore {
       throw unusable
     }
     if cookies.requiresSessionTransfer {
+      guard session.refreshToken != nil else { throw unusable }
       do { session = try await service.renew(session) } catch is SteamSignInRequired { throw unusable }
-    }
-    if session.personaName == nil, let localName = localPersonaName(for: session.steamID) {
-      session = session.withPersonaName(localName)
     }
     return session
   }
@@ -241,7 +248,6 @@ extension WorkshopStore {
     else { throw SteamSignInRequired() }
     let mintedSteamID = String(token.steamID)
     let persona = (expectedSteamID == mintedSteamID ? fallbackPersona : nil)
-      ?? localPersonaName(for: mintedSteamID)
     do {
       return try await native.mintWebSession(personaName: persona, at: currentTime)
     } catch SteamNativeSession.Failure.notSignedIn, SteamNativeSession.Failure.signInExpired {
@@ -254,7 +260,7 @@ extension WorkshopStore {
   ) {
     guard webSessionRenewal == renewal else { return }
     webSessionRenewal = nil
-    guard sessionUnchanged(since: expired) else { return }
+    guard sessionUnchanged(since: expired), expired == nil || expired?.steamID == renewed.steamID else { return }
     let keptPersona = steamWebSession?.steamID == renewed.steamID ? steamWebSession?.personaName : nil
     let merged = keptPersona.map(renewed.withPersonaName) ?? renewed
     steamWebSession = merged
@@ -274,12 +280,5 @@ extension WorkshopStore {
     if let steamID, steamID != nativeID { return nil }
     if steamID == nil, defaults.bool(forKey: Self.nativeWebAutoAdoptDisabledKey) { return nil }
     return nativeSession
-  }
-
-  private func localPersonaName(for steamID: String) -> String? {
-    guard let local = SteamLocalInstallation.detect(at: localSteamDirectory),
-      local.steamID == steamID
-    else { return nil }
-    return local.personaName
   }
 }

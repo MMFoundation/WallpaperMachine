@@ -1044,12 +1044,10 @@ of a download: Steam's password and Steam Guard prompts arrive on the job and ar
 through `submitDownloadInput`.
 
 **Keep me signed in on this Mac** is enabled by default for Workshop downloads and
-for scene-asset installation. When no session is saved yet and the Mac's own Steam client
-(`~/Library/Application Support/Steam`, `SteamLocalInstallation`) has an auto-login account
-with cached credentials (`local.vdf` or `config/config.vdf`) that the person has not logged
-out of in WallpaperMachine, the app imports a private copy of those session files automatically
-without modifying Steam's own folder. After a successful authentication the app preserves
-the Steam-issued cached credentials and machine-authentication files (including root `local.vdf`) of the last
+for scene-asset installation. The app only reuses a sign-in made in WallpaperMachine.
+It does not import the Steam desktop client's account or authentication files.
+After a successful authentication the app preserves
+the Steam-issued cached credentials and machine-authentication files of the last
 account at `~/Library/Application Support/WallpaperMachine/SteamSession`. The next
 download, including after an app restart, restores only that account's cache and
 pre-fills its login name. Cache directories are restricted to `0700` and files to
