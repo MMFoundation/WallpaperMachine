@@ -61,6 +61,8 @@ final class SteamNativeSession {
     @ObservationIgnored private(set) var qrTask: Task<Void, Never>?
     @ObservationIgnored private var users = 0
     @ObservationIgnored private var idleDisconnect: Task<Void, Never>?
+    @ObservationIgnored private var approvedQREventPending = false
+    @ObservationIgnored private var approvedQRWebCookie: String?
     /// Called on the main actor after a QR sign-in was approved and saved, or after sign-out.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
 
@@ -91,6 +93,7 @@ final class SteamNativeSession {
             return
         }
         token = saved
+        onChange?()
     }
 
     // MARK: - QR sign-in
@@ -145,10 +148,22 @@ final class SteamNativeSession {
         signInChanges += 1
         disconnect()
         token = newToken
+        approvedQREventPending = true
+        approvedQRWebCookie = newToken.initialAccessToken.map { "\(newToken.steamID)%7C%7C\($0)" }
         qr = .idle
         qrTask = nil
         AppLog.info("Signed in to Steam with a QR code as \(newToken.accountName)")
         onChange?()
+    }
+
+    /// Consumes the one-time notice of a newly approved QR sign-in and any web cookie Steam
+    /// handed back alongside it. Restored tokens from earlier launches return `nil`.
+    func consumeApprovedQRSignIn() -> (steamID: String, webCookie: String?)? {
+        guard approvedQREventPending, let token else { return nil }
+        approvedQREventPending = false
+        let cookie = approvedQRWebCookie
+        approvedQRWebCookie = nil
+        return (String(token.steamID), cookie)
     }
 
     /// Forgets the sign-in on this Mac. Steam keeps the device listed under the account's
@@ -157,6 +172,8 @@ final class SteamNativeSession {
     func signOut() throws {
         try store.remove()
         signInChanges += 1
+        approvedQREventPending = false
+        approvedQRWebCookie = nil
         cancelQRSignIn()
         disconnect()
         token = nil
@@ -282,6 +299,35 @@ final class SteamNativeSession {
         users = max(users - 1, 0)
         guard users == 0 else { return }
         scheduleIdleDisconnect()
+    }
+
+    /// Mints a fresh ~24-hour Steam Community `steamLoginSecure` session from the saved
+    /// `SteamRefreshToken`, rotating the refresh token in the keychain when Steam extends it.
+    func mintWebSession(personaName: String? = nil, at date: Date = .now) async throws -> SteamWebSession {
+        guard let current = token else { throw Failure.notSignedIn }
+        guard !current.isExpired(at: date) else {
+            forgetRejectedToken()
+            throw Failure.signInExpired
+        }
+        let attempt = signInChanges
+        do {
+            let minted = try await signIn.generateWebAccessToken(using: current)
+            if attempt == signInChanges, token == current, let rotated = minted.renewedRefreshToken {
+                try? store.save(rotated)
+                token = rotated
+            }
+            let cookie = "\(current.steamID)%7C%7C\(minted.accessToken)"
+            guard let session = SteamWebSession(cookie: cookie, personaName: personaName) else {
+                throw SteamProto.DecodingError(reason: "GenerateAccessTokenForApp returned an unusable web cookie")
+            }
+            return session
+        } catch let error as SteamWebAPIError {
+            if let code = error.eresult, Self.rejectedTokenResults.contains(code), attempt == signInChanges, token == current {
+                forgetRejectedToken()
+                throw Failure.signInExpired
+            }
+            throw error
+        }
     }
 
     private func scheduleIdleDisconnect() {

@@ -262,10 +262,20 @@ extension PanelController {
     }
   }
 
-  /// Signs in through `obtain` and, once a session is held, spends the one-time offer to import
-  /// the subscriptions: whoever signed in has found the feature.
+  /// Signs in through `obtain` (or adopts the Mac's existing QR sign-in token directly when one is
+  /// already active and no custom `signInToSteamWeb` seam was supplied) and, once a session is
+  /// held, spends the one-time offer to import the subscriptions: whoever signed in has found the
+  /// feature.
   private func signInToSteamCommunity(_ obtain: @MainActor () async -> WebSignInCookies?) async throws {
-    try await workshop.signInToSteamWeb(obtainCookies: obtain)
+    let adopted =
+      if signInToSteamWeb == nil {
+        (try? await workshop.adoptNativeWebSessionIfAvailable(clearExplicitSignOut: true)) == true
+      } else {
+        false
+      }
+    if !adopted {
+      try await workshop.signInToSteamWeb(obtainCookies: obtain)
+    }
     if workshop.steamWebSession != nil {
       store.supportPrompt?.recordSubscriptionsOffered()
       try? await workshop.refreshSubscribedIDs()

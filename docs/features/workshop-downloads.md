@@ -390,10 +390,12 @@ that does not load is replaced by its reason and **Retry**, see
 itself stays on `steamcommunity.com`, `login.steampowered.com`, `help.steampowered.com`
 and `store.steampowered.com` over HTTPS (`WebSignInSite.pageHosts`): a link, a redirect
 or a popup to anywhere else goes nowhere, while frames inside the page, such as
-reCAPTCHA's, may load any HTTPS site. It
-takes the `steamLoginSecure` cookie Steam sets, and with it the
-`steamRefresh_steam` renewal token Steam sets on `login.steampowered.com` when the page
-set one for the same account. The session (`WorkshopStore.steamWebSession`) is kept in
+reCAPTCHA's, may load any HTTPS site. The sign-in starts on `store.steampowered.com/login/`,
+which shares its registrable domain (`steampowered.com`) with `login.steampowered.com` so
+WebKit keeps the `steamRefresh_steam` renewal cookie as first-party instead of dropping it
+as cross-site, and trades that renewal cookie for a `steamcommunity.com` `steamLoginSecure`
+cookie whenever WebKit withholds the cross-site transfer (`WebSignInCookies.requiresSessionTransfer`).
+The session (`WorkshopStore.steamWebSession`) is kept in
 the login keychain as one generic password (`KeychainSteamWebSessionStore`, service
 `app.wallpapermachine.steam-community`), read once at launch off the main thread, so
 the sign-in survives quitting; **Sign out of Steam**, or Steam ending the session,
@@ -420,12 +422,16 @@ own sign-in page renews a browser session (`WorkshopService.renew`): the
 following no redirect, and the one-time transfer fields it answers go to
 `steamcommunity.com/login/settoken` to set a fresh `steamLoginSecure` cookie (keeping
 a rotated `steamRefresh_steam` cookie when Steam sets one). Concurrent readers wait
-for one renewal, and the new cookie is saved. Steam refusing either step ends the
+for one renewal, and the new cookie is saved. When an active [QR sign-in](#signing-in-with-a-qr-code)
+exists for the account, it also derives the initial Steam Community session and renews an
+expired `steamLoginSecure` cookie through `IAuthenticationService/GenerateAccessTokenForApp`
+(`SteamNativeSession.mintWebSession`), unless the person explicitly clicked **Sign out of
+Steam** for Workshop browsing. Steam refusing renewal ends the
 session like its sign-in page does; a public list being read then, or whose held
 session Steam refuses directly, is read anonymously instead of failing. A session
-without a renewal token is used until Steam ends it.
-The SteamCMD sign-in cannot be reused here: SteamCMD keeps its own machine-bound
-client token, which the app does not read.
+without a renewal token or QR sign-in is used until Steam ends it.
+The SteamCMD sign-in cannot be reused for web browsing: SteamCMD keeps its own machine-bound
+client token, which the app does not decrypt.
 
 That page lists rows rather than an author's tiles, so
 `WorkshopService.decodeProfileListing` reads an item's id from either layout: an
@@ -1038,8 +1044,12 @@ of a download: Steam's password and Steam Guard prompts arrive on the job and ar
 through `submitDownloadInput`.
 
 **Keep me signed in on this Mac** is enabled by default for Workshop downloads and
-for scene-asset installation. After a successful authentication the app preserves
-the Steam-issued cached credentials and machine-authentication files of the last
+for scene-asset installation. When no session is saved yet and the Mac's own Steam client
+(`~/Library/Application Support/Steam`, `SteamLocalInstallation`) has an auto-login account
+with cached credentials (`local.vdf` or `config/config.vdf`) that the person has not logged
+out of in WallpaperMachine, the app imports a private copy of those session files automatically
+without modifying Steam's own folder. After a successful authentication the app preserves
+the Steam-issued cached credentials and machine-authentication files (including root `local.vdf`) of the last
 account at `~/Library/Application Support/WallpaperMachine/SteamSession`. The next
 download, including after an app restart, restores only that account's cache and
 pre-fills its login name. Cache directories are restricted to `0700` and files to

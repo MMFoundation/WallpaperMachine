@@ -129,10 +129,15 @@ struct SteamWebSession: Equatable, Sendable {
         return steamID == other.steamID && cookie == other.cookie && refreshToken == other.refreshToken
     }
 
-    /// Whether the cookie has run out, or will within `margin`, and can be renewed.
-    func needsRenewal(at now: Date, margin: TimeInterval = 120) -> Bool {
-        guard refreshToken != nil, let expiresAt else { return false }
+    /// Whether the cookie's own access token has run out, or will within `margin`.
+    func isExpired(at now: Date, margin: TimeInterval = 120) -> Bool {
+        guard let expiresAt else { return false }
         return expiresAt.timeIntervalSince(now) < margin
+    }
+
+    /// Whether the cookie has run out, or will within `margin`, and can be renewed with `refreshToken`.
+    func needsRenewal(at now: Date, margin: TimeInterval = 120) -> Bool {
+        refreshToken != nil && isExpired(at: now, margin: margin)
     }
 
     private init(steamID: String, cookie: String, refreshToken: String?, expiresAt: Date?, personaName: String?) {

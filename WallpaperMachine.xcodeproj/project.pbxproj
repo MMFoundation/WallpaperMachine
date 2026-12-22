@@ -724,6 +724,7 @@
 		80ED8E46CFF990B1B88E5457 /* PanelPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C18A559D6C078ABB531CDD9F /* PanelPresentationTests.swift */; };
 		8124A72E5946D3A00ADD4191 /* LockScreenExtensionDiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB21FA7F73D0415DD8387CA1 /* LockScreenExtensionDiagnosticsTests.swift */; };
 		815B88B4C3B260B161365952 /* DisplaySpanGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADE6302816A28D8A27B54B24 /* DisplaySpanGeometryTests.swift */; };
+		815BC3C10D019C787D0AF421 /* SteamLocalInstallationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2363F7CDC82D9A183F35B3B /* SteamLocalInstallationTests.swift */; };
 		817576856FCF014FAD381EBF /* LetterboxZoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A965CC2A2075F7EE9870B25 /* LetterboxZoomTests.swift */; };
 		81C5DC49D37D3A314BB331B1 /* DownloadsPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D97F348A70D6E8C9BA0E43 /* DownloadsPopover.swift */; };
 		81D5C001B23C5010DCFA5251 /* AppPermissionLocalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D2FD60A51494C310AF1CF0F /* AppPermissionLocalizationTests.swift */; };
@@ -1288,6 +1289,7 @@
 		ED979F5A3300313E34FCB227 /* WebMPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CF9DDB91D9FF55EB5BB5062 /* WebMPlayer.swift */; };
 		EDA5DB962F0BDB6D32E9F77C /* PanelActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0186DE60E90701C2FBFF76FB /* PanelActionCoordinator.swift */; };
 		EDC60598E5174D4BD2235887 /* PanelSettingsTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF1BDCB51E759F11B738D6A /* PanelSettingsTestSupport.swift */; };
+		EDCEA367FBA17D6A52E17BEC /* SteamLocalInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 924C7656234DAC4D0A55E709 /* SteamLocalInstallation.swift */; };
 		EE34D571A0CB7D29A557D370 /* NativeVideoRecoveryBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68BB66DAE3A091700E655097 /* NativeVideoRecoveryBudget.swift */; };
 		EE35A596845111A15ADBE4B4 /* PanelController+Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963F96F767C94ACF3504AB94 /* PanelController+Library.swift */; };
 		EE40F9737D56A20A9DFEB32B /* EnergyReadout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7CBF537639D3EB0AE0DF05 /* EnergyReadout.swift */; };
@@ -2233,6 +2235,7 @@
 		912BF94698AC8848894A522F /* globals.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = globals.m; sourceTree = "<group>"; };
 		9146A4D374CEC729FB5DD9E7 /* AppMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMark.swift; sourceTree = "<group>"; };
 		9146F745E5DB88BF559AD3B9 /* LockScreenModeStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenModeStatusTests.swift; sourceTree = "<group>"; };
+		924C7656234DAC4D0A55E709 /* SteamLocalInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamLocalInstallation.swift; sourceTree = "<group>"; };
 		92609BEFE26A3F51FB0A7639 /* UserInactivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserInactivityMonitor.swift; sourceTree = "<group>"; };
 		92B296B32E4EBB9CB086B21E /* LibrarySettingsPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySettingsPresentationTests.swift; sourceTree = "<group>"; };
 		92B929DC79D1A9B892C876B7 /* WallpaperAutomationPlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperAutomationPlannerTests.swift; sourceTree = "<group>"; };
@@ -2674,6 +2677,7 @@
 		E15865E00CD33B17E4AC2F4B /* GeneralSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsSection.swift; sourceTree = "<group>"; };
 		E1F7C715A065AACB4253181C /* ControlPanelLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlPanelLaunch.swift; sourceTree = "<group>"; };
 		E202D148DE3FDD2027C9430D /* WelcomePreferencesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomePreferencesPage.swift; sourceTree = "<group>"; };
+		E2363F7CDC82D9A183F35B3B /* SteamLocalInstallationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamLocalInstallationTests.swift; sourceTree = "<group>"; };
 		E25FC1FFA7889077CEA1626A /* DisplaySpanGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplaySpanGeometry.swift; sourceTree = "<group>"; };
 		E29C6D802750113F0913CA13 /* NativeVideoWallpaperHostSpanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVideoWallpaperHostSpanTests.swift; sourceTree = "<group>"; };
 		E2D842369BC7DE9C6BC695DB /* WelcomeActionRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeActionRow.swift; sourceTree = "<group>"; };
@@ -2995,6 +2999,7 @@
 				531C2B91E10EDEB220EA4528 /* SteamContentClientTests.swift */,
 				62D3DBB8B1ECB99742A06AE3 /* SteamDepotManifestTests.swift */,
 				C8D50D45CA6B1AABC275C5F2 /* SteamKeyValuesTests.swift */,
+				E2363F7CDC82D9A183F35B3B /* SteamLocalInstallationTests.swift */,
 				FCCBC568F78D541453E4C083 /* SteamNativeFakes.swift */,
 				7C65B1A90258590EEE70CBA4 /* SteamNativeLiveTests.swift */,
 				6D54476007392B6213C7473E /* SteamPlainHTTPTests.swift */,
@@ -4787,6 +4792,7 @@
 				00138C34E2E758A55DA0D989 /* SteamDepotCrypto.swift */,
 				B05F9D8B0CDA29D522FB8A72 /* SteamDepotManifest.swift */,
 				DFB4754D5C33FBE9660627F1 /* SteamKeyValues.swift */,
+				924C7656234DAC4D0A55E709 /* SteamLocalInstallation.swift */,
 				60585B3108041D4A82ACC76C /* SteamNativeSession.swift */,
 				A3A118A78469020EA0EE9FB6 /* SteamPlainHTTP.swift */,
 				4AE4C422D8355F23C20D42D3 /* SteamProto.swift */,
@@ -5042,7 +5048,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					640FDA1782B72DA4396B4DE4 = {
 						DevelopmentTeam = "";
@@ -5598,6 +5604,7 @@
 				6E882A2D9BE5ACCA6B2939BE /* SteamContentClientTests.swift in Sources */,
 				E24BC4475B48EC64E78EEACD /* SteamDepotManifestTests.swift in Sources */,
 				8C5505AD9A3F918F8FBD1C40 /* SteamKeyValuesTests.swift in Sources */,
+				815BC3C10D019C787D0AF421 /* SteamLocalInstallationTests.swift in Sources */,
 				9FEDDC89269E43EF0CB11106 /* SteamNativeFakes.swift in Sources */,
 				68F4D5A403354A2B24F71592 /* SteamNativeLiveTests.swift in Sources */,
 				678135816D7BE42FCFDB955C /* SteamPlainHTTPTests.swift in Sources */,
@@ -6307,6 +6314,7 @@
 				D5977B7544161F03D926384D /* SteamDepotManifest.swift in Sources */,
 				D4ACC7AD01DD3D04695BC8B8 /* SteamGuardGuide.swift in Sources */,
 				23DB4B3513C5695F895F87E9 /* SteamKeyValues.swift in Sources */,
+				EDCEA367FBA17D6A52E17BEC /* SteamLocalInstallation.swift in Sources */,
 				A4A402CCE2713D2D444DBA92 /* SteamNativeSession.swift in Sources */,
 				1C3B5698B63A9DBD9C26645B /* SteamPlainHTTP.swift in Sources */,
 				C2E1F77D86246D935CBD6DCD /* SteamProto.swift in Sources */,

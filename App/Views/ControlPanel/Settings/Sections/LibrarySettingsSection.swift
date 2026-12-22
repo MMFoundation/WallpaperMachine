@@ -641,6 +641,10 @@ private struct LibraryWorkshopAccountRow: View {
         try await controller.refreshSteamWebPersonaName()
       }
     }
+    .task(id: controller.steamQRSession?.token?.steamID) {
+      guard session == nil, controller.steamQRSession?.isSignedIn == true else { return }
+      _ = try? await controller.workshop.adoptNativeWebSessionIfAvailable()
+    }
   }
 }
 

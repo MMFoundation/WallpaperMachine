@@ -56,6 +56,15 @@ enum ClientPaths {
     static var userAssetsURL: URL { supportURL.appendingPathComponent("UserAssets", isDirectory: true) }
     /// Scene scripts' `localStorage`, one folder per wallpaper ID (user data, never a cache).
     static var sceneStorageURL: URL { supportURL.appendingPathComponent("SceneStorage", isDirectory: true) }
+    /// The Mac's own Steam client folder (`~/Library/Application Support/Steam`), overridable in
+    /// tests through `WALLPAPER_MACHINE_STEAM_HOME`.
+    static var localSteamURL: URL {
+        if let override = ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_STEAM_HOME"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Steam", isDirectory: true)
+    }
     /// The defaults key of the assets folder the user picked (`configureAssetsFolder`).
     static let assetsPathKey = "WallpaperMachineAssetsPath"
     static var assetsURL: URL {
@@ -63,8 +72,8 @@ enum ClientPaths {
             let url = URL(fileURLWithPath: chosen, isDirectory: true)
             if hasSceneAssets(at: url) { return url }
         }
-        let steamInstall = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Steam/steamapps/common/wallpaper_engine/assets", isDirectory: true)
+        let steamInstall = localSteamURL
+            .appendingPathComponent("steamapps/common/wallpaper_engine/assets", isDirectory: true)
         let supportCopy = supportURL
             .appendingPathComponent("Steam/steamapps/common/wallpaper_engine/assets", isDirectory: true)
         // None usable: the managed folder, so an install knows where to write.

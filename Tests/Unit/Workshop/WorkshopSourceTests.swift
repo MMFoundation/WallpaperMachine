@@ -1228,6 +1228,88 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertTrue(store.items.isEmpty)
   }
 
+  /// Signing in on `store.steampowered.com` keeps `steamRefresh_steam` first-party in WebKit; when
+  /// WebKit withholds the cross-site `steamcommunity.com` cookie, `requiresSessionTransfer` trades
+  /// the renewal token for a `steamcommunity.com` session right away.
+  func testSiblingHostSignInTradesRenewalCookieForCommunitySession() async throws {
+    let storeAccess = SteamWebFixtures.cookie(SteamWebFixtures.token(expiresIn: 3600, salt: "store"))
+    let refreshToken = SteamWebFixtures.token(expiresIn: 86_400 * 180, salt: "r")
+    let refresh = SteamWebFixtures.cookie(refreshToken)
+    let communityAccess = SteamWebFixtures.cookie(SteamWebFixtures.token(expiresIn: 3600, salt: "community"))
+    fixture.renewal = try JSONSerialization.data(withJSONObject: [
+      "success": true, "login_url": "https://steamcommunity.com/login/settoken",
+      "nonce": "n1", "auth": "a1", "steamID": SteamWebFixtures.account,
+    ])
+    fixture.transferCookie = communityAccess
+
+    try await fixture.store.signInToSteamWeb {
+      WebSignInCookies(session: storeAccess, companion: refresh, requiresSessionTransfer: true)
+    }
+    XCTAssertEqual(fixture.renewalRequests.count, 1)
+    XCTAssertEqual(fixture.store.steamWebSession?.cookie, communityAccess)
+    XCTAssertEqual(fixture.store.steamWebSession?.refreshToken, refreshToken)
+    XCTAssertEqual(fixture.webSessions.session?.cookie, communityAccess)
+  }
+
+  /// A QR sign-in (`SteamNativeSession`) also serves Workshop Community reads without a separate
+  /// web login, renews the 24-hour `steamLoginSecure` cookie on later days through
+  /// `GenerateAccessTokenForApp`, and stays signed out after an explicit **Sign out of Steam**.
+  func testQRSignInDerivesAndRenewsCommunitySessionAcrossDaysAndHonorsSignOut() async throws {
+    let steamID = UInt64(Self.author)!
+    var currentNow = Date(timeIntervalSince1970: 1_800_000_000)
+    let api = FakeSteamWebAPI()
+    let refreshJWT = SteamTestToken.jwt(
+      steamID: steamID, expires: currentNow.addingTimeInterval(86_400 * 180))
+    let dayOneWebJWT = SteamWebFixtures.token(expiresIn: 86_400, now: currentNow, salt: "day1")
+    let dayTwoWebJWT = SteamWebFixtures.token(expiresIn: 86_400, now: currentNow.addingTimeInterval(90_000), salt: "day2")
+
+    var dayOneReply = SteamProto.Writer()
+    dayOneReply.string(1, dayOneWebJWT)
+    api.reply("GenerateAccessTokenForApp", dayOneReply)
+    var dayTwoReply = SteamProto.Writer()
+    dayTwoReply.string(1, dayTwoWebJWT)
+    api.reply("GenerateAccessTokenForApp", dayTwoReply)
+
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "mwe-qr-web-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: tempRoot) }
+    let (tempDefaults, _) = try TemporaryDefaults.make(for: self)
+
+    let tokenStore = MemorySteamTokenStore(try SteamRefreshToken(refreshJWT, accountName: "qruser"))
+    let native = SteamNativeSession(store: tokenStore, signIn: SteamQRSignIn(api: api))
+    let webStore = SteamWebMemorySessionStore()
+    let store = WorkshopStore(
+      service: fixture.service,
+      downloader: WorkshopDownloadManager(sessionDirectory: tempRoot.appendingPathComponent("QRSteamSession")),
+      supportDirectory: tempRoot, defaults: tempDefaults,
+      webSessions: webStore, nativeSession: native, now: { currentNow })
+    defer { store.cancelSearch() }
+
+    store.restoreSteamQRSignIn()
+    fixture.subscriptionPages = [1: subscriptionsHTML(ids: ["1"], total: "1")]
+    let dayOneSession = try await store.refreshSubscribedIDs()
+    XCTAssertEqual(dayOneSession?.cookie, "\(Self.author)%7C%7C\(dayOneWebJWT)")
+    XCTAssertEqual(store.subscribedIDs, ["1"])
+    XCTAssertEqual(webStore.session?.cookie, "\(Self.author)%7C%7C\(dayOneWebJWT)")
+
+    // Next day: the 24-hour web cookie has expired and has no web companion cookie, so the store
+    // mints a fresh cookie from the QR refresh token instead of dropping the session.
+    currentNow = currentNow.addingTimeInterval(90_000)
+    fixture.subscriptionPages = [1: subscriptionsHTML(ids: ["1", "2"], total: "2")]
+    let dayTwoSession = try await store.refreshSubscribedIDs()
+    XCTAssertEqual(dayTwoSession?.cookie, "\(Self.author)%7C%7C\(dayTwoWebJWT)")
+    XCTAssertEqual(store.subscribedIDs, ["1", "2"])
+    XCTAssertEqual(api.calls.map(\.method), ["GenerateAccessTokenForApp", "GenerateAccessTokenForApp"])
+
+    // Explicit sign-out of Workshop browsing keeps it signed out even while QR download auth stays.
+    try store.signOutOfSteamWeb()
+    XCTAssertNil(store.steamWebSession)
+    let afterSignOut = try await store.refreshSubscribedIDs()
+    XCTAssertNil(afterSignOut)
+    XCTAssertTrue(native.isSignedIn)
+  }
+
   /// The cookie lasts about a day and the renewal token months: an expired cookie is traded for a
   /// new one before subscriptions are read, and the new one is saved. Steam refusing the token
   /// ends the session.
