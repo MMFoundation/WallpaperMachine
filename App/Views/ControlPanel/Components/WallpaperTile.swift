@@ -1,4 +1,13 @@
+import AppKit
 import SwiftUI
+
+extension NSEvent {
+  /// SwiftUI can deliver a tap as direct touch. AppKit raises an exception if
+  /// we ask that event for a mouse click count.
+  var isTileDoubleClick: Bool {
+    (type == .leftMouseDown || type == .leftMouseUp) && clickCount == 2
+  }
+}
 
 /// How a tile is set apart from the others in its grid.
 enum TileEmphasis: Equatable, Sendable {

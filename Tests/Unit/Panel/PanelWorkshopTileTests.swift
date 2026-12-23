@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import WallpaperMachine
@@ -6,6 +7,29 @@ import XCTest
 /// and the download state together.
 @MainActor
 final class PanelWorkshopTileTests: MediaPanelTestCase {
+  func testTileTapsOnlyReadClickCountOnPrimaryMouseEvents() {
+    final class Tap: NSEvent, @unchecked Sendable {
+      var kind: EventType = .directTouch
+      var count = 2
+      var reads = 0
+      override var type: EventType { kind }
+      override var clickCount: Int { reads += 1; return count }
+    }
+    let tap = Tap()
+    for type: NSEvent.EventType in [.directTouch, .gesture, .keyDown, .mouseMoved, .rightMouseUp] {
+      tap.kind = type
+      XCTAssertFalse(tap.isTileDoubleClick, "event \(type)")
+    }
+    XCTAssertEqual(tap.reads, 0, "AppKit raises an exception for a non-mouse clickCount")
+    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+      tap.kind = type
+      for count in 1...3 {
+        tap.count = count
+        XCTAssertEqual(tap.isTileDoubleClick, count == 2)
+      }
+    }
+  }
+
   private func item(
     _ id: String = "222", tags: [String] = ["Video"], preview: String? = nil, collection: Int? = nil,
     creatorID: String? = nil

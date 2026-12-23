@@ -38,7 +38,7 @@ struct PixivTileCell: View {
     // ring never also runs the tile's double-click (which, with the save just cancelled, would
     // queue it again).
     .onTapGesture {
-      if NSApp.currentEvent?.clickCount == 2 { model.doubleClick(work) } else { model.select(work) }
+      if NSApp.currentEvent?.isTileDoubleClick == true { model.doubleClick(work) } else { model.select(work) }
     }
     // Built lazily when the menu opens so tiles scrolling through the grid pay nothing.
     .contextMenu {

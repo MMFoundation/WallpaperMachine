@@ -34,7 +34,7 @@ struct WorkshopTileCell: View {
     // once and the second click of a double-click does not wait for a timer. A button on top (the
     // ring) takes its own click first.
     .onTapGesture {
-      if NSApp.currentEvent?.clickCount == 2 { model.doubleClick(item) } else { model.select(item) }
+      if NSApp.currentEvent?.isTileDoubleClick == true { model.doubleClick(item) } else { model.select(item) }
     }
     // Built lazily when the menu opens so tiles scrolling through the grid pay nothing.
     .contextMenu {
