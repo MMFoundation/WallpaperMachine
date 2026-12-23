@@ -161,12 +161,19 @@ deleting it there breaks the wallpaper. A pick that resolves in neither place ge
 visible alert and *Reselect…* in place of *Choose…*.
 
 Both persist through `setPropertyPath`; *Clear* sends `nil` and the property is empty
-again. A `file` or `directory` property has no default but empty: the path a
-`project.json` names for one (an author's, or a [Workshop preset's](workshop-downloads.md#workshop-presets))
-is read as nothing, so no folder of the user's is imported, watched or handed to a page
-until the user picks it here (`ProjectProperty::default_value` in
-`Renderer/Bridge/src/project/manifest.rs`). Picking the very path the project named is
-an ordinary pick. A choice the app cannot honour (a wallpaper folder that
+again. The bridge keeps the user's selection empty until they choose a path
+(`ProjectProperty::default_value` in `Renderer/Bridge/src/project/manifest.rs`).
+An author or a [Workshop preset](workshop-downloads.md#workshop-presets) cannot
+select a file or folder on the user's behalf.
+
+A web project can ship its own default picture or video. For an empty `file` selection,
+the desktop and preview page can use that media directly inside the project. On load,
+`WebWallpaperBundledFiles` checks that the manifest names a relative, regular file of
+the expected media type. It rejects hidden components, parent paths, links and folders.
+The page receives the same URL spelling as for a staged file. Clearing a pick restores
+this packaged default without importing or watching it.
+
+A choice the app cannot honour (a wallpaper folder that
 is missing or read-only, so nothing can be staged inside it) is reported beside that
 control rather than in the window-wide banner, and the path is not sent. `texture` and
 `scenetexture` properties are a separate kind: they keep the scene texture picker and

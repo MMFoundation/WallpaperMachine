@@ -771,7 +771,7 @@ actor WallpaperImportService {
 
     /// The JSON object in `root/project.json`, or nil unless that is a regular file (not a link)
     /// of at most 16 MB without a byte-order mark. Import validation still insists on UTF-8.
-    nonisolated private static func readManifest(at root: URL) -> [String: Any]? {
+    nonisolated static func readManifest(at root: URL) -> [String: Any]? {
         let url = root.appendingPathComponent("project.json")
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? 0) <= 16 * 1024 * 1024,

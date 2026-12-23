@@ -33,6 +33,94 @@ final class WebWallpaperAuthorAPITests: XCTestCase {
 
   // MARK: - audio
 
+  func testBundledMediaFeedsAVisualizerWithoutReplacingTheUsersPick() async throws {
+    let media = project.appendingPathComponent("files", isDirectory: true)
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    let clip = media.appendingPathComponent("a #1%.webm")
+    try Data("clip".utf8).write(to: clip)
+    try """
+      {"type":"web","general":{"properties":{"clip":{"type":"file","fileType":"video","value":"files/a #1%.webm"}}}}
+      """.write(to: project.appendingPathComponent("project.json"), atomically: true, encoding: .utf8)
+    try """
+      <!doctype html><script>
+        window.__received = { paths: [] };
+        window.wallpaperPropertyListener = { applyUserProperties(p) {
+          if (p.clip) window.__received.paths.push(p.clip.value);
+        }};
+      </script>
+      """.write(to: project.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+    let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
+    defer { page.stop() }
+    let empty = #"{"clip":{"type":"file","fileFilter":"video","value":""}}"#
+    page.applyUserProperties(json: empty)
+    page.load()
+    try await waitUntilLoaded(page)
+    let original = UserAssetImport.pageValue(forPath: clip.path)
+    let initial = try await pollState(page) { ($0["paths"] as? [String])?.count == 1 }
+    XCTAssertEqual(initial["paths"] as? [String], [original])
+    page.applyUserProperties(json: #"{"clip":{"type":"file","fileFilter":"video","value":"chosen.webm"}}"#)
+    page.applyUserProperties(json: empty)
+    let result = try await pollState(page) { ($0["paths"] as? [String])?.count == 3 }
+    XCTAssertEqual(result["paths"] as? [String], [original, "chosen.webm", original])
+  }
+
+  /// Visualizers register in one library script and read its buffer in the next, before
+  /// didFinish and before the first spectrum. The callback itself can depend on later declarations.
+  func testAudioBufferIsReadyForTheFirstDrawOnLoadAndReload() async throws {
+    try """
+      <!doctype html><script>
+        window.__received = { audio: [] };
+        let buffer = [];
+        wallpaperRegisterAudioListener(() => window.__received.audio.push(-1));
+        wallpaperRegisterAudioListener(bins => save(bins));
+        const save = bins => {
+          buffer = bins;
+          window.__received.audio.push(bins[0]);
+        };
+      </script><script>
+        window.__received.initial = buffer.slice();
+        if (!buffer.length) console.error("No audio data was found");
+      </script>
+      """.write(to: project.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+    let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
+    defer { page.stop() }
+    page.setAudioResponseEnabled(true)
+    var demands: [Bool] = []
+    page.onAudioDemandChanged = { demands.append($0) }
+    for load in 1...2 {
+      page.load()
+      try await waitUntilLoaded(page)
+      try await poll { demands.last == true }
+      let initial = try await state(page)
+      XCTAssertEqual(initial["initial"] as? [Double], Array(repeating: 0, count: 128), "load \(load)")
+      XCTAssertEqual(initial["audio"] as? [Double], [0])
+      page.deliverAudio(Self.spectrum(first: 0.75))
+      let live = try await pollState(page) { ($0["audio"] as? [Double])?.last == 0.75 }
+      XCTAssertEqual(live["audio"] as? [Double], [0, 0.75])
+    }
+    XCTAssertEqual(demands, [true, false, true])
+  }
+
+  func testInitialSilenceSkipsCancelledListenersAndPausedLoads() async throws {
+    for paused in [false, true] {
+      try """
+        <!doctype html><script>
+          window.__received = { audio: [] };
+          wallpaperRegisterAudioListener(bins => window.__received.audio.push(bins.length));
+          if (!\(paused)) wallpaperRegisterAudioListener(null);
+        </script>
+        """.write(to: project.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+      let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
+      defer { page.stop() }
+      page.setPaused(paused)
+      page.setAudioResponseEnabled(true)
+      page.load()
+      try await waitUntilLoaded(page)
+      let initial = try await state(page)
+      XCTAssertEqual(initial["audio"] as? [Int], [])
+    }
+  }
+
   func testReRegisteringTheAudioListenerNeitherDoublesDeliveryNorReopensTheTap() async throws {
     let page = WebWallpaperPage(projectURL: project, entryFile: "index.html")
     var demands: [Bool] = []

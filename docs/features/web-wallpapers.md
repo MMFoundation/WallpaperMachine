@@ -636,6 +636,12 @@ promise of delivery: the page receives nothing until it calls
 `wallpaperRegisterAudioListener`, and a wallpaper that never asks stays silent
 however the switch is left.
 
+On the desktop, a playing page with Audio response enabled can register in one
+script and read its audio buffer in the next, before loading finishes and capture
+starts. The host script supplies 128 zeros once, after the registering script
+finishes. Only the current listener receives them. This initial silence opens
+no capture tap and does not count as confirmed delivery in the inspector.
+
 The panel reports this wallpaper's state from the running host: requesting a
 connection, confirmed subscription, or successful delivery of a valid frame to its
 JavaScript listener. A frame older than two seconds no longer counts as current
@@ -704,6 +710,10 @@ cover. Pages must tolerate absent metadata and timelines.
 them from anywhere on disk. The app keeps its own copy and stages it where WebKit lets the
 page read it; the storage, the value the page receives, folder watching and the inspector
 control are in [user-files.md](user-files.md).
+
+With no file selected, desktop and preview pages can use an image or video that the
+project ships as a relative `file` value. A user selection takes precedence. The
+project's own files stay in place and WebKit's read access stays inside the project.
 
 ## Page sound
 

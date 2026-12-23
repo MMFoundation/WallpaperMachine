@@ -80,6 +80,44 @@ final class WebWallpaperPropertyPayloadTests: XCTestCase {
 
   // MARK: - staging
 
+  func testBundledDefaultsStayInsideTheProjectAndNeverStageAPickedFileOrDirectory() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let fm = FileManager.default
+    let root = fixture.project
+    let media = root.appendingPathComponent("media", isDirectory: true)
+    let hidden = root.appendingPathComponent(UserAssetStore.stagingDirectoryName, isDirectory: true)
+    try fm.createDirectory(at: media, withIntermediateDirectories: true)
+    try fm.createDirectory(at: hidden, withIntermediateDirectories: true)
+    let picture = media.appendingPathComponent("still.png")
+    let outside = fixture.source.appendingPathComponent("second.png")
+    try fm.copyItem(at: outside, to: picture)
+    try fm.copyItem(at: outside, to: hidden.appendingPathComponent("private.png"))
+    try fm.createSymbolicLink(at: root.appendingPathComponent("link.png"), withDestinationURL: outside)
+    try fm.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: fixture.source)
+    try fm.linkItem(at: outside, to: root.appendingPathComponent("hard.png"))
+    let paths = [
+      "image": "media/still.png", "wrongFilter": "media/still.png",
+      "absolute": outside.path, "url": outside.absoluteString,
+      "outside": "../\(fixture.source.lastPathComponent)/second.png", "missing": "missing.png",
+      "link": "link.png", "folderLink": "alias/second.png", "hardLink": "hard.png",
+      "private": "\(UserAssetStore.stagingDirectoryName)/private.png", "folder": "media",
+      "nonMedia": "project.json", "otherKind": "media/still.png",
+    ]
+    var declared = paths.mapValues { ["type": "file", "value": $0] }
+    declared["folder"]?["type"] = "directory"
+    declared["otherKind"]?["type"] = "textinput"
+    var payload = paths.mapValues { _ in ["type": "file", "value": ""] }
+    payload["wrongFilter"]?["fileFilter"] = "video"
+    payload["folder"]?["type"] = "directory"
+    let manifest: [String: Any] = ["type": "Web", "general": ["properties": declared]]
+    try JSONSerialization.data(withJSONObject: manifest).write(to: root.appendingPathComponent("project.json"))
+    let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+    XCTAssertEqual(
+      WebWallpaperBundledFiles.values(in: root, properties: json),
+      ["image": UserAssetImport.pageValue(forPath: picture.path)])
+  }
+
   /// A page may only read inside its own project folder, so a `file` property
   /// has to reach it as a staged path under the project rather than as the
   /// path the user picked.

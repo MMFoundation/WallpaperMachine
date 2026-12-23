@@ -264,6 +264,9 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// from no subscription at all rather than inheriting the old one.
     private var audioListenerRegistered = false
     private var mediaListenerRegistered = false
+    /// Project-local defaults resolved once per load, shared by the initial property
+    /// replay and subsequent edits. A user selection always takes precedence.
+    private var bundledFiles: [String: String] = [:]
     private var audioResponseEnabled = false
     private var mediaIntegrationEnabled = false
     private var audioDemand = false
@@ -480,16 +483,25 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         onLoading?()
         guard generation == documentGeneration, messageProxy.page != nil else { return }
         deliverAudioOutput()
+        bundledFiles = [:]
         guard preparesAlphaMovies else {
             loadDocument()
             return
         }
         // The routes must be present before the page's first script sets a
         // video source. Never walk the project on the AppKit thread.
-        movieScan = Task { [weak self, projectURL] in
-            let files = await WebAlphaSource.scan(in: projectURL)
+        movieScan = Task { [weak self, projectURL, properties = committed.propertiesJSON] in
+            async let movies = WebAlphaSource.scan(in: projectURL)
+            var bundled: [String: String] = [:]
+            if let properties, properties.contains("\"file\"") {
+                bundled = (try? await WebAlphaMovieDeadline.read(within: .seconds(1)) {
+                    WebWallpaperBundledFiles.values(in: projectURL, properties: properties)
+                }) ?? [:]
+            }
+            let files = await movies
             guard let self, !Task.isCancelled, self.documentGeneration == generation else { return }
             self.movieScan = nil
+            self.bundledFiles = bundled
             self.alphaMovies.configure(files)
             self.loadDocument()
         }
@@ -549,7 +561,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         let seed = WebWallpaperProtocol.Seed(
             framePacing: true, frameLimit: frameLimit, renderScale: Double(committed.renderScale),
             screenScale: committed.backingScale, audioGain: Double(initialAudioGain),
-            mediaVolumeScaledByHost: initialMediaScaledByHost)
+            mediaVolumeScaledByHost: initialMediaScaledByHost,
+            primeAudio: audioResponseEnabled && !committed.isPaused)
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         for script in WebWallpaperProtocol.userScripts(seed: seed) { controller.addUserScript(script) }
@@ -961,8 +974,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     private func deliverUserProperties(restaged: Set<String> = []) {
         guard isLoaded, let json = committed.propertiesJSON else { return }
         run(
-            WebWallpaperProtocol.hostCall(.applyUserProperties, "JSON.parse(json)", "restaged"),
-            arguments: ["json": json, "restaged": restaged.sorted()])
+            WebWallpaperProtocol.hostCall(.applyUserProperties, "JSON.parse(json)", "restaged", "bundled"),
+            arguments: ["json": json, "restaged": restaged.sorted(), "bundled": bundledFiles])
     }
 
     private func deliverGeneralProperties() {

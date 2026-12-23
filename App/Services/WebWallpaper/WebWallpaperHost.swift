@@ -1255,7 +1255,7 @@ final class WebWallpaperHost {
     /// The `file` and `directory` properties the bridge's payload declares.
     /// Anything else — including `texture` and `scenetexture`, which are scene
     /// texture pickers with no directory semantics — is not a path property.
-    static func pathProperties(in propertiesJson: String) -> [PathProperty] {
+    nonisolated static func pathProperties(in propertiesJson: String) -> [PathProperty] {
         guard let data = propertiesJson.data(using: .utf8),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return [] }

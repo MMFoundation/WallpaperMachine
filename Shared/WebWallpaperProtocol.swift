@@ -129,6 +129,9 @@ enum WebWallpaperProtocol {
         /// Whether `WKPageSetMediaVolume` scales HTML media elements for this view, so
         /// `createMediaElementSource()` bypasses the master gain and avoids `v^2` scaling.
         var mediaVolumeScaledByHost = true
+        /// A playing page waiting for capture can read its listener's buffer
+        /// before the host has finished loading the document.
+        var primeAudio = false
     }
 
     /// Wallpaper Engine starts its Chromium with `force-device-scale-factor=1`, so a web
@@ -343,7 +346,8 @@ enum WebWallpaperProtocol {
     static func makeHostScript(seed: Seed) -> String {
         """
         \(hostScriptSource)({ framePacing: \(seed.framePacing), frameLimit: \(seed.frameLimit), \
-        renderScale: \(clampedRenderScale(seed.renderScale)), screenScale: \(clampedScreenScale(seed.screenScale)) })
+        primeAudio: \(seed.primeAudio), renderScale: \(clampedRenderScale(seed.renderScale)), \
+        screenScale: \(clampedScreenScale(seed.screenScale)) })
         """
     }
 
@@ -633,11 +637,24 @@ enum WebWallpaperProtocol {
       // twice. The host is told only when the page crosses between having no
       // listener and having one, so capture opens and closes on real demand.
       let audioListener = null;
+      const deliverAudio = bins => {
+        if (!audioListener) return false;
+        try { audioListener(bins); return true; } catch (error) { console.error("wallpaperRegisterAudioListener callback failed", error); return false; }
+      };
       window.wallpaperRegisterAudioListener = value => {
         const next = typeof value === "function" ? value : null;
         const had = audioListener !== null;
         audioListener = next;
         if ((next !== null) !== had) post({ type: next ? "\(PageMessage.Kind.audioSubscribed.rawValue)" : "\(PageMessage.Kind.audioUnsubscribed.rawValue)" });
+        // A library can read its buffer in the very next script, before didFinish
+        // starts capture. Let the registering script finish initializing first.
+        // After the host's initial setPaused, regular delivery owns the buffer.
+        if (next && seed.primeAudio && lastPaused === null) {
+          seed.primeAudio = false;
+          queueMicrotask(() => {
+            if (audioListener && lastPaused === null) deliverAudio(new Array(128).fill(0));
+          });
+        }
       };
 
       const MEDIA_SLOTS = ["status", "properties", "thumbnail", "playback", "timeline"];
@@ -776,7 +793,16 @@ enum WebWallpaperProtocol {
       };
 
       \(hostObject) = Object.freeze({
-        applyUserProperties(properties, restaged) { deliverProperties("applyUserProperties", properties, restaged); },
+        applyUserProperties(properties, restaged, bundled) {
+          // Resolve before comparing changes, so clearing a pick restores the packaged file.
+          if (bundled && properties) {
+            for (const [id, path] of Object.entries(bundled)) {
+              const entry = properties[id];
+              if (entry?.type === "file" && entry.value === "") entry.value = path;
+            }
+          }
+          deliverProperties("applyUserProperties", properties, restaged);
+        },
         applyGeneralProperties(properties) { deliverProperties("applyGeneralProperties", properties); },
         // Takes effect on the next frame, and only where the seed asked for pacing.
         setFrameLimit(limit) { if (pacer) pacer.setLimit(limit); },
@@ -789,10 +815,7 @@ enum WebWallpaperProtocol {
         // The page's zoom changes with it, and WebKit raises the resize event for that.
         setScreenScale(scale) { setScreenScale(scale); },
         setPaused(paused) { lastPaused = !!paused; deliverPaused(); },
-        deliverAudio(bins) {
-          if (!audioListener) return false;
-          try { audioListener(bins); return true; } catch (error) { console.error("wallpaperRegisterAudioListener callback failed", error); return false; }
-        },
+        deliverAudio,
         // Each media listener fires only when its own part changed. The host
         // already drops unchanged values, but a resume replay and a provider
         // re-emission can still race, so the last payload is compared here too.

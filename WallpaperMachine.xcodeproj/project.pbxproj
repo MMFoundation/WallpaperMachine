@@ -436,6 +436,7 @@
 		4EEC6AB77D6134278B3AF611 /* LibraryCollectionCoordinator+Input.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A22C211BC17F091F7DA5A21 /* LibraryCollectionCoordinator+Input.swift */; };
 		4EF2FF0275BC21A564066192 /* QuitReasonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70476137D79190C37C9C5DF /* QuitReasonTests.swift */; };
 		4F02489545B8CF28FD606CCE /* DerivedVideoCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE0899AA9CA3DBCAF5528BE /* DerivedVideoCacheTests.swift */; };
+		4F05187776136088CEFEE059 /* WebWallpaperBundledFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB42D1B744A0F44D2DAE6DF2 /* WebWallpaperBundledFiles.swift */; };
 		4F052EBEE21EC4345402E316 /* LockScreenIdleExit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9DA9D272B5029D637ACECD3 /* LockScreenIdleExit.swift */; };
 		4F3FFF5DC2C5D034C50E09FB /* NetworkReceiveMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90AC895C5ACA04B95BBE8659 /* NetworkReceiveMeter.swift */; };
 		4F67EE204A0E7CC88B4AC76D /* PixivBrowserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDAB48FC371322BC82C10A8B /* PixivBrowserModel.swift */; };
@@ -2643,6 +2644,7 @@
 		DAFC386560A8E655D088A2A8 /* LibraryStorageHealthServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStorageHealthServiceTests.swift; sourceTree = "<group>"; };
 		DB2E1095FE0E140C0026149A /* SettingsValues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsValues.swift; sourceTree = "<group>"; };
 		DB3D96249DC697077B8474B7 /* LiveSurfaceDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSurfaceDiagnosticsTests.swift; sourceTree = "<group>"; };
+		DB42D1B744A0F44D2DAE6DF2 /* WebWallpaperBundledFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperBundledFiles.swift; sourceTree = "<group>"; };
 		DB4A47DDBB08C42EC351C028 /* LockScreenConnectionTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenConnectionTrace.swift; sourceTree = "<group>"; };
 		DB96EFEF4D940C435EA52B52 /* DisplayGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayGeometry.swift; sourceTree = "<group>"; };
 		DC18E54E344A75997A0A1D88 /* SettingsSectionList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSectionList.swift; sourceTree = "<group>"; };
@@ -4484,6 +4486,7 @@
 				A6F5FF21ED8411DFB9412404 /* WebWallpaperAudioOutput.swift */,
 				4F8A857317D13809F075F07F /* WebWallpaperAudioPump.swift */,
 				6E397C31C7657FF636B724EA /* WebWallpaperBackgroundView.swift */,
+				DB42D1B744A0F44D2DAE6DF2 /* WebWallpaperBundledFiles.swift */,
 				B3B7E3B2A70C48B0190296C4 /* WebWallpaperHost.swift */,
 				D43C48AF65A792F5D2716803 /* WebWallpaperInspection.swift */,
 				E9F2A78D0B0B6A1C6674A67A /* WebWallpaperMediaRelay.swift */,
@@ -6480,6 +6483,7 @@
 				DE1E9B7250C15A4EB5F562BF /* WebWallpaperAudioOutput.swift in Sources */,
 				B1732A19BEEFF95F68168696 /* WebWallpaperAudioPump.swift in Sources */,
 				AF65023A74E958E5FC04FE8C /* WebWallpaperBackgroundView.swift in Sources */,
+				4F05187776136088CEFEE059 /* WebWallpaperBundledFiles.swift in Sources */,
 				88B0A7758C35CBD784203BF5 /* WebWallpaperErrorStacks.swift in Sources */,
 				52BE1E7F77F0333C4C1B4D26 /* WebWallpaperFontAliases.swift in Sources */,
 				2EC42197B8A5554593F98B08 /* WebWallpaperFramePacer.swift in Sources */,
