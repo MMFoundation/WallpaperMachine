@@ -12,14 +12,13 @@ final class GlobalHotKeys {
 
     private let preferences: HotKeyPreferences
     private var handler: EventHandlerRef?
-    private var registered: [HotKeyAction: EventHotKeyRef] = [:]
-    private var registeredLayouts: [String: EventHotKeyRef] = [:]
-    private var layoutIDByIdentifier: [UInt32: String] = [:]
+    private var registered: [UInt32: (ref: EventHotKeyRef, owner: HotKeyOwner)] = [:]
+    private var syncing = false
     private var observer: NSObjectProtocol?
     /// Marks the app's own hot keys in the events the system sends back ("WMKY").
-    private static let signature: OSType = 0x574D_4B59
-    /// First dynamic Carbon event ID reserved for saved display layout shortcuts.
-    static let layoutIdentifierBase: UInt32 = 1000
+    nonisolated static let signature: OSType = 0x574D_4B59
+    /// Dynamic identifiers follow the built-in actions' stable identifiers.
+    private static let dynamicIdentifierBase: UInt32 = 1000
 
     init(preferences: HotKeyPreferences) {
         self.preferences = preferences
@@ -57,77 +56,83 @@ final class GlobalHotKeys {
     func stop() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        for ref in registered.values { UnregisterEventHotKey(ref) }
-        registered.removeAll()
-        for ref in registeredLayouts.values { UnregisterEventHotKey(ref) }
-        registeredLayouts.removeAll()
-        layoutIDByIdentifier.removeAll()
+        unregisterAll()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
     }
 
-    /// Registers exactly the saved shortcuts, recording any the system refuses.
-    private func sync() {
+    private func unregisterAll() {
+        for entry in registered.values { UnregisterEventHotKey(entry.ref) }
+        registered.removeAll()
+    }
+
+    struct Registration: Equatable {
+        let id: UInt32
+        let owner: HotKeyOwner
+        let key: HotKey
+    }
+
+    /// Registration and the recorder must agree on exactly which combination a Carbon
+    /// press names, even if macOS refuses one in the middle of the list.
+    static func registrations(for preferences: HotKeyPreferences) -> [Registration] {
+        var entries: [Registration] = []
+        var nextID = dynamicIdentifierBase
         for action in HotKeyAction.allCases {
-            let wanted = preferences.bindings[action]
-            if let ref = registered.removeValue(forKey: action) { UnregisterEventHotKey(ref) }
-            guard let wanted else {
-                preferences.recordFailure(nil, for: action)
-                continue
-            }
-            var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(
-                wanted.keyCode, wanted.modifiers, EventHotKeyID(signature: Self.signature, id: action.identifier),
-                GetApplicationEventTarget(), 0, &ref)
-            if status == noErr, let ref {
-                registered[action] = ref
-                preferences.recordFailure(nil, for: action)
-            } else {
-                AppLog.warn("keyboard shortcut \(wanted.label) for \(action.rawValue) was refused (\(status))")
-                preferences.recordFailure(
-                    status == OSStatus(eventHotKeyExistsErr)
-                        ? String(localized: "Another app already uses this shortcut. Record a different one.")
-                        : String(localized: "macOS did not accept this shortcut (error \(Int(status))). Record a different one."),
-                    for: action)
+            for (index, key) in (preferences.bindings[action] ?? []).enumerated() {
+                let id = index == 0 ? action.identifier : nextID
+                entries.append(Registration(id: id, owner: .action(action), key: key))
+                if index > 0 { nextID += 1 }
             }
         }
-        for ref in registeredLayouts.values { UnregisterEventHotKey(ref) }
-        registeredLayouts.removeAll()
-        layoutIDByIdentifier.removeAll()
-        let orderedLayoutIDs = preferences.layoutBindings.keys.sorted()
-        for (offset, layoutID) in orderedLayoutIDs.enumerated() {
-            guard let wanted = preferences.layoutBindings[layoutID] else { continue }
-            let identifier = Self.layoutIdentifierBase &+ UInt32(offset)
+        for layoutID in preferences.layoutBindings.keys.sorted() {
+            for key in preferences.layoutBindings[layoutID] ?? [] {
+                entries.append(Registration(id: nextID, owner: .layout(layoutID), key: key))
+                nextID += 1
+            }
+        }
+        return entries
+    }
+
+    /// Release all previous combinations before claiming any of them under new IDs.
+    /// Reporting registration errors also refreshes the panel through the same notification.
+    private func sync() {
+        guard !syncing else { return }
+        syncing = true
+        defer { syncing = false }
+        unregisterAll()
+        var failures: [HotKeyOwner: [String]] = [:]
+        for entry in Self.registrations(for: preferences) {
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(
-                wanted.keyCode, wanted.modifiers, EventHotKeyID(signature: Self.signature, id: identifier),
+                entry.key.keyCode, entry.key.modifiers, EventHotKeyID(signature: Self.signature, id: entry.id),
                 GetApplicationEventTarget(), 0, &ref)
             if status == noErr, let ref {
-                registeredLayouts[layoutID] = ref
-                layoutIDByIdentifier[identifier] = layoutID
-                preferences.recordLayoutFailure(nil, for: layoutID)
+                registered[entry.id] = (ref, entry.owner)
             } else {
-                AppLog.warn("keyboard shortcut \(wanted.label) for display layout \(layoutID) was refused (\(status))")
-                preferences.recordLayoutFailure(
-                    status == OSStatus(eventHotKeyExistsErr)
-                        ? String(localized: "Another app already uses this shortcut. Record a different one.")
-                        : String(localized: "macOS did not accept this shortcut (error \(Int(status))). Record a different one."),
-                    for: layoutID)
+                AppLog.warn("keyboard shortcut \(entry.key.label) for \(entry.owner) was refused (\(status))")
+                let reason = status == OSStatus(eventHotKeyExistsErr)
+                    ? String(localized: "Another app already uses this shortcut. Record a different one.")
+                    : String(localized: "macOS did not accept this shortcut (error \(Int(status))). Record a different one.")
+                failures[entry.owner, default: []].append("\(entry.key.label)  \(reason)")
             }
+        }
+        for action in HotKeyAction.allCases {
+            preferences.recordFailure(failures[.action(action)]?.joined(separator: "\n"), for: action)
+        }
+        for id in preferences.layoutBindings.keys {
+            preferences.recordLayoutFailure(failures[.layout(id)]?.joined(separator: "\n"), for: id)
         }
     }
 
     private func fire(_ pressed: EventHotKeyID) -> OSStatus {
-        guard pressed.signature == Self.signature else { return OSStatus(eventNotHandledErr) }
-        if let action = HotKeyAction.allCases.first(where: { $0.identifier == pressed.id }) {
-            onPress?(action)
-            return noErr
+        guard pressed.signature == Self.signature, let entry = registered[pressed.id] else {
+            return OSStatus(eventNotHandledErr)
         }
-        if let layoutID = layoutIDByIdentifier[pressed.id] {
-            onPressLayout?(layoutID)
-            return noErr
+        switch entry.owner {
+        case .action(let action): onPress?(action)
+        case .layout(let id): onPressLayout?(id)
         }
-        return OSStatus(eventNotHandledErr)
+        return noErr
     }
 
     /// The shortcut a key press in the panel names: `keyCode` is `NSEvent.keyCode`, the key's

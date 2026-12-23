@@ -24,9 +24,43 @@ final class HotKeyPreferencesTests: XCTestCase {
     func testRecordedShortcutsOutliveTheAppAndCanBeCleared() throws {
         let preferences = HotKeyPreferences(defaults: defaults)
         try preferences.set(playPause, for: .togglePlayback)
-        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.togglePlayback], playPause)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.togglePlayback], [playPause])
         try preferences.set(nil, for: .togglePlayback)
         XCTAssertNil(HotKeyPreferences(defaults: defaults).bindings[.togglePlayback])
+    }
+
+    func testMultipleKeysSurviveRelaunchAndEditingOneDoesNotReplaceTheOthers() throws {
+        let second = Self.deskKey
+        let third = Self.sofaKey
+        // Start with the single-key data that shipped before multiple shortcuts.
+        defaults.set(try JSONEncoder().encode(["togglePlayback": playPause]), forKey: HotKeyPreferences.bindingsKey)
+        let preferences = HotKeyPreferences(defaults: defaults)
+        try preferences.set(second, for: .togglePlayback, at: 1)
+        try preferences.set(third, for: .togglePlayback, at: 2)
+        let saved = try XCTUnwrap(defaults.data(forKey: HotKeyPreferences.bindingsKey))
+        try WallpaperBackupPreferences.validate(saved, forKey: HotKeyPreferences.bindingsKey)
+        XCTAssertEqual(try JSONDecoder().decode([String: HotKey].self, from: saved)["togglePlayback"], playPause)
+
+        let restored = HotKeyPreferences(defaults: defaults)
+        XCTAssertEqual(restored.bindings[.togglePlayback], [playPause, second, third])
+        XCTAssertThrowsError(try restored.set(Self.deskKeyAgain, for: .togglePlayback, at: 0))
+        XCTAssertThrowsError(try restored.set(second, for: .togglePlayback, at: 3))
+        XCTAssertThrowsError(try restored.set(second, for: .toggleMute))
+        XCTAssertThrowsError(try restored.set(third, forLayout: "desk"))
+        XCTAssertEqual(defaults.data(forKey: HotKeyPreferences.bindingsKey), saved)
+        try restored.set(Self.deskKeyAgain, for: .togglePlayback, at: 1)
+        try restored.set(nil, for: .togglePlayback, at: 0)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.togglePlayback], [Self.deskKeyAgain, third])
+
+        try restored.set(playPause, forLayout: "desk")
+        try restored.set(nil, for: .togglePlayback, at: 1)
+        try restored.set(third, forLayout: "desk", at: 1)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).layoutBindings["desk"], [playPause, third])
+        XCTAssertThrowsError(try restored.set(third, for: .toggleMute))
+        XCTAssertThrowsError(try restored.set(third, forLayout: "sofa"))
+        restored.removeLayoutBinding("desk")
+        XCTAssertNil(HotKeyPreferences(defaults: defaults).layoutBindings["desk"])
+        XCTAssertNoThrow(try restored.set(third, for: .toggleMute))
     }
 
     func testOneCombinationServesOneActionOnly() throws {
@@ -61,7 +95,7 @@ final class HotKeyPreferencesTests: XCTestCase {
 
         let preferences = HotKeyPreferences(defaults: defaults)
         try preferences.set(playPause, for: .toggleMute)
-        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.toggleMute], playPause)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.toggleMute], [playPause])
         XCTAssertThrowsError(try preferences.set(playPause, for: .togglePlayback), "it shares the one-action-per-combination rule")
         XCTAssertNil(preferences.bindings[.togglePlayback])
     }
@@ -74,7 +108,7 @@ final class HotKeyPreferencesTests: XCTestCase {
 
         let preferences = HotKeyPreferences(defaults: defaults)
         try preferences.set(playPause, for: .randomWallpaper)
-        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.randomWallpaper], playPause)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.randomWallpaper], [playPause])
         XCTAssertThrowsError(try preferences.set(playPause, for: .nextWallpaper), "it shares the one-action-per-combination rule")
     }
 
@@ -87,7 +121,7 @@ final class HotKeyPreferencesTests: XCTestCase {
 
         let preferences = HotKeyPreferences(defaults: defaults)
         try preferences.set(playPause, for: .showCarousel)
-        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.showCarousel], playPause)
+        XCTAssertEqual(HotKeyPreferences(defaults: defaults).bindings[.showCarousel], [playPause])
         XCTAssertThrowsError(try preferences.set(playPause, for: .randomWallpaper), "it shares the one-action-per-combination rule")
     }
 
@@ -114,8 +148,8 @@ final class HotKeyPreferencesTests: XCTestCase {
         let rawActions = try JSONDecoder().decode([String: HotKey].self, from: try XCTUnwrap(defaults.data(forKey: HotKeyPreferences.bindingsKey)))
         XCTAssertEqual(Set(rawActions.keys), ["togglePresentationMode"])
         let reloaded = HotKeyPreferences(defaults: defaults)
-        XCTAssertEqual(reloaded.bindings[.togglePresentationMode], presentationKey)
-        XCTAssertEqual(reloaded.layoutBindings["desk-1"], layoutKey)
+        XCTAssertEqual(reloaded.bindings[.togglePresentationMode], [presentationKey])
+        XCTAssertEqual(reloaded.layoutBindings["desk-1"], [layoutKey])
 
         reloaded.removeLayoutBinding("desk-1")
         XCTAssertNil(HotKeyPreferences(defaults: defaults).layoutBindings["desk-1"])
@@ -223,7 +257,7 @@ final class HotKeyPreferencesTests: XCTestCase {
         defaults.set(try JSONEncoder().encode(["togglePlayback": key]), forKey: HotKeyPreferences.bindingsKey)
         defaults.set(try JSONEncoder().encode(["desk": key]), forKey: HotKeyPreferences.layoutBindingsKey)
         let preferences = HotKeyPreferences(defaults: defaults)
-        XCTAssertEqual([preferences.bindings[.togglePlayback], preferences.layoutBindings["desk"]], [key, key])
+        XCTAssertEqual([preferences.bindings[.togglePlayback], preferences.layoutBindings["desk"]], [[key], [key]])
         let told: [(owner: Owner, title: String)] = [
             (.action(.nextWallpaper), Self.actionTitle),
             (.layout("garden"), Self.actionTitle),
@@ -276,8 +310,8 @@ final class HotKeyPreferencesTests: XCTestCase {
     /// What setting a shortcut can change while the app runs: the shortcuts, and the refusals the
     /// system reported.
     private struct Shortcuts: Equatable {
-        var bindings: [HotKeyAction: HotKey]
-        var layoutBindings: [String: HotKey]
+        var bindings: [HotKeyAction: [HotKey]]
+        var layoutBindings: [String: [HotKey]]
         var failures: [HotKeyAction: String]
         var layoutFailures: [String: String]
 
@@ -293,10 +327,10 @@ final class HotKeyPreferencesTests: XCTestCase {
             var next = self
             switch owner {
             case .action(let action):
-                next.bindings[action] = hotKey
+                next.bindings[action] = hotKey.map { [$0] }
                 next.failures[action] = nil
             case .layout(let layoutID):
-                next.layoutBindings[layoutID] = hotKey
+                next.layoutBindings[layoutID] = hotKey.map { [$0] }
                 next.layoutFailures[layoutID] = nil
             }
             return next

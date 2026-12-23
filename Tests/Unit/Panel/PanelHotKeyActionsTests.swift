@@ -21,17 +21,17 @@ final class PanelHotKeyActionsTests: PanelTestCase {
     XCTAssertEqual(
       ids, HotKeyAction.allCases.map(\.rawValue), "one row per action, in the order the actions are declared")
     func random() -> HotKeyRow? { controller.hotKeyRows.first { $0.action == .randomWallpaper } }
-    XCTAssertNil(random()?.shortcut, "no shortcut is taken until one is recorded")
+    XCTAssertNil(random()?.shortcuts.first, "no shortcut is taken until one is recorded")
 
     try await controller.setHotKey(.randomWallpaper, keyCode: UInt16(kVK_ANSI_R), modifierFlags: allThree)
-    XCTAssertEqual(random()?.shortcut, controller.hotKeys.bindings[.randomWallpaper]?.label)
-    XCTAssertEqual(random()?.shortcut, "⌃⌥⌘R")
+    XCTAssertEqual(random()?.shortcuts.first, controller.hotKeys.bindings[.randomWallpaper]?.first?.label)
+    XCTAssertEqual(random()?.shortcuts.first, "⌃⌥⌘R")
     XCTAssertEqual(
       HotKeyPreferences(defaults: panel.defaults).bindings[.randomWallpaper], controller.hotKeys.bindings[.randomWallpaper],
       "it outlives the app")
 
     try await controller.clearHotKey(.randomWallpaper)
-    XCTAssertNil(random()?.shortcut)
+    XCTAssertNil(random()?.shortcuts.first)
     XCTAssertNil(controller.hotKeys.bindings[.randomWallpaper])
     XCTAssertNil(HotKeyPreferences(defaults: panel.defaults).bindings[.randomWallpaper])
   }
@@ -72,7 +72,7 @@ final class PanelHotKeyActionsTests: PanelTestCase {
     }
     XCTAssertTrue(controller.hotKeys.bindings.isEmpty)
     try await controller.setHotKey(.togglePlayback, keyCode: UInt16(kVK_F15), modifierFlags: [])
-    XCTAssertEqual(controller.hotKeys.bindings[.togglePlayback]?.label, "F15", "F13 to F20 stand alone")
+    XCTAssertEqual(controller.hotKeys.bindings[.togglePlayback]?.first?.label, "F15", "F13 to F20 stand alone")
   }
 
   func testACombinationAnotherActionUsesIsRefusedByItsTitleAndTheOldBindingStays() async throws {
@@ -88,10 +88,10 @@ final class PanelHotKeyActionsTests: PanelTestCase {
         error.localizedDescription, String(localized: "That shortcut is already used for “\(HotKeyAction.togglePlayback.title)”."))
     }
     XCTAssertNil(controller.hotKeys.bindings[.nextWallpaper])
-    XCTAssertEqual(controller.hotKeys.bindings[.togglePlayback]?.label, "⌃⌥⌘P")
+    XCTAssertEqual(controller.hotKeys.bindings[.togglePlayback]?.first?.label, "⌃⌥⌘P")
     try await controller.setHotKey(.togglePlayback, keyCode: UInt16(kVK_ANSI_P), modifierFlags: allThree)
     try await controller.setHotKey(.nextWallpaper, keyCode: UInt16(kVK_ANSI_P), modifierFlags: [.command, .option])
-    XCTAssertEqual(controller.hotKeys.bindings[.nextWallpaper]?.label, "⌥⌘P", "a different modifier set is another shortcut")
+    XCTAssertEqual(controller.hotKeys.bindings[.nextWallpaper]?.first?.label, "⌥⌘P", "a different modifier set is another shortcut")
   }
 
   func testARefusalMacOSMadeIsShownOnTheRowAndForgottenWhenTheShortcutChanges() async throws {
@@ -102,7 +102,7 @@ final class PanelHotKeyActionsTests: PanelTestCase {
     try await controller.setHotKey(.openControlPanel, keyCode: UInt16(kVK_ANSI_O), modifierFlags: allThree)
     controller.hotKeys.recordFailure("Another app already uses this shortcut. Record a different one.", for: .openControlPanel)
     let row = try XCTUnwrap(controller.hotKeyRows.first { $0.action == .openControlPanel })
-    XCTAssertEqual(row.shortcut, "⌃⌥⌘O", "the shortcut stays listed")
+    XCTAssertEqual(row.shortcuts.first, "⌃⌥⌘O", "the shortcut stays listed")
     XCTAssertEqual(row.error, "Another app already uses this shortcut. Record a different one.")
     try await controller.setHotKey(.openControlPanel, keyCode: UInt16(kVK_ANSI_K), modifierFlags: allThree)
     XCTAssertNil(controller.hotKeyRows.first { $0.action == .openControlPanel }?.error)
@@ -121,7 +121,7 @@ final class PanelHotKeyActionsTests: PanelTestCase {
     }
     try controller.hotKeys.set(HotKey(keyCode: 35, modifiers: 6400, label: "⌃⌥⌘P"), for: .togglePlayback)
     try await panel.waitUntil { changes.withLock { $0 } == 1 }
-    XCTAssertEqual(controller.hotKeyRows.first?.shortcut, "⌃⌥⌘P")
+    XCTAssertEqual(controller.hotKeyRows.first?.shortcuts.first, "⌃⌥⌘P")
   }
 
   func testAShortcutActionLeavesTheBannerAndNeverWaitsForTheQueue() async throws {
@@ -178,7 +178,13 @@ final class PanelHotKeyActionsTests: PanelTestCase {
       let layout = try await controller.saveDisplayLayout(name: "Desk")
       XCTAssertEqual(controller.displayLayoutHotKeyRows.map(\.layoutID), [layout.id])
       try await controller.setLayoutHotKey(layout.id, keyCode: UInt16(kVK_ANSI_L), modifierFlags: allThree)
-      XCTAssertEqual(controller.displayLayoutHotKeyRows.first?.shortcut, "⌃⌥⌘L")
+      XCTAssertEqual(controller.displayLayoutHotKeyRows.first?.shortcuts.first, "⌃⌥⌘L")
+
+      try await controller.setLayoutHotKey(layout.id, at: 1, keyCode: UInt16(kVK_F14), modifierFlags: [])
+      XCTAssertEqual(controller.displayLayoutHotKeyRows.first?.shortcuts, ["⌃⌥⌘L", "F14"])
+      let layoutKeys = GlobalHotKeys.registrations(for: controller.hotKeys)
+      XCTAssertEqual(layoutKeys.map(\.owner), [.layout(layout.id), .layout(layout.id)])
+      XCTAssertEqual(layoutKeys.map(\.key.label), ["⌃⌥⌘L", "F14"])
 
       // Action shortcut cannot collide with a display layout shortcut.
       do {
@@ -186,6 +192,8 @@ final class PanelHotKeyActionsTests: PanelTestCase {
         XCTFail("layout shortcut collision must be refused")
       } catch {}
 
+      try await controller.clearLayoutHotKey(layout.id, at: 0)
+      XCTAssertEqual(controller.displayLayoutHotKeyRows.first?.shortcuts, ["F14"])
       try await controller.deleteDisplayLayout(layout.id)
       XCTAssertNil(controller.hotKeys.layoutBindings[layout.id], "deleting a layout removes its hotkey")
     }

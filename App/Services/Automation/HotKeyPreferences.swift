@@ -60,6 +60,42 @@ struct HotKey: Codable, Equatable, Sendable {
     var modifiers: UInt32
     /// How the panel shows it, such as ⌃⌥⌘P.
     var label: String
+
+    /// Position and modifier bits identify a combination, independent of the displayed label.
+    var combination: UInt64 { UInt64(modifiers) << 32 | UInt64(keyCode) }
+}
+
+/// A shortcut can belong to a built-in command or to a saved display layout.
+enum HotKeyOwner: Hashable, Sendable {
+    case action(HotKeyAction)
+    case layout(String)
+}
+
+/// Keep the original key at the top level so older versions can still read it.
+/// A shortcut without alternatives has exactly the original representation.
+struct StoredHotKeys: Codable {
+    let keys: [HotKey]
+
+    private enum CodingKeys: CodingKey { case additional }
+
+    init(_ keys: [HotKey]) { self.keys = keys }
+
+    init(from decoder: Decoder) throws {
+        let primary = try HotKey(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        keys = [primary] + (try container.decodeIfPresent([HotKey].self, forKey: .additional) ?? [])
+    }
+
+    func encode(to encoder: Encoder) throws {
+        guard let primary = keys.first else {
+            throw EncodingError.invalidValue(keys, .init(codingPath: encoder.codingPath, debugDescription: "Empty shortcut list"))
+        }
+        try primary.encode(to: encoder)
+        if keys.count > 1 {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Array(keys.dropFirst()), forKey: .additional)
+        }
+    }
 }
 
 /// The user's global keyboard shortcuts, saved in UserDefaults. None is set until the user
@@ -76,9 +112,9 @@ final class HotKeyPreferences {
     nonisolated static let layoutBindingsKey = "WallpaperMachine.displayLayoutHotKeys"
 
     private let defaults: UserDefaults
-    private(set) var bindings: [HotKeyAction: HotKey]
+    private(set) var bindings: [HotKeyAction: [HotKey]]
     /// Global keyboard shortcuts bound to saved display layout IDs.
-    private(set) var layoutBindings: [String: HotKey]
+    private(set) var layoutBindings: [String: [HotKey]]
     /// Why the system refused a shortcut, by action. Not saved: registering again at the next
     /// launch may succeed.
     private(set) var failures: [HotKeyAction: String] = [:]
@@ -87,42 +123,59 @@ final class HotKeyPreferences {
 
     init(defaults: UserDefaults = ClientPreferences.defaults) {
         self.defaults = defaults
-        let stored = defaults.data(forKey: Self.bindingsKey)
-            .flatMap { try? JSONDecoder().decode([String: HotKey].self, from: $0) } ?? [:]
-        var bindings: [HotKeyAction: HotKey] = [:]
-        for (name, hotKey) in stored {
-            if let action = HotKeyAction(rawValue: name) { bindings[action] = hotKey }
+        func stored(_ key: String) -> [String: [HotKey]] {
+            guard let data = defaults.data(forKey: key),
+                  let values = try? JSONDecoder().decode([String: StoredHotKeys].self, from: data) else { return [:] }
+            return values.mapValues(\.keys)
         }
-        self.bindings = bindings
-        let storedLayouts = defaults.data(forKey: Self.layoutBindingsKey)
-            .flatMap { try? JSONDecoder().decode([String: HotKey].self, from: $0) } ?? [:]
-        self.layoutBindings = storedLayouts.filter { !$0.key.isEmpty }
+        let actions = stored(Self.bindingsKey)
+        bindings = Dictionary(uniqueKeysWithValues: HotKeyAction.allCases.compactMap { action in
+            actions[action.rawValue].map { (action, $0) }
+        })
+        layoutBindings = stored(Self.layoutBindingsKey).filter { !$0.key.isEmpty }
     }
 
-    /// Sets or, with nil, clears the shortcut for `action`. A combination another action or
-    /// display layout already uses is refused rather than silently moved.
-    func set(_ hotKey: HotKey?, for action: HotKeyAction, layoutTitles: [String: String] = [:]) throws {
-        if let hotKey, let title = conflict(for: hotKey, excluding: .action(action), layoutTitles: layoutTitles) {
-            throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
-        }
-        guard bindings[action] != hotKey else { return }
-        bindings[action] = hotKey
-        failures[action] = nil
-        let stored = Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value) })
-        if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.bindingsKey) }
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+    func set(_ hotKey: HotKey?, for action: HotKeyAction, at index: Int = 0, layoutTitles: [String: String] = [:]) throws {
+        try set(hotKey, owner: .action(action), index: index, layoutTitles: layoutTitles)
     }
 
-    /// Sets or, with nil, clears the shortcut for a saved display layout. Refuses combinations
-    /// already claimed by an action or another layout.
-    func set(_ hotKey: HotKey?, forLayout layoutID: String, layoutTitles: [String: String] = [:]) throws {
-        if let hotKey, let title = conflict(for: hotKey, excluding: .layout(layoutID), layoutTitles: layoutTitles) {
-            throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
+    func set(_ hotKey: HotKey?, forLayout layoutID: String, at index: Int = 0, layoutTitles: [String: String] = [:]) throws {
+        try set(hotKey, owner: .layout(layoutID), index: index, layoutTitles: layoutTitles)
+    }
+
+    /// Editing one slot never overwrites a sibling. The next slot appends, and clearing the
+    /// first promotes the next key, including in the single-key view read by older versions.
+    private func set(_ hotKey: HotKey?, owner: HotKeyOwner, index: Int, layoutTitles: [String: String]) throws {
+        var keys: [HotKey]
+        switch owner {
+        case .action(let action): keys = bindings[action] ?? []
+        case .layout(let id): keys = layoutBindings[id] ?? []
         }
-        guard layoutBindings[layoutID] != hotKey else { return }
-        layoutBindings[layoutID] = hotKey
-        layoutFailures[layoutID] = nil
-        persistLayoutBindings()
+        guard (0...keys.count).contains(index) else { return }
+        if let hotKey {
+            if let title = conflict(for: hotKey, excluding: owner, index: index, layoutTitles: layoutTitles) {
+                throw AutomationError(message: String(localized: "That shortcut is already used for “\(title)”."))
+            }
+            if index == keys.count {
+                keys.append(hotKey)
+            } else {
+                guard keys[index] != hotKey else { return }
+                keys[index] = hotKey
+            }
+        } else {
+            guard keys.indices.contains(index) else { return }
+            keys.remove(at: index)
+        }
+        switch owner {
+        case .action(let action):
+            bindings[action] = keys.isEmpty ? nil : keys
+            failures[action] = nil
+            persist(Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value) }), for: Self.bindingsKey)
+        case .layout(let id):
+            layoutBindings[id] = keys.isEmpty ? nil : keys
+            layoutFailures[id] = nil
+            persist(layoutBindings, for: Self.layoutBindingsKey)
+        }
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
@@ -131,15 +184,17 @@ final class HotKeyPreferences {
         let removedBinding = layoutBindings.removeValue(forKey: layoutID) != nil
         let removedFailure = layoutFailures.removeValue(forKey: layoutID) != nil
         guard removedBinding || removedFailure else { return }
-        if removedBinding { persistLayoutBindings() }
+        if removedBinding { persist(layoutBindings, for: Self.layoutBindingsKey) }
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    /// Clears every saved display layout shortcut (used by Reset All Settings).
-    func clearAllLayoutBindings() {
-        guard !layoutBindings.isEmpty || !layoutFailures.isEmpty else { return }
+    /// Reset all settings in one change, irrespective of how many shortcuts are set.
+    func clearAll() {
+        bindings.removeAll()
+        failures.removeAll()
         layoutBindings.removeAll()
         layoutFailures.removeAll()
+        defaults.removeObject(forKey: Self.bindingsKey)
         defaults.removeObject(forKey: Self.layoutBindingsKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
@@ -158,30 +213,25 @@ final class HotKeyPreferences {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    private func persistLayoutBindings() {
-        if layoutBindings.isEmpty {
-            defaults.removeObject(forKey: Self.layoutBindingsKey)
-        } else if let data = try? JSONEncoder().encode(layoutBindings) {
-            defaults.set(data, forKey: Self.layoutBindingsKey)
+    private func persist(_ values: [String: [HotKey]], for key: String) {
+        if values.isEmpty {
+            defaults.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(values.mapValues(StoredHotKeys.init)) {
+            defaults.set(data, forKey: key)
         }
     }
 
-    /// Who holds a shortcut: an action, or a saved display layout by its ID.
-    private enum Owner: Equatable {
-        case action(HotKeyAction)
-        case layout(String)
-    }
-
-    /// The title of whoever other than `owner` already uses the combination of `hotKey`, or nil
-    /// when nobody does. A combination is the key code and the modifiers, whatever the label. An
-    /// action that uses it is named before a layout, which is named by its title in
-    /// `layoutTitles`, or as a display layout when it has none there.
-    private func conflict(for hotKey: HotKey, excluding owner: Owner, layoutTitles: [String: String]) -> String? {
-        let isSame = { (other: HotKey) in other.keyCode == hotKey.keyCode && other.modifiers == hotKey.modifiers }
-        if let action = bindings.first(where: { Owner.action($0.key) != owner && isSame($0.value) })?.key {
+    /// Exclude only the slot being changed. A different key on the same row can also conflict.
+    private func conflict(for hotKey: HotKey, excluding owner: HotKeyOwner, index: Int, layoutTitles: [String: String]) -> String? {
+        func matches(_ candidate: HotKeyOwner, _ keys: [HotKey]) -> Bool {
+            keys.indices.contains { i in
+                (candidate != owner || i != index) && keys[i].combination == hotKey.combination
+            }
+        }
+        if let action = bindings.first(where: { matches(.action($0.key), $0.value) })?.key {
             return action.title
         }
-        if let layoutID = layoutBindings.first(where: { Owner.layout($0.key) != owner && isSame($0.value) })?.key {
+        if let layoutID = layoutBindings.first(where: { matches(.layout($0.key), $0.value) })?.key {
             return layoutTitles[layoutID] ?? String(localized: "Display layout")
         }
         return nil

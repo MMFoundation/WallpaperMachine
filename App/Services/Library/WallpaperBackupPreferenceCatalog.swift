@@ -86,9 +86,14 @@ enum WallpaperBackupPreferenceCatalog {
         .archive(WallpaperAutomationStore.configurationsKey) { try WallpaperAutomationStore.validateConfigurations($0) },
         .json(WallpaperAutomationStore.locationKey, WallpaperSolarLocation.self) { location, _ in location.isValid },
         .json(WallpaperAutomationStore.solarKey, WallpaperSolarSettings.self) { solar, _ in solar.isValid },
-        .json(HotKeyPreferences.bindingsKey, [String: HotKey].self) { bindings, _ in
-            bindings.keys.allSatisfy { HotKeyAction(rawValue: $0) != nil }
-                && bindings.values.allSatisfy { $0.keyCode <= 127 && $0.label.count <= 128 && !$0.label.contains("\0") }
+        .json(HotKeyPreferences.bindingsKey, [String: StoredHotKeys].self) { bindings, _ in
+            var seen = Set<UInt64>()
+            return bindings.allSatisfy { name, shortcuts in
+                HotKeyAction(rawValue: name) != nil && shortcuts.keys.allSatisfy { key in
+                    key.keyCode <= 127 && key.label.count <= 128 && !key.label.contains("\0")
+                        && seen.insert(key.combination).inserted
+                }
+            }
         },
     ]
 

@@ -6,9 +6,8 @@ struct HotKeyRow: Identifiable, Equatable, Sendable {
   let action: HotKeyAction
   /// What the shortcut does, in the panel's language.
   let title: String
-  /// The recorded combination as `⌃⌥⌘P`; nil until the user records one, because the app takes no
-  /// combination another app might expect.
-  let shortcut: String?
+  /// The recorded combinations in the order the user added them.
+  let shortcuts: [String]
   /// Why macOS refused the shortcut when the app registered it, which is not saved: registering
   /// again at the next launch may succeed.
   let error: String?
@@ -20,10 +19,27 @@ struct HotKeyRow: Identifiable, Equatable, Sendable {
 struct DisplayLayoutHotKeyRow: Identifiable, Equatable, Sendable {
   let layoutID: String
   let name: String
-  let shortcut: String?
+  let shortcuts: [String]
   let error: String?
 
   var id: String { layoutID }
+}
+
+extension HotKeyOwner {
+  /// All shortcuts in one row edit the same ordered list.
+  var setKey: String {
+    switch self {
+    case .action(let action): PanelActionCoordinator.key("hotkeySet", id: action.rawValue)
+    case .layout(let id): PanelActionCoordinator.key("layoutHotkeySet", id: id)
+    }
+  }
+
+  var clearKey: String {
+    switch self {
+    case .action(let action): PanelActionCoordinator.key("hotkeyClear", id: action.rawValue)
+    case .layout(let id): PanelActionCoordinator.key("layoutHotkeyClear", id: id)
+    }
+  }
 }
 
 /// What a key press means while a shortcut row is recording.
@@ -58,7 +74,7 @@ extension PanelController {
     _ = revisions.hotKeys
     return HotKeyAction.allCases.map { action in
       HotKeyRow(
-        action: action, title: title(of: action), shortcut: hotKeys.bindings[action]?.label,
+        action: action, title: title(of: action), shortcuts: hotKeys.bindings[action]?.map(\.label) ?? [],
         error: hotKeys.failures[action])
     }
   }
@@ -71,7 +87,7 @@ extension PanelController {
       DisplayLayoutHotKeyRow(
         layoutID: layout.id,
         name: layout.name,
-        shortcut: hotKeys.layoutBindings[layout.id]?.label,
+        shortcuts: hotKeys.layoutBindings[layout.id]?.map(\.label) ?? [],
         error: hotKeys.layoutFailures[layout.id])
     }
   }
@@ -110,28 +126,32 @@ extension PanelController {
   /// ⌘, ⌥ and ⌃ unless it is one of F13 to F20, Tab with ⌘ (the system's app switcher), and a
   /// combination another action already uses. Nothing is
   /// changed by a refusal. macOS may still refuse the registration later, which the row then shows.
-  func setHotKey(_ action: HotKeyAction, keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) async throws {
+  func setHotKey(
+    _ action: HotKeyAction, at index: Int = 0, keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags
+  ) async throws {
     let hotKey = try GlobalHotKeys.hotKey(keyCode: keyCode, modifierFlags: modifierFlags)
     let layoutTitles = Dictionary(uniqueKeysWithValues: displayLayouts.layouts.map { ($0.id, $0.name) })
-    try await run(.immediate) { try hotKeys.set(hotKey, for: action, layoutTitles: layoutTitles) }
+    try await run(.immediate) { try hotKeys.set(hotKey, for: action, at: index, layoutTitles: layoutTitles) }
   }
 
-  /// `hotkeyClear`: the action has no shortcut again.
-  func clearHotKey(_ action: HotKeyAction) async throws {
-    try await run(.immediate) { try hotKeys.set(nil, for: action) }
+  /// `hotkeyClear`: clears one combination, leaving the action's other shortcuts in place.
+  func clearHotKey(_ action: HotKeyAction, at index: Int = 0) async throws {
+    try await run(.immediate) { try hotKeys.set(nil, for: action, at: index) }
   }
 
   /// `layoutHotkeySet`: records a global keyboard shortcut for a saved display layout.
-  func setLayoutHotKey(_ layoutID: String, keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags) async throws {
+  func setLayoutHotKey(
+    _ layoutID: String, at index: Int = 0, keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags
+  ) async throws {
     _ = try displayLayouts.layout(layoutID)
     let hotKey = try GlobalHotKeys.hotKey(keyCode: keyCode, modifierFlags: modifierFlags)
     let layoutTitles = Dictionary(uniqueKeysWithValues: displayLayouts.layouts.map { ($0.id, $0.name) })
-    try await run(.immediate) { try hotKeys.set(hotKey, forLayout: layoutID, layoutTitles: layoutTitles) }
+    try await run(.immediate) { try hotKeys.set(hotKey, forLayout: layoutID, at: index, layoutTitles: layoutTitles) }
   }
 
   /// `layoutHotkeyClear`: clears the global keyboard shortcut for a saved display layout.
-  func clearLayoutHotKey(_ layoutID: String) async throws {
-    try await run(.immediate) { try hotKeys.set(nil, forLayout: layoutID) }
+  func clearLayoutHotKey(_ layoutID: String, at index: Int = 0) async throws {
+    try await run(.immediate) { try hotKeys.set(nil, forLayout: layoutID, at: index) }
   }
 
   /// `presentationHideIcons`: opt-in toggle controlling whether Presentation Mode also hides

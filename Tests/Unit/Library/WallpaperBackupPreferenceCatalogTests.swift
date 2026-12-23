@@ -262,7 +262,12 @@ final class WallpaperBackupPreferenceCatalogTests: XCTestCase {
                 Refused(try encoder.encode(misplaced)),
                 Refused(json("[]"), by: .decoder),
             ]),
-            Row(key: "WallpaperMachine.hotKeys", stored: try encoder.encode(["togglePlayback": hotKey]), alsoRestored: [json("{}")], refused: [
+            Row(key: "WallpaperMachine.hotKeys", stored: try encoder.encode(["togglePlayback": hotKey]), alsoRestored: [
+                json("{}"),
+                json(#"{"togglePlayback":{"keyCode":35,"modifiers":6400,"label":"P","additional":[{"keyCode":37,"modifiers":6400,"label":"L"}]}}"#),
+            ], refused: [
+                Refused(json(#"{"togglePlayback":{"keyCode":35,"modifiers":6400,"label":"P","additional":[{"keyCode":128,"modifiers":6400,"label":"L"}]}}"#)),
+                Refused(json(#"{"togglePlayback":{"keyCode":35,"modifiers":6400,"label":"P","additional":[{"keyCode":35,"modifiers":6400,"label":"Other P"}]}}"#)),
                 Refused(try encoder.encode(["selfDestruct": hotKey])),
                 Refused(try encoder.encode(["togglePlayback": HotKey(keyCode: 128, modifiers: 0, label: "P")])),
                 Refused(try encoder.encode(["togglePlayback": HotKey(keyCode: 35, modifiers: 0, label: String(repeating: "P", count: 129))])),

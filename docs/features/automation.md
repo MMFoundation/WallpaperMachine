@@ -155,27 +155,30 @@ the foot of the menu bar menu; the Shortcuts app shows its own.
 
 ## Keyboard shortcuts
 
-**Settings → Keyboard shortcuts** records one shortcut each for
+**Settings → Keyboard shortcuts** records one or more shortcuts for each of
 **Play or pause wallpapers**, **Mute or unmute wallpapers**, **Previous wallpaper**, **Next wallpaper**, **Random wallpaper** (from every
 wallpaper, on the target display), **Open the control panel**, **Toggle desktop widgets**, **Toggle desktop icons**, **Presentation mode**, and **Wallpaper carousel** ([the carousel](wallpaper-carousel.md)), plus optional per-layout shortcuts for saved display layouts.
 None is set until recorded, so the app never takes a combination another app
-expects. **Record…** takes the next key pressed in that row (Escape alone, or
-moving focus away, gives up); the key must be held with ⌘, ⌥ or ⌃, except F13
+expects. Click **Record…** for the first shortcut, then **+** to add another.
+**Change…** and **Clear** affect only the combination beside them. Press Escape
+or move focus away to cancel recording. Hold ⌘, ⌥ or ⌃ with the key, except F13
 to F20, which type nothing and may stand alone. Tab can be used with ⌥ or ⌃ (⌥Tab suits
 the [wallpaper carousel](wallpaper-carousel.md)), never with ⌘: ⌘Tab is the system's app
 switcher. Escape, Delete and the numeric keypad cannot be used. The recorder takes the key's
 position (`NSEvent.keyCode`, which is Carbon's virtual key code), which
 `GlobalHotKeys.hotKey(keyCode:modifierFlags:)` checks against the keys a shortcut
 may use, so a shortcut stays on the same key whatever the keyboard layout. One
-combination serves one action or saved layout.
+combination serves one action or saved layout. Recording an existing shortcut
+identifies the exact combination pressed and leaves its action idle.
 
 `GlobalHotKeys` registers them with `RegisterEventHotKey`, which works whichever
 app is in front, needs no Accessibility permission and delivers only those
 combinations. A combination another app already holds is refused by macOS; the
-row says so, and says it again after a relaunch until it is changed. Action shortcuts
+row names the refused combination and the other shortcuts keep working. Action shortcuts
 are kept in the `WallpaperMachine.hotKeys` default; saved display layout shortcuts are
-kept separately in `WallpaperMachine.displayLayoutHotKeys` so existing backup validation
-stays compatible.
+kept separately in `WallpaperMachine.displayLayoutHotKeys`. Each entry keeps its first
+key in the original format. An optional `additional` array holds the remaining keys in
+recording order. Backups validate every action shortcut and reject duplicate combinations.
 
 Under **Presentation mode**, **Also hide desktop icons (restarts Finder)** is off by
 default (`WallpaperMachine.presentationHidesDesktopIcons`). When left off, Presentation Mode

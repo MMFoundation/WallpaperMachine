@@ -86,6 +86,8 @@ enum SettingsBFixtures {
     try panel.controller.hotKeys.set(
       HotKey(keyCode: 35, modifiers: UInt32(controlKey | optionKey | cmdKey), label: "⌃⌥⌘P"), for: .togglePlayback)
     try panel.controller.hotKeys.set(
+      HotKey(keyCode: 113, modifiers: 0, label: "F15"), for: .togglePlayback, at: 1)
+    try panel.controller.hotKeys.set(
       HotKey(keyCode: 124, modifiers: UInt32(optionKey | cmdKey), label: "⌥⌘→"), for: .nextWallpaper)
   }
 }

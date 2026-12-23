@@ -5,6 +5,33 @@ import XCTest
 
 @MainActor
 final class GlobalHotKeysTests: XCTestCase {
+    func testEachCombinationHasADistinctRegistrationAcrossActionsAndLayouts() throws {
+        let defaults = try TemporaryDefaults.make(for: self).defaults
+        let preferences = HotKeyPreferences(defaults: defaults)
+        let keys = try [kVK_ANSI_P, kVK_Space, kVK_F13, kVK_ANSI_M, kVK_ANSI_L, kVK_F14, kVK_F15].map {
+            try GlobalHotKeys.hotKey(keyCode: UInt16($0), modifierFlags: [.control, .option])
+        }
+        try preferences.set(keys[6], forLayout: "sofa")
+        try preferences.set(keys[4], forLayout: "desk")
+        try preferences.set(keys[5], forLayout: "desk", at: 1)
+        try preferences.set(keys[3], for: .toggleMute)
+        for (index, key) in keys.prefix(3).enumerated() {
+            try preferences.set(key, for: .togglePlayback, at: index)
+        }
+        let entries = GlobalHotKeys.registrations(for: preferences)
+        XCTAssertEqual(entries.map(\.key), keys)
+        XCTAssertEqual(Set(entries.map(\.id)).count, keys.count)
+        XCTAssertEqual(entries.map(\.owner), [
+            .action(.togglePlayback), .action(.togglePlayback), .action(.togglePlayback), .action(.toggleMute),
+            .layout("desk"), .layout("desk"), .layout("sofa"),
+        ])
+        XCTAssertEqual(entries[0].id, HotKeyAction.togglePlayback.identifier)
+        XCTAssertEqual(entries[3].id, HotKeyAction.toggleMute.identifier)
+        XCTAssertEqual(GlobalHotKeys.registrations(for: HotKeyPreferences(defaults: defaults)), entries)
+        preferences.clearAll()
+        XCTAssertTrue(GlobalHotKeys.registrations(for: HotKeyPreferences(defaults: defaults)).isEmpty)
+    }
+
     func testAShortcutNeedsAModifierUnlessItsKeyTypesNothing() {
         XCTAssertThrowsError(try GlobalHotKeys.hotKey(keyCode: UInt16(kVK_ANSI_P), modifierFlags: [.shift]))
         XCTAssertNoThrow(try GlobalHotKeys.hotKey(keyCode: UInt16(kVK_F15), modifierFlags: []))

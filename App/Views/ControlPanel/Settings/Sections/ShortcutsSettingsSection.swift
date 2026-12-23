@@ -11,7 +11,7 @@ struct ShortcutsSettingsSection: View {
   private static let automation = SettingsItem.Group("automation")
 
   private static let recordWords: [LocalizedStringResource] = [
-    "Keyboard shortcuts", "Not set", "Record…", "Change…", "Clear", "Press the new shortcut…",
+    "Keyboard shortcuts", "Add keyboard shortcut", "Not set", "Record…", "Change…", "Clear", "Press the new shortcut…",
   ]
 
   static let togglePlayback = SettingsItem(
@@ -86,15 +86,17 @@ struct ShortcutsSettingsSection: View {
 
   @Environment(PanelController.self) private var controller
   @State private var recorder = ShortcutsRecorderModel()
-  @FocusState private var focus: HotKeyAction?
-  @FocusState private var layoutFocus: String?
+  @FocusState private var focus: ShortcutsRecorderModel.Slot?
 
   var body: some View {
     let layoutRows = controller.displayLayoutHotKeyRows
     SettingsPage(.shortcuts) {
       SettingsGroup(Self.hotkeys, in: .shortcuts) {
         ForEach(controller.hotKeyRows) { row in
-          ShortcutsRow(row: row, recorder: recorder, focus: $focus)
+          ShortcutsRow(
+            owner: .action(row.action), title: row.title, shortcuts: row.shortcuts, error: row.error,
+            recorder: recorder, focus: $focus)
+            .accessibilityIdentifier("hotkey-\(row.action.rawValue)")
         }
         DisplaysItemNote(item: Self.footnote)
       }
@@ -119,7 +121,10 @@ struct ShortcutsSettingsSection: View {
         SettingsGroup(Self.layoutHotkeys, in: .shortcuts) {
           DisplaysItemNote(item: Self.layoutShortcutsItem)
           ForEach(layoutRows) { row in
-            ShortcutsLayoutRow(row: row, recorder: recorder, focus: $layoutFocus)
+            ShortcutsRow(
+              owner: .layout(row.layoutID), title: row.name, shortcuts: row.shortcuts, error: row.error,
+              recorder: recorder, focus: $focus)
+              .accessibilityIdentifier("hotkey-layout-\(row.layoutID)")
           }
         }
       }
@@ -130,88 +135,92 @@ struct ShortcutsSettingsSection: View {
     // Row buttons share one size across Settings.
     .controlSize(.small)
     // The prompt is a status the page reads out as the row starts recording.
-    .announcesChanges(of: recorder.isRecordingAny ? L("Press the new shortcut…") : nil)
+    .announcesChanges(of: recorder.recording != nil ? L("Press the new shortcut…") : nil)
     .onAppear { recorder.controller = controller }
     // A recording belongs to the page: leaving it, or the window losing focus, ends it.
     .onDisappear { recorder.end() }
-    .onChange(of: recorder.focus) { _, action in
-      guard let action else { return }
-      focus = action
+    .onChange(of: recorder.focus) { _, slot in
+      guard let slot else { return }
+      focus = slot
       recorder.consumeFocus()
     }
-    .onChange(of: recorder.focusLayoutID) { _, layoutID in
-      guard let layoutID else { return }
-      layoutFocus = layoutID
-      recorder.consumeLayoutFocus()
-    }
   }
 }
 
-/// One shortcut: what it does, the keys recorded for it or "Not set", and Record…/Change… and
-/// Clear. While it records it asks for the keys and offers Cancel. The keys, the main button and
-/// Clear each keep a slot of one width, so the buttons of the six rows line up in columns.
+/// A command or display layout has one title, with an editable line for each combination.
 private struct ShortcutsRow: View {
-  let row: HotKeyRow
+  typealias Slot = ShortcutsRecorderModel.Slot
+  let owner: HotKeyOwner
+  let title: String
+  let shortcuts: [String]
+  let error: String?
   let recorder: ShortcutsRecorderModel
-  var focus: FocusState<HotKeyAction?>.Binding
+  var focus: FocusState<Slot?>.Binding
 
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
 
-  /// The widths of the slots: the keys, and each button's title.
-  private static let keysWidth: CGFloat = 76
-  private static let buttonTitleWidth: CGFloat = 52
+  private var item: SettingsItem {
+    switch owner {
+    case .action(let action): ShortcutsSettingsSection.item(for: action)
+    case .layout: ShortcutsSettingsSection.layoutShortcutsItem
+    }
+  }
+
+  private var layoutID: String? {
+    if case .layout(let id) = owner { return id }
+    return nil
+  }
 
   var body: some View {
-    let isRecording = recorder.recording == row.action
+    let next = Slot(owner: owner, index: shortcuts.count)
     DisplaysRow(
-      item: ShortcutsSettingsSection.item(for: row.action), title: row.title, note: "",
-      alert: row.error, labelsControl: false
+      item: item, title: title, note: "", alert: error, identity: layoutID,
+      controlLabel: title, labelsControl: false
     ) {
-      HStack(spacing: 8) {
-        if isRecording {
-          Text("Press the new shortcut…")
-            .font(.system(size: 12))
-            .foregroundStyle(theme.accent.accent.color)
-            .frame(minWidth: Self.keysWidth, alignment: .trailing)
-          Button { recorder.cancel() } label: { slotTitle("Cancel") }
-            .buttonStyle(.panelSecondary(size: .small))
-            .focused(focus, equals: row.action)
-          clearSlot
-        } else {
-          keys.frame(minWidth: Self.keysWidth, alignment: .trailing)
-          Button { recorder.begin(row.action) } label: {
-            slotTitle(row.shortcut == nil ? "Record…" : "Change…")
-          }
-          .buttonStyle(.panelSecondary(size: .small))
-          .focused(focus, equals: row.action)
-          .disabled(controller.isBusy(PanelActionCoordinator.key("hotkeySet", id: row.action.rawValue)))
-          if row.shortcut != nil {
-            Button {
-              controller.launch(PanelActionCoordinator.key("hotkeyClear", id: row.action.rawValue)) {
-                try await controller.clearHotKey(row.action)
+      HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .trailing, spacing: 6) {
+          ForEach(shortcuts.indices, id: \.self) { index in
+            let slot = Slot(owner: owner, index: index)
+            HStack(spacing: 8) {
+              if recorder.recording == slot {
+                prompt(slot)
+                clearSlot
+              } else {
+                keycap(shortcuts[index])
+                recordButton("Change…", slot: slot)
+                Button { clear(at: index) } label: { slotTitle("Clear") }
+                  .buttonStyle(.panelSecondary(size: .small))
               }
-            } label: {
-              slotTitle("Clear")
             }
-            .buttonStyle(.panelSecondary(size: .small))
-          } else {
-            clearSlot
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text(verbatim: shortcuts[index]))
+          }
+          if recorder.recording == next {
+            HStack(spacing: 8) {
+              prompt(next)
+              clearSlot
+            }
+          } else if shortcuts.isEmpty {
+            HStack(spacing: 8) {
+              Text("Not set").font(.panel(.callout)).foregroundStyle(theme.surface.muted.color)
+              recordButton("Record…", slot: next)
+              clearSlot
+            }
           }
         }
+        if !shortcuts.isEmpty && recorder.recording != next {
+          addButton(next).focused(focus, equals: next)
+        } else {
+          addButton(next).hidden().accessibilityHidden(true)
+        }
       }
+      .disabled(controller.isBusy(owner.setKey) || controller.isBusy(owner.clearKey))
     }
-    .announcesChanges(of: row.error)
-    .accessibilityIdentifier("hotkey-\(row.action.rawValue)")
+    .announcesChanges(of: error)
   }
 
-  /// A button title in a slot at least as wide as the column, so Record… and Change… line up.
-  private func slotTitle(_ title: LocalizedStringKey) -> some View {
-    Text(title).frame(minWidth: Self.buttonTitleWidth)
-  }
-
-  /// The room Clear takes in a row that has no shortcut to clear, so the main buttons keep their
-  /// column. Not drawn and not read out.
+  // Reserve the same columns before and after a recording.
   private var clearSlot: some View {
     Button {} label: { slotTitle("Clear") }
       .buttonStyle(.panelSecondary(size: .small))
@@ -219,111 +228,55 @@ private struct ShortcutsRow: View {
       .accessibilityHidden(true)
   }
 
-  /// The recorded keys in a small keycap, or "Not set".
-  @ViewBuilder
-  private var keys: some View {
-    if let shortcut = row.shortcut {
-      Text(verbatim: shortcut)
-        .font(.system(size: 12, weight: .medium))
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(theme.surface.well.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .strokeBorder(theme.surface.divider.color, lineWidth: 0.5)
-        }
-        .accessibilityLabel(Text(verbatim: shortcut))
-    } else {
-      Text("Not set")
-        .font(.system(size: 12))
-        .foregroundStyle(theme.surface.muted.color)
+  private func addButton(_ slot: Slot) -> some View {
+    Button { recorder.begin(slot) } label: {
+      Image(systemName: "plus").frame(width: 16, height: 16)
     }
-  }
-}
-
-/// One saved display layout shortcut row, sharing the exact column alignment of `ShortcutsRow`.
-private struct ShortcutsLayoutRow: View {
-  let row: DisplayLayoutHotKeyRow
-  let recorder: ShortcutsRecorderModel
-  var focus: FocusState<String?>.Binding
-
-  @Environment(PanelController.self) private var controller
-  @Environment(\.panelTheme) private var theme
-
-  private static let keysWidth: CGFloat = 76
-  private static let buttonTitleWidth: CGFloat = 52
-
-  var body: some View {
-    let isRecording = recorder.recordingLayoutID == row.layoutID
-    DisplaysRow(
-      item: ShortcutsSettingsSection.layoutShortcutsItem, title: row.name, note: "",
-      alert: row.error, identity: row.layoutID, labelsControl: false
-    ) {
-      HStack(spacing: 8) {
-        if isRecording {
-          Text("Press the new shortcut…")
-            .font(.panel(.callout))
-            .foregroundStyle(theme.accent.accent.color)
-            .frame(minWidth: Self.keysWidth, alignment: .trailing)
-          Button { recorder.cancel() } label: { slotTitle("Cancel") }
-            .buttonStyle(.panelSecondary(size: .small))
-            .focused(focus, equals: row.layoutID)
-          clearSlot
-        } else {
-          keys.frame(minWidth: Self.keysWidth, alignment: .trailing)
-          Button { recorder.beginLayout(row.layoutID) } label: {
-            slotTitle(row.shortcut == nil ? "Record…" : "Change…")
-          }
-          .buttonStyle(.panelSecondary(size: .small))
-          .focused(focus, equals: row.layoutID)
-          .disabled(controller.isBusy(PanelActionCoordinator.key("layoutHotkeySet", id: row.layoutID)))
-          if row.shortcut != nil {
-            Button {
-              controller.launch(PanelActionCoordinator.key("layoutHotkeyClear", id: row.layoutID)) {
-                try await controller.clearLayoutHotKey(row.layoutID)
-              }
-            } label: {
-              slotTitle("Clear")
-            }
-            .buttonStyle(.panelSecondary(size: .small))
-          } else {
-            clearSlot
-          }
-        }
-      }
-    }
-    .announcesChanges(of: row.error)
-    .accessibilityIdentifier("hotkey-layout-\(row.layoutID)")
+    .buttonStyle(.panelSecondary(size: .small))
+    .help(L("Add keyboard shortcut"))
+    .accessibilityLabel(Text("Add keyboard shortcut"))
   }
 
-  private func slotTitle(_ title: LocalizedStringKey) -> some View {
-    Text(title).frame(minWidth: Self.buttonTitleWidth)
-  }
-
-  private var clearSlot: some View {
-    Button {} label: { slotTitle("Clear") }
+  private func recordButton(_ title: LocalizedStringKey, slot: Slot) -> some View {
+    Button { recorder.begin(slot) } label: { slotTitle(title) }
       .buttonStyle(.panelSecondary(size: .small))
-      .hidden()
-      .accessibilityHidden(true)
+      .focused(focus, equals: slot)
   }
 
-  @ViewBuilder
-  private var keys: some View {
-    if let shortcut = row.shortcut {
-      Text(verbatim: shortcut)
-        .font(.panel(.callout).weight(.medium))
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(theme.surface.well.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .strokeBorder(theme.surface.divider.color, lineWidth: 0.5)
-        }
-        .accessibilityLabel(Text(verbatim: shortcut))
-    } else {
-      Text("Not set")
+  private func prompt(_ slot: Slot) -> some View {
+    HStack(spacing: 8) {
+      Text("Press the new shortcut…")
         .font(.panel(.callout))
-        .foregroundStyle(theme.surface.muted.color)
+        .foregroundStyle(theme.accent.accent.color)
+      Button { recorder.cancel() } label: { slotTitle("Cancel") }
+        .buttonStyle(.panelSecondary(size: .small))
+        .focused(focus, equals: slot)
+    }
+  }
+
+  private func slotTitle(_ title: LocalizedStringKey) -> some View {
+    Text(title).frame(minWidth: 52)
+  }
+
+  private func keycap(_ shortcut: String) -> some View {
+    Text(verbatim: shortcut)
+      .font(.panel(.callout).weight(.medium))
+      .padding(.horizontal, 7)
+      .padding(.vertical, 2)
+      .background(theme.surface.well.color, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+          .strokeBorder(theme.surface.divider.color, lineWidth: 0.5)
+      }
+      .accessibilityLabel(Text(verbatim: shortcut))
+  }
+
+  private func clear(at index: Int) {
+    controller.launch(owner.clearKey) {
+      switch owner {
+      case .action(let action): try await controller.clearHotKey(action, at: index)
+      case .layout(let layoutID): try await controller.clearLayoutHotKey(layoutID, at: index)
+      }
     }
   }
 }

@@ -78,10 +78,7 @@ extension PanelController {
       await attempt { try await setLanguage(nil) }
     }
     theme.reset()
-    for action in HotKeyAction.allCases where hotKeys.bindings[action] != nil {
-      await attempt { try hotKeys.set(nil, for: action) }
-    }
-    hotKeys.clearAllLayoutBindings()
+    hotKeys.clearAll()
     PresentationModeController.setHidesDesktopIcons(false, in: defaults)
 
     // Desktop and lock screen. The lock screen goes first: while on, it holds the desktop
