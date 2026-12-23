@@ -5,6 +5,17 @@ import XCTest
 /// Opt-in, no-login install against Valve's CDN. All runtime and approval files stay temporary.
 @MainActor
 final class SteamCMDLiveInstallTests: XCTestCase {
+    func testSmokeRunRecognizesAnInterleavedSteamDiagnosticButNotAnUnrelatedOK() {
+        let loading = "Loading Steam API..."
+        let message = "src/common/iopollinghelpers_osx.cpp (109) : Unexpected thread race for CIOPollingHelper construction"
+        let end = "\nUnloading Steam API...OK\n"
+        XCTAssertTrue(RecordingNativeRunner.loadedAPI(loading + "OK" + end))
+        XCTAssertTrue(RecordingNativeRunner.loadedAPI(loading + message + "\r\nOK" + end))
+        XCTAssertFalse(RecordingNativeRunner.loadedAPI(loading + "Failed\nOK" + end))
+        XCTAssertFalse(RecordingNativeRunner.loadedAPI(loading + message + end))
+        XCTAssertFalse(RecordingNativeRunner.loadedAPI(end))
+    }
+
     func testLiveNativePackageInstall() async throws {
         guard ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_NETWORK_TESTS"] == "1" else {
             throw XCTSkip("Set WALLPAPER_MACHINE_NETWORK_TESTS=1 to install Valve's live runtime in temporary storage")
@@ -44,6 +55,18 @@ final class SteamCMDLiveInstallTests: XCTestCase {
 
 private actor RecordingNativeRunner: SteamCMDProcessRunning {
     private(set) var smokePassed = false
+
+    /// SteamCMD sometimes prints a source diagnostic in the middle of its loading line.
+    /// Require the loader's own OK, never a later command's or the unloader's.
+    nonisolated static func loadedAPI(_ output: String) -> Bool {
+        guard let loading = output.range(of: "Loading Steam API...") else { return false }
+        for line in output[loading.upperBound...].split(whereSeparator: \.isNewline) {
+            if line == "OK" { return true }
+            guard line.hasPrefix("src/"), line.contains(".cpp ("), line.contains(") : ") else { return false }
+        }
+        return false
+    }
+
     func run(executable: URL, arguments: [String], workingDirectory: URL, environment: [String: String],
              onOutput: @escaping @Sendable (Data) -> Void) async throws -> Int32 {
         let output = NativeOutput()
@@ -53,7 +76,7 @@ private actor RecordingNativeRunner: SteamCMDProcessRunning {
                 onOutput($0)
             })
         if executable.lastPathComponent == "steamcmd", arguments == ["-inhibitbootstrap", "+quit"] {
-            smokePassed = status == 0 && output.text.contains("Loading Steam API...OK")
+            smokePassed = status == 0 && Self.loadedAPI(output.text)
         }
         return status
     }
