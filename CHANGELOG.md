@@ -12,6 +12,41 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.24.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.23.0...v1.24.0) (2026-12-23)
+
+### English
+
+#### Features
+
+- In Settings → Keyboard shortcuts, click + to add another shortcut for an action or a saved display layout, then change or clear each shortcut independently (closes [#423](https://github.com/MMFoundation/WallpaperMachine/issues/423)) ([4b9fd57](https://github.com/MMFoundation/WallpaperMachine/commit/4b9fd57383fde2294f4a40e2a7b739c2ec740f46))
+
+#### Bug Fixes
+
+- Web wallpapers now load bundled background images and videos, and visualizers no longer report missing audio data at startup when Audio response is on (closes [#424](https://github.com/MMFoundation/WallpaperMachine/issues/424)) ([18c69b0](https://github.com/MMFoundation/WallpaperMachine/commit/18c69b07961c66d78ae04f80024bffb5b7f4e306))
+- Tapping a wallpaper in Steam Workshop or Pixiv on a touchscreen now selects it without freezing the control panel or crashing the app (closes [#422](https://github.com/MMFoundation/WallpaperMachine/issues/422)) ([2ad2b6a](https://github.com/MMFoundation/WallpaperMachine/commit/2ad2b6ab96dc1592b713e1d1a5416c4f50ca56c4))
+
+### 简体中文
+
+#### 新功能
+
+- 在“设置 → 键盘快捷键”中，点按“＋”即可为同一操作或多屏壁纸方案添加多组快捷键，每组都能单独更改或清除 (closes [#423](https://github.com/MMFoundation/WallpaperMachine/issues/423)) ([4b9fd57](https://github.com/MMFoundation/WallpaperMachine/commit/4b9fd57383fde2294f4a40e2a7b739c2ec740f46))
+
+#### 问题修复
+
+- 网页壁纸现在能加载自带的背景图片和视频，开启“音频响应”后，首次应用和重新应用壁纸时可视化效果也能正常启动 (closes [#424](https://github.com/MMFoundation/WallpaperMachine/issues/424)) ([18c69b0](https://github.com/MMFoundation/WallpaperMachine/commit/18c69b07961c66d78ae04f80024bffb5b7f4e306))
+- 在触摸屏上点按 Steam 创意工坊或 Pixiv 中的壁纸时，现在能正常选中壁纸，控制面板不会再卡住，应用也不会崩溃 (closes [#422](https://github.com/MMFoundation/WallpaperMachine/issues/422)) ([2ad2b6a](https://github.com/MMFoundation/WallpaperMachine/commit/2ad2b6ab96dc1592b713e1d1a5416c4f50ca56c4))
+
+### 한국어
+
+#### 새로운 기능
+
+- 설정 → 키보드 단축키에서 + 버튼을 눌러 같은 동작이나 저장한 디스플레이 레이아웃에 단축키를 여러 개 지정하고 각각 변경하거나 지울 수 있습니다 (closes [#423](https://github.com/MMFoundation/WallpaperMachine/issues/423)) ([4b9fd57](https://github.com/MMFoundation/WallpaperMachine/commit/4b9fd57383fde2294f4a40e2a7b739c2ec740f46))
+
+#### 버그 수정
+
+- 웹 배경화면에 포함된 배경 이미지와 동영상이 제대로 표시되며, 오디오 반응을 켜면 배경화면을 처음 적용하거나 다시 적용할 때 오디오 데이터가 없다는 오류가 나타나지 않습니다 (closes [#424](https://github.com/MMFoundation/WallpaperMachine/issues/424)) ([18c69b0](https://github.com/MMFoundation/WallpaperMachine/commit/18c69b07961c66d78ae04f80024bffb5b7f4e306))
+- 터치스크린에서 Steam 창작마당이나 Pixiv의 배경화면을 탭해도 제어판이 멈추거나 앱이 종료되지 않고 배경화면이 선택됩니다 (closes [#422](https://github.com/MMFoundation/WallpaperMachine/issues/422)) ([2ad2b6a](https://github.com/MMFoundation/WallpaperMachine/commit/2ad2b6ab96dc1592b713e1d1a5416c4f50ca56c4))
+
 ## [1.23.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.22.0...v1.23.0) (2026-12-22)
 
 ### English
