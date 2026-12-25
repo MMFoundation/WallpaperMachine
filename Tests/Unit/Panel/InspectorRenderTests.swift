@@ -1008,4 +1008,105 @@ final class InspectorRenderTests: InspectorTestCase {
     window.contentView = nil
     await fixture.shutdown()
   }
+
+  private func makeEngineOptionsForOverrideTest(parallax: Bool) -> InspectorOptions {
+    var snapshot = BridgeSnapshotFixtures.options(
+      wallpaperId: InspectorRenderFixture.selected, title: "Aurora", kind: .projectScene,
+      engineOptions: BridgeSnapshotFixtures.engineOptions(
+        parallax: parallax, values: [.flipHorizontal: .bool(value: true)]))
+    snapshot.displayConfigurations = [
+      InspectorRenderFixture.config(
+        "primary", "Studio Display (1 - Primary)", mode: .fill, factor: 1, pan: (0.5, 0.5))
+    ]
+    var inputs = InspectorOptions.Inputs()
+    inputs.locale = PanelLocale.shared
+    return InspectorOptions.make(snapshot, inputs: inputs)
+  }
+
+  private func containsAccessibilityText(_ needle: String, in root: NSView) -> Bool {
+    root.layoutSubtreeIfNeeded()
+    return accessibilityObjects(in: root).contains { object in
+      let label = object.value(forKey: "accessibilityLabel") as? String ?? ""
+      let value = object.value(forKey: "accessibilityValue") as? String ?? ""
+      return label.contains(needle) || value.contains(needle)
+    }
+  }
+
+  private func accessibilityButtonCount(_ title: String, in root: NSView) -> Int {
+    root.layoutSubtreeIfNeeded()
+    return accessibilityObjects(in: root).filter { object in
+      object.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue
+        && object.value(forKey: "accessibilityLabel") as? String == title
+    }.count
+  }
+
+  private func isAccessibilitySwitchEnabled(_ label: String, in root: NSView) throws -> Bool {
+    root.layoutSubtreeIfNeeded()
+    let control = try XCTUnwrap(
+      accessibilityObjects(in: root).first { object in
+        let role = object.value(forKey: "accessibilityRole") as? String
+        return (role == NSAccessibility.Role.checkBox.rawValue || role == "AXSwitch")
+          && object.value(forKey: "accessibilityLabel") as? String == label
+      },
+      "missing switch \(label)")
+    return (control.value(forKey: "accessibilityEnabled") as? Bool) ?? true
+  }
+
+  func testGlobalMouseParallaxOverrideDisablesSceneRowAndSharesColorSettingsLink() async throws {
+    let fixture = try InspectorRenderFixture()
+    try await prepare(fixture)
+    PanelLocale.shared.bind(
+      to: AppLanguageStore(
+        defaults: TemporaryDefaults.makeForCurrentTest().defaults, systemLanguages: ["en"]))
+    let parallaxNote = "Mouse parallax is disabled for all scenes."
+    let colorNote = "Color adjustments are set for all wallpapers."
+    let openDesktop = SettingsSection.desktop.openTitle
+    let (window, view) = fixture.host(size: NSSize(width: 340, height: 900)) {
+      EngineOptionsCard(options: makeEngineOptionsForOverrideTest(parallax: true))
+    }
+    try await settle(250)
+    XCTAssertFalse(containsAccessibilityText(parallaxNote, in: view))
+    XCTAssertEqual(accessibilityButtonCount(openDesktop, in: view), 0)
+    XCTAssertTrue(try isAccessibilitySwitchEnabled("Mouse parallax", in: view))
+
+    fixture.store.settingsSnapshot.disableMouseParallax = true
+    try await settle(200)
+    XCTAssertTrue(containsAccessibilityText(parallaxNote, in: view))
+    XCTAssertFalse(containsAccessibilityText(colorNote, in: view))
+    XCTAssertEqual(accessibilityButtonCount(openDesktop, in: view), 1)
+    XCTAssertFalse(try isAccessibilitySwitchEnabled("Mouse parallax", in: view))
+    XCTAssertTrue(try isAccessibilitySwitchEnabled("Color adjustments", in: view))
+    XCTAssertTrue(try isAccessibilitySwitchEnabled("Flip horizontally", in: view))
+
+    fixture.store.settingsSnapshot.globalColorAdjustments = GlobalColorAdjustments(
+      colorEnabled: true, brightness: 50, contrast: 50, saturation: 50, hueShift: 50)
+    try await settle(200)
+    XCTAssertTrue(containsAccessibilityText(parallaxNote, in: view))
+    XCTAssertTrue(containsAccessibilityText(colorNote, in: view))
+    XCTAssertEqual(accessibilityButtonCount(openDesktop, in: view), 1)
+    XCTAssertFalse(try isAccessibilitySwitchEnabled("Mouse parallax", in: view))
+    XCTAssertFalse(try isAccessibilitySwitchEnabled("Color adjustments", in: view))
+    XCTAssertTrue(try isAccessibilitySwitchEnabled("Flip horizontally", in: view))
+
+    window.contentView = nil
+    await fixture.shutdown()
+  }
+
+  func testGlobalMouseParallaxNoticeStaysHiddenWhenWallpaperDoesNotOfferParallax() async throws {
+    let fixture = try InspectorRenderFixture()
+    try await prepare(fixture)
+    PanelLocale.shared.bind(
+      to: AppLanguageStore(
+        defaults: TemporaryDefaults.makeForCurrentTest().defaults, systemLanguages: ["en"]))
+    fixture.store.settingsSnapshot.disableMouseParallax = true
+    let (window, view) = fixture.host(size: NSSize(width: 340, height: 900)) {
+      EngineOptionsCard(options: makeEngineOptionsForOverrideTest(parallax: false))
+    }
+    try await settle(200)
+    XCTAssertFalse(containsAccessibilityText("Mouse parallax is disabled for all scenes.", in: view))
+    XCTAssertEqual(accessibilityButtonCount(SettingsSection.desktop.openTitle, in: view), 0)
+    XCTAssertTrue(try isAccessibilitySwitchEnabled("Flip horizontally", in: view))
+    window.contentView = nil
+    await fixture.shutdown()
+  }
 }

@@ -12,6 +12,9 @@ struct EngineOptionsCard: View {
   var body: some View {
     if let rows = options.engineOptions {
       let globalColors = controller.globalColors.colorEnabled
+      let mouseParallaxDisabled =
+        controller.isSwitchOn(.disableMouseParallax)
+        && rows.contains { $0.option == .mouseParallax }
       InspectorSection(
         "Wallpaper Engine options", isOpen: InspectorPolicy.engineOptionsOpenByDefault(options)
       ) {
@@ -30,10 +33,15 @@ struct EngineOptionsCard: View {
             .help(L("Stages the default for every Wallpaper Engine option. Revert undoes it."))
           }
         }
-        if globalColors {
+        if globalColors || mouseParallaxDisabled {
           InspectorCardRow {
             VStack(alignment: .leading, spacing: 4) {
-              InspectorNote("Color adjustments are set for all wallpapers.")
+              if globalColors {
+                InspectorNote("Color adjustments are set for all wallpapers.")
+              }
+              if mouseParallaxDisabled {
+                InspectorNote("Mouse parallax is disabled for all scenes.")
+              }
               Button(SettingsSection.desktop.openTitle) {
                 controller.launch("openSettings") { try await controller.openSettings(.desktop) }
               }
@@ -43,7 +51,9 @@ struct EngineOptionsCard: View {
         }
         ForEach(rows) { entry in
           PropertyRowView(options: options, row: entry.row, scope: .engineOption(entry.option))
-            .disabled(globalColors && entry.isColorAdjustment)
+            .disabled(
+              (globalColors && entry.isColorAdjustment)
+                || (mouseParallaxDisabled && entry.option == .mouseParallax))
         }
       }
     }
