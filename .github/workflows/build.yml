@@ -50,7 +50,10 @@ jobs:
     # A few seconds of actool, but it has to be macOS 26: on macOS 15, Xcode 26's actool
     # (every 26.x on the runner image) exits 255 on most .icon compiles. The asset
     # catalog alone compiles there reliably, so `build` still compiles that itself.
-    runs-on: macos-26
+    # Intel, because the icon is the same on both architectures and GitHub's arm64 pool
+    # runs out: a release whose icon job got no Mac within 15 minutes built the app on the
+    # paid runner and then failed for want of an icon.
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
