@@ -6,7 +6,7 @@ item moves from one `ForEach` to another under the same id: the lazy container k
 drew before and the new state shows only once the view is rebuilt, as the Downloads popover did
 with a resumed download. Such a container draws one `ForEach` over a single ordered list whose ids
 are stable (a `ForEach` nested inside another one's rows is fine). This scans the Swift sources
-for lazy containers with more than one top-level `ForEach`. See docs/conventions.md.
+for lazy containers with more than one top-level `ForEach`. See docs/features/control-panel.md.
 """
 from pathlib import Path
 import re
@@ -164,7 +164,7 @@ class LazyListTests(unittest.TestCase):
             problems, [],
             "A lazy container keeps a stale row for an item that moves from one ForEach to another;"
             " draw one ForEach over a single ordered list with stable ids (see DownloadQueue.entries)"
-            " and docs/conventions.md#swiftui-control-panel.")
+            " and docs/features/control-panel.md.")
 
     def test_the_scan_finds_sibling_for_eaches_and_nothing_else(self):
         split = """

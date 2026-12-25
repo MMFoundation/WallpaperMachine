@@ -38,7 +38,7 @@ def path_tool_works(mark, tool):
     """Report where a command-line tool is and what version it prints; False when it is absent or broken."""
     path = shutil.which(tool.executable)
     if not path:
-        print(f"{mark.missing} {tool.name}: see docs/development-tools.md")
+        print(f"{mark.missing} {tool.name}: see docs/testing/README.md")
         return False
     code, version = output([path, *tool.version], tool.environment)
     print(f"{mark.ok if code == 0 else mark.warn} {tool.name}: {path}\n  {version}")
