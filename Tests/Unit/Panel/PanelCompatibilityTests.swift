@@ -195,4 +195,32 @@ final class PanelCompatibilityTests: PanelTestCase {
       XCTAssertTrue(clean.foundNoProblems)
     }
   }
+
+  func testInspectorObservationSkipsUnrelatedSnapshotMutationsAndReconcilesRelevantOnes() async throws {
+    try await withFixture { panel in
+      let controller = panel.controller
+      controller.start()
+      controller.startInspectorContextObservation()
+      defer { controller.stopInspectorContextObservation() }
+      try await panel.waitUntil { controller.inspectorContextReconcileCount == 1 }
+
+      // Unrelated playback, battery, audio, and active-row changes must not re-run reconciliation.
+      panel.store.appSnapshot.playbackState = .paused
+      panel.store.settingsSnapshot.onBatteryPower = true
+      panel.store.settingsSnapshot.mutedWallpaperCount = 2
+      panel.store.settingsSnapshot.audioResponseSensitivity = 75
+      panel.store.librarySnapshot.wallpapers[0].active = true
+      for _ in 0..<10 { await Task.yield() }
+      XCTAssertEqual(controller.inspectorContextReconcileCount, 1)
+
+      // Changing an input the inspector context actually consumes reconciles immediately.
+      panel.store.settingsSnapshot.frameRateCap = 24
+      try await panel.waitUntil { controller.inspectorContextReconcileCount == 2 }
+      XCTAssertEqual(panel.compatibility.context?.targetFPS, 24)
+
+      panel.store.appSnapshot.selectedWallpaperId = "two"
+      try await panel.waitUntil { controller.inspectorContextReconcileCount == 3 }
+      XCTAssertEqual(panel.compatibility.context?.wallpaperID, "two")
+    }
+  }
 }

@@ -238,7 +238,7 @@ extension PanelController {
     return current >= suggested - 0.005
   }
 
-  struct LetterboxContext {
+  struct LetterboxContext: Equatable {
     let wallpaperID: String
     let displayID: String
     let eligible: Bool

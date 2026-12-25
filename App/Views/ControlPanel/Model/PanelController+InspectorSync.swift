@@ -1,5 +1,27 @@
 import Foundation
 
+/// Narrow snapshot of the exact inputs `reconcileInspectorContext()` consumes, so `@Observable`
+/// wakeups caused by unrelated `appSnapshot`, `settingsSnapshot`, or `librarySnapshot` fields
+/// (such as playback pause/resume, battery state, mute counts, or active-flag rotations) skip
+/// redundant compatibility and asset probes.
+struct InspectorObservedContext: Equatable {
+  struct AssetInput: Equatable {
+    let id: String
+    let kind: BridgePropertyKind
+    let path: String
+    let filter: BridgeFileFilter?
+  }
+
+  let compatibility: WallpaperCompatibilityContext?
+  let letterbox: PanelController.LetterboxContext?
+  let letterboxStaged: LetterboxStagedFactor?
+  let selectedWallpaperID: String?
+  let workshopSelectedID: String?
+  let libraryRefreshRevision: UInt64
+  let optionsWallpaperID: String?
+  let assetInputs: [AssetInput]
+}
+
 /// The side effects the web panel ran while it built each snapshot, made explicit.
 ///
 /// Building a snapshot selected the compatibility and Black bars context, forgot a staged scale
@@ -8,6 +30,29 @@ import Foundation
 /// an observation of what they depend on, and from the end of an action that changes the draft. A
 /// test calls `reconcileInspectorContext()` by hand at the point the page would have rebuilt.
 extension PanelController {
+  func inspectorObservedContext() -> InspectorObservedContext {
+    let options = store.wallpaperOptionsSnapshot
+    let assetInputs: [InspectorObservedContext.AssetInput] =
+      options?.properties.compactMap { property in
+        guard property.enabled,
+          property.kind == .file || property.kind == .directory,
+          case .string(let path) = property.value, !path.isEmpty
+        else { return nil }
+        return .init(
+          id: property.id, kind: property.kind, path: path, filter: property.fileFilter)
+      } ?? []
+    let selected = isStarted && navigation.selection == .wallpaper ? selectedInstalledWallpaperID : nil
+    return InspectorObservedContext(
+      compatibility: compatibilityContext(),
+      letterbox: letterboxContext(),
+      letterboxStaged: letterboxStaged,
+      selectedWallpaperID: store.appSnapshot.selectedWallpaperId,
+      workshopSelectedID: selected,
+      libraryRefreshRevision: store.libraryRefreshRevision,
+      optionsWallpaperID: options?.wallpaperId,
+      assetInputs: assetInputs)
+  }
+
   /// Brings the stores that hold per-selection results in line with what is selected now.
   ///
   /// - The compatibility store drops a result (and cancels one still being read) when the selected
@@ -19,7 +64,9 @@ extension PanelController {
   ///   a later unrelated edit must not bring the claim back.
   /// - The folders the open wallpaper's properties point at are measured once per path.
   func reconcileInspectorContext() {
-    let compatContext = compatibilityContext()
+    let observed = inspectorObservedContext()
+    inspectorContextReconcileCount &+= 1
+    let compatContext = observed.compatibility
     compatibility.select(compatContext)
     if let compatContext {
       store.compatibilityCache?.validateInBackground(
@@ -27,13 +74,13 @@ extension PanelController {
         kind: compatContext.kind,
         libraryRevision: compatContext.libraryRevision)
     }
-    letterbox.select(store.appSnapshot.selectedWallpaperId)
-    let selected = isStarted && navigation.selection == .wallpaper ? selectedInstalledWallpaperID : nil
+    letterbox.select(observed.selectedWallpaperID)
     workshop.updates.selectDetails(
-      selected,
-      libraryRevision: store.libraryRefreshRevision)
-    forgetLetterboxStagedFactor(unlessHeldIn: letterboxContext())
+      observed.workshopSelectedID,
+      libraryRevision: observed.libraryRefreshRevision)
+    forgetLetterboxStagedFactor(unlessHeldIn: observed.letterbox)
     if let options = store.wallpaperOptionsSnapshot { _ = measuredAssets(for: options) }
+    lastObservedInspectorContext = inspectorObservedContext()
   }
 
   /// Keeps `reconcileInspectorContext()` running while the panel is started. An inspector starts it
@@ -42,11 +89,13 @@ extension PanelController {
   /// not call `stopInspectorContextObservation()`, though it may.
   func startInspectorContextObservation() {
     guard isStarted, inspectorContextLoop == nil else { return }
+    lastObservedInspectorContext = nil
     let loop = ObservationLoop(
       track: { [weak self] in self?.trackInspectorContext() },
       onChange: { [weak self] in
         guard let self else { return }
         guard self.isStarted else { return self.stopInspectorContextObservation() }
+        guard self.inspectorObservedContext() != self.lastObservedInspectorContext else { return }
         self.reconcileInspectorContext()
       })
     inspectorContextLoop = loop
@@ -54,6 +103,7 @@ extension PanelController {
     // The first read may come from a view update, which must not change state: reconcile later.
     Task { @MainActor [weak self] in
       guard let self, self.isStarted else { return }
+      guard self.inspectorObservedContext() != self.lastObservedInspectorContext else { return }
       self.reconcileInspectorContext()
     }
   }
@@ -62,6 +112,7 @@ extension PanelController {
   func stopInspectorContextObservation() {
     inspectorContextLoop?.stop()
     inspectorContextLoop = nil
+    lastObservedInspectorContext = nil
   }
 
   /// What the context depends on, for the observation.
