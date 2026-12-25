@@ -6,8 +6,11 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -246,6 +249,111 @@ class LabelTests(unittest.TestCase):
 
     def test_paths_in_the_user_library_are_reported_without_the_home_directory(self):
         self.assertEqual(str(clean.label(Path.home() / "Library/x")), "~/Library/x")
+
+
+class IdleWorktreeTests(unittest.TestCase):
+    """Real worktrees of a throwaway repository, aged through their modification times."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name).resolve()
+        self.main = self.home / "main"
+        self.main.mkdir()
+        self.git(self.main, "init", "--quiet")
+        (self.main / ".gitignore").write_text("build/\nartifacts/\nRenderer/target/\n")
+        (self.main / "source.swift").write_text("committed")
+        self.git(self.main, "add", ".")
+        self.git(self.main, "commit", "--quiet", "-m", "source")
+        self.current = self.worktree("current")
+        self.idle = self.worktree("idle")
+        self.build_output(self.main)
+
+    def git(self, directory, *arguments):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                        "-C", str(directory), *arguments], check=True, capture_output=True)
+
+    def build_output(self, checkout):
+        for name in (*clean.WORKTREE_BUILD_OUTPUT, "artifacts/evidence"):
+            (checkout / name).mkdir(parents=True)
+            (checkout / name / "file").write_text("output")
+
+    def worktree(self, name):
+        path = self.home / name
+        self.git(self.main, "worktree", "add", "--quiet", "--detach", str(path))
+        self.build_output(path)
+        self.age(path)
+        return path
+
+    def age(self, path, days=30):
+        old = time.time() - days * 86400
+        administration = [self.main / ".git/worktrees" / path.name] if path != self.main else []
+        for tree in (path, *administration):
+            for entry in [tree, *tree.rglob("*")]:
+                os.utime(entry, (old, old))
+
+    def clean(self, *flags):
+        with mock.patch.object(clean, "ROOT", self.current), \
+                mock.patch.object(sys, "argv", ["clean.py", "--worktrees", *flags]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(clean.main(), 0)
+        return output.getvalue()
+
+    def remaining(self, checkout):
+        return [name for name in clean.WORKTREE_BUILD_OUTPUT if (checkout / name).exists()]
+
+    def test_it_only_lists_without_apply(self):
+        self.assertIn(str(self.idle / "build"), self.clean())
+        self.assertIn(str(self.idle / "build"), self.clean("--apply", "--dry-run"))
+        self.assertEqual(self.remaining(self.idle), list(clean.WORKTREE_BUILD_OUTPUT))
+
+    def test_apply_removes_build_output_and_keeps_the_work(self):
+        (self.idle / "source.swift").write_text("uncommitted")
+        self.age(self.idle)
+        self.clean("--apply")
+        self.assertEqual(self.remaining(self.idle), [])
+        self.assertEqual((self.idle / "source.swift").read_text(), "uncommitted")
+        self.assertTrue((self.idle / "artifacts/evidence/file").exists())
+
+    def test_the_main_and_current_checkouts_are_never_touched(self):
+        self.age(self.main)
+        self.clean("--apply")
+        for checkout in (self.main, self.current):
+            self.assertEqual(self.remaining(checkout), list(clean.WORKTREE_BUILD_OUTPUT))
+
+    def test_recent_builds_and_edits_keep_a_worktree(self):
+        for touched in ("Renderer/target/file", "source.swift", "untracked.swift"):
+            with self.subTest(touched=touched):
+                self.age(self.idle)
+                (self.idle / touched).write_text("new")
+                self.clean("--apply")
+                self.assertEqual(self.remaining(self.idle), list(clean.WORKTREE_BUILD_OUTPUT))
+                if touched == "untracked.swift":
+                    (self.idle / touched).unlink()
+
+    def test_a_locked_worktree_or_one_in_use_is_kept(self):
+        with mock.patch.object(clean, "in_use", return_value=True):
+            self.clean("--apply")
+        self.git(self.main, "worktree", "lock", str(self.idle))
+        self.clean("--apply")
+        self.assertEqual(self.remaining(self.idle), list(clean.WORKTREE_BUILD_OUTPUT))
+
+    def test_a_process_running_from_a_worktree_counts_as_use(self):
+        process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", str(self.idle / "build")],
+                                   stdin=subprocess.PIPE)
+        self.addCleanup(lambda: (process.kill(), process.communicate()))
+        self.assertTrue(clean.in_use(self.idle))
+        self.assertFalse(clean.in_use(self.home / "idl"))
+
+    def test_a_linked_output_directory_is_left_alone(self):
+        shutil.rmtree(self.idle / "build")
+        (self.idle / "build").symlink_to(self.main / "build")
+        self.git(self.main, "config", "core.excludesFile", str(self.home / "ignore"))
+        (self.home / "ignore").write_text("build\n")
+        with mock.patch.object(clean, "last_used", return_value=0):
+            self.clean("--apply")
+        self.assertTrue((self.idle / "build").is_symlink())
+        self.assertTrue((self.main / "build/file").exists())
 
 
 if __name__ == "__main__":
