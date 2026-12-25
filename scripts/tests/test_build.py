@@ -40,6 +40,26 @@ class RepositoryCommitTests(unittest.TestCase):
             self.assertEqual(build.repository_commit(root), application)
 
 
+class CcacheTests(unittest.TestCase):
+    def environment(self, installed=True, **environment):
+        with mock.patch.object(build.shutil, "which", return_value="/brew/bin/ccache" if installed else None):
+            build.use_ccache(environment)
+        return environment
+
+    def test_every_engine_language_goes_through_an_installed_ccache(self):
+        environment = self.environment()
+        for language in ("C", "CXX", "OBJC", "OBJCXX"):
+            self.assertEqual(environment[f"CMAKE_{language}_COMPILER_LAUNCHER"], "ccache")
+        self.assertEqual(environment["CCACHE_BASEDIR"], str(build.ROOT))
+
+    def test_a_machine_without_ccache_builds_as_before(self):
+        self.assertEqual(self.environment(installed=False, PATH="/usr/bin"), {"PATH": "/usr/bin"})
+
+    def test_settings_already_in_the_environment_win(self):
+        chosen = {"CMAKE_CXX_COMPILER_LAUNCHER": "distcc", "CCACHE_BASEDIR": "/checkout", "CCACHE_COMPILERCHECK": "mtime"}
+        self.assertEqual({name: self.environment(**chosen)[name] for name in chosen}, chosen)
+
+
 class XcodeSettingTests(unittest.TestCase):
     def xcodebuild_arguments(self, *arguments):
         calls = []

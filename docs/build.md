@@ -12,6 +12,9 @@ For Nix installation, see [nix.md](nix.md).
 - **Homebrew renderer deps:** `brew install quickjs-ng libpng brotli lz4 nlohmann-json argparse`
 - **Build tools:** `brew install rustup python cmake ninja pkg-config xcodegen` (Python 3.11+,
   Rust toolchain pinned by `Renderer/rust-toolchain.toml`).
+- **Optional:** `brew install ccache`. When it is installed, the scripts reuse compiled C++ engine
+  objects between build variants and worktrees. Build trees configured before it was installed need
+  one clean configure to pick it up; `CCACHE_DISABLE=1` turns it off.
 
 Quick start:
 
