@@ -117,6 +117,7 @@ def cargo_environment():
     therefore links without complaint.
     """
     result = build_environment()
+    result["CARGO_TARGET_DIR"] = str(RENDERER / "target")
     pinned = result.pop("MACOSX_DEPLOYMENT_TARGET", None)
     if pinned is not None:
         result["OWE_MACOSX_DEPLOYMENT_TARGET"] = pinned

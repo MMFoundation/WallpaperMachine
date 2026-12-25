@@ -25,6 +25,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,7 @@ def test_host_environment(environ):
 
 def xcodebuild_command(scheme, target, result, only=None, parallel=True):
     command = [
-        "xcodebuild", "-project", XCODEPROJ.name,
+        "xcodebuild", "-project", str(XCODEPROJ),
         "-scheme", scheme, "-configuration", "Debug", "-derivedDataPath", str(BUILD),
         "-destination", "platform=macOS,arch=arm64", "-resultBundlePath", str(result),
     ]
@@ -139,6 +140,41 @@ def run_script_tests(modules=SCRIPT_TESTS, verbose=False):
     return failed_modules[0] if failed_modules else 0
 
 
+def same_volume(first, second):
+    """Whether two paths (or their nearest existing parents) reside on the same filesystem."""
+    def existing(path):
+        candidate = Path(path)
+        while not candidate.exists() and candidate != candidate.parent:
+            candidate = candidate.parent
+        return candidate
+
+    try:
+        return os.stat(existing(first)).st_dev == os.stat(existing(second)).st_dev
+    except OSError:
+        return True
+
+
+def run_native_tests(scheme, target, result, only, parallel, verbose):
+    """Run `xcodebuild test`, staging host-visible paths on `BUILD`'s volume when relocated."""
+    BUILD.mkdir(parents=True, exist_ok=True)
+    relocated = not same_volume(ROOT, BUILD)
+    live_result = (BUILD / "TestResults" / result.name) if relocated else result
+    if relocated:
+        live_result.parent.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(live_result, ignore_errors=True)
+    command = xcodebuild_command(scheme, target, live_result, only, parallel=parallel)
+    env = test_host_environment(os.environ)
+    xcode_cwd = BUILD if relocated else ROOT
+    if relocated:
+        env["PWD"] = str(xcode_cwd)
+    try:
+        return run_quiet(command, result.with_suffix(".log"), cwd=xcode_cwd, env=env, verbose=verbose)
+    finally:
+        if relocated and live_result.exists():
+            shutil.rmtree(result, ignore_errors=True)
+            shutil.move(str(live_result), str(result))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ui", action="store_true", help="Run desktop UI tests instead (takes over the desktop).")
@@ -180,9 +216,8 @@ def main():
     prefix = "UI-" if args.ui else "Tests-"
     result = TEST_ARTIFACTS / (prefix + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".xcresult")
     # UI tests drive one desktop and cannot share it with a second worker.
-    command = xcodebuild_command(scheme, target, result, args.only, parallel=not (args.serial or args.ui))
-    env = test_host_environment(os.environ)
-    completed, log = run_quiet(command, result.with_suffix(".log"), cwd=ROOT, env=env, verbose=args.verbose)
+    completed, log = run_native_tests(
+        scheme, target, result, args.only, parallel=not (args.serial or args.ui), verbose=args.verbose)
     failed = None
     if (result / "Info.plist").exists():
         lines, failed = test_summary(result, cwd=ROOT)

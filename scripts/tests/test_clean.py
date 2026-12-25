@@ -222,6 +222,23 @@ class ManagedUserAssetTests(unittest.TestCase):
         self.assertEqual(sentinel.read_text(), "preserved")
         self.assertFalse((self.repository / "build/stray.log").exists())
 
+    def test_remove_retries_transient_enotempty_from_external_volume_metadata_race(self):
+        target = self.repository / "artifacts"
+        real_rmtree = clean.shutil.rmtree
+        calls = []
+
+        def flaky_rmtree(path, *args, **kwargs):
+            calls.append(Path(path))
+            if len(calls) == 1:
+                raise OSError(clean.errno.ENOTEMPTY, "Directory not empty", str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(clean.shutil, "rmtree", side_effect=flaky_rmtree), \
+                contextlib.redirect_stdout(io.StringIO()):
+            clean.remove([target], dry_run=False)
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(target.exists())
+
 
 class ReclaimableTests(unittest.TestCase):
     def setUp(self):

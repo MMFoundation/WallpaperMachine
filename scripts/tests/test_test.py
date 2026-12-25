@@ -165,5 +165,45 @@ class OptInVariables(unittest.TestCase):
         self.assertNotIn("TEST_RUNNER_WALLPAPER_MACHINE_NETWORK_TESTS", env)
 
 
+class RelocatedBuildExecution(unittest.TestCase):
+    def test_same_volume_compares_existing_ancestors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.assertTrue(runner.same_volume(base / "a/missing", base / "b/missing"))
+
+    def test_relocated_build_stages_result_bundle_and_cwd_off_checkout_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = base / "external-checkout"
+            derived = base / "internal-derived"
+            artifacts = checkout / "artifacts/tests"
+            artifacts.mkdir(parents=True)
+            final_result = artifacts / "Tests-20261225-000000.xcresult"
+            captured = {}
+
+            def fake_run_quiet(command, log, cwd, env, verbose):
+                captured["command"] = command
+                captured["cwd"] = cwd
+                captured["pwd"] = env.get("PWD")
+                staged = Path(command[command.index("-resultBundlePath") + 1])
+                staged.mkdir(parents=True, exist_ok=True)
+                (staged / "Info.plist").write_text("ok")
+                return unittest.mock.Mock(returncode=0), log
+
+            with (
+                patch.object(runner, "ROOT", checkout),
+                patch.object(runner, "BUILD", derived),
+                patch.object(runner, "same_volume", return_value=False),
+                patch.object(runner, "run_quiet", side_effect=fake_run_quiet),
+            ):
+                runner.run_native_tests("WallpaperMachine", "WallpaperMachineTests", final_result, ["Suite"], True, False)
+
+            self.assertEqual(captured["cwd"], derived)
+            self.assertEqual(captured["pwd"], str(derived))
+            staged_arg = Path(captured["command"][captured["command"].index("-resultBundlePath") + 1])
+            self.assertEqual(staged_arg.parent, derived / "TestResults")
+            self.assertTrue((final_result / "Info.plist").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,7 @@ are the system of record and nothing regenerates them, so no other flag — not
 `--all`, not `--derived`, not `--user-assets` — ever reaches them.
 """
 import argparse
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -56,25 +57,33 @@ MANAGED_USER_ASSETS_DIR = "UserAssets"
 STEAM_WORKSHOP = "Library/Application Support/Steam/steamapps/workshop/content/431960"
 
 
+def build_roots():
+    """Active `BUILD` directory plus any legacy in-checkout `build/` when relocated."""
+    return tuple(dict.fromkeys((BUILD, ROOT / "build")))
+
+
 def evidence():
     """Regenerable evidence, wherever a script or an older layout left it."""
     if ARTIFACTS.exists():
         yield ARTIFACTS
-    if BUILD.is_dir():
-        for child in sorted(BUILD.iterdir()):
-            if child.name not in DERIVED_CACHES and child.name != PRODUCTS_DIR:
-                yield child
+    roots = build_roots()
+    for build_dir in roots:
+        if build_dir.is_dir():
+            for child in sorted(build_dir.iterdir()):
+                if child.name not in DERIVED_CACHES and child.name != PRODUCTS_DIR:
+                    yield child
     for pattern in ("**/__pycache__", "**/.DS_Store"):
         for path in sorted(ROOT.glob(pattern)):
-            if BUILD not in path.parents:
+            if not any(build_dir in path.parents for build_dir in roots):
                 yield path
 
 
 def derived():
-    for name in DERIVED_CACHES:
-        path = BUILD / name
-        if path.exists():
-            yield path
+    for build_dir in build_roots():
+        for name in DERIVED_CACHES:
+            path = build_dir / name
+            if path.exists():
+                yield path
 
 
 def support_root():
@@ -145,6 +154,20 @@ def independent_targets(paths):
     return accepted
 
 
+def remove_tree(path, attempts=3):
+    """Remove a directory tree, retrying transient `ENOTEMPTY` races (such as macOS
+    Finder or Spotlight writing `.DS_Store` on external volumes during deletion)."""
+    for attempt in range(attempts):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY or attempt + 1 >= attempts:
+                raise
+
+
 def remove(paths, dry_run):
     total = 0
     for path in independent_targets(paths):
@@ -156,7 +179,7 @@ def remove(paths, dry_run):
         print(f"{MARK.step} {'would remove' if dry_run else 'removing'} {label(path)} ({size / 1e9:.2f} GB)")
         if not dry_run:
             try:
-                shutil.rmtree(path) if directory else path.unlink(missing_ok=True)
+                remove_tree(path) if directory else path.unlink(missing_ok=True)
             except FileNotFoundError:
                 pass
     return total
@@ -179,9 +202,9 @@ def main():
     args = parser.parse_args()
     targets = list(evidence())
     if args.all:
-        targets = [path for path in targets if BUILD not in path.parents and path != BUILD]
-        if BUILD.exists():
-            targets.append(BUILD)
+        roots = build_roots()
+        targets = [path for path in targets if not any(root in path.parents or path == root for root in roots)]
+        targets.extend(root for root in roots if root.exists())
     elif args.derived:
         targets += list(derived())
     if args.user_assets:
