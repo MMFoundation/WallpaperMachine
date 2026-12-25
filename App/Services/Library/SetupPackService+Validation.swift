@@ -10,33 +10,39 @@ extension SetupPackService {
         try validateRawPackBytes(data)
         var document = try decodeSetupPackDocument(from: data)
         try validateDocumentHeader(document)
-        try PortableSetupCodec.validateWorkshopItems(
-            document.workshopItems,
+        try PortableSetupCodec.validateWorkshopItems(document.workshopItems, rules: workshopValidationRules())
+        try PortableSetupCodec.validateDisplayDescriptors(document.displays, rules: displayValidationRules())
+        try validateParsedPresets(document.presets)
+        let downgraded = try validateParsedWidgets(&document.widgets)
+        try validateParsedLayouts(document.layouts)
+        return (document, Self.spaceWidgetImportWarnings(downgradedCount: downgraded))
+    }
+
+    private func workshopValidationRules() -> PortableWorkshopValidationRules {
+        PortableWorkshopValidationRules(
             maximumCount: limits.maximumWorkshopItems,
             maximumTitleLength: limits.maximumTitleLength,
             oversizedError: oversizedElementsError,
             invalidIDError: { SetupPackFailure(message: String(localized: "This setup pack contains an invalid or duplicate Workshop ID.")) },
             invalidTitleError: { SetupPackFailure(message: String(localized: "This setup pack contains an invalid wallpaper title.")) }
         )
-        try PortableSetupCodec.validateDisplayDescriptors(
-            document.displays,
+    }
+
+    private func displayValidationRules() -> PortableDisplayValidationRules {
+        PortableDisplayValidationRules(
             maximumCount: limits.maximumDisplays,
             maximumTitleLength: limits.maximumTitleLength,
             oversizedError: oversizedElementsError,
             invalidEntryError: { SetupPackFailure(message: String(localized: "This setup pack contains an invalid display entry.")) },
             invalidResolutionError: { SetupPackFailure(message: String(localized: "This setup pack contains an invalid display resolution.")) }
         )
-        try validateParsedPresets(document.presets)
-        let downgradedIncomingSpaceWidgets = try validateParsedWidgets(&document.widgets)
-        try validateParsedLayouts(document.layouts)
+    }
 
-        var importWarnings: [String] = []
-        if downgradedIncomingSpaceWidgets > 0 {
-            importWarnings.append(
-                String(localized: "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac.")
-            )
-        }
-        return (document, importWarnings)
+    private static func spaceWidgetImportWarnings(downgradedCount: Int) -> [String] {
+        guard downgradedCount > 0 else { return [] }
+        return [
+            String(localized: "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac."),
+        ]
     }
 
     func readRegularFile(at url: URL) throws -> Data {
@@ -53,6 +59,23 @@ extension SetupPackService {
     }
 
     private func validateRawPackBytes(_ data: Data) throws {
+        try validateUTF8PackData(data)
+        try validateJSONDepth(data, maximumDepth: limits.maximumJSONDepth)
+        let rootObject = try decodeRootJSONObject(from: data)
+        guard Set(rootObject.keys).isSubset(of: Self.allowedTopLevelKeys) else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains unsupported fields and was rejected.")
+            )
+        }
+        let treeLimits = PortableJSONTreeLimits(
+            maximumDepth: limits.maximumJSONDepth,
+            maximumNodes: limits.maximumJSONNodes,
+            oversizedError: oversizedElementsError
+        )
+        try PortableSetupCodec.validateJSONTree(rootObject, limits: treeLimits)
+    }
+
+    private func validateUTF8PackData(_ data: Data) throws {
         guard !data.isEmpty, data.count <= limits.maximumFileBytes else {
             throw SetupPackFailure(
                 message: String(localized: "This setup pack is empty or exceeds the 2 MB size limit.")
@@ -63,33 +86,17 @@ extension SetupPackService {
                 message: String(localized: "This setup pack is not valid UTF-8 text.")
             )
         }
-        try validateJSONDepth(data, maximumDepth: limits.maximumJSONDepth)
-        let rawJSON: Any
-        do {
-            rawJSON = try JSONSerialization.jsonObject(with: data, options: [])
-        } catch {
+    }
+
+    private func decodeRootJSONObject(from data: Data) throws -> [String: Any] {
+        guard let rawJSON = try? JSONSerialization.jsonObject(with: data, options: []),
+              let rootObject = rawJSON as? [String: Any]
+        else {
             throw SetupPackFailure(
                 message: String(localized: "This file is not a valid WallpaperMachine setup pack.")
             )
         }
-        guard let rootObject = rawJSON as? [String: Any] else {
-            throw SetupPackFailure(
-                message: String(localized: "This file is not a valid WallpaperMachine setup pack.")
-            )
-        }
-        guard Set(rootObject.keys).isSubset(of: Self.allowedTopLevelKeys) else {
-            throw SetupPackFailure(
-                message: String(localized: "This setup pack contains unsupported fields and was rejected.")
-            )
-        }
-        var visitedNodes = 0
-        try PortableSetupCodec.validateJSONTree(
-            rootObject,
-            maximumDepth: limits.maximumJSONDepth,
-            maximumNodes: limits.maximumJSONNodes,
-            visited: &visitedNodes,
-            oversizedError: oversizedElementsError
-        )
+        return rootObject
     }
 
     private func decodeSetupPackDocument(from data: Data) throws -> SetupPackDocument {
@@ -111,10 +118,8 @@ extension SetupPackService {
                 message: String(localized: "This setup pack version is not supported.")
             )
         }
-        if let name = document.name {
-            guard Self.isSafeTitle(name, limit: limits.maximumNameLength) else {
-                throw SetupPackFailure(message: String(localized: "This setup pack contains an invalid name."))
-            }
+        if let name = document.name, !Self.isSafeTitle(name, limit: limits.maximumNameLength) {
+            throw SetupPackFailure(message: String(localized: "This setup pack contains an invalid name."))
         }
     }
 
@@ -122,129 +127,140 @@ extension SetupPackService {
         guard presets.count <= limits.maximumPresets else { throw oversizedElementsError() }
         var seenPresetIDs = Set<String>()
         for presetDoc in presets {
-            guard presetDoc.version == WallpaperPresetDocument.currentVersion,
-                  presetDoc.assets.isEmpty,
-                  Self.validatedWorkshopID(presetDoc.preset.wallpaperID) != nil,
-                  seenPresetIDs.insert(presetDoc.preset.id.lowercased()).inserted
-            else {
-                throw SetupPackFailure(
-                    message: String(localized: "This setup pack contains an invalid or non-portable property preset.")
-                )
-            }
-            do {
-                try WallpaperPresetStore.validatePortableStructure(presetDoc.preset)
-            } catch {
-                throw SetupPackFailure(
-                    message: String(localized: "This setup pack contains an invalid or non-portable property preset.")
-                )
-            }
+            try Self.validateSingleParsedPreset(presetDoc, seenPresetIDs: &seenPresetIDs)
+        }
+    }
+
+    private static func validateSingleParsedPreset(
+        _ presetDoc: WallpaperPresetDocument,
+        seenPresetIDs: inout Set<String>
+    ) throws {
+        guard presetDoc.version == WallpaperPresetDocument.currentVersion,
+              presetDoc.assets.isEmpty,
+              validatedWorkshopID(presetDoc.preset.wallpaperID) != nil,
+              seenPresetIDs.insert(presetDoc.preset.id.lowercased()).inserted,
+              (try? WallpaperPresetStore.validatePortableStructure(presetDoc.preset)) != nil
+        else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains an invalid or non-portable property preset.")
+            )
         }
     }
 
     private func validateParsedWidgets(_ widgets: inout [DesktopWidget]) throws -> Int {
         guard widgets.count <= limits.maximumWidgets else { throw oversizedElementsError() }
         var seenWidgetIDs = Set<String>()
-        var downgradedIncomingSpaceWidgets = 0
+        var downgraded = 0
         for index in widgets.indices {
-            var widget = widgets[index]
-            guard widget.isValid,
-                  seenWidgetIDs.insert(widget.id.lowercased()).inserted,
-                  widget.kind != .image,
-                  widget.imageAsset == nil
-            else {
-                throw SetupPackFailure(
-                    message: String(localized: "This setup pack contains an invalid or non-portable desktop widget.")
-                )
-            }
-            if case .display(let uuid, let name) = widget.placement {
-                guard Self.isSafeDisplaySlotID(uuid),
-                      !name.contains("\0"), !name.contains(where: \.isNewline)
-                else {
-                    throw SetupPackFailure(
-                        message: String(localized: "This setup pack contains an invalid display reference in a widget.")
-                    )
-                }
-            }
-            switch widget.scope {
-            case .everywhere:
-                break
-            case .wallpapers(let ids):
-                guard ids.allSatisfy({ Self.validatedWorkshopID($0) != nil }) else {
-                    throw SetupPackFailure(
-                        message: String(localized: "This setup pack contains an invalid Workshop ID in a widget scope.")
-                    )
-                }
-            case .spaces:
-                widget.scope = .everywhere
-                widgets[index] = widget
-                downgradedIncomingSpaceWidgets += 1
+            if try Self.validateSingleParsedWidget(&widgets[index], seenWidgetIDs: &seenWidgetIDs) {
+                downgraded += 1
             }
         }
-        return downgradedIncomingSpaceWidgets
+        return downgraded
+    }
+
+    private static func validateSingleParsedWidget(
+        _ widget: inout DesktopWidget,
+        seenWidgetIDs: inout Set<String>
+    ) throws -> Bool {
+        guard widget.isValid,
+              seenWidgetIDs.insert(widget.id.lowercased()).inserted,
+              widget.kind != .image,
+              widget.imageAsset == nil
+        else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains an invalid or non-portable desktop widget.")
+            )
+        }
+        try validateParsedWidgetPlacement(widget.placement)
+        return try validateParsedWidgetScope(&widget)
+    }
+
+    private static func validateParsedWidgetPlacement(_ placement: DesktopWidget.Placement) throws {
+        guard case .display(let uuid, let name) = placement else { return }
+        guard isSafeDisplaySlotID(uuid),
+              !name.contains("\0"),
+              !name.contains(where: \.isNewline)
+        else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains an invalid display reference in a widget.")
+            )
+        }
+    }
+
+    private static func validateParsedWidgetScope(_ widget: inout DesktopWidget) throws -> Bool {
+        switch widget.scope {
+        case .everywhere:
+            return false
+        case .wallpapers(let ids):
+            guard ids.allSatisfy({ validatedWorkshopID($0) != nil }) else {
+                throw SetupPackFailure(
+                    message: String(localized: "This setup pack contains an invalid Workshop ID in a widget scope.")
+                )
+            }
+            return false
+        case .spaces:
+            widget.scope = .everywhere
+            return true
+        }
     }
 
     private func validateParsedLayouts(_ layouts: [WallpaperDisplayLayout]) throws {
         guard layouts.count <= limits.maximumLayouts else { throw oversizedElementsError() }
         var seenLayoutIDs = Set<String>()
         for layout in layouts {
-            guard Self.isSafeDisplaySlotID(layout.id),
-                  seenLayoutIDs.insert(layout.id.lowercased()).inserted,
-                  Self.isSafeTitle(layout.name, limit: limits.maximumNameLength),
-                  layout.name == layout.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !layout.assignments.isEmpty,
-                  layout.assignments.count <= 64,
-                  Set(layout.assignments.map(\.displayID)).count == layout.assignments.count
-            else {
-                throw SetupPackFailure(
-                    message: String(localized: "This setup pack contains an invalid display layout.")
-                )
-            }
-            for assignment in layout.assignments {
-                guard Self.isSafeDisplaySlotID(assignment.displayID),
-                      Self.isSafeTitle(assignment.displayTitle, limit: limits.maximumTitleLength),
-                      Self.validatedWorkshopID(assignment.wallpaperID) != nil
-                else {
-                    throw SetupPackFailure(
-                        message: String(localized: "This setup pack contains an invalid wallpaper or display assignment.")
-                    )
-                }
-            }
+            try validateSingleParsedLayout(layout, seenLayoutIDs: &seenLayoutIDs)
+        }
+    }
+
+    private func validateSingleParsedLayout(
+        _ layout: WallpaperDisplayLayout,
+        seenLayoutIDs: inout Set<String>
+    ) throws {
+        guard Self.isValidLayoutRecord(layout, maxNameLength: limits.maximumNameLength, seenLayoutIDs: &seenLayoutIDs) else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains an invalid display layout.")
+            )
+        }
+        for assignment in layout.assignments {
+            try validateParsedLayoutAssignment(assignment)
+        }
+    }
+
+    private static func isValidLayoutRecord(
+        _ layout: WallpaperDisplayLayout,
+        maxNameLength: Int,
+        seenLayoutIDs: inout Set<String>
+    ) -> Bool {
+        guard isSafeDisplaySlotID(layout.id),
+              seenLayoutIDs.insert(layout.id.lowercased()).inserted,
+              isSafeTitle(layout.name, limit: maxNameLength),
+              layout.name == layout.name.trimmingCharacters(in: .whitespacesAndNewlines),
+              !layout.assignments.isEmpty,
+              layout.assignments.count <= 64
+        else {
+            return false
+        }
+        return Set(layout.assignments.map(\.displayID)).count == layout.assignments.count
+    }
+
+    private func validateParsedLayoutAssignment(_ assignment: WallpaperDisplayAssignment) throws {
+        guard Self.isSafeDisplaySlotID(assignment.displayID),
+              Self.isSafeTitle(assignment.displayTitle, limit: limits.maximumTitleLength),
+              Self.validatedWorkshopID(assignment.wallpaperID) != nil
+        else {
+            throw SetupPackFailure(
+                message: String(localized: "This setup pack contains an invalid wallpaper or display assignment.")
+            )
         }
     }
 
     /// Scans raw UTF-8 JSON bytes in O(n) time and O(1) stack space to reject excessive nesting
     /// before invoking `JSONSerialization`.
     private func validateJSONDepth(_ data: Data, maximumDepth: Int) throws {
-        var depth = 0
-        var inString = false
-        var escaped = false
+        var scanner = RawPackDepthScanner(maximumDepth: maximumDepth, oversizedError: oversizedElementsError)
         for byte in data {
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if byte == 0x5C {
-                    escaped = true
-                } else if byte == 0x22 {
-                    inString = false
-                }
-            } else {
-                switch byte {
-                case 0x22:
-                    inString = true
-                case 0x7B, 0x5B:
-                    depth += 1
-                    if depth > maximumDepth { throw oversizedElementsError() }
-                case 0x7D, 0x5D:
-                    depth -= 1
-                    if depth < 0 {
-                        throw SetupPackFailure(
-                            message: String(localized: "This file is not a valid WallpaperMachine setup pack.")
-                        )
-                    }
-                default:
-                    break
-                }
-            }
+            try scanner.step(byte)
         }
     }
 
@@ -254,59 +270,49 @@ extension SetupPackService {
     ) -> [String] {
         var notes: [String] = []
         if summary.downgradedSpaceWidgets > 0 {
-            notes.append(
-                String(localized: "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac.")
-            )
+            notes.append(String(localized: "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac."))
         }
         if summary.omittedImageWidgets > 0 {
-            notes.append(
-                String(localized: "Static image sticker widgets were omitted because setup packs do not bundle media files.")
-            )
+            notes.append(String(localized: "Static image sticker widgets were omitted because setup packs do not bundle media files."))
         }
         if summary.strippedPresetPaths > 0 {
-            notes.append(
-                String(localized: "Local file paths in property presets were cleared so private paths are not shared.")
-            )
+            notes.append(String(localized: "Local file paths in property presets were cleared so private paths are not shared."))
         }
-        if summary.omittedNonWorkshopPresets > 0 || summary.omittedNonWorkshopLayouts > 0
-            || summary.omittedNonWorkshopAssignments > 0 || summary.omittedNonWorkshopWidgetScopes > 0
-        {
-            switch context {
-            case .export:
-                notes.append(
-                    String(localized: "Local and non-Workshop wallpapers were omitted because setup packs share only Steam Workshop items.")
-                )
-            case .importPreview:
-                notes.append(
-                    String(localized: "Some local wallpapers from the original Mac were omitted during export.")
-                )
-            }
+        if hasOmittedNonWorkshopContent(summary) {
+            notes.append(nonWorkshopOmissionNote(for: context))
         }
         return notes
     }
 
+    private static func hasOmittedNonWorkshopContent(_ summary: SetupPackSanitizationSummary) -> Bool {
+        if summary.omittedNonWorkshopPresets > 0 { return true }
+        if summary.omittedNonWorkshopLayouts > 0 { return true }
+        if summary.omittedNonWorkshopAssignments > 0 { return true }
+        return summary.omittedNonWorkshopWidgetScopes > 0
+    }
+
+    private static func nonWorkshopOmissionNote(for context: NoteContext) -> String {
+        switch context {
+        case .export:
+            return String(localized: "Local and non-Workshop wallpapers were omitted because setup packs share only Steam Workshop items.")
+        case .importPreview:
+            return String(localized: "Some local wallpapers from the original Mac were omitted during export.")
+        }
+    }
+
     static func allReferencedWorkshopItems(in document: SetupPackDocument) -> [SetupPackWorkshopItem] {
-        var byID: [String: SetupPackWorkshopItem] = [:]
-        var orderedIDs: [String] = []
-        func register(_ id: String, title: String? = nil) {
-            if var existing = byID[id] {
-                if existing.title == nil, let title { existing.title = title; byID[id] = existing }
-            } else {
-                byID[id] = SetupPackWorkshopItem(id: id, title: title)
-                orderedIDs.append(id)
-            }
+        var collector = PortableWorkshopCollector()
+        for item in document.workshopItems {
+            collector.register(item.id, title: item.title)
         }
-        for item in document.workshopItems { register(item.id, title: item.title) }
-        for preset in document.presets { register(preset.preset.wallpaperID) }
-        for layout in document.layouts {
-            for assignment in layout.assignments { register(assignment.wallpaperID) }
-        }
+        collector.registerAll(document.presets.map(\.preset.wallpaperID))
+        collector.registerAll(document.layouts.flatMap(\.assignments).map(\.wallpaperID))
         for widget in document.widgets {
             if case .wallpapers(let ids) = widget.scope {
-                for id in ids { register(id) }
+                collector.registerAll(ids)
             }
         }
-        return orderedIDs.compactMap { byID[$0] }
+        return collector.items
     }
 
     static func allReferencedDisplays(in document: SetupPackDocument) -> [SetupPackDisplayDescriptor] {
@@ -322,5 +328,48 @@ extension SetupPackService {
         SetupPackFailure(
             message: String(localized: "This setup pack exceeds the supported depth or item limits.")
         )
+    }
+}
+
+private struct RawPackDepthScanner {
+    let maximumDepth: Int
+    let oversizedError: () -> SetupPackFailure
+    private var depth = 0
+    private var inString = false
+    private var escaped = false
+
+    mutating func step(_ byte: UInt8) throws {
+        if inString {
+            stepString(byte)
+            return
+        }
+        try stepStructural(byte)
+    }
+
+    private mutating func stepString(_ byte: UInt8) {
+        if escaped {
+            escaped = false
+        } else if byte == 0x5C {
+            escaped = true
+        } else if byte == 0x22 {
+            inString = false
+        }
+    }
+
+    private mutating func stepStructural(_ byte: UInt8) throws {
+        switch byte {
+        case 0x22:
+            inString = true
+        case 0x7B, 0x5B:
+            depth += 1
+            if depth > maximumDepth { throw oversizedError() }
+        case 0x7D, 0x5D:
+            depth -= 1
+            if depth < 0 {
+                throw SetupPackFailure(message: String(localized: "This file is not a valid WallpaperMachine setup pack."))
+            }
+        default:
+            break
+        }
     }
 }

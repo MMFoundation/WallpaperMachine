@@ -1039,6 +1039,7 @@
 		C169A7A64E9F3F8EE2591B63 /* DesktopWallpaperFramesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2707018096BB7B62DCF8C55 /* DesktopWallpaperFramesTests.swift */; };
 		C184449D1F2363C31C239D96 /* LockScreenUserAssetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20CD89436550BE3D207AB633 /* LockScreenUserAssetsTests.swift */; };
 		C187D7E63F71F505A8F9414D /* SettingsRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C948629FB46010973A77820 /* SettingsRow.swift */; };
+		C1B3178AEBBBFDB35A028360 /* SyncFolderService+PullDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC92E1C9A8B4388F995B3E0 /* SyncFolderService+PullDiff.swift */; };
 		C1B42BDF7B5264B2D497FC6B /* DisplaysSettingsDraftsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5628F105B5CCD9AC835802B1 /* DisplaysSettingsDraftsTests.swift */; };
 		C1B80D4DBAC115740BEBF22B /* StatusPanelPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 233668F2F032757BF28B14EA /* StatusPanelPopover.swift */; };
 		C1BDA42C47179B57B8E6D27E /* WebMOpening.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09D6A4B7D122BC9C9BCCB1FC /* WebMOpening.swift */; };
@@ -2141,6 +2142,7 @@
 		7D9753908B8059E4B43D87AD /* EnergyUsageMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnergyUsageMonitorTests.swift; sourceTree = "<group>"; };
 		7DF3E64E828EE759271EE1A9 /* PanelStorageActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelStorageActionsTests.swift; sourceTree = "<group>"; };
 		7E00122A62EA15795BA15923 /* UserAssetWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserAssetWorker.swift; sourceTree = "<group>"; };
+		7EC92E1C9A8B4388F995B3E0 /* SyncFolderService+PullDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SyncFolderService+PullDiff.swift"; sourceTree = "<group>"; };
 		7EFED9E9C4DD363A2935EB45 /* PanelWallpaperSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelWallpaperSettingsTests.swift; sourceTree = "<group>"; };
 		7F13FEC3843C621EFCC16070 /* WallpaperSpaceReplicas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperSpaceReplicas.swift; sourceTree = "<group>"; };
 		7F177D86417F7FB1AB08B6E3 /* LockScreenAudioSpectrumChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenAudioSpectrumChannel.swift; sourceTree = "<group>"; };
@@ -4612,6 +4614,7 @@
 				DD3F035060BE767AF2B9442D /* StorageVolumeMonitor.swift */,
 				8AC25C122AE8D465FF7D7181 /* SyncFolderModels.swift */,
 				21E85B653842588EDBA13A3F /* SyncFolderService.swift */,
+				7EC92E1C9A8B4388F995B3E0 /* SyncFolderService+PullDiff.swift */,
 				36C2DA5CC5AE3CC29D898A00 /* SyncFolderService+PullPlan.swift */,
 				E37D67B8809F3F0EF1AEFEBE /* SyncFolderService+Snapshot.swift */,
 				31C21F99BAE4A8999BE98D92 /* SyncFolderService+Validation.swift */,
@@ -6372,6 +6375,7 @@
 				3B5E08D28BCE851752BB4112 /* SyncFolderModels.swift in Sources */,
 				BD9D87CADCEC2D8572D69763 /* SyncFolderPullSheet.swift in Sources */,
 				5DA45A0F902E484FD4CD4519 /* SyncFolderSection.swift in Sources */,
+				C1B3178AEBBBFDB35A028360 /* SyncFolderService+PullDiff.swift in Sources */,
 				83548AB6CE71DE5F739A9293 /* SyncFolderService+PullPlan.swift in Sources */,
 				2F256B3B0B81414279E738A7 /* SyncFolderService+Snapshot.swift in Sources */,
 				8D15D0B57BD2D124DD9F4A49 /* SyncFolderService+Validation.swift in Sources */,

@@ -11,39 +11,43 @@ extension SyncFolderService {
 
         var snapshot = try decodeSnapshot(from: data)
         try validateSnapshotHeader(snapshot)
-        try PortableSetupCodec.validateDisplayDescriptors(
-            snapshot.displays,
+        try PortableSetupCodec.validateDisplayDescriptors(snapshot.displays, rules: displayValidationRules())
+        try PortableSetupCodec.validateWorkshopItems(snapshot.workshopItems, rules: workshopValidationRules())
+        try validateSnapshotFavorites(snapshot.favorites)
+        try validateSnapshotCollections(snapshot.collections)
+        try validateSnapshotMetadataAndPlaylists(snapshot)
+        try validateSnapshotPresets(snapshot.presets)
+        let downgraded = try validateSnapshotWidgets(&snapshot.widgets)
+        try validateSnapshotLayouts(snapshot.layouts)
+        try validateSnapshotVideoTrims(snapshot.videoTrims)
+        return (snapshot, Self.spaceWidgetWarnings(downgradedCount: downgraded))
+    }
+
+    private func displayValidationRules() -> PortableDisplayValidationRules {
+        PortableDisplayValidationRules(
             maximumCount: limits.maximumDisplays,
             maximumTitleLength: limits.maximumTitleLength,
             oversizedError: oversizedError,
             invalidEntryError: { SyncFolderFailure.invalidSnapshot(String(localized: "This sync snapshot contains an invalid display entry.")) },
             invalidResolutionError: { SyncFolderFailure.invalidSnapshot(String(localized: "This sync snapshot contains an invalid display resolution.")) }
         )
-        try PortableSetupCodec.validateWorkshopItems(
-            snapshot.workshopItems,
+    }
+
+    private func workshopValidationRules() -> PortableWorkshopValidationRules {
+        PortableWorkshopValidationRules(
             maximumCount: limits.maximumWorkshopItems,
             maximumTitleLength: limits.maximumTitleLength,
             oversizedError: oversizedError,
             invalidIDError: { SyncFolderFailure.invalidSnapshot(String(localized: "This sync snapshot contains an invalid or duplicate Workshop ID.")) },
             invalidTitleError: { SyncFolderFailure.invalidSnapshot(String(localized: "This sync snapshot contains an invalid wallpaper title.")) }
         )
-        try validateSnapshotFavoritesAndCollections(snapshot)
-        try validateSnapshotMetadataAndPlaylists(snapshot)
-        try validateSnapshotPresets(snapshot.presets)
-        let downgradedIncomingSpaceWidgets = try validateSnapshotWidgets(&snapshot.widgets)
-        try validateSnapshotLayouts(snapshot.layouts)
-        try validateSnapshotVideoTrims(snapshot.videoTrims)
+    }
 
-        var importWarnings: [String] = []
-        if downgradedIncomingSpaceWidgets > 0 {
-            importWarnings.append(
-                String(
-                    localized:
-                        "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac."
-                )
-            )
-        }
-        return (snapshot, importWarnings)
+    private static func spaceWidgetWarnings(downgradedCount: Int) -> [String] {
+        guard downgradedCount > 0 else { return [] }
+        return [
+            String(localized: "Space-pinned widgets were set to show on all Spaces because macOS Space IDs are specific to each Mac."),
+        ]
     }
 
     func readRegularFile(at url: URL) throws -> Data {
@@ -64,6 +68,24 @@ extension SyncFolderService {
     }
 
     private func parseValidatedRootJSON(from data: Data) throws -> [String: Any] {
+        try validateUTF8SnapshotData(data)
+        try validateJSONStructure(data, maximumDepth: limits.maximumJSONDepth, maximumNodes: limits.maximumJSONNodes)
+        let rootObject = try decodeRootJSONObject(from: data)
+        guard Set(rootObject.keys).isSubset(of: Self.allowedTopLevelKeys) else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains unsupported fields and was rejected.")
+            )
+        }
+        let treeLimits = PortableJSONTreeLimits(
+            maximumDepth: limits.maximumJSONDepth,
+            maximumNodes: limits.maximumJSONNodes,
+            oversizedError: oversizedError
+        )
+        try PortableSetupCodec.validateJSONTree(rootObject, limits: treeLimits)
+        return rootObject
+    }
+
+    private func validateUTF8SnapshotData(_ data: Data) throws {
         guard !data.isEmpty, data.count <= limits.maximumFileBytes else {
             throw SyncFolderFailure.invalidSnapshot(
                 String(localized: "This sync snapshot is empty or exceeds the 8 MB size limit.")
@@ -74,38 +96,16 @@ extension SyncFolderService {
                 String(localized: "This sync snapshot is not valid UTF-8 text.")
             )
         }
-        try validateJSONStructure(
-            data,
-            maximumDepth: limits.maximumJSONDepth,
-            maximumNodes: limits.maximumJSONNodes
-        )
+    }
 
-        let rawJSON: Any
-        do {
-            rawJSON = try JSONSerialization.jsonObject(with: data, options: [])
-        } catch {
+    private func decodeRootJSONObject(from data: Data) throws -> [String: Any] {
+        guard let rawJSON = try? JSONSerialization.jsonObject(with: data, options: []),
+              let rootObject = rawJSON as? [String: Any]
+        else {
             throw SyncFolderFailure.invalidSnapshot(
                 String(localized: "This file is not a valid WallpaperMachine sync snapshot.")
             )
         }
-        guard let rootObject = rawJSON as? [String: Any] else {
-            throw SyncFolderFailure.invalidSnapshot(
-                String(localized: "This file is not a valid WallpaperMachine sync snapshot.")
-            )
-        }
-        guard Set(rootObject.keys).isSubset(of: Self.allowedTopLevelKeys) else {
-            throw SyncFolderFailure.invalidSnapshot(
-                String(localized: "This sync snapshot contains unsupported fields and was rejected.")
-            )
-        }
-        var visitedNodes = 0
-        try PortableSetupCodec.validateJSONTree(
-            rootObject,
-            maximumDepth: limits.maximumJSONDepth,
-            maximumNodes: limits.maximumJSONNodes,
-            visited: &visitedNodes,
-            oversizedError: oversizedError
-        )
         return rootObject
     }
 
@@ -137,37 +137,49 @@ extension SyncFolderService {
         }
     }
 
-    private func validateSnapshotFavoritesAndCollections(_ snapshot: SyncFolderSnapshot) throws {
-        guard snapshot.favorites.count <= limits.maximumFavorites else { throw oversizedError() }
+    private func validateSnapshotFavorites(_ favorites: [String]) throws {
+        guard favorites.count <= limits.maximumFavorites else { throw oversizedError() }
         var seenFavorites = Set<String>()
-        for id in snapshot.favorites {
+        for id in favorites {
             guard Self.isSafeWallpaperID(id), seenFavorites.insert(id).inserted else {
                 throw SyncFolderFailure.invalidSnapshot(
                     String(localized: "This sync snapshot contains an invalid favorite wallpaper entry.")
                 )
             }
         }
+    }
 
-        guard snapshot.collections.count <= limits.maximumCollections else { throw oversizedError() }
+    private func validateSnapshotCollections(_ collections: [WallpaperCollection]) throws {
+        guard collections.count <= limits.maximumCollections else { throw oversizedError() }
         var seenCollectionIDs = Set<String>()
-        for collection in snapshot.collections {
-            guard Self.isSafeIdentifier(collection.id),
-                  seenCollectionIDs.insert(collection.id.lowercased()).inserted,
-                  let validName = Self.validatedRecordName(collection.name),
-                  validName == collection.name,
-                  collection.wallpaperIDs.count <= limits.maximumCollectionWallpapers
-            else {
+        for collection in collections {
+            try validateSingleCollection(collection, seenCollectionIDs: &seenCollectionIDs)
+        }
+    }
+
+    private func validateSingleCollection(
+        _ collection: WallpaperCollection,
+        seenCollectionIDs: inout Set<String>
+    ) throws {
+        guard Self.isSafeIdentifier(collection.id),
+              seenCollectionIDs.insert(collection.id.lowercased()).inserted,
+              Self.validatedRecordName(collection.name) == collection.name,
+              collection.wallpaperIDs.count <= limits.maximumCollectionWallpapers
+        else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid collection.")
+            )
+        }
+        try Self.validateCollectionMembers(collection.wallpaperIDs)
+    }
+
+    private static func validateCollectionMembers(_ wallpaperIDs: [String]) throws {
+        var seenMembers = Set<String>()
+        for id in wallpaperIDs {
+            guard isSafeWallpaperID(id), seenMembers.insert(id).inserted else {
                 throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid collection.")
+                    String(localized: "This sync snapshot contains an invalid wallpaper ID in a collection.")
                 )
-            }
-            var seenMembers = Set<String>()
-            for id in collection.wallpaperIDs {
-                guard Self.isSafeWallpaperID(id), seenMembers.insert(id).inserted else {
-                    throw SyncFolderFailure.invalidSnapshot(
-                        String(localized: "This sync snapshot contains an invalid wallpaper ID in a collection.")
-                    )
-                }
             }
         }
     }
@@ -177,14 +189,16 @@ extension SyncFolderService {
         for id in snapshot.metadata.keys where !Self.isSafeWallpaperID(id) {
             throw invalidMetadataError()
         }
+        try validateSnapshotPlaylistRecords(snapshot.playlists)
+    }
 
-        guard snapshot.playlists.count <= limits.maximumPlaylists else { throw oversizedError() }
+    private func validateSnapshotPlaylistRecords(_ playlists: [PlaylistPlan]) throws {
+        guard playlists.count <= limits.maximumPlaylists else { throw oversizedError() }
         var seenPlanIDs = Set<String>()
-        for plan in snapshot.playlists {
+        for plan in playlists {
             guard Self.isSafeIdentifier(plan.id),
                   seenPlanIDs.insert(plan.id.lowercased()).inserted,
-                  let validName = Self.validatedRecordName(plan.name),
-                  validName == plan.name
+                  Self.validatedRecordName(plan.name) == plan.name
             else {
                 throw invalidPlaylistError()
             }
@@ -195,94 +209,130 @@ extension SyncFolderService {
         guard presets.count <= limits.maximumPresets else { throw oversizedError() }
         var seenPresetIDs = Set<String>()
         for presetDoc in presets {
-            guard presetDoc.version == WallpaperPresetDocument.currentVersion,
-                  presetDoc.assets.isEmpty,
-                  Self.isSafeWallpaperID(presetDoc.preset.wallpaperID),
-                  seenPresetIDs.insert(presetDoc.preset.id.lowercased()).inserted
-            else {
-                throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid or non-portable property preset.")
-                )
-            }
-            do {
-                try WallpaperPresetStore.validatePortableStructure(presetDoc.preset)
-                try Self.validateNoUserShortcutValues(in: presetDoc.preset)
-            } catch {
-                throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid or non-portable property preset.")
-                )
-            }
+            try Self.validateSingleSnapshotPreset(presetDoc, seenPresetIDs: &seenPresetIDs)
         }
+    }
+
+    private static func validateSingleSnapshotPreset(
+        _ presetDoc: WallpaperPresetDocument,
+        seenPresetIDs: inout Set<String>
+    ) throws {
+        guard presetDoc.version == WallpaperPresetDocument.currentVersion,
+              presetDoc.assets.isEmpty,
+              isSafeWallpaperID(presetDoc.preset.wallpaperID),
+              seenPresetIDs.insert(presetDoc.preset.id.lowercased()).inserted,
+              (try? WallpaperPresetStore.validatePortableStructure(presetDoc.preset)) != nil
+        else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid or non-portable property preset.")
+            )
+        }
+        try validateNoUserShortcutValues(in: presetDoc.preset)
     }
 
     private func validateSnapshotWidgets(_ widgets: inout [DesktopWidget]) throws -> Int {
         guard widgets.count <= limits.maximumWidgets else { throw oversizedError() }
         var seenWidgetIDs = Set<String>()
-        var downgradedIncomingSpaceWidgets = 0
+        var downgraded = 0
         for index in widgets.indices {
-            var widget = widgets[index]
-            guard widget.isValid,
-                  seenWidgetIDs.insert(widget.id.lowercased()).inserted,
-                  widget.kind != .image,
-                  widget.imageAsset == nil
-            else {
-                throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid or non-portable desktop widget.")
-                )
-            }
-            if case .display(let slotID, let name) = widget.placement {
-                guard SetupPackService.isSafeDisplaySlotID(slotID),
-                      !name.contains("\0"), !name.contains(where: \.isNewline)
-                else {
-                    throw SyncFolderFailure.invalidSnapshot(
-                        String(localized: "This sync snapshot contains an invalid display reference in a widget.")
-                    )
-                }
-            }
-            switch widget.scope {
-            case .everywhere:
-                break
-            case .wallpapers(let ids):
-                guard ids.allSatisfy(Self.isSafeWallpaperID) else {
-                    throw SyncFolderFailure.invalidSnapshot(
-                        String(localized: "This sync snapshot contains an invalid wallpaper ID in a widget scope.")
-                    )
-                }
-            case .spaces:
-                widget.scope = .everywhere
-                widgets[index] = widget
-                downgradedIncomingSpaceWidgets += 1
+            if try Self.validateSingleSnapshotWidget(&widgets[index], seenWidgetIDs: &seenWidgetIDs) {
+                downgraded += 1
             }
         }
-        return downgradedIncomingSpaceWidgets
+        return downgraded
+    }
+
+    private static func validateSingleSnapshotWidget(
+        _ widget: inout DesktopWidget,
+        seenWidgetIDs: inout Set<String>
+    ) throws -> Bool {
+        guard widget.isValid,
+              seenWidgetIDs.insert(widget.id.lowercased()).inserted,
+              widget.kind != .image,
+              widget.imageAsset == nil
+        else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid or non-portable desktop widget.")
+            )
+        }
+        try validateSnapshotWidgetPlacement(widget.placement)
+        return try validateSnapshotWidgetScope(&widget)
+    }
+
+    private static func validateSnapshotWidgetPlacement(_ placement: DesktopWidget.Placement) throws {
+        guard case .display(let slotID, let name) = placement else { return }
+        guard SetupPackService.isSafeDisplaySlotID(slotID),
+              !name.contains("\0"),
+              !name.contains(where: \.isNewline)
+        else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid display reference in a widget.")
+            )
+        }
+    }
+
+    private static func validateSnapshotWidgetScope(_ widget: inout DesktopWidget) throws -> Bool {
+        switch widget.scope {
+        case .everywhere:
+            return false
+        case .wallpapers(let ids):
+            guard ids.allSatisfy(isSafeWallpaperID) else {
+                throw SyncFolderFailure.invalidSnapshot(
+                    String(localized: "This sync snapshot contains an invalid wallpaper ID in a widget scope.")
+                )
+            }
+            return false
+        case .spaces:
+            widget.scope = .everywhere
+            return true
+        }
     }
 
     private func validateSnapshotLayouts(_ layouts: [WallpaperDisplayLayout]) throws {
         guard layouts.count <= limits.maximumLayouts else { throw oversizedError() }
         var seenLayoutIDs = Set<String>()
         for layout in layouts {
-            guard SetupPackService.isSafeDisplaySlotID(layout.id),
-                  seenLayoutIDs.insert(layout.id.lowercased()).inserted,
-                  let validName = Self.validatedRecordName(layout.name),
-                  validName == layout.name,
-                  !layout.assignments.isEmpty,
-                  layout.assignments.count <= 64,
-                  Set(layout.assignments.map(\.displayID)).count == layout.assignments.count
-            else {
-                throw SyncFolderFailure.invalidSnapshot(
-                    String(localized: "This sync snapshot contains an invalid display layout.")
-                )
-            }
-            for assignment in layout.assignments {
-                guard SetupPackService.isSafeDisplaySlotID(assignment.displayID),
-                      SetupPackService.isSafeTitle(assignment.displayTitle, limit: limits.maximumTitleLength),
-                      Self.isSafeWallpaperID(assignment.wallpaperID)
-                else {
-                    throw SyncFolderFailure.invalidSnapshot(
-                        String(localized: "This sync snapshot contains an invalid wallpaper or display assignment.")
-                    )
-                }
-            }
+            try validateSingleSnapshotLayout(layout, seenLayoutIDs: &seenLayoutIDs)
+        }
+    }
+
+    private func validateSingleSnapshotLayout(
+        _ layout: WallpaperDisplayLayout,
+        seenLayoutIDs: inout Set<String>
+    ) throws {
+        guard Self.isValidSnapshotLayoutRecord(layout, seenLayoutIDs: &seenLayoutIDs) else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid display layout.")
+            )
+        }
+        for assignment in layout.assignments {
+            try validateSnapshotLayoutAssignment(assignment)
+        }
+    }
+
+    private static func isValidSnapshotLayoutRecord(
+        _ layout: WallpaperDisplayLayout,
+        seenLayoutIDs: inout Set<String>
+    ) -> Bool {
+        guard SetupPackService.isSafeDisplaySlotID(layout.id),
+              seenLayoutIDs.insert(layout.id.lowercased()).inserted,
+              validatedRecordName(layout.name) == layout.name,
+              !layout.assignments.isEmpty,
+              layout.assignments.count <= 64
+        else {
+            return false
+        }
+        return Set(layout.assignments.map(\.displayID)).count == layout.assignments.count
+    }
+
+    private func validateSnapshotLayoutAssignment(_ assignment: WallpaperDisplayAssignment) throws {
+        guard SetupPackService.isSafeDisplaySlotID(assignment.displayID),
+              SetupPackService.isSafeTitle(assignment.displayTitle, limit: limits.maximumTitleLength),
+              Self.isSafeWallpaperID(assignment.wallpaperID)
+        else {
+            throw SyncFolderFailure.invalidSnapshot(
+                String(localized: "This sync snapshot contains an invalid wallpaper or display assignment.")
+            )
         }
     }
 
@@ -299,7 +349,7 @@ extension SyncFolderService {
 
     static func validateNoUserShortcutValues(in preset: WallpaperPropertyPreset) throws {
         for property in preset.properties {
-            if case .string(let raw) = property.value, Self.isUserShortcutBindingValue(raw) {
+            if case .string(let raw) = property.value, isUserShortcutBindingValue(raw) {
                 throw SyncFolderFailure.invalidSnapshot(
                     String(localized: "This sync snapshot contains an invalid or non-portable property preset.")
                 )
@@ -314,7 +364,9 @@ extension SyncFolderService {
         guard let records = raw as? [String: Any] else { throw invalidMetadataError() }
         guard records.count <= limits.maximumMetadataEntries else { throw oversizedError() }
         for (wallpaperID, record) in records {
-            guard Self.isSafeWallpaperID(wallpaperID), WallpaperMetadata.rawSchema.accepts(record) else {
+            guard Self.isSafeWallpaperID(wallpaperID),
+                  WallpaperMetadata.rawSchema.accepts(record)
+            else {
                 throw invalidMetadataError()
             }
         }
@@ -329,24 +381,32 @@ extension SyncFolderService {
             record: { Self.isSafeIdentifier($0) },
             maximumWallpapers: limits.maximumCollectionWallpapers
         ))
-        let allowedPlanKeys: Set<String> = ["id", "name", "playlist"]
         for plan in records {
-            guard Set(plan.keys).isSubset(of: allowedPlanKeys),
-                  let playlist = plan["playlist"] as? [String: Any]
-            else {
-                throw invalidPlaylistError()
-            }
-            if let path = schema.rejectedPath(in: playlist) {
-                throw playlistError(at: path, in: playlist)
-            }
+            try validateRawPlaylistPlan(plan, schema: schema)
+        }
+    }
+
+    private func validateRawPlaylistPlan(_ plan: [String: Any], schema: RawJSONSchema) throws {
+        let allowedPlanKeys: Set<String> = ["id", "name", "playlist"]
+        guard Set(plan.keys).isSubset(of: allowedPlanKeys),
+              let playlist = plan["playlist"] as? [String: Any]
+        else {
+            throw invalidPlaylistError()
+        }
+        if let path = schema.rejectedPath(in: playlist) {
+            throw playlistError(at: path, in: playlist)
         }
     }
 
     private func playlistError(at path: [String], in playlist: [String: Any]) -> SyncFolderFailure {
-        guard path.count == 2, path[0] == "smartQuery",
-              path[1] == "requiredTags" || path[1] == "excludedTags",
-              let query = playlist["smartQuery"] as? [String: Any], query[path[1]] is [String]
-        else { return invalidPlaylistError() }
+        guard path.count == 2,
+              path[0] == "smartQuery",
+              (path[1] == "requiredTags" || path[1] == "excludedTags"),
+              let query = playlist["smartQuery"] as? [String: Any],
+              query[path[1]] is [String]
+        else {
+            return invalidPlaylistError()
+        }
         return invalidMetadataError()
     }
 
@@ -354,23 +414,24 @@ extension SyncFolderService {
         guard let raw else { return }
         guard let records = raw as? [String: Any] else { throw invalidTrimError() }
         guard records.count <= limits.maximumVideoTrims else { throw oversizedError() }
-        let allowed: Set<String> = ["startSeconds", "endSeconds"]
         for (wallpaperID, value) in records {
-            guard Self.isSafeWallpaperID(wallpaperID),
-                  let entry = value as? [String: Any],
-                  Set(entry.keys) == allowed,
-                  let start = StrictJSONValue.number(entry["startSeconds"]),
-                  let end = StrictJSONValue.number(entry["endSeconds"]),
-                  (try? VideoTrimRange(startSeconds: start, endSeconds: end)) != nil
-            else {
-                throw invalidTrimError()
-            }
+            try validateSingleRawVideoTrim(wallpaperID: wallpaperID, value: value)
         }
     }
 
-    /// Scans raw UTF-8 JSON bytes in O(n) time and O(1) stack space to reject excessive nesting,
-    /// unbounded value node counts, or unbalanced/unterminated structure before `JSONSerialization`
-    /// allocates any memory.
+    private func validateSingleRawVideoTrim(wallpaperID: String, value: Any) throws {
+        let allowed: Set<String> = ["startSeconds", "endSeconds"]
+        guard Self.isSafeWallpaperID(wallpaperID),
+              let entry = value as? [String: Any],
+              Set(entry.keys) == allowed,
+              let start = StrictJSONValue.number(entry["startSeconds"]),
+              let end = StrictJSONValue.number(entry["endSeconds"]),
+              (try? VideoTrimRange(startSeconds: start, endSeconds: end)) != nil
+        else {
+            throw invalidTrimError()
+        }
+    }
+
     private func validateJSONStructure(_ data: Data, maximumDepth: Int, maximumNodes: Int) throws {
         var scanner = LinearJSONStructureScanner(
             maximumDepth: maximumDepth,
@@ -430,30 +491,40 @@ private struct LinearJSONStructureScanner {
 
     private mutating func step(_ byte: UInt8) throws {
         if inString {
-            if escaped {
-                escaped = false
-            } else if byte == 0x5C {
-                escaped = true
-            } else if byte == 0x22 {
-                inString = false
-                justClosedString = true
-            }
+            stepInString(byte)
             return
         }
-        if justClosedString {
-            switch byte {
-            case 0x20, 0x09, 0x0A, 0x0D:
-                return
-            case 0x3A:
-                justClosedString = false
-                inPrimitive = false
-                return
-            default:
-                try incrementNode()
-                justClosedString = false
-            }
+        if try consumePostStringByte(byte) {
+            return
         }
         try stepToken(byte)
+    }
+
+    private mutating func stepInString(_ byte: UInt8) {
+        if escaped {
+            escaped = false
+        } else if byte == 0x5C {
+            escaped = true
+        } else if byte == 0x22 {
+            inString = false
+            justClosedString = true
+        }
+    }
+
+    private mutating func consumePostStringByte(_ byte: UInt8) throws -> Bool {
+        guard justClosedString else { return false }
+        switch byte {
+        case 0x20, 0x09, 0x0A, 0x0D:
+            return true
+        case 0x3A:
+            justClosedString = false
+            inPrimitive = false
+            return true
+        default:
+            try incrementNode()
+            justClosedString = false
+            return false
+        }
     }
 
     private mutating func stepToken(_ byte: UInt8) throws {
@@ -464,20 +535,31 @@ private struct LinearJSONStructureScanner {
             inPrimitive = false
             inString = true
         case 0x7B, 0x5B:
-            inPrimitive = false
-            depth += 1
-            if depth > maximumDepth { throw oversizedError() }
-            try incrementNode()
+            try openContainer()
         case 0x7D, 0x5D:
-            inPrimitive = false
-            depth -= 1
-            if depth < 0 { throw malformedError() }
+            try closeContainer()
         default:
-            if !inPrimitive {
-                inPrimitive = true
-                try incrementNode()
-            }
+            try stepPrimitive()
         }
+    }
+
+    private mutating func openContainer() throws {
+        inPrimitive = false
+        depth += 1
+        if depth > maximumDepth { throw oversizedError() }
+        try incrementNode()
+    }
+
+    private mutating func closeContainer() throws {
+        inPrimitive = false
+        depth -= 1
+        if depth < 0 { throw malformedError() }
+    }
+
+    private mutating func stepPrimitive() throws {
+        guard !inPrimitive else { return }
+        inPrimitive = true
+        try incrementNode()
     }
 
     private mutating func incrementNode() throws {

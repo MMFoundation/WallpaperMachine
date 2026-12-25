@@ -86,26 +86,12 @@ final class PortableSetupSupportTests: XCTestCase {
 
     func testValidateJSONTreeEnforcesDepthNodeCountAndFiniteNumbers() {
         struct LimitErr: Error {}
-        var visited = 0
+        let limits = PortableJSONTreeLimits(maximumDepth: 4, maximumNodes: 10, oversizedError: LimitErr.init)
         XCTAssertNoThrow(
-            try PortableSetupCodec.validateJSONTree(
-                ["ok": [1, true, "text"]],
-                maximumDepth: 4,
-                maximumNodes: 10,
-                visited: &visited,
-                oversizedError: LimitErr.init
-            )
+            try PortableSetupCodec.validateJSONTree(["ok": [1, true, "text"]], limits: limits)
         )
-
-        var nanVisited = 0
         XCTAssertThrowsError(
-            try PortableSetupCodec.validateJSONTree(
-                ["bad": NSNumber(value: Double.infinity)],
-                maximumDepth: 4,
-                maximumNodes: 10,
-                visited: &nanVisited,
-                oversizedError: LimitErr.init
-            )
+            try PortableSetupCodec.validateJSONTree(["bad": NSNumber(value: Double.infinity)], limits: limits)
         )
     }
 }
