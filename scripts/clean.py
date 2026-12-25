@@ -128,12 +128,17 @@ def managed_user_assets():
 WORKTREE_BUILD_OUTPUT = ("build", "Renderer/target", "artifacts/renderer/bin")
 
 
+def git(directory, *arguments):
+    """Git's output for `directory`, whatever checkout a hook's GIT_DIR points at."""
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(directory), *arguments],
+                                   text=True, errors="surrogateescape", env=environment)
+
+
 def other_worktrees(root):
     """The repository's linked worktrees except `root`; Git lists the main checkout first."""
-    listing = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
-                             capture_output=True, text=True, check=True).stdout
-    entries = [entry.splitlines() for entry in listing.strip().split("\n\n")][1:]
-    for lines in entries:
+    entries = git(root, "worktree", "list", "--porcelain").strip().split("\n\n")[1:]
+    for lines in map(str.splitlines, entries):
         path = Path(lines[0].removeprefix("worktree "))
         if any(line.split(" ")[0] == "locked" for line in lines) or not path.is_dir():
             continue
@@ -141,23 +146,35 @@ def other_worktrees(root):
             yield path
 
 
-def last_used(worktree):
-    """When someone last built, committed, checked out or edited files in `worktree`."""
-    git = ["git", "--no-optional-locks", "-C", str(worktree)]
-    directory = Path(subprocess.check_output([*git, "rev-parse", "--absolute-git-dir"], text=True).strip())
-    changed = subprocess.check_output([*git, "status", "--porcelain", "-z", "--no-renames"], text=True)
-    paths = [directory / "HEAD", directory / "index", directory / "logs/HEAD",
-             *(worktree / entry[3:] for entry in changed.split("\0") if entry)]
-    for name in WORKTREE_BUILD_OUTPUT:
-        output = worktree / name
-        paths += [output, *output.glob("*"), *output.glob("*/*")]
-    times = []
-    for path in paths:
+def build_output(worktree):
+    """The worktree's own build output; nothing that a link anywhere in the path leads to."""
+    paths = [worktree / name for name in WORKTREE_BUILD_OUTPUT]
+    return [path for path in paths if path.is_dir() and path.resolve() == worktree.resolve() / path.relative_to(worktree)]
+
+
+def activity(worktree):
+    """Paths whose modification times show a commit, checkout, edit, deletion or build."""
+    administration = Path(git(worktree, "rev-parse", "--absolute-git-dir").strip())
+    yield from (administration / "HEAD", administration / "index", administration / "logs/HEAD")
+    changed = git(worktree, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    for entry in filter(None, changed.split("\0")):
+        path = worktree / entry[3:]
+        while not os.path.lexists(path):  # deleted: the directory it left has the time
+            path = path.parent
+        yield path
+    for output in build_output(worktree):
+        yield output
+        yield from output.rglob("*")
+
+
+def used_since(worktree, moment):
+    for path in activity(worktree):
         try:
-            times.append(path.lstat().st_mtime)
+            if path.lstat().st_mtime > moment:
+                return True
         except FileNotFoundError:
-            continue  # a deleted file, or a build tidying up after itself
-    return max(times)
+            continue  # a build tidying up after itself
+    return False
 
 
 def in_use(worktree):
@@ -167,16 +184,7 @@ def in_use(worktree):
 
 
 def idle(worktree, days):
-    return time.time() - last_used(worktree) >= days * 86400 and not in_use(worktree)
-
-
-def idle_worktree_output(root, idle_days):
-    """Build output of the other worktrees unused for `idle_days`; links are not followed."""
-    for worktree in other_worktrees(root):
-        paths = [worktree / name for name in WORKTREE_BUILD_OUTPUT]
-        output = [path for path in paths if path.is_dir() and not path.is_symlink()]
-        if output and idle(worktree, idle_days):
-            yield from output
+    return not in_use(worktree) and not used_since(worktree, time.time() - days * 86400)
 
 
 def label(path):
@@ -229,14 +237,35 @@ def remove(paths, dry_run):
 
 
 def clean_worktrees(idle_days, dry_run):
-    targets = list(idle_worktree_output(ROOT, idle_days))
-    if not targets:
+    """List or remove the build output of idle worktrees, checking each just before its turn."""
+    total = found = 0
+    for worktree in other_worktrees(ROOT):
+        output = build_output(worktree)
+        if output and idle(worktree, idle_days):
+            found += 1
+            total += remove(output, dry_run)
+    if not found:
         print(f"{MARK.ok} No worktree idle for {idle_days} days holds build output.")
-        return 0
-    total = remove(targets, dry_run)
-    print(f"{MARK.ok} {'Would reclaim' if dry_run else 'Reclaimed'} {total / 1e9:.2f} GB"
-          + (" (add --apply to delete)" if dry_run else ""))
+    else:
+        print(f"{MARK.ok} {'Would reclaim' if dry_run else 'Reclaimed'} {total / 1e9:.2f} GB"
+              + (" (add --apply to delete)" if dry_run else ""))
     return 0
+
+
+def selected_targets(args):
+    """What the flags select in this checkout and the user's library."""
+    targets = list(evidence())
+    if args.all:
+        targets = [path for path in targets if BUILD not in path.parents and path != BUILD]
+        if BUILD.exists():
+            targets.append(BUILD)
+    elif args.derived:
+        targets += list(derived())
+    if args.user_assets:
+        targets += list(user_assets())
+    if args.managed_user_assets:
+        targets += list(managed_user_assets())
+    return targets
 
 
 def check_worktree_flags(parser, args):
@@ -271,17 +300,7 @@ def main():
     check_worktree_flags(parser, args)
     if args.worktrees:
         return clean_worktrees(args.idle_days, dry_run=args.dry_run or not args.apply)
-    targets = list(evidence())
-    if args.all:
-        targets = [path for path in targets if BUILD not in path.parents and path != BUILD]
-        if BUILD.exists():
-            targets.append(BUILD)
-    elif args.derived:
-        targets += list(derived())
-    if args.user_assets:
-        targets += list(user_assets())
-    if args.managed_user_assets:
-        targets += list(managed_user_assets())
+    targets = selected_targets(args)
     if not targets:
         print(f"{MARK.ok} Nothing to remove.")
         return 0

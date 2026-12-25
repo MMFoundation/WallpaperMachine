@@ -350,10 +350,45 @@ class IdleWorktreeTests(unittest.TestCase):
         (self.idle / "build").symlink_to(self.main / "build")
         self.git(self.main, "config", "core.excludesFile", str(self.home / "ignore"))
         (self.home / "ignore").write_text("build\n")
-        with mock.patch.object(clean, "last_used", return_value=0):
+        with mock.patch.object(clean, "used_since", return_value=False):
             self.clean("--apply")
         self.assertTrue((self.idle / "build").is_symlink())
         self.assertTrue((self.main / "build/file").exists())
+
+    def test_output_behind_a_linked_parent_belongs_to_another_checkout(self):
+        shutil.rmtree(self.idle / "artifacts/renderer")
+        (self.idle / "artifacts/renderer").symlink_to(self.main / "artifacts/renderer")
+        with mock.patch.object(clean, "used_since", return_value=False):
+            self.clean("--apply")
+        self.assertTrue((self.main / "artifacts/renderer/bin/file").exists())
+        self.assertFalse((self.idle / "build").exists())
+
+    def kept(self):
+        self.clean("--apply")
+        return self.remaining(self.idle) == list(clean.WORKTREE_BUILD_OUTPUT)
+
+    def test_an_edit_deep_in_an_untracked_or_output_directory_counts(self):
+        for name in ("new/sub/source.swift", "build/Build/Products/App/binary"):
+            with self.subTest(path=name):
+                path = self.idle / name
+                path.parent.mkdir(parents=True)
+                path.write_text("old")
+                self.age(self.idle)
+                os.utime(path)  # leaves the directories' own times old
+                self.assertTrue(self.kept())
+
+    def test_a_recent_deletion_counts(self):
+        (self.idle / "source.swift").unlink()
+        old = time.time() - 30 * 86400
+        administration = self.main / ".git/worktrees/idle"
+        for entry in administration.rglob("*"):
+            os.utime(entry, (old, old))
+        self.assertTrue(self.kept())
+
+    def test_an_inherited_git_directory_does_not_hide_an_edit(self):
+        (self.idle / "source.swift").write_text("edited just now")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.main / ".git"), "GIT_WORK_TREE": str(self.main)}):
+            self.assertTrue(self.kept())
 
 
 if __name__ == "__main__":
