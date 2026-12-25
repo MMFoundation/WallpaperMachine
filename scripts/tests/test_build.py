@@ -145,5 +145,33 @@ class LateAppIconTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class EnvironmentAndPathTests(unittest.TestCase):
+    def test_cargo_environment_pins_renderer_target_directory(self):
+        with mock.patch.object(
+            build, "build_environment",
+            return_value={"CARGO_TARGET_DIR": "/tmp/shared-cargo-target", "MACOSX_DEPLOYMENT_TARGET": "15.0"},
+        ):
+            env = build.cargo_environment()
+        self.assertEqual(env["CARGO_TARGET_DIR"], str(build.RENDERER / "target"))
+        self.assertEqual(env["OWE_MACOSX_DEPLOYMENT_TARGET"], "15.0")
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", env)
+
+    def test_build_dir_relocates_off_external_macos_volumes_and_honors_override(self):
+        from lib import paths
+
+        root = Path("/Volumes/ExternalDisk/WallpaperMachine")
+        home = Path("/Users/tester")
+        with mock.patch.object(paths, "is_external_macos_checkout", return_value=True):
+            relocated = paths.resolve_build_dir(root=root, environ={}, home=home)
+        self.assertTrue(str(relocated).startswith(str(home / "Library/Caches/WallpaperMachine/DerivedData/WallpaperMachine-")))
+
+        with mock.patch.object(paths, "is_external_macos_checkout", return_value=False):
+            internal = paths.resolve_build_dir(root=root, environ={}, home=home)
+        self.assertEqual(internal, root / "build")
+
+        custom = paths.resolve_build_dir(root=root, environ={"WALLPAPER_MACHINE_BUILD_DIR": "/tmp/wm-custom-build"}, home=home)
+        self.assertEqual(custom, Path("/tmp/wm-custom-build").resolve())
+
+
 if __name__ == "__main__":
     unittest.main()
