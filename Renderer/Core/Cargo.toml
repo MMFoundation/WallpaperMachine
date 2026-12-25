@@ -18,9 +18,15 @@ log = { workspace = true }
 
 # Objective-C runtime and the AppKit side of the wallpaper window. The objc2
 # family is versioned together, so these minor versions move as a group.
-# None of them takes extra feature flags.
+# Their default features bind the whole framework. For AppKit that is hundreds of classes
+# and the largest crate in the build, so it names the few the window uses; a missing one is
+# a compile error.
 objc2 = "0.6.4"
-objc2-app-kit = "0.3.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "bitflags", "block2", "objc2-core-foundation", "objc2-quartz-core",
+    "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication",
+    "NSScreen", "NSView", "NSWindow", "NSWindowRestoration",
+] }
 objc2-foundation = "0.3.2"
 
 # System audio capture for audio-responsive wallpapers: the tap, its stream
