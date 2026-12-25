@@ -1,23 +1,15 @@
 # CodeQL code scanning, in place of GitHub's default setup.
 #
-# Default setup can only autobuild Swift, and autobuild cannot build this app: the
-# extension links the renderer's `libwallpaper_bridge.a` and Homebrew libraries that
-# only `prepare-build` and `scripts/build.py --renderer-only` produce, so its Swift
-# analysis failed at the link. Here the Swift job builds the renderer first, outside
-# the trace, and CodeQL traces only the Xcode build. The settings it passes are the
-# ones CodeQL's own Swift autobuild uses: the extractor has to see every
-# swift-frontend call, which Xcode's integrated driver and compilation cache hide.
-#
-# The other languages need no build. C/C++ is left out: the renderer's C/C++
-# (Renderer/) is compiled by `scripts/build.py --renderer-only` before init, so
-# CodeQL does not trace it, and CodeQL does not analyze Objective-C. Ruby is left out because the repository
+# The languages here need no build. Swift does, on a Mac, and has its own workflow
+# (codeql-swift.yml) that runs only when the app's sources change. C/C++ is left out:
+# the renderer's C/C++ (Renderer/) is compiled there before CodeQL starts tracing, and
+# CodeQL does not analyze Objective-C. Ruby is left out because the repository
 # has no Ruby file. JavaScript/TypeScript is left out because the repository has none
 # since the control panel became SwiftUI, and CodeQL fails a language it finds no code
 # for.
 #
-# Not on pull requests: the Swift job rebuilds the whole app with compile caching off for
-# about half an hour per run, and its findings were mostly false positives. Pushes to
-# main and the weekly run still report anything new.
+# Not on pull requests: the findings were mostly false positives. Pushes to main and the
+# weekly run still report anything new.
 #
 # Default setup must be off (Settings -> Code security -> CodeQL analysis), or
 # GitHub rejects this workflow's uploads (docs/release.md).
@@ -46,30 +38,13 @@ jobs:
           - { language: actions, build-mode: none, runner: ubuntu-latest }
           - { language: python, build-mode: none, runner: ubuntu-latest }
           - { language: rust, build-mode: none, runner: ubuntu-latest }
-          # macOS 26 for the same reason as the Test workflow's native job: actool
-          # compiles the Debug app's icon there.
-          - { language: swift, build-mode: manual, runner: macos-26 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     permissions:
       contents: read
       security-events: write
     steps:
       - uses: actions/checkout@v7
-
-      - if: matrix.language == 'swift'
-        uses: ./.github/actions/prepare-build
-        with:
-          # Every push to main runs this, and a C++ object cache saved each time filled
-          # the repository's 10 GB cache limit and evicted the entries releases read.
-          save-object-cache: "false"
-          # Its cargo build is scripts/build.py's, so it may rebuild only what changed.
-          reuse-renderer-build: "true"
-
-      - name: Build the renderer and bridge
-        # Before init, so CodeQL neither traces nor slows the Rust and C++ build.
-        if: matrix.language == 'swift'
-        run: python3 scripts/build.py --renderer-only
 
       - uses: github/codeql-action/init@v4
         with:
@@ -87,29 +62,6 @@ jobs:
               - Renderer/**/*_tests/**
               - Renderer/**/*_tests.rs
 
-      - name: Build the app
-        if: matrix.language == 'swift'
-        # Under CodeQL's build tracer Xcode 26 cannot find the Metal Toolchain that
-        # prepare-build installed (github/codeql-action#3978), so CompileMetalFile fails.
-        # The Metal sources carry no Swift, and their library is only loaded at run time,
-        # so the traced build leaves them out.
-        run: |
-          python3 scripts/build.py --swift-only \
-            --xcode-setting CODE_SIGNING_ALLOWED=NO \
-            --xcode-setting COMPILATION_CACHE_ENABLE_CACHING=NO \
-            --xcode-setting SWIFT_ENABLE_COMPILE_CACHE=NO \
-            --xcode-setting SWIFT_USE_INTEGRATED_DRIVER=NO \
-            --xcode-setting 'EXCLUDED_SOURCE_FILE_NAMES=*.metal'
-
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
-
-      - name: Keep the build logs of a failed Swift build
-        if: failure() && matrix.language == 'swift'
-        uses: actions/upload-artifact@v7
-        with:
-          name: codeql-swift-build-logs
-          path: artifacts/build/
-          if-no-files-found: ignore
-          retention-days: 14

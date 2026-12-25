@@ -1,0 +1,102 @@
+# CodeQL code scanning for Swift; codeql.yml scans the languages that need no build.
+#
+# Default setup can only autobuild Swift, and autobuild cannot build this app: the
+# extension links the renderer's `libwallpaper_bridge.a` and Homebrew libraries that
+# only `prepare-build` and `scripts/build.py --renderer-only` produce, so its Swift
+# analysis failed at the link. Here the job builds the renderer first, outside the
+# trace, and CodeQL traces only the Xcode build. The settings it passes are the ones
+# CodeQL's own Swift autobuild uses: the extractor has to see every swift-frontend
+# call, which Xcode's integrated driver and compilation cache hide.
+#
+# Not on pull requests: the job rebuilds the whole app with compile caching off for
+# about 45 minutes per run, and its findings were mostly false positives.
+#
+# On a push it runs only when something the traced build reads has changed: the Swift
+# and Objective-C sources, the generated bridge, the project, and how the job builds. The
+# filter is on the workflow, not the job, so a push it skips creates no run that could
+# displace one waiting in the concurrency group. The weekly run ignores the filter.
+name: CodeQL Swift
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - App/**
+      - Extension/**
+      - Shared/**
+      - Renderer/Bridge/**
+      - Renderer/Media/Apple/**
+      - Renderer/Engine/src/Platform/Apple/**
+      - Renderer/Engine/src/Core/RendererCounters.h
+      - ThirdParty/mediaremote-adapter/**
+      - WallpaperMachine.xcodeproj/**
+      - project.yml
+      - scripts/build.py
+      - .github/actions/prepare-build/**
+      - .github/workflows/codeql-swift.yml
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-swift-${{ github.ref }}
+
+jobs:
+  analyze:
+    # The name the job had as a row of codeql.yml's matrix.
+    name: Analyze (swift)
+    # macOS 26 for the same reason as the Test workflow's native job: actool compiles
+    # the Debug app's icon there.
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/prepare-build
+        with:
+          # Most pushes to main run this, and a C++ object cache saved each time filled
+          # the repository's 10 GB cache limit and evicted the entries releases read.
+          save-object-cache: "false"
+          # Its cargo build is scripts/build.py's, so it may rebuild only what changed.
+          reuse-renderer-build: "true"
+
+      - name: Build the renderer and bridge
+        # Before init, so CodeQL neither traces nor slows the Rust and C++ build.
+        run: python3 scripts/build.py --renderer-only
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+
+      - name: Build the app
+        # Under CodeQL's build tracer Xcode 26 cannot find the Metal Toolchain that
+        # prepare-build installed (github/codeql-action#3978), so CompileMetalFile fails.
+        # The Metal sources carry no Swift, and their library is only loaded at run time,
+        # so the traced build leaves them out.
+        run: |
+          python3 scripts/build.py --swift-only \
+            --xcode-setting CODE_SIGNING_ALLOWED=NO \
+            --xcode-setting COMPILATION_CACHE_ENABLE_CACHING=NO \
+            --xcode-setting SWIFT_ENABLE_COMPILE_CACHE=NO \
+            --xcode-setting SWIFT_USE_INTEGRATED_DRIVER=NO \
+            --xcode-setting 'EXCLUDED_SOURCE_FILE_NAMES=*.metal'
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:swift
+
+      - name: Keep the build logs of a failed Swift build
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: codeql-swift-build-logs
+          path: artifacts/build/
+          if-no-files-found: ignore
+          retention-days: 14
