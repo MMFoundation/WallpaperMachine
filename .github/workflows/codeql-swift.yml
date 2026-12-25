@@ -32,6 +32,12 @@ on:
       - WallpaperMachine.xcodeproj/**
       - project.yml
       - scripts/build.py
+      - scripts/source_times.py
+      # What build.py imports.
+      - scripts/lib/glyphs.py
+      - scripts/lib/homebrew.py
+      - scripts/lib/paths.py
+      - scripts/lib/xcode.py
       - .github/actions/prepare-build/**
       - .github/workflows/codeql-swift.yml
   schedule:
