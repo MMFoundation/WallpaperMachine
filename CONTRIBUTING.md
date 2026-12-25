@@ -174,7 +174,8 @@ find the next action; maintainers still review, verify and decide when to merge.
 Every pull request into `main` runs the Checks workflow (`.github/workflows/checks.yml`): the
 Python script tests on Linux, a minute or two, the same as
 `python3 scripts/test.py --python-only` locally. CodeQL runs on pushes to `main`,
-weekly and on demand, not on pull requests. The native gate does not run on pull
+weekly and on demand, not on pull requests; its Swift scan skips pushes that change
+nothing the app build reads. The native gate does not run on pull
 requests either: run `python3 scripts/test.py` locally, or the Test workflow by hand.
 
 ## Automated contributors
