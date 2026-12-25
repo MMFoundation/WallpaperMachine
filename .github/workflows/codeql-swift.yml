@@ -41,8 +41,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a scan that is still running: it scans the same app with more
+# changes, and its result covers them all. A weekly or manual run waits its turn instead.
 concurrency:
   group: codeql-swift-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   analyze:
