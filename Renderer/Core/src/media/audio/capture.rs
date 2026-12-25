@@ -966,9 +966,10 @@ unsafe extern "C-unwind" fn io_callback(
 }
 
 /// Hands one device buffer list to the consumer in chunks of bounded size. It gives
-/// up silently when its lock is poisoned or the buffer list is malformed.
+/// up silently without blocking the Core Audio real-time thread when its scratch
+/// lock is already held or poisoned, or when the buffer list is malformed.
 fn deliver(state: &CallbackState, list: &AudioBufferList) {
-    let Ok(mut scratch) = state.scratch.lock() else {
+    let Ok(mut scratch) = state.scratch.try_lock() else {
         return;
     };
     let Some((_, frames)) = inspect(list) else {
@@ -1512,6 +1513,62 @@ mod tests {
         assert_eq!(
             *recording.0.lock().unwrap(),
             vec![(super::super::AudioResponseResampler::TARGET_SAMPLE_RATE, 3200, true)]
+        );
+    }
+
+    #[test]
+    fn deliver_drops_contended_callbacks_without_blocking_realtime_thread() {
+        struct StereoRecorder(Mutex<Vec<Vec<f32>>>);
+        impl AudioFrameConsumer for StereoRecorder {
+            fn submit_audio_frames(
+                &self,
+                frames: InterleavedStereoF32<'_>,
+            ) -> Result<(), AudioCaptureError> {
+                self.0.lock().unwrap().push(frames.samples().to_vec());
+                Ok(())
+            }
+            fn submit_mono_audio_frames(
+                &self,
+                _frames: MonoPcmF32<'_>,
+            ) -> Result<(), AudioCaptureError> {
+                panic!("stereo state must not submit mono frames")
+            }
+        }
+
+        let recorder = Arc::new(StereoRecorder(Mutex::new(Vec::new())));
+        let state = Arc::new(CallbackState {
+            consumer: recorder.clone(),
+            channel_mode: AudioTapChannelMode::Stereo,
+            sample_rate: 48_000,
+            scratch: Mutex::new(vec![0.0; CALLBACK_CHUNK_FRAMES * 2]),
+            callbacks: AtomicU64::new(0),
+        });
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let holder_state = Arc::clone(&state);
+        let holder = std::thread::spawn(move || {
+            let _guard = holder_state.scratch.lock().unwrap();
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        locked_rx.recv().unwrap();
+
+        let mut samples = [0.25_f32, -0.25, 0.5, -0.5];
+        let buffers = TestBufferList::new([buffer(2, &mut samples)]);
+        deliver(&state, buffers.as_list());
+        assert!(
+            recorder.0.lock().unwrap().is_empty(),
+            "contended callback must return immediately without delivering frames"
+        );
+
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+
+        deliver(&state, buffers.as_list());
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            vec![vec![0.25, -0.25, 0.5, -0.5]]
         );
     }
 }
