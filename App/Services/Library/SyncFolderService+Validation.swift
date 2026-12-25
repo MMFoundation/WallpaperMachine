@@ -51,8 +51,7 @@ extension SyncFolderService {
     }
 
     func readRegularFile(at url: URL) throws -> Data {
-        try PortableSetupCodec.readRegularFile(
-            at: url,
+        let rules = PortableFileReadRules(
             maximumBytes: limits.maximumFileBytes,
             unsafeFileError: {
                 SyncFolderFailure.unsafeFile(
@@ -65,6 +64,7 @@ extension SyncFolderService {
                 )
             }
         )
+        return try PortableSetupCodec.readRegularFile(at: url, rules: rules)
     }
 
     private func parseValidatedRootJSON(from data: Data) throws -> [String: Any] {

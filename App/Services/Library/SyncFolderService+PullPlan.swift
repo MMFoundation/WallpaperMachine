@@ -13,6 +13,16 @@ extension SyncFolderService {
         let resolver: PullTargetResolver
     }
 
+    private struct DisplayRemappedCategorySpec<Record> {
+        let category: SyncFolderCategory
+        let incoming: [Record]
+        let existing: [Record]
+        let replaceLimit: Int
+        let remap: (Record) -> Record?
+        let matchesExisting: (Record, [Record]) -> Bool
+        let skippedMessage: (Int) -> String
+    }
+
     /// Builds a pure, in-place mutation plan for `preview` given `options` and `localState`.
     func preparePullPlan(
         preview: SyncFolderPullPreview,
@@ -196,38 +206,50 @@ extension SyncFolderService {
         }
     }
 
-    private static func planWidgets(
-        _ input: PullPlanInput,
+    private static func planDisplayRemappedRecords<Record>(
+        _ spec: DisplayRemappedCategorySpec<Record>,
+        options: SyncFolderPullOptions,
         notes: inout [String]
-    ) -> SyncFolderPullPlan.WidgetsAction? {
-        guard input.options.selectedCategories.contains(.widgets) else { return nil }
-        let (remapped, skipped) = remapIncomingWidgets(input.preview.snapshot.widgets, resolver: input.resolver)
-        if skipped > 0 {
-            notes.append(String(localized: "Skipped \(skipped) widget(s) pinned to unmapped displays."))
-        }
-        if input.options.conflictStrategy == .replace {
-            return .init(replaceAll: true, widgets: Array(remapped.prefix(DesktopWidgetStore.limit)))
-        }
-        let filtered = remapped.filter { !widgetMatchesAny($0, in: input.localState.widgets) }
-        return .init(replaceAll: false, widgets: filtered)
-    }
-
-    private static func remapIncomingWidgets(
-        _ widgets: [DesktopWidget],
-        resolver: PullTargetResolver
-    ) -> (remapped: [DesktopWidget], skipped: Int) {
-        var remapped: [DesktopWidget] = []
+    ) -> (replaceAll: Bool, records: [Record])? {
+        guard options.selectedCategories.contains(spec.category) else { return nil }
+        var remapped: [Record] = []
         var skipped = 0
-        for raw in widgets {
-            if let item = PortableSetupCodec.remapImportedWidget(
-                raw, clearImageAsset: true, explicitMapping: resolver.explicitMapping, resolveTarget: resolver.resolveTarget
-            ) {
+        for raw in spec.incoming {
+            if let item = spec.remap(raw) {
                 remapped.append(item)
             } else {
                 skipped += 1
             }
         }
-        return (remapped, skipped)
+        if skipped > 0 {
+            notes.append(spec.skippedMessage(skipped))
+        }
+        if options.conflictStrategy == .replace {
+            return (true, Array(remapped.prefix(spec.replaceLimit)))
+        }
+        return (false, remapped.filter { !spec.matchesExisting($0, spec.existing) })
+    }
+
+    private static func planWidgets(
+        _ input: PullPlanInput,
+        notes: inout [String]
+    ) -> SyncFolderPullPlan.WidgetsAction? {
+        let widgetOptions = PortableWidgetRemapOptions(
+            clearImageAsset: true,
+            explicitMapping: input.resolver.explicitMapping
+        )
+        let spec = DisplayRemappedCategorySpec<DesktopWidget>(
+            category: .widgets,
+            incoming: input.preview.snapshot.widgets,
+            existing: input.localState.widgets,
+            replaceLimit: DesktopWidgetStore.limit,
+            remap: { PortableSetupCodec.remapImportedWidget($0, options: widgetOptions, resolveTarget: input.resolver.resolveTarget) },
+            matchesExisting: widgetMatchesAny,
+            skippedMessage: { String(localized: "Skipped \($0) widget(s) pinned to unmapped displays.") }
+        )
+        return planDisplayRemappedRecords(spec, options: input.options, notes: &notes).map {
+            SyncFolderPullPlan.WidgetsAction(replaceAll: $0.replaceAll, widgets: $0.records)
+        }
     }
 
     private static func widgetMatchesAny(_ incoming: DesktopWidget, in existing: [DesktopWidget]) -> Bool {
@@ -240,33 +262,27 @@ extension SyncFolderService {
         _ input: PullPlanInput,
         notes: inout [String]
     ) -> SyncFolderPullPlan.LayoutsAction? {
-        guard input.options.selectedCategories.contains(.layouts) else { return nil }
-        let (remapped, skipped) = remapIncomingLayouts(input.preview.snapshot.layouts, resolver: input.resolver)
-        if skipped > 0 {
-            notes.append(String(localized: "Skipped \(skipped) display layout(s) with no mapped target displays."))
+        let spec = DisplayRemappedCategorySpec<WallpaperDisplayLayout>(
+            category: .layouts,
+            incoming: input.preview.snapshot.layouts,
+            existing: input.localState.layouts,
+            replaceLimit: WallpaperDisplayLayoutStore.limit,
+            remap: { remapSingleLayout($0, resolver: input.resolver) },
+            matchesExisting: layoutMatchesAny,
+            skippedMessage: { String(localized: "Skipped \($0) display layout(s) with no mapped target displays.") }
+        )
+        return planDisplayRemappedRecords(spec, options: input.options, notes: &notes).map {
+            SyncFolderPullPlan.LayoutsAction(replaceAll: $0.replaceAll, layoutsToSave: $0.records)
         }
-        if input.options.conflictStrategy == .replace {
-            return .init(replaceAll: true, layoutsToSave: Array(remapped.prefix(WallpaperDisplayLayoutStore.limit)))
-        }
-        let filtered = remapped.filter { !layoutMatchesAny($0, in: input.localState.layouts) }
-        return .init(replaceAll: false, layoutsToSave: filtered)
     }
 
-    private static func remapIncomingLayouts(
-        _ layouts: [WallpaperDisplayLayout],
+    private static func remapSingleLayout(
+        _ raw: WallpaperDisplayLayout,
         resolver: PullTargetResolver
-    ) -> (remapped: [WallpaperDisplayLayout], skipped: Int) {
-        var remapped: [WallpaperDisplayLayout] = []
-        var skipped = 0
-        for raw in layouts {
-            let assignments = PortableSetupCodec.remapLayoutAssignments(raw.assignments, resolveTarget: resolver.resolveTarget)
-            if assignments.isEmpty {
-                skipped += 1
-            } else {
-                remapped.append(WallpaperDisplayLayout(id: raw.id, name: raw.name, assignments: assignments, autoApplyOnConnect: false))
-            }
-        }
-        return (remapped, skipped)
+    ) -> WallpaperDisplayLayout? {
+        let assignments = PortableSetupCodec.remapLayoutAssignments(raw.assignments, resolveTarget: resolver.resolveTarget)
+        guard !assignments.isEmpty else { return nil }
+        return WallpaperDisplayLayout(id: raw.id, name: raw.name, assignments: assignments, autoApplyOnConnect: false)
     }
 
     private static func layoutMatchesAny(

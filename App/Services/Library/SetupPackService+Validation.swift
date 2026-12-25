@@ -46,8 +46,7 @@ extension SetupPackService {
     }
 
     func readRegularFile(at url: URL) throws -> Data {
-        try PortableSetupCodec.readRegularFile(
-            at: url,
+        let rules = PortableFileReadRules(
             maximumBytes: limits.maximumFileBytes,
             unsafeFileError: {
                 SetupPackFailure(message: String(localized: "Choose a regular .wmpack file, not a symbolic link or folder."))
@@ -56,6 +55,7 @@ extension SetupPackService {
                 SetupPackFailure(message: String(localized: "This setup pack is empty or exceeds the 2 MB size limit."))
             }
         )
+        return try PortableSetupCodec.readRegularFile(at: url, rules: rules)
     }
 
     private func validateRawPackBytes(_ data: Data) throws {
@@ -301,9 +301,9 @@ extension SetupPackService {
     }
 
     static func allReferencedWorkshopItems(in document: SetupPackDocument) -> [SetupPackWorkshopItem] {
-        var collector = PortableWorkshopCollector()
+        var collector = PortableWorkshopCollector(mode: .prevalidated)
         for item in document.workshopItems {
-            collector.register(item.id, title: item.title)
+            collector.registerItem(item)
         }
         collector.registerAll(document.presets.map(\.preset.wallpaperID))
         collector.registerAll(document.layouts.flatMap(\.assignments).map(\.wallpaperID))
@@ -317,10 +317,12 @@ extension SetupPackService {
 
     static func allReferencedDisplays(in document: SetupPackDocument) -> [SetupPackDisplayDescriptor] {
         PortableSetupCodec.referencedDisplays(
-            base: document.displays,
-            layouts: document.layouts,
-            widgets: document.widgets,
-            treatDisplayOneAsPrimary: false
+            PortableDisplayReferenceQuery(
+                base: document.displays,
+                layouts: document.layouts,
+                widgets: document.widgets,
+                treatDisplayOneAsPrimary: false
+            )
         )
     }
 

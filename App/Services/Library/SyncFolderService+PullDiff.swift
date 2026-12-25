@@ -27,6 +27,13 @@ extension SyncFolderService {
         }
     }
 
+    private struct IdentifiableDiffSpec<Incoming, Local: Identifiable> where Local.ID == String {
+        let category: SyncFolderCategory
+        let incoming: [Incoming]
+        let local: [Local]
+        let classify: (Incoming, [Local], inout DiffAccumulator) -> Void
+    }
+
     static func computeDiffs(
         snapshot: SyncFolderSnapshot,
         localState: SyncFolderLocalState,
@@ -42,6 +49,22 @@ extension SyncFolderService {
             diffLayouts(snapshot: snapshot, localState: localState, suggestedDisplayMapping: suggestedDisplayMapping),
             diffVideoTrims(snapshot: snapshot, localState: localState),
         ]
+    }
+
+    private static func diffIdentifiableRecords<Incoming, Local: Identifiable>(
+        _ spec: IdentifiableDiffSpec<Incoming, Local>
+    ) -> SyncFolderCategoryDiff where Local.ID == String {
+        var counts = DiffAccumulator()
+        for entry in spec.incoming {
+            spec.classify(entry, spec.local, &counts)
+        }
+        let localOnly = spec.local.filter { !counts.matchedLocalIDs.contains($0.id) }.count
+        return counts.build(
+            category: spec.category,
+            incomingCount: spec.incoming.count,
+            localCount: spec.local.count,
+            localOnlyCount: localOnly
+        )
     }
 
     private static func diffFavorites(
@@ -66,31 +89,26 @@ extension SyncFolderService {
         snapshot: SyncFolderSnapshot,
         localState: SyncFolderLocalState
     ) -> SyncFolderCategoryDiff {
-        var counts = DiffAccumulator()
-        var matchedLocalIDs = Set<String>()
-        for incoming in snapshot.collections {
-            classifyCollectionDiff(incoming, existing: localState.collections, matchedLocalIDs: &matchedLocalIDs, counts: &counts)
-        }
-        let localOnly = localState.collections.filter { !matchedLocalIDs.contains($0.id) }.count
-        return counts.build(
-            category: .collections,
-            incomingCount: snapshot.collections.count,
-            localCount: localState.collections.count,
-            localOnlyCount: localOnly
+        diffIdentifiableRecords(
+            IdentifiableDiffSpec(
+                category: .collections,
+                incoming: snapshot.collections,
+                local: localState.collections,
+                classify: classifyCollectionDiff
+            )
         )
     }
 
     private static func classifyCollectionDiff(
         _ incoming: WallpaperCollection,
         existing: [WallpaperCollection],
-        matchedLocalIDs: inout Set<String>,
         counts: inout DiffAccumulator
     ) {
         guard let local = matchCollection(incoming, in: existing) else {
             counts.added += 1
             return
         }
-        matchedLocalIDs.insert(local.id)
+        counts.matchedLocalIDs.insert(local.id)
         let incSet = Set(incoming.wallpaperIDs)
         let locSet = Set(local.wallpaperIDs)
         if incSet == locSet, incoming.name == local.name {
@@ -154,31 +172,26 @@ extension SyncFolderService {
         snapshot: SyncFolderSnapshot,
         localState: SyncFolderLocalState
     ) -> SyncFolderCategoryDiff {
-        var counts = DiffAccumulator()
-        var matchedLocalIDs = Set<String>()
-        for incoming in snapshot.playlists {
-            classifyPlaylistDiff(incoming, existing: localState.playlists, matchedLocalIDs: &matchedLocalIDs, counts: &counts)
-        }
-        let localOnly = localState.playlists.filter { !matchedLocalIDs.contains($0.id) }.count
-        return counts.build(
-            category: .playlists,
-            incomingCount: snapshot.playlists.count,
-            localCount: localState.playlists.count,
-            localOnlyCount: localOnly
+        diffIdentifiableRecords(
+            IdentifiableDiffSpec(
+                category: .playlists,
+                incoming: snapshot.playlists,
+                local: localState.playlists,
+                classify: classifyPlaylistDiff
+            )
         )
     }
 
     private static func classifyPlaylistDiff(
         _ incoming: PlaylistPlan,
         existing: [PlaylistPlan],
-        matchedLocalIDs: inout Set<String>,
         counts: inout DiffAccumulator
     ) {
         guard let local = matchPlan(incoming, in: existing) else {
             counts.added += 1
             return
         }
-        matchedLocalIDs.insert(local.id)
+        counts.matchedLocalIDs.insert(local.id)
         var normInc = incoming.playlist
         var normLoc = local.playlist
         normInc.planID = nil
@@ -190,31 +203,26 @@ extension SyncFolderService {
         snapshot: SyncFolderSnapshot,
         localState: SyncFolderLocalState
     ) -> SyncFolderCategoryDiff {
-        var counts = DiffAccumulator()
-        var matchedLocalIDs = Set<String>()
-        for incomingDoc in snapshot.presets {
-            classifyPresetDiff(incomingDoc.preset, existing: localState.presets, matchedLocalIDs: &matchedLocalIDs, counts: &counts)
-        }
-        let localOnly = localState.presets.filter { !matchedLocalIDs.contains($0.id) }.count
-        return counts.build(
-            category: .presets,
-            incomingCount: snapshot.presets.count,
-            localCount: localState.presets.count,
-            localOnlyCount: localOnly
+        diffIdentifiableRecords(
+            IdentifiableDiffSpec(
+                category: .presets,
+                incoming: snapshot.presets.map(\.preset),
+                local: localState.presets,
+                classify: classifyPresetDiff
+            )
         )
     }
 
     private static func classifyPresetDiff(
         _ incoming: WallpaperPropertyPreset,
         existing: [WallpaperPropertyPreset],
-        matchedLocalIDs: inout Set<String>,
         counts: inout DiffAccumulator
     ) {
         if let exact = existing.first(where: { isExactPresetMatch($0, incoming) }) {
-            matchedLocalIDs.insert(exact.id)
+            counts.matchedLocalIDs.insert(exact.id)
             counts.unchanged += 1
         } else if let sameName = existing.first(where: { isSameNamePreset($0, incoming) }) {
-            matchedLocalIDs.insert(sameName.id)
+            counts.matchedLocalIDs.insert(sameName.id)
             counts.conflicting += 1
         } else {
             counts.added += 1
@@ -237,18 +245,16 @@ extension SyncFolderService {
         suggestedDisplayMapping: [String: String]
     ) -> SyncFolderCategoryDiff {
         let targetsByID = Dictionary(localState.displays.map { ($0.displayID, $0) }, uniquingKeysWith: { first, _ in first })
-        var counts = DiffAccumulator()
-        var matchedLocalIDs = Set<String>()
-        for rawIncoming in snapshot.widgets {
-            let incoming = previewWidgetForDiff(rawIncoming, mapping: suggestedDisplayMapping, targetsByID: targetsByID)
-            classifyWidgetDiff(incoming, existing: localState.widgets, matchedLocalIDs: &matchedLocalIDs, counts: &counts)
+        let remapped = snapshot.widgets.map {
+            previewWidgetForDiff($0, mapping: suggestedDisplayMapping, targetsByID: targetsByID)
         }
-        let localOnly = localState.widgets.filter { !matchedLocalIDs.contains($0.id) }.count
-        return counts.build(
-            category: .widgets,
-            incomingCount: snapshot.widgets.count,
-            localCount: localState.widgets.count,
-            localOnlyCount: localOnly
+        return diffIdentifiableRecords(
+            IdentifiableDiffSpec(
+                category: .widgets,
+                incoming: remapped,
+                local: localState.widgets,
+                classify: classifyWidgetDiff
+            )
         )
     }
 
@@ -270,14 +276,13 @@ extension SyncFolderService {
     private static func classifyWidgetDiff(
         _ incoming: DesktopWidget,
         existing: [DesktopWidget],
-        matchedLocalIDs: inout Set<String>,
         counts: inout DiffAccumulator
     ) {
         if let byID = existing.first(where: { $0.id == incoming.id }) {
-            matchedLocalIDs.insert(byID.id)
+            counts.matchedLocalIDs.insert(byID.id)
             if widgetContentMatches(byID, incoming) { counts.unchanged += 1 } else { counts.conflicting += 1 }
         } else if let byContent = existing.first(where: { widgetContentMatches($0, incoming) }) {
-            matchedLocalIDs.insert(byContent.id)
+            counts.matchedLocalIDs.insert(byContent.id)
             counts.unchanged += 1
         } else {
             counts.added += 1
@@ -289,16 +294,15 @@ extension SyncFolderService {
         localState: SyncFolderLocalState,
         suggestedDisplayMapping: [String: String]
     ) -> SyncFolderCategoryDiff {
-        var counts = DiffAccumulator()
-        for incoming in snapshot.layouts {
-            classifyLayoutDiff(incoming, existing: localState.layouts, mapping: suggestedDisplayMapping, counts: &counts)
-        }
-        let localOnly = localState.layouts.filter { !counts.matchedLocalIDs.contains($0.id) }.count
-        return counts.build(
-            category: .layouts,
-            incomingCount: snapshot.layouts.count,
-            localCount: localState.layouts.count,
-            localOnlyCount: localOnly
+        diffIdentifiableRecords(
+            IdentifiableDiffSpec(
+                category: .layouts,
+                incoming: snapshot.layouts,
+                local: localState.layouts,
+                classify: { incoming, existing, counts in
+                    classifyLayoutDiff(incoming, existing: existing, mapping: suggestedDisplayMapping, counts: &counts)
+                }
+            )
         )
     }
 
@@ -392,9 +396,9 @@ extension SyncFolderService {
     }
 
     static func allReferencedWorkshopItems(in snapshot: SyncFolderSnapshot) -> [SetupPackWorkshopItem] {
-        var collector = PortableWorkshopCollector(validateID: true)
+        var collector = PortableWorkshopCollector(mode: .validateWorkshopID)
         for item in snapshot.workshopItems {
-            collector.register(item.id, title: item.title)
+            collector.registerItem(item)
         }
         collector.registerAll(snapshot.favorites)
         collector.registerAll(snapshot.collections.flatMap(\.wallpaperIDs))
@@ -413,8 +417,8 @@ extension SyncFolderService {
     ) {
         for plan in playlists {
             collector.registerAll(plan.playlist.wallpaperIDs)
-            if let day = plan.playlist.dayWallpaperID { collector.register(day) }
-            if let night = plan.playlist.nightWallpaperID { collector.register(night) }
+            if let day = plan.playlist.dayWallpaperID { collector.registerAll([day]) }
+            if let night = plan.playlist.nightWallpaperID { collector.registerAll([night]) }
         }
     }
 
@@ -431,10 +435,12 @@ extension SyncFolderService {
 
     static func allReferencedDisplays(in snapshot: SyncFolderSnapshot) -> [SetupPackDisplayDescriptor] {
         PortableSetupCodec.referencedDisplays(
-            base: snapshot.displays,
-            layouts: snapshot.layouts,
-            widgets: snapshot.widgets,
-            treatDisplayOneAsPrimary: true
+            PortableDisplayReferenceQuery(
+                base: snapshot.displays,
+                layouts: snapshot.layouts,
+                widgets: snapshot.widgets,
+                treatDisplayOneAsPrimary: true
+            )
         )
     }
 }

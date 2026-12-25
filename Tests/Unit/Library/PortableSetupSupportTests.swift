@@ -65,21 +65,16 @@ final class PortableSetupSupportTests: XCTestCase {
         struct UnsafeErr: Error {}
         struct SizeErr: Error {}
 
-        XCTAssertThrowsError(
-            try PortableSetupCodec.readRegularFile(
-                at: link, maximumBytes: 64, unsafeFileError: UnsafeErr.init, invalidSizeError: SizeErr.init
-            )
-        ) { error in
+        let rules = PortableFileReadRules(
+            maximumBytes: 64, unsafeFileError: UnsafeErr.init, invalidSizeError: SizeErr.init
+        )
+        XCTAssertThrowsError(try PortableSetupCodec.readRegularFile(at: link, rules: rules)) { error in
             XCTAssertTrue(error is UnsafeErr)
         }
 
         let large = root.appendingPathComponent("large.json")
         try Data(repeating: 0x61, count: 65).write(to: large)
-        XCTAssertThrowsError(
-            try PortableSetupCodec.readRegularFile(
-                at: large, maximumBytes: 64, unsafeFileError: UnsafeErr.init, invalidSizeError: SizeErr.init
-            )
-        ) { error in
+        XCTAssertThrowsError(try PortableSetupCodec.readRegularFile(at: large, rules: rules)) { error in
             XCTAssertTrue(error is SizeErr)
         }
     }

@@ -5,6 +5,11 @@ import Foundation
 /// Allocates canonical portable display slots (`display-1`, `display-2`, …) from local display IDs
 /// or CoreGraphics UUIDs and reorders slots so a primary display is always `display-1`.
 struct PortableDisplaySlotAllocator {
+    private struct DisplaySource {
+        let key: String
+        let fallbackName: String
+    }
+
     let targets: [SetupPackTargetDisplay]
     let maximumTitleLength: Int
     private(set) var descriptors: [SetupPackDisplayDescriptor] = []
@@ -18,11 +23,12 @@ struct PortableDisplaySlotAllocator {
     static func cleanDisplayName(_ raw: String, maximumLength: Int) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return String(localized: "Display") }
-        let stripped = stripTrailingRoleSuffix(from: trimmed)
+        let stripped = stripTrailingRoleSuffix(from: trimmed[...])
         return String(stripped.prefix(maximumLength))
     }
 
-    private static func stripTrailingRoleSuffix(from trimmed: String) -> String {
+    private static func stripTrailingRoleSuffix(from slice: Substring) -> String {
+        let trimmed = String(slice)
         guard trimmed.hasSuffix(")"),
               let open = trimmed.lastIndex(of: "("),
               open > trimmed.startIndex
@@ -34,56 +40,56 @@ struct PortableDisplaySlotAllocator {
     }
 
     mutating func register(sourceKey: String, fallbackName: String) -> (slotID: String, name: String) {
-        let normalizedKey = sourceKey.lowercased()
-        if let existing = existingSlot(for: normalizedKey) {
-            return existing
-        }
-        let matched = findTarget(matching: sourceKey)
-        let canonicalKey = (matched?.displayID ?? sourceKey).lowercased()
-        if let existing = existingSlot(for: canonicalKey) {
-            slotBySourceKey[normalizedKey] = existing.slotID
-            return existing
-        }
-        return appendSlot(sourceKey: sourceKey, fallbackName: fallbackName, matched: matched)
+        registerSource(DisplaySource(key: sourceKey, fallbackName: fallbackName))
     }
 
-    private func existingSlot(for normalizedKey: String) -> (slotID: String, name: String)? {
-        guard let slotID = slotBySourceKey[normalizedKey],
-              let descriptor = descriptors.first(where: { $0.id == slotID })
-        else {
-            return nil
+    private mutating func registerSource(_ source: DisplaySource) -> (slotID: String, name: String) {
+        let normalizedKey = source.key.lowercased()
+        if let existing = existingDescriptor(forKey: normalizedKey) {
+            return (existing.id, existing.name)
         }
-        return (slotID, descriptor.name)
+        let matched = findTarget(for: source)
+        let canonicalKey = (matched?.displayID ?? source.key).lowercased()
+        if let existing = existingDescriptor(forKey: canonicalKey) {
+            slotBySourceKey[normalizedKey] = existing.id
+            return (existing.id, existing.name)
+        }
+        let created = appendDescriptor(for: source, matched: matched)
+        return (created.id, created.name)
     }
 
-    private func findTarget(matching sourceKey: String) -> SetupPackTargetDisplay? {
+    private func existingDescriptor(forKey key: String) -> SetupPackDisplayDescriptor? {
+        guard let slotID = slotBySourceKey[key] else { return nil }
+        return descriptors.first { $0.id == slotID }
+    }
+
+    private func findTarget(for source: DisplaySource) -> SetupPackTargetDisplay? {
         targets.first { target in
-            if target.displayID.caseInsensitiveCompare(sourceKey) == .orderedSame { return true }
-            return target.displayUUID?.caseInsensitiveCompare(sourceKey) == .orderedSame
+            if target.displayID.caseInsensitiveCompare(source.key) == .orderedSame { return true }
+            return target.displayUUID?.caseInsensitiveCompare(source.key) == .orderedSame
         }
     }
 
-    private mutating func appendSlot(
-        sourceKey: String,
-        fallbackName: String,
+    private mutating func appendDescriptor(
+        for source: DisplaySource,
         matched: SetupPackTargetDisplay?
-    ) -> (slotID: String, name: String) {
+    ) -> SetupPackDisplayDescriptor {
         let slotID = "display-\(descriptors.count + 1)"
-        let name = Self.cleanDisplayName(matched?.title ?? fallbackName, maximumLength: maximumTitleLength)
+        let name = Self.cleanDisplayName(matched?.title ?? source.fallbackName, maximumLength: maximumTitleLength)
         let descriptor = SetupPackDisplayDescriptor(
             id: slotID,
             name: name,
-            isPrimary: matched?.isPrimary ?? (sourceKey == "primary"),
+            isPrimary: matched?.isPrimary ?? (source.key == "primary"),
             width: matched?.width,
             height: matched?.height
         )
         descriptors.append(descriptor)
-        slotBySourceKey[sourceKey.lowercased()] = slotID
-        slotBySourceKey[(matched?.displayID ?? sourceKey).lowercased()] = slotID
+        slotBySourceKey[source.key.lowercased()] = slotID
+        slotBySourceKey[(matched?.displayID ?? source.key).lowercased()] = slotID
         if let uuid = matched?.displayUUID?.lowercased(), !uuid.isEmpty {
             slotBySourceKey[uuid] = slotID
         }
-        return (slotID, name)
+        return descriptor
     }
 
     /// Re-numbers slots when needed so the primary display is always `display-1`, updating
@@ -93,24 +99,27 @@ struct PortableDisplaySlotAllocator {
         layouts: inout [WallpaperDisplayLayout]
     ) -> [SetupPackDisplayDescriptor] {
         guard descriptors.count > 1,
-              let primaryIndex = descriptors.firstIndex(where: \.isPrimary),
-              primaryIndex != 0
+              let primaryPosition = descriptors.firstIndex(where: \.isPrimary),
+              primaryPosition != 0
         else {
             return descriptors
         }
-        let slotRemap = renumberPrimaryFirst(from: primaryIndex)
+        let slotRemap = promotePrimaryDescriptor(from: descriptors, at: primaryPosition)
         widgets = widgets.map { Self.remapWidgetSlot($0, using: slotRemap) }
         layouts = layouts.map { Self.remapLayoutSlots($0, using: slotRemap) }
         return descriptors
     }
 
-    private mutating func renumberPrimaryFirst(from primaryIndex: Int) -> [String: String] {
-        var ordered = descriptors
-        let primary = ordered.remove(at: primaryIndex)
+    private mutating func promotePrimaryDescriptor(
+        from current: [SetupPackDisplayDescriptor],
+        at index: Array<SetupPackDisplayDescriptor>.Index
+    ) -> [String: String] {
+        var ordered = current
+        let primary = ordered.remove(at: index)
         ordered.insert(primary, at: 0)
         var slotRemap: [String: String] = [:]
-        descriptors = ordered.enumerated().map { index, descriptor in
-            let newID = "display-\(index + 1)"
+        descriptors = ordered.enumerated().map { offset, descriptor in
+            let newID = "display-\(offset + 1)"
             slotRemap[descriptor.id] = newID
             return SetupPackDisplayDescriptor(
                 id: newID,
@@ -149,35 +158,45 @@ struct PortableDisplaySlotAllocator {
 
 /// Ordered deduplicating collector of Workshop item descriptors referenced across setup records.
 struct PortableWorkshopCollector {
-    let validateID: Bool
+    enum ValidationMode {
+        case prevalidated
+        case validateWorkshopID
+    }
+
+    let mode: ValidationMode
     private var byID: [String: SetupPackWorkshopItem] = [:]
     private var orderedIDs: [String] = []
 
-    init(validateID: Bool = false) {
-        self.validateID = validateID
+    init(mode: ValidationMode = .prevalidated) {
+        self.mode = mode
     }
 
-    mutating func register(_ rawID: String, title: String? = nil) {
-        let id: String
-        if validateID {
-            guard let validated = SetupPackService.validatedWorkshopID(rawID) else { return }
-            id = validated
-        } else {
-            id = rawID
-        }
-        if var existing = byID[id] {
-            if existing.title == nil, let title {
-                existing.title = title
-                byID[id] = existing
-            }
+    mutating func registerItem(_ item: SetupPackWorkshopItem) {
+        guard let id = resolvedID(for: item) else { return }
+        guard var existing = byID[id] else {
+            byID[id] = SetupPackWorkshopItem(id: id, title: item.title)
+            orderedIDs.append(id)
             return
         }
-        byID[id] = SetupPackWorkshopItem(id: id, title: title)
-        orderedIDs.append(id)
+        if existing.title == nil, let title = item.title {
+            existing.title = title
+            byID[id] = existing
+        }
     }
 
     mutating func registerAll<S: Sequence>(_ ids: S) where S.Element == String {
-        for id in ids { register(id) }
+        for id in ids {
+            registerItem(SetupPackWorkshopItem(id: id, title: nil))
+        }
+    }
+
+    private func resolvedID(for item: SetupPackWorkshopItem) -> String? {
+        switch mode {
+        case .prevalidated:
+            return item.id
+        case .validateWorkshopID:
+            return SetupPackService.validatedWorkshopID(item.id)
+        }
     }
 
     var items: [SetupPackWorkshopItem] {
@@ -185,10 +204,38 @@ struct PortableWorkshopCollector {
     }
 }
 
+enum PortablePresetSanitizationPolicy {
+    case setupPack
+    case syncSnapshot
+}
+
+struct PortableFileReadRules {
+    let maximumBytes: Int
+    let unsafeFileError: () -> Error
+    let invalidSizeError: () -> Error
+}
+
 struct PortableJSONTreeLimits {
     let maximumDepth: Int
     let maximumNodes: Int
     let oversizedError: () -> Error
+}
+
+struct PortableWidgetRemapOptions {
+    let clearImageAsset: Bool
+    let explicitMapping: [String: String?]
+}
+
+struct PortableDisplayReferenceQuery {
+    let base: [SetupPackDisplayDescriptor]
+    let layouts: [WallpaperDisplayLayout]
+    let widgets: [DesktopWidget]
+    let treatDisplayOneAsPrimary: Bool
+
+    func isPrimarySlot(_ slotID: String) -> Bool {
+        if slotID == "primary" { return true }
+        return treatDisplayOneAsPrimary && slotID == "display-1"
+    }
 }
 
 struct PortableDisplayValidationRules {
@@ -210,6 +257,15 @@ struct PortableWorkshopValidationRules {
 /// Shared file-safety, JSON tree validation, sanitization, and display-remapping primitives used
 /// by both `.wmpack` setup packs (`SetupPackService`) and sync snapshots (`SyncFolderService`).
 enum PortableSetupCodec {
+    private struct JSONWalkState {
+        var depth = 0
+        var visited = 0
+
+        func childState() -> JSONWalkState {
+            JSONWalkState(depth: depth + 1, visited: visited)
+        }
+    }
+
     static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -227,87 +283,82 @@ enum PortableSetupCodec {
         child.path == parent.path || child.path.hasPrefix(parent.path + "/")
     }
 
-    static func readRegularFile(
-        at url: URL,
-        maximumBytes: Int,
-        unsafeFileError: () -> Error,
-        invalidSizeError: () -> Error
-    ) throws -> Data {
+    static func readRegularFile(at url: URL, rules: PortableFileReadRules) throws -> Data {
         let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard descriptor >= 0 else { throw unsafeFileError() }
+        guard descriptor >= 0 else { throw rules.unsafeFileError() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var status = stat()
         guard fstat(descriptor, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG else {
-            throw unsafeFileError()
+            throw rules.unsafeFileError()
         }
-        return try readBoundedBytes(from: handle, fileSize: status.st_size, maximumBytes: maximumBytes, invalidSizeError: invalidSizeError)
+        return try readBoundedBytes(from: handle, status: status, rules: rules)
     }
 
     private static func readBoundedBytes(
         from handle: FileHandle,
-        fileSize: off_t,
-        maximumBytes: Int,
-        invalidSizeError: () -> Error
+        status: stat,
+        rules: PortableFileReadRules
     ) throws -> Data {
-        guard fileSize > 0, fileSize <= Int64(maximumBytes),
-              let data = try handle.read(upToCount: maximumBytes + 1),
-              data.count <= maximumBytes
+        guard status.st_size > 0, status.st_size <= Int64(rules.maximumBytes),
+              let data = try handle.read(upToCount: rules.maximumBytes + 1),
+              data.count <= rules.maximumBytes
         else {
-            throw invalidSizeError()
+            throw rules.invalidSizeError()
         }
         return data
     }
 
     static func validateJSONTree(_ node: Any, limits: PortableJSONTreeLimits) throws {
-        var visited = 0
-        try walkJSONNode(node, depth: 0, limits: limits, visited: &visited)
+        var state = JSONWalkState()
+        try walkJSONNode(node, limits: limits, state: &state)
     }
 
     private static func walkJSONNode(
         _ node: Any,
-        depth: Int,
         limits: PortableJSONTreeLimits,
-        visited: inout Int
+        state: inout JSONWalkState
     ) throws {
-        guard depth <= limits.maximumDepth else { throw limits.oversizedError() }
-        visited += 1
-        guard visited <= limits.maximumNodes else { throw limits.oversizedError() }
-        try validateFiniteJSONNumber(node, oversizedError: limits.oversizedError)
+        guard state.depth <= limits.maximumDepth else { throw limits.oversizedError() }
+        state.visited += 1
+        guard state.visited <= limits.maximumNodes else { throw limits.oversizedError() }
+        try validateFiniteJSONNumber(node, limits: limits)
         if let dictionary = node as? [String: Any] {
-            try walkJSONSequence(dictionary.values, depth: depth + 1, limits: limits, visited: &visited)
+            try walkJSONSequence(dictionary.values, limits: limits, state: &state)
         } else if let array = node as? [Any] {
-            try walkJSONSequence(array, depth: depth + 1, limits: limits, visited: &visited)
+            try walkJSONSequence(array, limits: limits, state: &state)
         }
     }
 
     private static func walkJSONSequence<S: Sequence>(
         _ children: S,
-        depth: Int,
         limits: PortableJSONTreeLimits,
-        visited: inout Int
+        state: inout JSONWalkState
     ) throws {
+        var nextState = state.childState()
         for child in children {
-            try walkJSONNode(child, depth: depth, limits: limits, visited: &visited)
+            nextState.visited = state.visited
+            try walkJSONNode(child, limits: limits, state: &nextState)
+            state.visited = nextState.visited
         }
     }
 
-    private static func validateFiniteJSONNumber(_ node: Any, oversizedError: () -> Error) throws {
+    private static func validateFiniteJSONNumber(_ node: Any, limits: PortableJSONTreeLimits) throws {
         guard let number = node as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID()
         else {
             return
         }
-        guard number.doubleValue.isFinite else { throw oversizedError() }
+        guard number.doubleValue.isFinite else { throw limits.oversizedError() }
     }
 
     static func sanitizePresetProperty(
         _ property: inout WallpaperPresetProperty,
-        stripUserShortcuts: Bool
+        policy: PortablePresetSanitizationPolicy
     ) -> (strippedPath: Bool, strippedShortcut: Bool) {
         var strippedPath = clearRetainedPath(&property)
         if clearFileOrDirectoryProperty(&property) { strippedPath = true }
         if clearUnsafeTextureProperty(&property) { strippedPath = true }
-        let strippedShortcut = stripUserShortcuts ? clearUserShortcutProperty(&property) : false
+        let strippedShortcut = policy == .syncSnapshot ? clearUserShortcutProperty(&property) : false
         return (strippedPath, strippedShortcut)
     }
 
@@ -358,37 +409,26 @@ enum PortableSetupCodec {
         return true
     }
 
-    /// Remaps an incoming portable widget onto local displays; returns `nil` when `explicitMapping`
+    /// Remaps an incoming portable widget onto local displays; returns `nil` when `options.explicitMapping`
     /// explicitly maps the widget's source display to `nil` (Skip).
     static func remapImportedWidget(
         _ raw: DesktopWidget,
-        clearImageAsset: Bool,
-        explicitMapping: [String: String?],
+        options: PortableWidgetRemapOptions,
         resolveTarget: (String) -> SetupPackTargetDisplay?
     ) -> DesktopWidget? {
         var widget = raw.clamped()
-        if clearImageAsset { widget.imageAsset = nil }
+        if options.clearImageAsset { widget.imageAsset = nil }
         if case .spaces = widget.scope { widget.scope = .everywhere }
         guard case .display(let sourceID, _) = widget.placement else { return widget }
-        guard let remapped = remappedPlacement(for: sourceID, explicitMapping: explicitMapping, resolveTarget: resolveTarget) else {
-            return nil
-        }
-        widget.placement = remapped
-        return widget
-    }
-
-    private static func remappedPlacement(
-        for sourceID: String,
-        explicitMapping: [String: String?],
-        resolveTarget: (String) -> SetupPackTargetDisplay?
-    ) -> DesktopWidget.Placement? {
         if let target = resolveTarget(sourceID) {
-            return localWidgetPlacement(for: target)
+            widget.placement = localWidgetPlacement(for: target)
+            return widget
         }
-        if let explicit = explicitMapping[sourceID], explicit == nil {
+        if let explicit = options.explicitMapping[sourceID], explicit == nil {
             return nil
         }
-        return .main
+        widget.placement = .main
+        return widget
     }
 
     static func localWidgetPlacement(for target: SetupPackTargetDisplay) -> DesktopWidget.Placement {
@@ -420,48 +460,36 @@ enum PortableSetupCodec {
         return remapped
     }
 
-    static func referencedDisplays(
-        base: [SetupPackDisplayDescriptor],
-        layouts: [WallpaperDisplayLayout],
-        widgets: [DesktopWidget],
-        treatDisplayOneAsPrimary: Bool
-    ) -> [SetupPackDisplayDescriptor] {
-        var descriptors = base
+    static func referencedDisplays(_ query: PortableDisplayReferenceQuery) -> [SetupPackDisplayDescriptor] {
+        var descriptors = query.base
         var seen = Set(descriptors.map(\.id))
-        appendLayoutDisplays(from: layouts, treatDisplayOneAsPrimary: treatDisplayOneAsPrimary, seen: &seen, into: &descriptors)
-        appendWidgetDisplays(from: widgets, treatDisplayOneAsPrimary: treatDisplayOneAsPrimary, seen: &seen, into: &descriptors)
+        appendLayoutDisplays(from: query, seen: &seen, into: &descriptors)
+        appendWidgetDisplays(from: query, seen: &seen, into: &descriptors)
         return descriptors
     }
 
-    private static func isPrimarySlot(_ id: String, treatDisplayOneAsPrimary: Bool) -> Bool {
-        if id == "primary" { return true }
-        return treatDisplayOneAsPrimary && id == "display-1"
-    }
-
     private static func appendLayoutDisplays(
-        from layouts: [WallpaperDisplayLayout],
-        treatDisplayOneAsPrimary: Bool,
+        from query: PortableDisplayReferenceQuery,
         seen: inout Set<String>,
         into descriptors: inout [SetupPackDisplayDescriptor]
     ) {
-        for assignment in layouts.flatMap(\.assignments) where seen.insert(assignment.displayID).inserted {
+        for assignment in query.layouts.flatMap(\.assignments) where seen.insert(assignment.displayID).inserted {
             descriptors.append(
                 SetupPackDisplayDescriptor(
                     id: assignment.displayID,
                     name: assignment.displayTitle,
-                    isPrimary: isPrimarySlot(assignment.displayID, treatDisplayOneAsPrimary: treatDisplayOneAsPrimary)
+                    isPrimary: query.isPrimarySlot(assignment.displayID)
                 )
             )
         }
     }
 
     private static func appendWidgetDisplays(
-        from widgets: [DesktopWidget],
-        treatDisplayOneAsPrimary: Bool,
+        from query: PortableDisplayReferenceQuery,
         seen: inout Set<String>,
         into descriptors: inout [SetupPackDisplayDescriptor]
     ) {
-        for widget in widgets {
+        for widget in query.widgets {
             guard case .display(let id, let name) = widget.placement,
                   seen.insert(id).inserted
             else { continue }
@@ -469,7 +497,7 @@ enum PortableSetupCodec {
                 SetupPackDisplayDescriptor(
                     id: id,
                     name: name.isEmpty ? id : name,
-                    isPrimary: isPrimarySlot(id, treatDisplayOneAsPrimary: treatDisplayOneAsPrimary)
+                    isPrimary: query.isPrimarySlot(id)
                 )
             )
         }
@@ -497,13 +525,19 @@ enum PortableSetupCodec {
         else {
             throw rules.invalidEntryError()
         }
-        try validateDisplayDimension(display.width, invalidError: rules.invalidResolutionError)
-        try validateDisplayDimension(display.height, invalidError: rules.invalidResolutionError)
+        try validateDisplayBounds(of: display, rules: rules)
     }
 
-    private static func validateDisplayDimension(_ value: Int?, invalidError: () -> Error) throws {
-        if let value, !(1...32_768).contains(value) {
-            throw invalidError()
+    private static func validateDisplayBounds(
+        of display: SetupPackDisplayDescriptor,
+        rules: PortableDisplayValidationRules
+    ) throws {
+        let validRange = 1...32_768
+        if let width = display.width, !validRange.contains(width) {
+            throw rules.invalidResolutionError()
+        }
+        if let height = display.height, !validRange.contains(height) {
+            throw rules.invalidResolutionError()
         }
     }
 

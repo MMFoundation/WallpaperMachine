@@ -229,7 +229,7 @@ extension SyncFolderService {
     ) {
         for index in properties.indices {
             var property = properties[index]
-            let outcome = PortableSetupCodec.sanitizePresetProperty(&property, stripUserShortcuts: true)
+            let outcome = PortableSetupCodec.sanitizePresetProperty(&property, policy: .syncSnapshot)
             if outcome.strippedPath { sanitization.strippedPresetPaths += 1 }
             if outcome.strippedShortcut { sanitization.strippedUserShortcutBindings += 1 }
             properties[index] = property

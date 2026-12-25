@@ -130,7 +130,7 @@ struct SetupPackService: Sendable {
             for index in copy.properties.indices {
                 var property = copy.properties[index]
                 let outcome = PortableSetupCodec.sanitizePresetProperty(
-                    &property, stripUserShortcuts: false
+                    &property, policy: .setupPack
                 )
                 if outcome.strippedPath { sanitization.strippedPresetPaths += 1 }
                 copy.properties[index] = property
@@ -443,13 +443,12 @@ struct SetupPackService: Sendable {
     ) -> [DesktopWidget] {
         var widgets: [DesktopWidget] = []
         var skippedWidgets = 0
+        let widgetOptions = PortableWidgetRemapOptions(
+            clearImageAsset: false,
+            explicitMapping: options.displayMapping
+        )
         for raw in rawWidgets {
-            if let remapped = PortableSetupCodec.remapImportedWidget(
-                raw,
-                clearImageAsset: false,
-                explicitMapping: options.displayMapping,
-                resolveTarget: resolveTarget
-            ) {
+            if let remapped = PortableSetupCodec.remapImportedWidget(raw, options: widgetOptions, resolveTarget: resolveTarget) {
                 widgets.append(remapped)
             } else {
                 skippedWidgets += 1
