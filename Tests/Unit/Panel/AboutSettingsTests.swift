@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import WallpaperMachine
@@ -80,6 +81,42 @@ final class AboutSettingsTests: SettingsBTestCase {
     XCTAssertEqual(ReleaseNotesEntryView.day("2026-11-09", locale: Locale(identifier: "zh-Hans")), "2026年11月9日")
     XCTAssertEqual(ReleaseNotesEntryView.day("soon", locale: english), "soon", "not a day: as written")
     XCTAssertNil(ReleaseNotesEntryView.day(nil, locale: english))
+  }
+
+  func testReleaseVersionLinkOpensThroughDesktopActionsSeam() async throws {
+    try pinPanelLanguageToEnglish()
+    try await withPanel { panel in
+      let entry = try XCTUnwrap(
+        AppReleaseHistory(markdown: Self.changelogEntry("1.3.0")).entries.first)
+      var opened: [URL] = []
+      let original = DesktopActions.current
+      defer { DesktopActions.current = original }
+      DesktopActions.current.open = { url in
+        opened.append(url)
+        return true
+      }
+
+      let hosting = NSHostingController(
+        rootView: ReleaseNotesEntryView(release: entry, language: .english)
+          .panelTheme(theme: panel.controller.theme, locale: PanelLocale.shared))
+      let window = ControlPanelWindow.make(contentViewController: hosting, delegate: nil)
+      defer {
+        window.contentViewController = nil
+        window.close()
+      }
+      window.setContentSize(NSSize(width: 600, height: 260))
+      hosting.view.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(150))
+      hosting.view.layoutSubtreeIfNeeded()
+
+      let press = NSSelectorFromString("accessibilityPerformPress")
+      let header = try XCTUnwrap(
+        AccessibilityElement(object: hosting.view).all().first {
+          $0.text.contains("Version 1.3.0") && $0.object.responds(to: press)
+        })
+      _ = header.object.perform(press)
+      XCTAssertEqual(opened, [try XCTUnwrap(entry.url)])
+    }
   }
 
   private static func changelogEntry(_ version: String) -> String {

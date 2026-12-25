@@ -48,10 +48,7 @@ CONTENT_UNAVAILABLE_ALLOWLIST = {
     "App/Views/ControlPanel/BridgeUnavailableView.swift":
         "top-level window fallback outside detail column",
 }
-RAW_LINK_ALLOWLIST = {
-    "App/Views/ControlPanel/Components/ReleaseNotesEntryView.swift":
-        "release notes link not yet migrated to ExternalLink",
-}
+RAW_LINK_ALLOWLIST: dict[str, str] = {}
 
 FORBIDDEN_TRACKED_PREFIXES = (
     "artifacts/",
