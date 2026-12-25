@@ -999,8 +999,8 @@ resources needed") is a choice between two full-width buttons, each carrying its
 title and the one fact that decides it: **Download from Steam** (needs a Steam
 account that owns Wallpaper Engine and several gigabytes free while downloading)
 and **Use an existing installation** (choose its folder, nothing downloads), with
-**Not now** beneath. Steam downloads the full Windows build into temporary
-storage — hence the space — and only the shared resources are kept afterwards. No
+**Not now** beneath. SteamCMD stages Wallpaper Engine's Windows content depot into temporary
+storage, and only the validated shared resources are kept afterwards. No
 Windows program is ever run; the Settings page still says so. A resource failure
 does not discard an already downloaded wallpaper; scene playback stays
 unavailable until its resources are installed.

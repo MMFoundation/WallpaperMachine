@@ -56,19 +56,19 @@ generates the Xcode project and builds the app. Flags and failure modes:
 | Understand how the pieces fit together | [docs/architecture.md](docs/architecture.md) |
 | Find out where a file or new code belongs | [docs/repository-layout.md](docs/repository-layout.md) |
 | Build, package, or install locally | [docs/build.md](docs/build.md) |
-| Know the code, test and doc rules | docs/conventions.md |
+| Know the code, test and doc rules | [AGENTS.md](AGENTS.md) and `scripts/tests/test_repo_invariants.py` |
 | Translate the app, improve existing wording or ask for a language | [Crowdin](https://translate.wallpapermachine.app/project/wallpaper-machine), then [docs/localization.md](docs/localization.md#contributing-translations) |
 | Write or run tests, or record evidence | [docs/testing/README.md](docs/testing/README.md) |
-| Debug the renderer or GPU output | docs/testing/renderer.md |
+| Debug the renderer or GPU output | [docs/features/scene-rendering.md](docs/features/scene-rendering.md) and [docs/testing/README.md](docs/testing/README.md) |
 | Ship a version | [docs/release.md](docs/release.md) |
-| Profile, inspect, or diagnose the desktop | docs/development-tools.md |
+| Profile, inspect, or diagnose the desktop | [docs/features/diagnostics.md](docs/features/diagnostics.md) and [docs/features/performance.md](docs/features/performance.md) |
 | Work on panel UX, downloads, audio, lock screen, theming | [docs/README.md](docs/README.md) product feature section |
 | Check licensing constraints | [LICENSING.md](LICENSING.md) |
 
 ## Hard rules
 
 The rules contributors trip over; [AGENTS.md](AGENTS.md) and
-docs/conventions.md hold the full set.
+`scripts/tests/test_repo_invariants.py` hold the full set.
 
 - **Never hand-edit generated files.** `WallpaperMachine.xcodeproj` comes from
   `project.yml`; `App/Bridge/Generated` comes from `uniffi-bindgen`. Change the
@@ -96,8 +96,8 @@ docs/conventions.md hold the full set.
 ## Commits and pull requests
 
 - Commit subjects and PR titles are Conventional Commits (`fix(scene): …`,
-  `feat(downloads): …`); docs/conventions.md
-  has the rules. The type is not decoration: `scripts/release_notes.py` hands the
+  `feat(downloads): …`); [docs/release.md](docs/release.md)
+  has the release-notes rules. The type is not decoration: `scripts/release_notes.py` hands the
   commits of a release to the release-notes model, and the subjects and bodies of
   `feat`, `fix` and `perf` commits become the notes users read.
 - Pull requests are normally squash-merged. The PR title becomes the commit
@@ -112,7 +112,7 @@ docs/conventions.md hold the full set.
   ask for review, rebasing commits you have not pushed yet rather than merging
   `origin/main` into them.
 - The [PR template](.github/pull_request_template.md) carries the checklist, and
-  the definition of done is in docs/conventions.md.
+  the verification tiers are in [docs/testing/README.md](docs/testing/README.md).
 
 ## License and sign-off
 
