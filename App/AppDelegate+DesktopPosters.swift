@@ -21,6 +21,24 @@ extension AppDelegate {
         case surfacesChanged
     }
 
+    /// Handles a host window opening or closing (`nativeVideo`, `stillSpan`, or `webHost`):
+    /// refreshes presentation policy, settling observers, window auditing, and Space pinning, then
+    /// synchronizes only the changed surfaces unless an animated lock screen claims the desktop.
+    func hostSurfacesDidChange(lockScreen: LockScreenWallpaperService?) {
+        guard !shutdownInProgress else { return }
+        presentationPolicy?.evaluate()
+        observeWallpaperSettling()
+        windowAuditor?.windowsMayHaveChanged()
+        spacePinning?.update()
+        guard lockScreen?.claimsDesktopPicture != true else { return }
+        // The host opens and closes its windows after the snapshot that asked for posters,
+        // once it has read the clip or page: the window that opened is asked for one, and a
+        // display left without a window gets its own picture back.
+        do { try startDesktopWallpaperSync(.surfacesChanged) } catch {
+            AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
+        }
+    }
+
     /// A sync that starts takes every poster. A running one does what `trigger` asks.
     func startDesktopWallpaperSync(_ trigger: DesktopPosterTrigger = .refresh) throws {
         guard !shutdownInProgress else { return }

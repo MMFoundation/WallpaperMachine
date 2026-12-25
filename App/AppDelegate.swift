@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var switchHold: WallpaperSwitchHold?
     private var stagedSwitch: (display: UInt32, wallpaper: String, scene: Bool)?
     private var stagedCleanup: [UInt32: Task<Void, Never>] = [:]
-    private var windowAuditor: WallpaperWindowAuditor?
+    private(set) var windowAuditor: WallpaperWindowAuditor?
     /// Settings › Desktop & Lock Screen › Hide the notch.
     private var notchMask: NotchMaskController?
     private let desktopClickReveal = DesktopClickRevealMonitor()
@@ -386,18 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.rebuildMenu()
         }
         nativeVideo.onSurfacesChanged = { [weak self, weak lockScreen] in
-            guard let self, !self.shutdownInProgress else { return }
-            self.presentationPolicy?.evaluate()
-            self.observeWallpaperSettling()
-            self.windowAuditor?.windowsMayHaveChanged()
-            self.spacePinning?.update()
-            guard lockScreen?.claimsDesktopPicture != true else { return }
-            // The host opens and closes its windows after the snapshot that asked for posters,
-            // once it has read the clip: the window that opened is asked for one, and a display
-            // left without a window gets its own picture back.
-            do { try self.startDesktopWallpaperSync(.surfacesChanged) } catch {
-                AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
-            }
+            self?.hostSurfacesDidChange(lockScreen: lockScreen)
         }
         nativeVideo.start()
     }
@@ -548,15 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.schedulePosterRefresh()
             }
             stillSpan.onSurfacesChanged = { [weak self, weak lockScreen] in
-                guard let self, !self.shutdownInProgress else { return }
-                self.presentationPolicy?.evaluate()
-                self.observeWallpaperSettling()
-                self.windowAuditor?.windowsMayHaveChanged()
-                self.spacePinning?.update()
-                guard lockScreen?.claimsDesktopPicture != true else { return }
-                do { try self.startDesktopWallpaperSync(.surfacesChanged) } catch {
-                    AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
-                }
+                self?.hostSurfacesDidChange(lockScreen: lockScreen)
             }
             stillSpan.start()
             webHost.onStateChanged = { [weak store, weak stillSpan] state in
@@ -631,15 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.rebuildMenu()
             }
             webHost.onSurfacesChanged = { [weak self, weak lockScreen] in
-                guard let self, !self.shutdownInProgress else { return }
-                self.presentationPolicy?.evaluate()
-                self.observeWallpaperSettling()
-                self.windowAuditor?.windowsMayHaveChanged()
-                self.spacePinning?.update()
-                guard lockScreen?.ownsDesktopProvider != true else { return }
-                do { try self.startDesktopWallpaperSync() } catch {
-                    AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
-                }
+                self?.hostSurfacesDidChange(lockScreen: lockScreen)
             }
             webHost.start()
             startNativeVideoHost(store: store, hold: hold, lockScreen: lockScreen)
