@@ -63,6 +63,55 @@ struct NowPlayingRotation {
   }
 }
 
+/// The target display's active temporary override (Focus, App rules, Battery) or automatic
+/// wallpaper selection mode (Wallpaper per Desktop, Time schedule, Follow system appearance)
+/// as Now Playing and its details popover surface it; nil when none applies or the display is not selectable.
+struct NowPlayingAutomation: Equatable {
+  let shortTitle: String
+  let detail: String
+  let systemImage: String
+  let isOverride: Bool
+
+  @MainActor init?(controller: PanelController) {
+    guard controller.targetDisplay?.isSelectable == true else { return nil }
+    let state = controller.automationState(for: controller.targetDisplayID)
+    if let override = state.activeOverride ?? (state.isFocused ? .focus : nil) {
+      isOverride = true
+      switch override {
+      case .focus:
+        shortTitle = L("Focus")
+        detail = L("A Focus filter is active for this display. Manual choices remain available.")
+        systemImage = "moon.fill"
+      case .app:
+        shortTitle = L("App rules")
+        detail = L("An app rule is temporarily overriding this display’s wallpaper. Manual choices remain available.")
+        systemImage = "app.badge"
+      case .battery:
+        shortTitle = L("Battery")
+        detail = L("The battery wallpaper override is active for this display. Manual choices remain available.")
+        systemImage = "battery.25"
+      }
+      return
+    }
+    isOverride = false
+    if state.usesSpaces && !state.spacesBlocked {
+      shortTitle = L("Wallpaper per Desktop")
+      detail = L("Different wallpaper for each desktop")
+      systemImage = "menubar.dock.rectangle"
+    } else if state.ruleMode == .schedule {
+      shortTitle = L("Time schedule")
+      detail = L("Time schedule")
+      systemImage = "calendar.badge.clock"
+    } else if state.ruleMode == .appearance {
+      shortTitle = L("Follow system appearance")
+      detail = L("Follow system appearance")
+      systemImage = "circle.lefthalf.filled"
+    } else {
+      return nil
+    }
+  }
+}
+
 /// The playlist above the bar: what the target display rotates through (or Day and night), inline
 /// order and interval controls for rotation, when it changes next, and Play / Change now, Stop and
 /// Settings….

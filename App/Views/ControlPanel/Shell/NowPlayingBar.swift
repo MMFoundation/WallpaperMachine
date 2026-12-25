@@ -163,13 +163,22 @@ private struct NowPlayingSummary: View {
 
 extension NowPlayingBar {
   /// The short subtitle under the Now Playing title: the target display's short name, followed by
-  /// the active playlist's title when one is running.
+  /// an active temporary override, active playlist, or automatic wallpaper rule.
   @MainActor static func displayName(_ state: NowPlayingState, controller: PanelController) -> String {
     let displays = controller.targetDisplays
     let target = displays.first { $0.id == controller.targetDisplayID }
     let name = target?.shortLabel(among: displays) ?? state.displayTitle
-    guard let rotation = NowPlayingRotation(controller: controller) else { return name }
-    return "\(name) · \(rotation.title)"
+    let automation = NowPlayingAutomation(controller: controller)
+    if let automation, automation.isOverride {
+      return "\(name) · \(automation.shortTitle)"
+    }
+    if let rotation = NowPlayingRotation(controller: controller) {
+      return "\(name) · \(rotation.title)"
+    }
+    if let automation {
+      return "\(name) · \(automation.shortTitle)"
+    }
+    return name
   }
 }
 
@@ -285,6 +294,9 @@ struct NowPlayingDetails: View {
             Image(systemName: "pause.circle")
           }
         }
+        if let automation = NowPlayingAutomation(controller: controller) {
+          automationStatusRow(automation)
+        }
       }
       .font(.system(size: 12))
       .foregroundStyle(theme.surface.text.color)
@@ -303,5 +315,21 @@ struct NowPlayingDetails: View {
     .padding(16)
     .frame(width: Self.width, alignment: .leading)
     .accessibilityIdentifier("now-playing-popover")
+  }
+
+  private func automationStatusRow(_ automation: NowPlayingAutomation) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Label {
+        Text(verbatim: automation.detail)
+          .fixedSize(horizontal: false, vertical: true)
+      } icon: {
+        Image(systemName: automation.systemImage)
+      }
+      Button(SettingsSection.displays.openTitle) {
+        controller.shell.popover(.nowPlaying).wrappedValue = false
+        controller.launch("openSettings") { try await controller.openSettings(.displays) }
+      }
+      .buttonStyle(.panelCardLink)
+    }
   }
 }
