@@ -62,20 +62,36 @@ def build_roots():
     return tuple(dict.fromkeys((BUILD, ROOT / "build")))
 
 
+def is_inside_any(path, roots):
+    """Whether `path` equals or sits inside any directory in `roots`."""
+    return any(path == root or root in path.parents for root in roots)
+
+
+def stray_build_entries(build_dir):
+    """Stray non-Xcode entries inside a single `build/` directory."""
+    if not build_dir.is_dir():
+        return
+    for child in sorted(build_dir.iterdir()):
+        if child.name not in DERIVED_CACHES and child.name != PRODUCTS_DIR:
+            yield child
+
+
+def stray_checkout_entries(roots):
+    """Python bytecode caches and `.DS_Store` files outside `build/`."""
+    for pattern in ("**/__pycache__", "**/.DS_Store"):
+        for path in sorted(ROOT.glob(pattern)):
+            if not is_inside_any(path, roots):
+                yield path
+
+
 def evidence():
     """Regenerable evidence, wherever a script or an older layout left it."""
     if ARTIFACTS.exists():
         yield ARTIFACTS
     roots = build_roots()
     for build_dir in roots:
-        if build_dir.is_dir():
-            for child in sorted(build_dir.iterdir()):
-                if child.name not in DERIVED_CACHES and child.name != PRODUCTS_DIR:
-                    yield child
-    for pattern in ("**/__pycache__", "**/.DS_Store"):
-        for path in sorted(ROOT.glob(pattern)):
-            if not any(build_dir in path.parents for build_dir in roots):
-                yield path
+        yield from stray_build_entries(build_dir)
+    yield from stray_checkout_entries(roots)
 
 
 def derived():
@@ -185,7 +201,30 @@ def remove(paths, dry_run):
     return total
 
 
-def main():
+def all_build_targets(targets):
+    """Replace per-entry `build/` targets with the full `build/` roots themselves."""
+    roots = build_roots()
+    kept = [path for path in targets if not is_inside_any(path, roots)]
+    kept.extend(root for root in roots if root.exists())
+    return kept
+
+
+def select_targets(args):
+    """Collect cleanup targets requested by `args`."""
+    targets = list(evidence())
+    if args.all:
+        targets = all_build_targets(targets)
+    elif args.derived:
+        targets += list(derived())
+    if args.user_assets:
+        targets += list(user_assets())
+    if args.managed_user_assets:
+        targets += list(managed_user_assets())
+    return targets
+
+
+def build_parser():
+    """CLI argument parser for `scripts/clean.py`."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--derived", action="store_true", help="Also clear Xcode's derived-data caches under build/.")
     parser.add_argument("--all", action="store_true", help="Remove build/ entirely, including the built app.")
@@ -199,18 +238,12 @@ def main():
                              "imported for file/directory wallpaper properties. Nothing "
                              "regenerates these; an import whose original has since moved or been "
                              "deleted is gone for good. No other flag reaches them.")
-    args = parser.parse_args()
-    targets = list(evidence())
-    if args.all:
-        roots = build_roots()
-        targets = [path for path in targets if not any(root in path.parents or path == root for root in roots)]
-        targets.extend(root for root in roots if root.exists())
-    elif args.derived:
-        targets += list(derived())
-    if args.user_assets:
-        targets += list(user_assets())
-    if args.managed_user_assets:
-        targets += list(managed_user_assets())
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    targets = select_targets(args)
     if not targets:
         print(f"{MARK.ok} Nothing to remove.")
         return 0
