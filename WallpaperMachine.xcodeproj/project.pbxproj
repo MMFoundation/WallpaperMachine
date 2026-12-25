@@ -482,6 +482,7 @@
 		56BE510058B3387D53A4C0BF /* PlaylistSchedulerRotationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D108890C0F131E333284A5C5 /* PlaylistSchedulerRotationTests.swift */; };
 		56C34A2D1ED2E79B663BD872 /* StillImagePlacementStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2046750D4C817E4F0A5F1627 /* StillImagePlacementStore.swift */; };
 		56EF96DECB00526C5F10CB06 /* PixivService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 420BEFFA539D6BCA4C0820E0 /* PixivService.swift */; };
+		57D1F77F0B840F99E17FC8A5 /* NowPlayingAutomationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2798FDA446C5E5173320A078 /* NowPlayingAutomationTests.swift */; };
 		57F59453E65C31B878F5F7C2 /* QualityReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0387C0FFD431890B30059AF5 /* QualityReport.swift */; };
 		586FC8E6118BFBFEDFA662B4 /* PanelPlaylistActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAA7961C88F1EB33E9367DA4 /* PanelPlaylistActionsTests.swift */; };
 		58909D64BC30E08B1029E7BD /* LockScreenExtensionStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48A913E2D0D95E266A50FCBD /* LockScreenExtensionStatus.swift */; };
@@ -1665,6 +1666,7 @@
 		272A390B656B5D22D26A7B6D /* LockScreenVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenVideoPlayer.swift; sourceTree = "<group>"; };
 		274F390A8228BA202CDD7900 /* MediaRemoteAdapter.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = MediaRemoteAdapter.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		2780795899EFDC2DAF97BFCE /* PanelPreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelPreferencesTests.swift; sourceTree = "<group>"; };
+		2798FDA446C5E5173320A078 /* NowPlayingAutomationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingAutomationTests.swift; sourceTree = "<group>"; };
 		279EA9A0FBA438E4D75E86F9 /* SteamCMDReportedFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCMDReportedFailure.swift; sourceTree = "<group>"; };
 		27C0DFAB4739B6225CD5C120 /* DisplayPowerProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayPowerProbeTests.swift; sourceTree = "<group>"; };
 		27FF2142675194E545D8BCC4 /* LetterboxDetectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LetterboxDetectorTests.swift; sourceTree = "<group>"; };
@@ -3982,6 +3984,7 @@
 				6D1EFB53FD7417F74D723DD2 /* LibraryTileRulesTests.swift */,
 				C9E5021B532FB24702C9AC3E /* LivePreviewSchedulerTests.swift */,
 				6DB327194441C18B9DEC9E74 /* MediaPanelTestCase.swift */,
+				2798FDA446C5E5173320A078 /* NowPlayingAutomationTests.swift */,
 				3C156E2E76B745753E75C248 /* OtherAudioVolumeSettingsTests.swift */,
 				6F241FF6678F688FA949E4F0 /* PanelActionCoordinatorTests.swift */,
 				23BA9AD1873C892CF237DA42 /* PanelActionRoutingTests.swift */,
@@ -5054,7 +5057,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					640FDA1782B72DA4396B4DE4 = {
 						DevelopmentTeam = "";
@@ -5444,6 +5447,7 @@
 				61969453476BDF04767E5854 /* NativeWorkshopFakes.swift in Sources */,
 				AAC9BD764B39DFEB037B5F36 /* NextWallpaperTests.swift in Sources */,
 				5D7CD1C37076252142793F5C /* NotchMaskControllerTests.swift in Sources */,
+				57D1F77F0B840F99E17FC8A5 /* NowPlayingAutomationTests.swift in Sources */,
 				7EE2B5786C1995A2B706E5C6 /* OriginalFallbacksTests.swift in Sources */,
 				FCAEA57769AB2C255EA1E71E /* OtherAudioMonitorTests.swift in Sources */,
 				99499209907C831E690C2C40 /* OtherAudioVolumeSettingsTests.swift in Sources */,
