@@ -2375,11 +2375,7 @@ final class DesktopWallpaperTests: XCTestCase {
             var current: () -> [CAMetalLayer] = { [] }
             sync = try DesktopWallpaperSync(
                 folder: root, workspace: workspace,
-                surfaces: {
-                    current().enumerated().map { index, layer in
-                        DesktopPosterSurface(layer: layer, display: String(index + 1))
-                    }
-                },
+                surfaces: { current().map { DesktopPosterSurface(layer: $0, display: "1") } },
                 frameCenter: frames, encode: { $0.pixels }, settleDelays: settleDelays, settleSleep: settleSleep)
             current = { [unowned self] in self.shown }
             observer = frames.addObserver(forName: DesktopPosterNotification.request, object: nil, queue: nil) { [weak self] note in
@@ -2482,29 +2478,26 @@ final class DesktopWallpaperTests: XCTestCase {
     }
 
     @MainActor
-    func testHostSurfacesDidChangeSkipsSettledDisplaysAndRestoresClosedOnes() async throws {
+    func testHostSurfacesDidChangeForwardsRequestedTriggerAndRestoresClosedDisplays() async throws {
         try await withIsolatedDesktopPosterHome {
             let rig = try OpeningWindowsRig(root: root, settleDelays: [])
             defer { drain(rig.finish()) }
             rig.workspace.pictures = [one: original("one")]
-            let web = CAMetalLayer()
-            rig.shown = [web]
+            let video = CAMetalLayer()
+            rig.shown = [video]
             rig.sync.refresh()
             let written = rig.workspace.writes.count
-            post(Data([1]), layer: web, center: rig.frames)
+            post(Data([1]), layer: video, center: rig.frames)
             try await waitUntil { rig.workspace.writes.count > written }
 
             let app = AppDelegate()
             app.desktopWallpaperSync = rig.sync
-            var passes = 0
-            rig.workspace.didEnumerate = { passes += 1 }
-            let settledWrites = rig.workspace.writes.count
-            app.hostSurfacesDidChange(lockScreen: nil)
             app.hostSurfacesDidChange(lockScreen: nil)
             await rig.sync.drainPendingWrites()
-            XCTAssertEqual(rig.asked(web), 1)
-            XCTAssertEqual(rig.workspace.writes.count, settledWrites)
-            XCTAssertEqual(passes, 0)
+            XCTAssertEqual(rig.asked(video), 1)
+
+            app.hostSurfacesDidChange(lockScreen: nil, trigger: .refresh)
+            try await waitUntil { rig.asked(video) == 2 }
 
             rig.shown = []
             app.hostSurfacesDidChange(lockScreen: nil)
@@ -2534,41 +2527,12 @@ final class DesktopWallpaperTests: XCTestCase {
 
             let app = AppDelegate()
             app.desktopWallpaperSync = rig.sync
+            app.hostSurfacesDidChange(lockScreen: requestedLockScreen, trigger: .refresh)
             rig.shown = []
             app.hostSurfacesDidChange(lockScreen: requestedLockScreen)
             await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.asked(web), 1)
             XCTAssertEqual(rig.workspace.pictures[one], settledPoster)
-        }
-    }
-
-    @MainActor
-    func testHostSurfaceContentDidChangeRecapturesRepaintedWebLayerWithoutRetakingOtherDisplays() async throws {
-        try await withIsolatedDesktopPosterHome {
-            let sleeper = ManualSleeper()
-            let rig = try OpeningWindowsRig(root: root, settleDelays: [.seconds(15)], settleSleep: sleeper.closure)
-            defer { drain(rig.finish()) }
-            rig.workspace.pictures = [one: original("one"), two: original("two")]
-            let scene = CAMetalLayer(), web = CAMetalLayer()
-            rig.shown = [scene, web]
-            rig.sync.refresh()
-            post(Data([1]), layer: scene, center: rig.frames)
-            post(Data([2]), layer: web, center: rig.frames)
-            try await waitUntil { sleeper.pendingCount == 1 }
-            sleeper.fireNext()
-            try await waitUntil { rig.asked(scene) == 2 && rig.asked(web) == 2 }
-            post(Data([3]), layer: scene, center: rig.frames)
-            post(Data([4]), layer: web, center: rig.frames)
-            try await waitUntil { rig.workspace.writes.count >= 4 }
-
-            let app = AppDelegate()
-            app.desktopWallpaperSync = rig.sync
-            app.hostSurfaceContentDidChange([ObjectIdentifier(web)], lockScreen: nil)
-            try await waitUntil { rig.asked(web) == 3 && sleeper.pendingCount == 1 }
-            XCTAssertEqual(rig.asked(scene), 2, "settled display must not be retaken when only the web layer repaints")
-            post(Data([5]), layer: web, center: rig.frames)
-            sleeper.fireNext()
-            try await waitUntil { rig.asked(web) == 4 }
-            XCTAssertEqual(rig.asked(scene), 2)
         }
     }
 

@@ -612,10 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.rebuildMenu()
             }
             webHost.onSurfacesChanged = { [weak self, weak lockScreen] in
-                self?.hostSurfacesDidChange(lockScreen: lockScreen)
-            }
-            webHost.onSurfaceContentChanged = { [weak self, weak lockScreen] layers in
-                self?.hostSurfaceContentDidChange(layers, lockScreen: lockScreen)
+                self?.hostSurfacesDidChange(lockScreen: lockScreen, trigger: .refresh)
             }
             webHost.start()
             startNativeVideoHost(store: store, hold: hold, lockScreen: lockScreen)

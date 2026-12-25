@@ -516,31 +516,6 @@ final class DesktopWallpaperSync {
         if reused || shown != synchronizedSurfaces { synchronizeAllSpaces() }
     }
 
-    /// Specific live wallpaper surfaces repainted in place (such as a web page finishing its
-    /// initial paint, changing filters/placement, or refreshing a paused Space preview) without
-    /// opening or closing windows. Recaptures and re-arms settling only for those surfaces so
-    /// settled posters on untouched displays are not retaken.
-    func surfacesRepainted(_ layers: Set<ObjectIdentifier>) {
-        guard !stopped, !layers.isEmpty else { return }
-        let current = surfaces()
-        let now = clock()
-        var asked = Set<ObjectIdentifier>()
-        for surface in current {
-            let key = ObjectIdentifier(surface.layer)
-            guard layers.contains(key) else { continue }
-            reusedLooks[key] = nil
-            capturedAt[key] = nil
-            if settledPosters != nil {
-                lookBaselines[key] = (scope(surface.display) == .all ? posterLook(surface) : nil, now)
-            }
-            requestFrame(for: surface)
-            if awaitingFrames.contains(key) { asked.insert(key) }
-        }
-        if !asked.isEmpty {
-            scheduleSettleCaptures(staleOnly: true, adding: asked, includeOtherStaleSurfaces: false)
-        }
-    }
-
     private func refresh(_ request: CaptureRequest, settle: Bool) {
         guard !stopped else { return }
         // Before the settle captures are scheduled, so the last of them lands after it.
@@ -603,17 +578,10 @@ final class DesktopWallpaperSync {
     /// `staleOnly` leaves out the surfaces whose poster is kept, and does nothing,
     /// not even restarting a sequence already running, when there are none. A
     /// sequence that is restarted keeps asking the surfaces it was going to ask.
-    private func scheduleSettleCaptures(
-        staleOnly: Bool,
-        adding layers: Set<ObjectIdentifier> = [],
-        includeOtherStaleSurfaces: Bool = true
-    ) {
+    private func scheduleSettleCaptures(staleOnly: Bool, adding layers: Set<ObjectIdentifier> = []) {
         var selection = LayerSelection.all
         if staleOnly {
-            let otherStale = includeOtherStaleSurfaces
-                ? Set(surfaces().filter { !keepsPoster(of: $0) }.map { ObjectIdentifier($0.layer) })
-                : []
-            let stale = otherStale.union(layers)
+            let stale = Set(surfaces().filter { !keepsPoster(of: $0) }.map { ObjectIdentifier($0.layer) }).union(layers)
             guard !stale.isEmpty else { return }
             if settling == nil {
                 selection = .only(stale)
