@@ -25,6 +25,8 @@ on:
       - Extension/**
       - Shared/**
       - Renderer/Bridge/**
+      # Pins the generator of the Swift bridge.
+      - Renderer/Cargo.lock
       - Renderer/Media/Apple/**
       - Renderer/Engine/src/Platform/Apple/**
       - Renderer/Engine/src/Core/RendererCounters.h
