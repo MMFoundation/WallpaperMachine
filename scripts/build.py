@@ -97,7 +97,27 @@ def build_environment():
     result["CXX"] = "/usr/bin/clang++"
     result["MACOSX_DEPLOYMENT_TARGET"] = DEPLOYMENT_TARGET
     result["GIT_SHORT_COMMIT"] = repository_commit()
+    use_ccache(result)
     return result
+
+
+def use_ccache(environment):
+    """Route CMake's compilers through ccache when it is installed.
+
+    The engine is compiled once per cargo feature set, once more by
+    `scripts/check_renderer.py`, and again in every worktree, mostly from identical
+    sources. `CCACHE_BASEDIR` makes paths relative to the checkout, so worktrees share
+    objects. The settings match `.github/actions/prepare-build`; anything already set
+    wins, and `CCACHE_DISABLE=1` turns it off. CMake reads the launchers only when it
+    first configures a build tree, so existing trees keep building as they did.
+    """
+    if not shutil.which("ccache", path=environment.get("PATH")):
+        return
+    for language in ("C", "CXX", "OBJC", "OBJCXX"):
+        environment.setdefault(f"CMAKE_{language}_COMPILER_LAUNCHER", "ccache")
+    environment.setdefault("CCACHE_BASEDIR", str(ROOT))
+    # /usr/bin/clang is a shim that an Xcode update leaves untouched; ask the real one.
+    environment.setdefault("CCACHE_COMPILERCHECK", "%compiler% -v")
 
 
 def cargo_environment():
