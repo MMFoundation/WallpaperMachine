@@ -2375,7 +2375,11 @@ final class DesktopWallpaperTests: XCTestCase {
             var current: () -> [CAMetalLayer] = { [] }
             sync = try DesktopWallpaperSync(
                 folder: root, workspace: workspace,
-                surfaces: { current().map { DesktopPosterSurface(layer: $0, display: "1") } },
+                surfaces: {
+                    current().enumerated().map { index, layer in
+                        DesktopPosterSurface(layer: layer, display: String(index + 1))
+                    }
+                },
                 frameCenter: frames, encode: { $0.pixels }, settleDelays: settleDelays, settleSleep: settleSleep)
             current = { [unowned self] in self.shown }
             observer = frames.addObserver(forName: DesktopPosterNotification.request, object: nil, queue: nil) { [weak self] note in
@@ -2426,47 +2430,21 @@ final class DesktopWallpaperTests: XCTestCase {
     }
 
     @MainActor
-    func testHostSurfacesDidChangeScopesPosterSyncToChangedWindowsAndYieldsWhenLockScreenClaimsDesktop() async throws {
+    private func withIsolatedDesktopPosterHome<T>(_ body: () async throws -> T) async rethrows -> T {
         let previousHome = ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_HOME"]
         setenv("WALLPAPER_MACHINE_HOME", root.path, 1)
-        let previousWritePreference = PlaybackPreferences.shared.writesDesktopPicture
+        let previousWrite = PlaybackPreferences.shared.writesDesktopPicture
         PlaybackPreferences.shared.writesDesktopPicture = true
         defer {
-            PlaybackPreferences.shared.writesDesktopPicture = previousWritePreference
+            PlaybackPreferences.shared.writesDesktopPicture = previousWrite
             if let previousHome { setenv("WALLPAPER_MACHINE_HOME", previousHome, 1) }
             else { unsetenv("WALLPAPER_MACHINE_HOME") }
         }
+        return try await body()
+    }
 
-        let rig = try OpeningWindowsRig(root: root, settleDelays: [])
-        defer { drain(rig.finish()) }
-        rig.workspace.pictures = [one: original("one")]
-        let web = CAMetalLayer()
-        rig.shown = [web]
-        rig.sync.refresh()
-        let written = rig.workspace.writes.count
-        post(Data([1]), layer: web, center: rig.frames)
-        try await waitUntil { rig.workspace.writes.count > written }
-        let settledPoster = rig.workspace.pictures[one]
-        XCTAssertNotEqual(settledPoster, original("one"))
-
-        let app = AppDelegate()
-        app.desktopWallpaperSync = rig.sync
-
-        // Host surface passes with unchanged windows must trigger `.surfacesChanged`, not a full
-        // `.refresh` that asks settled displays for new poster files again.
-        var passes = 0
-        rig.workspace.didEnumerate = { passes += 1 }
-        let settledWrites = rig.workspace.writes.count
-        app.hostSurfacesDidChange(lockScreen: nil)
-        app.hostSurfacesDidChange(lockScreen: nil)
-        await rig.sync.drainPendingWrites()
-        XCTAssertEqual(rig.asked(web), 1, "host surface notifications must not retake settled posters")
-        XCTAssertEqual(rig.workspace.writes.count, settledWrites)
-        XCTAssertEqual(passes, 0)
-
-        // While an animated lock screen is requested and able to take the desktop
-        // (`claimsDesktopPicture == true`, even before `ownsDesktopProvider` flips true),
-        // host surface changes must stay out of the way.
+    @MainActor
+    private func makeRequestedLockScreenClaimingDesktop() async throws -> (LockScreenWallpaperService, Timer?) {
         let storeURL = root.appendingPathComponent("Index.plist")
         let choice: [String: Any] = [
             "Content": [
@@ -2478,10 +2456,8 @@ final class DesktopWallpaperTests: XCTestCase {
         let node: [String: Any] = ["Desktop": choice, "Idle": choice, "Type": "individual"]
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [
-                "AllSpacesAndDisplays": node,
-                "SystemDefault": node,
-                "Displays": ["one": node],
-                "Spaces": ["space-a": ["Default": node, "Displays": ["one": node]]],
+                "AllSpacesAndDisplays": node, "SystemDefault": node,
+                "Displays": ["one": node], "Spaces": ["space-a": ["Default": node, "Displays": ["one": node]]],
             ],
             format: .binary, options: 0)
         try plist.write(to: storeURL, options: .atomic)
@@ -2490,33 +2466,110 @@ final class DesktopWallpaperTests: XCTestCase {
 
         let defaults = try TemporaryDefaults.make(for: self).defaults
         defaults.set(true, forKey: "WallpaperMachineAnimateLockScreen")
-        var lockScreenTimer: Timer?
-        defer { lockScreenTimer?.invalidate() }
-        let requestedLockScreen = LockScreenWallpaperService(
+        var scheduledTimer: Timer?
+        let service = LockScreenWallpaperService(
             prepareExtension: {}, notifyConfigurationChanged: {}, scenes: { [] },
             selection: LockScreenWallpaperSelection(
-                storeURL: storeURL,
-                journalURL: root.appendingPathComponent("journal.plist"), reload: {}),
-            exchange: exchangeURL,
-            defaults: defaults,
+                storeURL: storeURL, journalURL: root.appendingPathComponent("journal.plist"), reload: {}),
+            exchange: exchangeURL, defaults: defaults,
             scheduleMonitor: { _ in
                 let timer = Timer(timeInterval: 3600, repeats: false) { _ in }
-                lockScreenTimer = timer
+                scheduledTimer = timer
                 return timer
             })
-        try await requestedLockScreen.start()
-        XCTAssertTrue(requestedLockScreen.claimsDesktopPicture)
-        XCTAssertFalse(requestedLockScreen.ownsDesktopProvider)
+        try await service.start()
+        return (service, scheduledTimer)
+    }
 
-        rig.shown = []
-        app.hostSurfacesDidChange(lockScreen: requestedLockScreen)
-        await rig.sync.drainPendingWrites()
-        XCTAssertEqual(rig.workspace.pictures[one], settledPoster, "must yield while lock screen claims the desktop")
+    @MainActor
+    func testHostSurfacesDidChangeSkipsSettledDisplaysAndRestoresClosedOnes() async throws {
+        try await withIsolatedDesktopPosterHome {
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [])
+            defer { drain(rig.finish()) }
+            rig.workspace.pictures = [one: original("one")]
+            let web = CAMetalLayer()
+            rig.shown = [web]
+            rig.sync.refresh()
+            let written = rig.workspace.writes.count
+            post(Data([1]), layer: web, center: rig.frames)
+            try await waitUntil { rig.workspace.writes.count > written }
 
-        // Without a lock-screen claim, closing the host window restores the display's own picture.
-        app.hostSurfacesDidChange(lockScreen: nil)
-        await rig.sync.drainPendingWrites()
-        XCTAssertEqual(rig.workspace.pictures[one], original("one"))
+            let app = AppDelegate()
+            app.desktopWallpaperSync = rig.sync
+            var passes = 0
+            rig.workspace.didEnumerate = { passes += 1 }
+            let settledWrites = rig.workspace.writes.count
+            app.hostSurfacesDidChange(lockScreen: nil)
+            app.hostSurfacesDidChange(lockScreen: nil)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.asked(web), 1)
+            XCTAssertEqual(rig.workspace.writes.count, settledWrites)
+            XCTAssertEqual(passes, 0)
+
+            rig.shown = []
+            app.hostSurfacesDidChange(lockScreen: nil)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.workspace.pictures[one], original("one"))
+        }
+    }
+
+    @MainActor
+    func testHostSurfacesDidChangeYieldsWhileRequestedLockScreenClaimsDesktop() async throws {
+        try await withIsolatedDesktopPosterHome {
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [])
+            defer { drain(rig.finish()) }
+            rig.workspace.pictures = [one: original("one")]
+            let web = CAMetalLayer()
+            rig.shown = [web]
+            rig.sync.refresh()
+            let written = rig.workspace.writes.count
+            post(Data([1]), layer: web, center: rig.frames)
+            try await waitUntil { rig.workspace.writes.count > written }
+            let settledPoster = rig.workspace.pictures[one]
+
+            let (requestedLockScreen, timer) = try await makeRequestedLockScreenClaimingDesktop()
+            defer { timer?.invalidate() }
+            XCTAssertTrue(requestedLockScreen.claimsDesktopPicture)
+            XCTAssertFalse(requestedLockScreen.ownsDesktopProvider)
+
+            let app = AppDelegate()
+            app.desktopWallpaperSync = rig.sync
+            rig.shown = []
+            app.hostSurfacesDidChange(lockScreen: requestedLockScreen)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.workspace.pictures[one], settledPoster)
+        }
+    }
+
+    @MainActor
+    func testHostSurfaceContentDidChangeRecapturesRepaintedWebLayerWithoutRetakingOtherDisplays() async throws {
+        try await withIsolatedDesktopPosterHome {
+            let sleeper = ManualSleeper()
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [.seconds(15)], settleSleep: sleeper.closure)
+            defer { drain(rig.finish()) }
+            rig.workspace.pictures = [one: original("one"), two: original("two")]
+            let scene = CAMetalLayer(), web = CAMetalLayer()
+            rig.shown = [scene, web]
+            rig.sync.refresh()
+            post(Data([1]), layer: scene, center: rig.frames)
+            post(Data([2]), layer: web, center: rig.frames)
+            try await waitUntil { sleeper.pendingCount == 1 }
+            sleeper.fireNext()
+            try await waitUntil { rig.asked(scene) == 2 && rig.asked(web) == 2 }
+            post(Data([3]), layer: scene, center: rig.frames)
+            post(Data([4]), layer: web, center: rig.frames)
+            try await waitUntil { rig.workspace.writes.count >= 4 }
+
+            let app = AppDelegate()
+            app.desktopWallpaperSync = rig.sync
+            app.hostSurfaceContentDidChange([ObjectIdentifier(web)], lockScreen: nil)
+            try await waitUntil { rig.asked(web) == 3 && sleeper.pendingCount == 1 }
+            XCTAssertEqual(rig.asked(scene), 2, "settled display must not be retaken when only the web layer repaints")
+            post(Data([5]), layer: web, center: rig.frames)
+            sleeper.fireNext()
+            try await waitUntil { rig.asked(web) == 4 }
+            XCTAssertEqual(rig.asked(scene), 2)
+        }
     }
 
     @MainActor

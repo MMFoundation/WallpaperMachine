@@ -39,6 +39,21 @@ extension AppDelegate {
         }
     }
 
+    /// Recaptures and re-arms settling only for existing host surfaces that repainted in place
+    /// (such as a web page finishing its post-load paint or updating image placement), leaving
+    /// settled posters on untouched displays intact and yielding when the lock screen claims the desktop.
+    func hostSurfaceContentDidChange(_ layers: Set<ObjectIdentifier>, lockScreen: LockScreenWallpaperService?) {
+        guard !shutdownInProgress, !layers.isEmpty, lockScreen?.claimsDesktopPicture != true else { return }
+        let alreadyRunning = desktopWallpaperSync?.isSuspended == false
+        do { try startDesktopWallpaperSync(.surfacesChanged) } catch {
+            AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
+            return
+        }
+        if alreadyRunning {
+            desktopWallpaperSync?.surfacesRepainted(layers)
+        }
+    }
+
     /// A sync that starts takes every poster. A running one does what `trigger` asks.
     func startDesktopWallpaperSync(_ trigger: DesktopPosterTrigger = .refresh) throws {
         guard !shutdownInProgress else { return }

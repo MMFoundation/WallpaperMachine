@@ -614,6 +614,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             webHost.onSurfacesChanged = { [weak self, weak lockScreen] in
                 self?.hostSurfacesDidChange(lockScreen: lockScreen)
             }
+            webHost.onSurfaceContentChanged = { [weak self, weak lockScreen] layers in
+                self?.hostSurfaceContentDidChange(layers, lockScreen: lockScreen)
+            }
             webHost.start()
             startNativeVideoHost(store: store, hold: hold, lockScreen: lockScreen)
             store.onSnapshotApplied = { [weak self, weak lockScreen, weak store] in

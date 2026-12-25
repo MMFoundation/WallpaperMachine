@@ -93,6 +93,10 @@ final class WebWallpaperHost {
     /// Fired after windows open, close, or finish loading their page, so the
     /// presentation policy and the desktop poster sync re-read the desktop.
     var onSurfacesChanged: (@MainActor () -> Void)?
+    /// Fired when existing web wallpaper window layers repaint in place (post-load paint,
+    /// image placement, filter changes, or paused Space preview updates) so poster sync
+    /// recaptures and re-settles only those layers without retaking untouched displays.
+    var onSurfaceContentChanged: (@MainActor (Set<ObjectIdentifier>) -> Void)?
     var onStateChanged: (@MainActor (HostWallpaperState) -> Void)?
     private var states: [UInt32: HostWallpaperState] = [:]
     /// The wallpapers each display may keep paused for a desktop the person left
@@ -121,6 +125,7 @@ final class WebWallpaperHost {
     }
     private var kept: [UInt32: [String: KeptPage]] = [:]
     private var surfaceChangePending = false
+    private var pendingRepaintedLayers = Set<ObjectIdentifier>()
     /// One pump for every display: the audio analysis is process-global.
     private let audioPump: WebWallpaperAudioPump
     private let setAudioSubscribed: @MainActor (_ wallpaperId: String, _ displayId: UInt32, _ subscribed: Bool) async throws -> Void
@@ -561,6 +566,7 @@ final class WebWallpaperHost {
             states.removeValue(forKey: displayID)
         }
         var changed = false
+        var repaintedLayers = Set<ObjectIdentifier>()
         for (displayID, window) in windows where next[displayID] == nil {
             if !keep(window, displayID: displayID) { closeVacated(window, displayID: displayID) }
             changed = true
@@ -607,12 +613,16 @@ final class WebWallpaperHost {
                 if window.frame != frame {
                     window.setScreenFrame(frame)
                     changed = true
+                    if let layer = window.posterLayer { repaintedLayers.insert(ObjectIdentifier(layer)) }
                 }
                 window.page.applyDisplayRefreshRate(displayRefreshRate)
                 let previousColors = window.page.colors
                 await push(wallpaper, into: window.page, previous: descriptors[displayID])
                 guard !stopped, generation == applyGeneration else { return }
-                if window.page.colors != previousColors { changed = true }
+                if window.page.colors != previousColors {
+                    changed = true
+                    if let layer = window.posterLayer { repaintedLayers.insert(ObjectIdentifier(layer)) }
+                }
             } else if let page = kept[displayID]?[wallpaper.wallpaperId], page.window.page.canonicalEntryURL == canonicalEntry,
                       page.projectRevision == projectRevision,
                       page.window.page.rendersAtDisplayRefresh == rendersAtDisplayRefresh {
@@ -675,6 +685,7 @@ final class WebWallpaperHost {
         refreshPointerMonitor()
         refreshAudioOutputs()
         if changed { onSurfacesChanged?() }
+        if !repaintedLayers.isEmpty { onSurfaceContentChanged?(repaintedLayers) }
     }
 
     private func installCallbacks(on page: WebWallpaperPage, wallpaper: BridgeWebWallpaper, displayID: UInt32, load: UInt64?) {
@@ -708,7 +719,8 @@ final class WebWallpaperHost {
                 }
             }
             self.replayDirectories(displayID: displayID)
-            self.scheduleSurfaceChange()
+            let repainted = self.windows[displayID]?.posterLayer.map { Set([ObjectIdentifier($0)]) } ?? []
+            self.scheduleSurfaceChange(for: repainted)
             self.refreshAudioOutputs()
             self.refreshPointerMonitor()
         }
@@ -724,8 +736,11 @@ final class WebWallpaperHost {
         // detached again, so its Space posters are read from the new frame.
         page.onSuspensionPosterRefreshed = { [weak self, weak page] in
             guard let self, let page, !self.stopped,
-                  self.windows[displayID]?.page === page else { return }
+                  let window = self.windows[displayID], window.page === page else { return }
             self.onSurfacesChanged?()
+            if let layer = window.posterLayer {
+                self.onSurfaceContentChanged?([ObjectIdentifier(layer)])
+            }
         }
         page.onAudioDemandChanged = { [weak self, weak page] subscribed in
             guard let self, let page else { return }
@@ -812,16 +827,21 @@ final class WebWallpaperHost {
     /// A page reports `didFinish` before its first meaningful paint, so the
     /// poster is re-read once immediately and once after the page has had time
     /// to render its initial frame.
-    private func scheduleSurfaceChange() {
+    private func scheduleSurfaceChange(for layers: Set<ObjectIdentifier>) {
         onSurfacesChanged?()
+        if !layers.isEmpty { onSurfaceContentChanged?(layers) }
+        pendingRepaintedLayers.formUnion(layers)
         guard !surfaceChangePending else { return }
         surfaceChangePending = true
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard let self else { return }
             self.surfaceChangePending = false
+            let delayed = self.pendingRepaintedLayers
+            self.pendingRepaintedLayers.removeAll()
             guard !self.stopped else { return }
             self.onSurfacesChanged?()
+            if !delayed.isEmpty { self.onSurfaceContentChanged?(delayed) }
         }
     }
 
@@ -889,9 +909,12 @@ final class WebWallpaperHost {
     }
 
     private func refreshImagePlacement(wallpaperID: String, displayKey: String?, reloadUpgradedPage: Bool) {
+        var repainted = Set<ObjectIdentifier>()
         for (displayID, wallpaper) in descriptors
         where wallpaper.wallpaperId == wallpaperID && (displayKey == nil || wallpaper.displayKey == displayKey) {
-            guard let page = windows[displayID]?.page else { continue }
+            guard let window = windows[displayID] else { continue }
+            let page = window.page
+            if let layer = window.posterLayer { repainted.insert(ObjectIdentifier(layer)) }
             placementDirtyDisplays.insert(displayID)
             Task { @MainActor [weak self, weak page] in
                 guard let self, let page else { return }
@@ -901,7 +924,7 @@ final class WebWallpaperHost {
             }
         }
         refreshAudioOutputs()
-        scheduleSurfaceChange()
+        scheduleSurfaceChange(for: repainted)
     }
 
     private func refreshAudioOutputs() {
