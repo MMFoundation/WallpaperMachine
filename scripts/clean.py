@@ -135,8 +135,9 @@ def other_worktrees(root):
     entries = [entry.splitlines() for entry in listing.strip().split("\n\n")][1:]
     for lines in entries:
         path = Path(lines[0].removeprefix("worktree "))
-        locked = any(line.split(" ")[0] == "locked" for line in lines)
-        if path.is_dir() and not locked and path.resolve() != Path(root).resolve():
+        if any(line.split(" ")[0] == "locked" for line in lines) or not path.is_dir():
+            continue
+        if path.resolve() != Path(root).resolve():
             yield path
 
 
@@ -165,12 +166,16 @@ def in_use(worktree):
     return subprocess.run(["pgrep", "-f", pattern], stdout=subprocess.DEVNULL).returncode == 0
 
 
+def idle(worktree, days):
+    return time.time() - last_used(worktree) >= days * 86400 and not in_use(worktree)
+
+
 def idle_worktree_output(root, idle_days):
-    """Build output of the other worktrees unused for `idle_days`."""
+    """Build output of the other worktrees unused for `idle_days`; links are not followed."""
     for worktree in other_worktrees(root):
-        output = [worktree / name for name in WORKTREE_BUILD_OUTPUT
-                  if (worktree / name).is_dir() and not (worktree / name).is_symlink()]
-        if output and time.time() - last_used(worktree) >= idle_days * 86400 and not in_use(worktree):
+        paths = [worktree / name for name in WORKTREE_BUILD_OUTPUT]
+        output = [path for path in paths if path.is_dir() and not path.is_symlink()]
+        if output and idle(worktree, idle_days):
             yield from output
 
 
@@ -234,6 +239,15 @@ def clean_worktrees(idle_days, dry_run):
     return 0
 
 
+def check_worktree_flags(parser, args):
+    if args.apply and not args.worktrees:
+        parser.error("--apply belongs to --worktrees")
+    if args.idle_days < 1:
+        parser.error("--idle-days must be at least 1")
+    if args.worktrees and any((args.all, args.derived, args.user_assets, args.managed_user_assets)):
+        parser.error("--worktrees cleans only other worktrees; run the other flags separately")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--derived", action="store_true", help="Also clear Xcode's derived-data caches under build/.")
@@ -254,14 +268,9 @@ def main():
                         help="With --worktrees: how long a worktree must be unused (default 7, at least 1).")
     parser.add_argument("--apply", action="store_true", help="With --worktrees: delete what it lists.")
     args = parser.parse_args()
+    check_worktree_flags(parser, args)
     if args.worktrees:
-        if args.idle_days < 1:
-            parser.error("--idle-days must be at least 1")
-        if args.all or args.derived or args.user_assets or args.managed_user_assets:
-            parser.error("--worktrees cleans only other worktrees; run the other flags separately")
         return clean_worktrees(args.idle_days, dry_run=args.dry_run or not args.apply)
-    if args.apply:
-        parser.error("--apply belongs to --worktrees")
     targets = list(evidence())
     if args.all:
         targets = [path for path in targets if BUILD not in path.parents and path != BUILD]
