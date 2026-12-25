@@ -21,6 +21,24 @@ extension AppDelegate {
         case surfacesChanged
     }
 
+    /// Handles a host surface notification (`nativeVideo`, `stillSpan`, or `webHost`): refreshes
+    /// presentation policy, settling observers, window auditing, and Space pinning, then forwards
+    /// `trigger` to desktop poster sync unless an animated lock screen claims the desktop.
+    func hostSurfacesDidChange(
+        lockScreen: LockScreenWallpaperService?,
+        trigger: DesktopPosterTrigger = .surfacesChanged
+    ) {
+        guard !shutdownInProgress else { return }
+        presentationPolicy?.evaluate()
+        observeWallpaperSettling()
+        windowAuditor?.windowsMayHaveChanged()
+        spacePinning?.update()
+        guard lockScreen?.claimsDesktopPicture != true else { return }
+        do { try startDesktopWallpaperSync(trigger) } catch {
+            AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
+        }
+    }
+
     /// A sync that starts takes every poster. A running one does what `trigger` asks.
     func startDesktopWallpaperSync(_ trigger: DesktopPosterTrigger = .refresh) throws {
         guard !shutdownInProgress else { return }
