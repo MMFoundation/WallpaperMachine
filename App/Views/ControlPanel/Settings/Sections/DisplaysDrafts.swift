@@ -17,8 +17,8 @@ enum DisplaysNumberInput {
     var normalized = trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed
     guard !normalized.isEmpty else { return nil }
     let decimal = locale.decimalSeparator ?? "."
-    let grouping = locale.groupingSeparator ?? ","
-    if grouping != decimal { normalized = normalized.replacingOccurrences(of: grouping, with: "") }
+    // Fields never write grouping. A foreign decimal point must not become a grouping mark.
+    guard decimal == "." || !normalized.contains(".") else { return nil }
     normalized = normalized.replacingOccurrences(of: decimal, with: ".")
     guard normalized.range(of: #"^[+-]?(\d+\.?\d*|\.\d+)$"#, options: .regularExpression) != nil,
       let value = Double(normalized), value.isFinite

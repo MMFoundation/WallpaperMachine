@@ -331,6 +331,8 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   per hour, once it has one
   ([Per-wallpaper energy rating](performance.md#per-wallpaper-energy-rating)).
 - **Displays** holds each display's settings ([Target display](#target-display)).
+  Enter numbers without thousands separators and use the region’s decimal separator.
+  A mismatched separator leaves the saved value unchanged. Custom rotation takes whole minutes.
   Its sound controls save volume and mute for that wallpaper on that independent
   display; another display showing the same wallpaper keeps its own sound.
 - **Keyboard shortcuts** holds the shortcut rows and the **Shortcuts app and
