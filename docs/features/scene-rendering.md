@@ -1453,10 +1453,19 @@ Gothic Neo for Malgun Gothic, and Arial Unicode MS last), each opened only when 
 already held has the glyph, so the list is gone down as far as the text needs, once for
 a layout, and a glyph that none has is skipped. That list is Wallpaper Engine's order:
 Arial, Apple Color Emoji for Segoe UI Emoji, Segoe UI's stand-in, the wallpaper assets'
-`fonts/TwemojiMozilla.ttf` (read once a scene and shared by every layer), Apple Symbols,
-PingFang SC, Apple SD Gothic Neo, Arial Unicode MS. A colour glyph (`FT_LOAD_COLOR`; a
-bitmap-only face is drawn from the strike nearest the layer's size, scaled to it) comes
-from the layer's colour atlas in its own colours, through `basefontrgba`.
+`fonts/TwemojiMozilla.ttf`, Apple Symbols, PingFang SC, Apple SD Gothic Neo, Arial Unicode
+MS. A colour glyph (`FT_LOAD_COLOR`; a bitmap-only face is drawn from the strike nearest the
+layer's size, scaled to it) comes from the layer's colour atlas in its own colours, through
+`basefontrgba`.
+
+A font file that comes with the wallpaper or the assets is read once a scene, straight into
+the bytes shared by every layer that names it, whether the scene file has the layer, a script
+makes it (`createLayer`) or a script gives it the font. A copy read for each layer would be
+thrown away again, but the memory of a large one stays with the process. The scene finds the
+font again by its path in its own file system, since two wallpapers can ship different files
+under one name, and only while a layer uses it: the bytes go with the last such layer, or with
+the scene, and the next layer that names the font reads the file again. A missing file is
+looked for each time.
 
 The glyphs are drawn as Wallpaper Engine draws them (Appendix G of the parity plan): one
 quad per glyph from an atlas, through the shipped `font` shader and its

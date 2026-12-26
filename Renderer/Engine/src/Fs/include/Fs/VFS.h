@@ -164,5 +164,12 @@ inline std::string GetFileContent(fs::VFS& vfs, std::string_view path) {
 	return stream->ReadAllStr();
 }
 
+/// The same content as bytes, for a reader that keeps them: nothing else holds a copy meanwhile.
+inline std::vector<uint8_t> GetFileBytes(fs::VFS& vfs, std::string_view path) {
+	auto stream = vfs.Open(path);
+	if (! stream) return {};
+	return stream->ReadAllBytes();
+}
+
 }
 }

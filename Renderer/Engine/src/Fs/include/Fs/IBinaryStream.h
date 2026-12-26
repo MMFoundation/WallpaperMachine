@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <vector>
 #include "Core/NoCopyMove.hpp"
 #include "Core/Literals.hpp"
 
@@ -25,6 +26,17 @@ protected:
         T value { 0 };
         if (Read(&value, sizeof(T)) != sizeof(T)) return T { 0 };
         return value;
+    }
+
+    // Every byte from the current position to the end, read straight into the container.
+    template<typename TBytes>
+    TBytes _ReadAll() {
+        const isize left = Size() - Tell();
+        if (left <= 0) return {};
+        TBytes bytes;
+        bytes.resize(static_cast<usize>(left));
+        bytes.resize(Read(bytes.data(), bytes.size()));
+        return bytes;
     }
 
 public:
@@ -74,11 +86,10 @@ public:
 
     // Every byte from the current position to the end.
     std::string ReadAllStr() {
-        const isize left = Size() - Tell();
-        if (left <= 0) return {};
-        std::string text(static_cast<usize>(left), '\0');
-        text.resize(Read(text.data(), text.size()));
-        return text;
+        return _ReadAll<std::string>();
+    }
+    std::vector<u8> ReadAllBytes() {
+        return _ReadAll<std::vector<u8>>();
     }
 
     // Back to the first byte.

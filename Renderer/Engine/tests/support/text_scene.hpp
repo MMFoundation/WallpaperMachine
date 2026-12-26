@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -29,6 +30,12 @@ namespace we_test
 
 using Json = nlohmann::json;
 
+/// How the scenes of a world read one file: how often, and where the last read put its bytes.
+struct FileReads {
+    int         opened { 0 };
+    const void* read_into { nullptr };
+};
+
 class TextWorld {
 public:
     TextWorld();
@@ -41,11 +48,15 @@ public:
     /// Writes a file the scene reads as `/provided/<path>`.
     void PutProvided(const std::string& path, std::string_view bytes);
 
+    /// The reads of a file so far, by the path scenes know it by (`/assets/<path>`).
+    FileReads ReadsOf(const std::string& path) const;
+
     /// Parses `scene_json`; null when the parser refuses it.
     std::shared_ptr<wallpaper::Scene> Load(const Json& document, wallpaper::ProjectProperties properties = {});
 
 private:
     std::filesystem::path                  root_;
+    std::shared_ptr<std::map<std::string, FileReads>> reads_;
     std::unique_ptr<wallpaper::audio::SoundManager> sound_;
 };
 

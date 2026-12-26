@@ -2,6 +2,7 @@
 #include "support/font_assets.hpp"
 
 #include "Audio/SoundManager.h"
+#include "Fs/LimitedBinaryStream.h"
 #include "Fs/PhysicalFs.h"
 #include "Fs/VFS.h"
 #include "Image.hpp"
@@ -27,7 +28,47 @@ namespace we_test
 using namespace wallpaper;
 namespace disk = std::filesystem;
 
-TextWorld::TextWorld()
+namespace
+{
+/// A file, whole, that notes where it is read to.
+class NotedStream final : public fs::LimitedBinaryStream {
+public:
+    NotedStream(std::shared_ptr<fs::IBinaryStream> file, FileReads& reads)
+        : LimitedBinaryStream(file, 0, file->Size()), reads_(reads) {}
+    usize Read(void* buffer, usize size) override
+    {
+        reads_.read_into = buffer;
+        return LimitedBinaryStream::Read(buffer, size);
+    }
+
+private:
+    FileReads& reads_;
+};
+
+/// A folder of real files whose reads are noted under the paths scenes know them by.
+class NotedFs final : public fs::Fs {
+public:
+    NotedFs(const disk::path& root, std::string mount, std::shared_ptr<std::map<std::string, FileReads>> reads)
+        : files_(fs::CreatePhysicalFs(root.string())), mount_(std::move(mount)), reads_(std::move(reads)) {}
+    bool Contains(std::string_view path) const override { return files_->Contains(path); }
+    std::shared_ptr<fs::IBinaryStream> Open(std::string_view path) override
+    {
+        auto file = files_->Open(path);
+        if (file == nullptr) return nullptr;
+        FileReads& reads = (*reads_)[mount_ + std::string(path)];
+        ++reads.opened;
+        return std::make_shared<NotedStream>(std::move(file), reads);
+    }
+    std::shared_ptr<fs::IBinaryStreamW> OpenW(std::string_view path) override { return files_->OpenW(path); }
+
+private:
+    std::unique_ptr<fs::Fs>                           files_;
+    std::string                                       mount_;
+    std::shared_ptr<std::map<std::string, FileReads>> reads_;
+};
+} // namespace
+
+TextWorld::TextWorld(): reads_(std::make_shared<std::map<std::string, FileReads>>())
 {
     std::string pattern = (disk::temp_directory_path() / "we-text-world-XXXXXX").string();
     if (::mkdtemp(pattern.data()) == nullptr) throw std::runtime_error("cannot create a scratch folder");
@@ -62,11 +103,18 @@ void TextWorld::PutProvided(const std::string& path, std::string_view bytes)
     WriteFile(root_ / "provided" / path, bytes);
 }
 
+FileReads TextWorld::ReadsOf(const std::string& path) const
+{
+    const auto found = reads_->find(path);
+    return found == reads_->end() ? FileReads {} : found->second;
+}
+
 std::shared_ptr<Scene> TextWorld::Load(const Json& document, ProjectProperties properties)
 {
     auto vfs = std::make_unique<fs::VFS>();
-    if (!vfs->Mount("/assets", fs::CreatePhysicalFs((root_ / "assets").string()))) return nullptr;
-    if (!vfs->Mount("/provided", fs::CreatePhysicalFs((root_ / "provided").string()))) return nullptr;
+    for (const std::string folder : { "assets", "provided" }) {
+        if (!vfs->Mount("/" + folder, std::make_unique<NotedFs>(root_ / folder, "/" + folder, reads_))) return nullptr;
+    }
     if (!vfs->Mount("/cache", fs::CreatePhysicalFs((root_ / "cache").string(), true), "cache")) return nullptr;
     if (!InstallVirtualAssets(*vfs)) return nullptr;
 

@@ -239,6 +239,126 @@ TEST_F(TextParseScene, FontReferencesResolveByWhereTheyPoint)
     EXPECT_EQ(prefixed->resolved_font_path, "/assets/fonts/prefixed.ttf");
 }
 
+TEST_F(TextParseScene, LayersNamingOneFontReadItOnceStraightIntoTheBytesTheyShare)
+{
+    world.PutAsset("fonts/shared.ttf", kFontBytes);
+    world.PutAsset("fonts/other.ttf", "other-font-bytes");
+    world.PutAsset("fonts/TwemojiMozilla.ttf", "twemoji-stand-in");
+    // One file however a layer spells its path, and whatever fonts the layers between them name.
+    ASSERT_TRUE(Load(SceneDocument({
+        TextObject(1, "first", "a", { { "font", "fonts/shared.ttf" } }),
+        TextObject(2, "other", "a", { { "font", "fonts/other.ttf" } }),
+        TextObject(3, "prefixed", "a", { { "font", "assets/fonts/shared.ttf" } }),
+        TextObject(4, "slashed", "a", { { "font", "/fonts/shared.ttf" } }),
+    })));
+    // A layer a script makes later finds the same font.
+    const auto made = Runtime().CreateTextLayer(R"({"text":"b","font":"fonts/shared.ttf"})", "first");
+    ASSERT_FALSE(made.empty());
+
+    const auto reads = world.ReadsOf("/assets/fonts/shared.ttf");
+    EXPECT_EQ(reads.opened, 1);
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/other.ttf").opened, 1);
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/TwemojiMozilla.ttf").opened, 1);
+    for (const std::string& name : { std::string("first"), std::string("prefixed"), std::string("slashed"), made }) {
+        const auto state = Runtime().NodeTextState(name);
+        ASSERT_TRUE(state.has_value()) << name;
+        EXPECT_EQ(state->resolved_font_kind, "asset") << name;
+        EXPECT_EQ(state->resolved_font_path, "/assets/fonts/shared.ttf") << name;
+        EXPECT_EQ(state->resolved_font_data.bytes(), BytesOf(kFontBytes)) << name;
+        // Nothing was read into a buffer that was then copied and thrown away.
+        EXPECT_EQ(state->resolved_font_data.data(), reads.read_into) << name;
+    }
+    const auto other = Runtime().NodeTextState("other");
+    ASSERT_TRUE(other.has_value());
+    EXPECT_EQ(other->resolved_font_data.bytes(), BytesOf("other-font-bytes"));
+}
+
+TEST_F(TextParseScene, TwoScenesWithDifferentFilesUnderOnePathKeepTheirOwnFonts)
+{
+    const Json document = SceneDocument({ TextObject(1, "caption", "a", { { "font", "fonts/one-name.ttf" } }) });
+    world.PutAsset("fonts/one-name.ttf", kFontBytes);
+    ASSERT_TRUE(Load(document));
+    auto first = std::move(scene);
+    world.PutAsset("fonts/one-name.ttf", "another-wallpapers-font");
+    ASSERT_TRUE(Load(document));
+
+    const auto of_first  = first->runtime->NodeTextState("caption");
+    const auto of_second = Runtime().NodeTextState("caption");
+    ASSERT_TRUE(of_first.has_value());
+    ASSERT_TRUE(of_second.has_value());
+    EXPECT_EQ(of_first->resolved_font_data.bytes(), BytesOf(kFontBytes));
+    EXPECT_EQ(of_second->resolved_font_data.bytes(), BytesOf("another-wallpapers-font"));
+}
+
+TEST_F(TextParseScene, AScriptsFontChangeReadsOnlyAFontNoLayerHasAndLetsTheUnusedOneGo)
+{
+    world.PutAsset("fonts/a.ttf", kFontBytes);
+    world.PutAsset("fonts/b.ttf", "font-b");
+    ASSERT_TRUE(Load(SceneDocument({
+        TextObject(1, "one", "a", { { "font", "fonts/a.ttf" } }),
+        TextObject(2, "two", "a", { { "font", "fonts/a.ttf" } }),
+    })));
+    auto&      runtime = Runtime();
+    const auto set     = [&](const std::string& layer, const std::string& font) {
+        ASSERT_TRUE(runtime.SetNodeTextStyle(layer, "font", font));
+        ASSERT_TRUE(PumpUntilClean(runtime, { "one", "two" }));
+    };
+    const auto bytes = [&](const std::string& layer) {
+        return runtime.NodeTextState(layer).value_or(TextLayerState {}).resolved_font_data.bytes();
+    };
+    SharedFontData::Weak font_a = runtime.NodeTextState("one").value().resolved_font_data;
+
+    set("one", "fonts/b.ttf");
+    EXPECT_EQ(bytes("one"), BytesOf("font-b"));
+    set("one", "fonts/a.ttf");
+    EXPECT_EQ(bytes("one"), BytesOf(kFontBytes));
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/a.ttf").opened, 1) << "the other layer still had it";
+
+    set("one", "fonts/b.ttf");
+    set("two", "fonts/b.ttf");
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/b.ttf").opened, 2) << "read again once it had gone, then shared";
+    EXPECT_TRUE(font_a.lock().empty()) << "a font no layer uses is kept";
+
+    // What was let go is read from the file as it is now, not remembered.
+    world.PutAsset("fonts/a.ttf", "font-a-replaced");
+    set("one", "fonts/a.ttf");
+    EXPECT_EQ(bytes("one"), BytesOf("font-a-replaced"));
+
+    SharedFontData::Weak font_b = runtime.NodeTextState("two").value().resolved_font_data;
+    ASSERT_FALSE(font_b.lock().empty());
+    scene.reset();
+    EXPECT_TRUE(font_b.lock().empty()) << "a font outlives its scene";
+}
+
+TEST_F(TextParseScene, AMissingFontIsArialForEveryLayerAndIsFoundOnceItIsThere)
+{
+    ASSERT_TRUE(Load(SceneDocument({
+        TextObject(1, "one", "a", { { "font", "fonts/late.ttf" } }),
+        TextObject(2, "two", "a", { { "font", "fonts/late.ttf" } }),
+    })));
+    for (const char* name : { "one", "two" }) {
+        const auto state = Runtime().NodeTextState(name);
+        ASSERT_TRUE(state.has_value()) << name;
+        EXPECT_EQ(state->font_key, "fonts/late.ttf") << name;
+        EXPECT_EQ(state->resolved_font_kind, "system") << name;
+        EXPECT_EQ(state->resolved_font_identity, "arial") << name;
+        EXPECT_TRUE(state->resolved_font_data.empty()) << name;
+    }
+    EXPECT_EQ(std::count_if(scene->missing_files.begin(), scene->missing_files.end(),
+                            [](const auto& file) { return file.path == "fonts/late.ttf" && file.object_id == 1; }), 1);
+    EXPECT_EQ(std::count_if(scene->missing_files.begin(), scene->missing_files.end(),
+                            [](const auto& file) { return file.path == "fonts/TwemojiMozilla.ttf"; }), 0)
+        << "assets without the emoji fallback are not a file the scene lacks";
+
+    world.PutAsset("fonts/late.ttf", kFontBytes);
+    ASSERT_TRUE(Runtime().SetNodeTextStyle("one", "font", "systemfont_verdana"));
+    ASSERT_TRUE(Runtime().SetNodeTextStyle("one", "font", "fonts/late.ttf"));
+    const auto found = Runtime().NodeTextState("one");
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(found->resolved_font_kind, "asset");
+    EXPECT_EQ(found->resolved_font_data.bytes(), BytesOf(kFontBytes));
+}
+
 TEST_F(TextParseScene, ASceneFontAliasReachesAnInstalledFontFile)
 {
     ASSERT_TRUE(Load(SceneDocument({ TextObject(1, "caption", "a", { { "font", "systemfont_verdana" } }) })));

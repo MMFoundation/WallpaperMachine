@@ -464,6 +464,31 @@ struct PassthroughCardShape {
     bool  screen_through_projection { false };
 };
 
+/// The font files of one scene's file system. A file is read once however many text layers name
+/// it, while the scene loads or later from a script: a discarded copy of a large font stays with
+/// the allocator. A path means nothing in another scene, whose file of that name can be a
+/// different one, so each scene has its own. It keeps no font alive: a file no layer uses any
+/// more is read again for the next layer that names it.
+class SceneFontFiles {
+public:
+    explicit SceneFontFiles(fs::VFS& vfs): m_vfs(vfs) {}
+
+    /// The font at `path`, or an empty one when the file is missing or empty. Only what was read
+    /// is remembered: a missing file is looked for, and reported, each time.
+    SharedFontData Load(const std::string& path) {
+        if (const auto read = m_read.find(path); read != m_read.end()) {
+            if (auto font = read->second.lock(); ! font.empty()) return font;
+        }
+        auto font = SharedFontData::Interned(fs::GetFileBytes(m_vfs, path));
+        if (! font.empty()) m_read.insert_or_assign(path, font);
+        return font;
+    }
+
+private:
+    fs::VFS&                                              m_vfs;
+    std::unordered_map<std::string, SharedFontData::Weak> m_read;
+};
+
 namespace { struct LazyParseInputs; }
 struct ParseContext {
     std::shared_ptr<Scene>                                  scene;
@@ -531,8 +556,8 @@ struct ParseContext {
     /// The card each text layer shows, for a composite registered only once
     /// a later consumer turns out to sample the layer.
     std::unordered_map<int32_t, TextLayerRenderFrame>       text_cards;
-    SharedFontData                                          twemoji_font;
-    bool                                                    twemoji_read { false };
+    /// The font files the scene's text layers name, each read once.
+    std::shared_ptr<SceneFontFiles>                         fonts;
 
     bool                       uses_models { false };
     bool                       scripts_use_effects { false };
@@ -3110,6 +3135,7 @@ namespace
 {
 // What a layer made while the scene runs needs of the parse that built the scene.
 struct LazyParseInputs {
+    std::shared_ptr<SceneFontFiles> fonts;
     ShaderValueMap   globals;
     LayerObjectIndex index;
     bool             is_ortho { true };
@@ -3122,6 +3148,7 @@ ParseContext MakeLazyParseContext(const std::shared_ptr<Scene>& scene, fs::VFS& 
     ParseContext lazy {};
     lazy.scene                    = scene;
     lazy.vfs                      = &vfs;
+    lazy.fonts                    = inputs.fonts;
     lazy.shader_updater           = static_cast<WPShaderValueUpdater*>(scene->shaderValueUpdater.get());
     lazy.ortho_w                  = scene->ortho[0];
     lazy.ortho_h                  = scene->ortho[1];
@@ -3161,6 +3188,7 @@ struct LazyShaderParseScope {
 std::shared_ptr<LazyParseInputs> ShadowParseInputs(ParseContext& context) {
     if (!context.shadow_inputs) {
         auto inputs = std::make_shared<LazyParseInputs>();
+        inputs->fonts = context.fonts;
         inputs->globals = context.global_base_uniforms;
         if (g_parse_layer_index != nullptr) inputs->index = *g_parse_layer_index;
         inputs->is_ortho = context.is_ortho;
@@ -5136,7 +5164,7 @@ std::string SettingText(const nlohmann::json& setting) {
 /// a file of the asset namespace (a leading `assets/` or `/` is tolerated), then,
 /// when it starts with `/`, as a path of its own; whatever cannot be found is Arial.
 /// The font the scene named stays in `font_key` for scripts to read back.
-void ResolveTextFont(fs::VFS& vfs, TextLayerState& state, const std::string& key) {
+void ResolveTextFont(SceneFontFiles& fonts, TextLayerState& state, const std::string& key) {
     constexpr std::string_view kKeyPrefix = "systemfont_";
     state.font_key = key;
     state.resolved_font_data = SharedFontData();
@@ -5150,12 +5178,12 @@ void ResolveTextFont(fs::VFS& vfs, TextLayerState& state, const std::string& key
         std::vector<std::string> candidates { "/assets/" + relative };
         if (key.front() == '/') candidates.push_back(key);
         for (const auto& path : candidates) {
-            const std::string bytes = fs::GetFileContent(vfs, path);
-            if (bytes.empty()) continue;
+            auto font = fonts.Load(path);
+            if (font.empty()) continue;
             state.resolved_font_kind     = "asset";
             state.resolved_font_identity = key;
             state.resolved_font_path     = path;
-            state.resolved_font_data     = SharedFontData::Interned(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+            state.resolved_font_data     = std::move(font);
             return;
         }
     }
@@ -5345,17 +5373,12 @@ bool LoadTextEntry(ParseContext& context, std::size_t at, const nlohmann::json& 
     state.background_color        = Vector3f(obj.backgroundcolor.data());
     state.background_brightness   = obj.backgroundbrightness;
     state.anchor                  = ParseTextScreenAnchor(obj.anchor) == TextScreenAnchor::None ? "none" : obj.anchor;
-    if (! context.twemoji_read) {
-        // The assets' Twemoji, a face of Wallpaper Engine's glyph fallback list; read once.
-        context.twemoji_read = true;
-        constexpr std::string_view kTwemoji = "/assets/fonts/TwemojiMozilla.ttf";
-        const std::string bytes =
-            context.vfs->Contains(kTwemoji) ? fs::GetFileContent(*context.vfs, std::string(kTwemoji)) : std::string();
-        if (! bytes.empty()) context.twemoji_font = SharedFontData::Interned({bytes.begin(), bytes.end()});
-    }
-    state.asset_emoji_font        = context.twemoji_font;
-    ResolveTextFont(*context.vfs, state, SettingText(obj.font).empty() ? std::string(kDefaultSceneFontKey)
-                                                                       : SettingText(obj.font));
+    // The assets' Twemoji, a face of Wallpaper Engine's glyph fallback list. Assets without it are
+    // not a file the scene is missing, so it is only asked for when it is there.
+    static const std::string kTwemoji = "/assets/fonts/TwemojiMozilla.ttf";
+    if (context.vfs->Contains(kTwemoji)) state.asset_emoji_font = context.fonts->Load(kTwemoji);
+    ResolveTextFont(*context.fonts, state, SettingText(obj.font).empty() ? std::string(kDefaultSceneFontKey)
+                                                                         : SettingText(obj.font));
 
     // Laid out and its glyphs placed once, here.
     const TextGlyphBuild  build  = BuildTextGlyphs(state);
@@ -8679,6 +8702,7 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
     }
     context.scene          = scene;
     context.vfs            = &vfs;
+    context.fonts          = std::make_shared<SceneFontFiles>(vfs);
     context.shader_updater = static_cast<WPShaderValueUpdater*>(scene->shaderValueUpdater.get());
     context.is_ortho       = general.isOrtho;
     context.pixel_canvas   = general.pixelCanvas;
@@ -8851,10 +8875,11 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
     if (scene->runtime != nullptr) {
         fs::VFS* const vfs_pointer = &vfs;
         scene->runtime->SetTextFontResolver(
-            [vfs_pointer](TextLayerState& state, const std::string& font_key) {
-                ResolveTextFont(*vfs_pointer, state, font_key);
+            [fonts = context.fonts](TextLayerState& state, const std::string& font_key) {
+                ResolveTextFont(*fonts, state, font_key);
             });
         const auto inputs = std::make_shared<LazyParseInputs>();
+        inputs->fonts             = context.fonts;
         inputs->globals           = context.global_base_uniforms;
         inputs->index             = index;
         inputs->is_ortho          = context.is_ortho;

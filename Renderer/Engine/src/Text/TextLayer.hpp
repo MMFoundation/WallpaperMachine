@@ -18,6 +18,8 @@ namespace wallpaper
 /// The bytes of a font file a wallpaper ships. Copies share one immutable storage, so
 /// copying a layer state never copies font bytes.
 class SharedFontData {
+    struct Storage;
+
 public:
     using const_iterator = std::vector<uint8_t>::const_iterator;
 
@@ -36,6 +38,17 @@ public:
     /// same font file keep one copy of it instead of one each. A match is confirmed byte for byte,
     /// and the bytes go once nothing uses them.
     static SharedFontData Interned(std::vector<uint8_t> data);
+
+    /// Finds a font again while something uses it, without keeping its bytes.
+    class Weak {
+    public:
+        Weak(const SharedFontData& font): m_storage(font.m_storage) {}
+        /// The font, or an empty one once nothing uses it.
+        SharedFontData lock() const { return SharedFontData(m_storage.lock()); }
+
+    private:
+        std::weak_ptr<const Storage> m_storage;
+    };
 
     bool empty() const { return !m_storage; }
     std::size_t size() const { return bytes().size(); }
