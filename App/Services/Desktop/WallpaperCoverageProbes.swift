@@ -84,12 +84,20 @@ final class WallpaperCoverageProbes {
         return true
     }
 
-    /// Whether `windows` leave a part of `area` free that is more than a rounded edge.
+    /// Whether `windows` leave a part of `area` free that is more than a rounded edge: room for a
+    /// square with sides of `edgeMargin`.
+    ///
+    /// It tracks where the corner of such a square could lie rather than which parts are free: the
+    /// windows can cut one opening into slices that are each too thin for the square.
     static func leavesUncovered(_ area: CGRect, by windows: [CGRect]) -> Bool {
-        var free = [area]
-        for window in windows {
+        let side = edgeMargin
+        guard area.width > side, area.height > side else { return false }
+        var free = [CGRect(x: area.minX, y: area.minY, width: area.width - side, height: area.height - side)]
+        for window in windows where !window.isEmpty {
+            let taken = CGRect(
+                x: window.minX - side, y: window.minY - side, width: window.width + side, height: window.height + side)
             free = free.flatMap { rect -> [CGRect] in
-                let hit = rect.intersection(window)
+                let hit = rect.intersection(taken)
                 guard !hit.isEmpty else { return [rect] }
                 return [
                     CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: hit.minY - rect.minY),
@@ -99,7 +107,7 @@ final class WallpaperCoverageProbes {
                 ].filter { $0.width > 0 && $0.height > 0 }
             }
         }
-        return free.contains { $0.width >= edgeMargin && $0.height >= edgeMargin }
+        return !free.isEmpty
     }
 
     /// The frames of the windows above the desktop, in window-server coordinates; nil without the

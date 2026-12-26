@@ -35,6 +35,8 @@ private final class PolicyProbe {
     var staleChecks: [UInt32] = []
     /// Displays whose last Space snapshot is a full-screen app, even if AppKit exposes a preview.
     var nonDesktop: Set<UInt32> = []
+    /// The Spaces of each display, as the app's monitor last read them.
+    var topology: [String: WallpaperDisplaySpaces] = [:]
     /// Displays the user is not using, as the policy is told when it asks about the displays it knows.
     var inactive: Set<UInt32> = []
     /// The displays the policy asked about, each time.
@@ -72,6 +74,7 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
             lockCenter: lockCenter,
             windowCenter: windowCenter,
             surfaces: { probe.surfaces },
+            spaceTopology: { probe.topology },
             sessionState: {
                 probe.lockReads += 1
                 return .init(locked: probe.sessionLocked, onConsole: probe.onConsole)
@@ -1148,6 +1151,27 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
     }
 
+    /// The app passes no `nonDesktopDisplays`, so that a desktop in a preview can play.
+    func testAProbeOnADisplayWithAFullScreenAppIsKept() async throws {
+        let probe = PolicyProbe()
+        probe.topology = ["1": desktop("a", active: false)]
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+        try await waitOutTheSettle()
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.staleChecks, [])
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        probe.topology = ["1": desktop("a")]
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
+    }
+
     func testAFalseCoverageAnswerDoesNotMute() async throws {
         let probe = PolicyProbe()
         probe.coveredAction = .mute
@@ -1165,6 +1189,32 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         policy.evaluate()
         try await waitOutTheSettle()
         XCTAssertTrue(policy.isDesktopCoveredForSound)
+    }
+
+    /// The mute of a desktop windows covered outlasts a visit to a full-screen app, during which no
+    /// wallpaper is in view. The desktop the user comes back to is uncovered, but its probe is not.
+    func testAMuteDoesNotOutlastAVisitToAFullScreenAppBecauseOfAnOldProbe() async throws {
+        for visitIsShort in [true, false] {
+            let probe = PolicyProbe()
+            probe.coveredAction = .mute
+            probe.covered = [1]
+            let policy = makePolicy(probe)
+            policy.start()
+            defer { policy.stop() }
+            try await waitOutTheSettle()
+            XCTAssertTrue(policy.isDesktopCoveredForSound)
+
+            probe.nonDesktop = [1]
+            windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+            if !visitIsShort { try await waitOutTheSettle() }
+            XCTAssertEqual(policy.suspendedDisplayIDs, visitIsShort ? [] : [1])
+            probe.nonDesktop = []
+            probe.falselyCovered = [1]
+            windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertFalse(policy.isDesktopCoveredForSound, "short visit: \(visitIsShort)")
+            XCTAssertEqual(policy.suspendedDisplayIDs, [])
+        }
     }
 
     func testADisplayNotInUseStillPausesWhenItsProbeWasWrong() async throws {
@@ -1194,6 +1244,14 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         XCTAssertTrue(free([CGRect(x: 0, y: 30, width: 1280, height: 1410)]), "A window over one half")
         XCTAssertTrue(free([CGRect(x: 0, y: 0, width: 2560, height: 1300)]), "A strip left at the bottom")
         XCTAssertTrue(free([CGRect(x: 4000, y: 0, width: 2560, height: 1440)]), "A window on another display")
+        XCTAssertTrue(free([
+            CGRect(x: 0, y: 0, width: 2560, height: 640), CGRect(x: 0, y: 700, width: 2560, height: 740),
+            CGRect(x: 0, y: 0, width: 1200, height: 670), CGRect(x: 1260, y: 670, width: 1300, height: 770),
+        ]), "A 60 pt opening the windows cut into strips of 30 pt")
+        XCTAssertFalse(free([
+            CGRect(x: 0, y: 0, width: 2560, height: 640), CGRect(x: 0, y: 670, width: 2560, height: 770),
+        ]), "A 30 pt gap, however long")
+        XCTAssertFalse(WallpaperCoverageProbes.leavesUncovered(CGRect(x: 0, y: 0, width: 20, height: 900), by: []))
     }
 
     // MARK: - P01: per-display granularity

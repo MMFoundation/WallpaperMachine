@@ -587,12 +587,13 @@ wallpaper; see [architecture](../architecture.md#desktop-wallpaper-windows-and-p
 
 After a swipe past a full-screen app, macOS can go on reporting such a probe as hidden on a
 desktop that nothing covers, and it posts no change that would correct it. So before a display
-pauses, and once shortly after a Space change if it is still paused, the frames of the windows on
-screen are checked against the probe's area. If they leave a part of it free that is at least
-32 pt wide and high, the probe is replaced, which gets a current answer. This happens at most once
-per display between two Space changes, and a second hidden answer is believed. A display that shows
-a full-screen app is not checked. The window list does not say which windows are see-through, so a
-clear window of another app over the whole working area prevents the correction.
+pauses or a covered desktop acts on sound, and once shortly after a Space change while either
+still holds, the frames of the windows on screen are checked against the probe's area. If they
+leave a part of it free that is wider and higher than 32 pt, the probe is replaced, which gets a
+current answer. This happens at most once per display between two Space changes, and a second
+hidden answer is believed. A display that shows a full-screen app is not checked. The window list
+does not say which windows are see-through, so a clear window of another app over the whole
+working area prevents the correction.
 
 **Mute** and **Reduce volume** keep the wallpaper animating in the gaps, as **Keep
 running** does, and change only its sound: **Mute** silences every wallpaper and

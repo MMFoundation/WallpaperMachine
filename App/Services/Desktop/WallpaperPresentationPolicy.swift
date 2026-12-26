@@ -108,6 +108,9 @@ final class WallpaperPresentationPolicy {
     private let replaceStaleProbe: @MainActor (UInt32) -> Bool
     /// The last Space snapshot, not a window-server query during an occlusion callback.
     private let nonDesktopDisplays: @MainActor () -> Set<UInt32>
+    /// The displays that show a full-screen app in the Space snapshot. `nonDesktopDisplays` pauses
+    /// its displays; these only keep the coverage probe they have.
+    private let fullScreenDisplays: @MainActor () -> Set<UInt32>
     private let inactiveDisplays: @MainActor (Set<UInt32>) -> Set<UInt32>
     private let screenLayout: @MainActor () -> [NSRect]
     private let requestedQualityReductions: @MainActor () -> Set<QualityReduction>
@@ -302,10 +305,12 @@ final class WallpaperPresentationPolicy {
         self.probes = probes
         self.coveredDisplays = coveredDisplays ?? { probes?.coveredDisplayIDs() ?? [] }
         self.replaceStaleProbe = replaceStaleProbe ?? { probes?.replaceStaleProbe(on: $0) ?? false }
+        let spaceTopology = spaceTopology ?? { WallpaperSpaceMonitor.shared.displays }
         self.surfaces = surfaces ?? Self.surfaces(
             of: windows,
             probeOcclusion: probeOcclusion ?? { probes?.occlusionState(on: $0) },
-            spaceTopology: spaceTopology ?? { WallpaperSpaceMonitor.shared.displays })
+            spaceTopology: spaceTopology)
+        self.fullScreenDisplays = { WallpaperSpaceMonitor.nonDesktopDisplayIDs(in: spaceTopology() ?? [:]) }
         self.nonDesktopDisplays = nonDesktopDisplays ?? { [] }
         self.inactiveDisplays = inactiveDisplays ?? { _ in [] }
         self.screenLayout = screenLayout ?? { Self.systemScreenLayout() }
@@ -425,7 +430,7 @@ final class WallpaperPresentationPolicy {
         // A window may temporarily have no screen, even though its renderer remains suspended.
         let waiting = suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil })
             .union(failedDisplays).subtracting(nonDesktopDisplays())
-        guard isRunning, !waiting.isEmpty else { return }
+        guard isRunning, !waiting.isEmpty || isDesktopCoveredForSound else { return }
         spaceRecheck = Task { [weak self] in
             defer { if !Task.isCancelled { self?.spaceRecheck = nil } }
             for delay: Duration in [.milliseconds(100), .milliseconds(300)] {
@@ -435,26 +440,29 @@ final class WallpaperPresentationPolicy {
                     self.suspendedDisplayIDs.contains($0) || self.appliedDisplays[$0] == true
                         || self.failedDisplays.contains($0)
                 }
-                guard !stillWaiting.isEmpty else { return }
+                guard !stillWaiting.isEmpty else { continue }
                 // Leave the ordinary suspension settle alone unless a display can resume.
                 if self.currentSurfaces().contains(where: { $0.isVisible && stillWaiting.contains($0.displayID) }) {
                     self.evaluate()
                 }
             }
-            self?.resumeUncovered(among: waiting)
+            self?.recheckCoverage(of: waiting)
         }
     }
 
-    /// Resumes the suspended displays in `waiting` that only a stale coverage probe holds back.
-    private func resumeUncovered(among waiting: Set<UInt32>) {
-        guard !replaceStaleProbes(among: suspendedDisplayIDs.intersection(waiting)).isEmpty else { return }
+    /// Ends what only a stale coverage probe keeps up: the pause of a display in `waiting`, or the
+    /// mute or lower volume of covered desktops.
+    private func recheckCoverage(of waiting: Set<UInt32>) {
+        let paused = suspendedDisplayIDs.intersection(waiting)
+        let covered = isDesktopCoveredForSound ? paused.union(coveredDisplays()) : paused
+        guard !replaceStaleProbes(among: covered).isEmpty else { return }
         evaluate()
     }
 
     /// Gives the displays in `hidden` a new coverage probe where the windows on screen contradict
     /// the old one, and returns those. A display hidden for another reason keeps its probe.
     private func replaceStaleProbes(among hidden: Set<UInt32>) -> Set<UInt32> {
-        let stale = hidden.subtracting(replacedProbes).subtracting(nonDesktopDisplays()).filter(replaceStaleProbe)
+        let stale = hidden.subtracting(replacedProbes).subtracting(fullScreenDisplays()).filter(replaceStaleProbe)
         guard !stale.isEmpty else { return [] }
         replacedProbes.formUnion(stale)
         AppLog.info("coverage probe replaced on displays \(stale.sorted()): no window covers them")
