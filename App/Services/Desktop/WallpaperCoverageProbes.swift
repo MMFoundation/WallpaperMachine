@@ -71,6 +71,62 @@ final class WallpaperCoverageProbes {
         probes[displayID]?.occlusionState
     }
 
+    /// Replaces a display's probe when AppKit reports it hidden although the windows on screen
+    /// leave part of its area free, and says whether it did. After a swipe past a full-screen
+    /// app AppKit can keep the answer from that Space, and only a new window gets a new one.
+    func replaceStaleProbe(on displayID: UInt32) -> Bool {
+        guard let probe = probes[displayID], !probe.occlusionState.contains(.visible),
+              let windows = Self.windowsOverDesktop(),
+              Self.leavesUncovered(Self.windowServerRect(probe.frame), by: windows) else { return false }
+        probe.orderOut(nil)
+        probe.close()
+        probes[displayID] = Self.makeProbe(frame: probe.frame)
+        return true
+    }
+
+    /// Whether `windows` leave a part of `area` free that is more than a rounded edge.
+    static func leavesUncovered(_ area: CGRect, by windows: [CGRect]) -> Bool {
+        var free = [area]
+        for window in windows {
+            free = free.flatMap { rect -> [CGRect] in
+                let hit = rect.intersection(window)
+                guard !hit.isEmpty else { return [rect] }
+                return [
+                    CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: hit.minY - rect.minY),
+                    CGRect(x: rect.minX, y: hit.maxY, width: rect.width, height: rect.maxY - hit.maxY),
+                    CGRect(x: rect.minX, y: hit.minY, width: hit.minX - rect.minX, height: hit.height),
+                    CGRect(x: hit.maxX, y: hit.minY, width: rect.maxX - hit.maxX, height: hit.height),
+                ].filter { $0.width > 0 && $0.height > 0 }
+            }
+        }
+        return free.contains { $0.width >= edgeMargin && $0.height >= edgeMargin }
+    }
+
+    /// The frames of the windows above the desktop, in window-server coordinates; nil without the
+    /// window server's answer. The list does not say which windows are see-through, so all but the
+    /// Dock's count: it keeps a clear window over the whole screen.
+    private static func windowsOverDesktop() -> [CGRect]? {
+        guard let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+            .map(\.processIdentifier)
+        return windows.compactMap { window in
+            guard let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue, layer >= 0,
+                  let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, !dock.contains(owner),
+                  ((window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0
+            else { return nil }
+            return (window[kCGWindowBounds as String] as? NSDictionary)
+                .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+        }
+    }
+
+    /// AppKit measures up from the bottom of the first screen, the window server down from its top.
+    private static func windowServerRect(_ frame: NSRect) -> CGRect {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+    }
+
     /// The working area inset by `edgeMargin`, or nil when nothing would remain.
     static func probeFrame(for visibleFrame: NSRect, margin: CGFloat = edgeMargin) -> NSRect? {
         let frame = visibleFrame.insetBy(dx: margin, dy: margin)
