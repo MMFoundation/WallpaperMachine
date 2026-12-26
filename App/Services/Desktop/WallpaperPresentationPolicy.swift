@@ -302,19 +302,10 @@ final class WallpaperPresentationPolicy {
         self.probes = probes
         self.coveredDisplays = coveredDisplays ?? { probes?.coveredDisplayIDs() ?? [] }
         self.replaceStaleProbe = replaceStaleProbe ?? { probes?.replaceStaleProbe(on: $0) ?? false }
-        if let surfaces {
-            self.surfaces = surfaces
-        } else {
-            let probeOcclusion = probeOcclusion ?? { probes?.occlusionState(on: $0) }
-            let spaceTopology = spaceTopology ?? { WallpaperSpaceMonitor.shared.displays }
-            self.surfaces = {
-                if let windows {
-                    return Self.windowSurfaces(windows(), probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
-                }
-                let systemWindows = Self.wallpaperWindows().lazy.map { $0 as any WallpaperPresentationWindow }
-                return Self.windowSurfaces(systemWindows, probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
-            }
-        }
+        self.surfaces = surfaces ?? Self.surfaces(
+            of: windows,
+            probeOcclusion: probeOcclusion ?? { probes?.occlusionState(on: $0) },
+            spaceTopology: spaceTopology ?? { WallpaperSpaceMonitor.shared.displays })
         self.nonDesktopDisplays = nonDesktopDisplays ?? { [] }
         self.inactiveDisplays = inactiveDisplays ?? { _ in [] }
         self.screenLayout = screenLayout ?? { Self.systemScreenLayout() }
@@ -327,6 +318,21 @@ final class WallpaperPresentationPolicy {
         self.applyAudioGain = applyAudioGain ?? { _, completion in completion(.success(())) }
         self.applyQuality = applyQuality ?? { _, completion in completion(.success(())) }
         self.applyDisplay = applyDisplay
+    }
+
+    /// Reads the surfaces from `windows`, or from the app's own wallpaper windows without it.
+    private static func surfaces(
+        of windows: (@MainActor () -> [any WallpaperPresentationWindow])?,
+        probeOcclusion: @escaping @MainActor (UInt32) -> NSWindow.OcclusionState?,
+        spaceTopology: @escaping WallpaperSpaceMonitor.Provider
+    ) -> @MainActor () -> [WallpaperSurfaceVisibility] {
+        {
+            if let windows {
+                return windowSurfaces(windows(), probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+            }
+            let systemWindows = wallpaperWindows().lazy.map { $0 as any WallpaperPresentationWindow }
+            return windowSurfaces(systemWindows, probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+        }
     }
 
     func start() {
