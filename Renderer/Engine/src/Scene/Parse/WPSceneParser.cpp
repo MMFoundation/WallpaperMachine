@@ -467,20 +467,27 @@ struct PassthroughCardShape {
 /// The font files of one scene's file system. A file is read once however many text layers name
 /// it, while the scene loads or later from a script: a discarded copy of a large font stays with
 /// the allocator. A path means nothing in another scene, whose file of that name can be a
-/// different one, so each scene has its own. It keeps no font alive: a file no layer uses any
-/// more is read again for the next layer that names it.
+/// different one, so each scene has its own. It keeps no font alive: once nothing uses the bytes,
+/// here or in another scene that shares them, the next layer that names the file reads it again.
 class SceneFontFiles {
 public:
     explicit SceneFontFiles(fs::VFS& vfs): m_vfs(vfs) {}
 
-    /// The font at `path`, or an empty one when the file is missing or empty. Only what was read
-    /// is remembered: a missing file is looked for, and reported, each time.
+    /// The font at `path`, or an empty one when the file is missing or empty. Only a file read
+    /// whole is remembered: a missing one is looked for, and reported, each time, and one whose
+    /// read was cut short is read again for the next layer.
     SharedFontData Load(const std::string& path) {
         if (const auto read = m_read.find(path); read != m_read.end()) {
             if (auto font = read->second.lock(); ! font.empty()) return font;
         }
-        auto font = SharedFontData::Interned(fs::GetFileBytes(m_vfs, path));
-        if (! font.empty()) m_read.insert_or_assign(path, font);
+        const auto file = m_vfs.Open(path);
+        if (file == nullptr) return {};
+        auto       bytes = file->ReadAllBytes();
+        const bool whole = bytes.size() == file->Usize();
+        auto       font  = SharedFontData::Interned(std::move(bytes));
+        if (font.empty() || ! whole) return font;
+        std::erase_if(m_read, [](const auto& read) { return read.second.lock().empty(); });
+        m_read.insert_or_assign(path, font);
         return font;
     }
 
@@ -558,6 +565,9 @@ struct ParseContext {
     std::unordered_map<int32_t, TextLayerRenderFrame>       text_cards;
     /// The font files the scene's text layers name, each read once.
     std::shared_ptr<SceneFontFiles>                         fonts;
+    /// Those fonts, kept until the parse ends: a layer whose state nothing keeps (a scene without
+    /// a runtime, a layer that fails to load) must not have the next one read them again.
+    std::vector<SharedFontData>                             fonts_read;
 
     bool                       uses_models { false };
     bool                       scripts_use_effects { false };
@@ -5379,6 +5389,7 @@ bool LoadTextEntry(ParseContext& context, std::size_t at, const nlohmann::json& 
     if (context.vfs->Contains(kTwemoji)) state.asset_emoji_font = context.fonts->Load(kTwemoji);
     ResolveTextFont(*context.fonts, state, SettingText(obj.font).empty() ? std::string(kDefaultSceneFontKey)
                                                                          : SettingText(obj.font));
+    context.fonts_read.insert(context.fonts_read.end(), { state.asset_emoji_font, state.resolved_font_data });
 
     // Laid out and its glyphs placed once, here.
     const TextGlyphBuild  build  = BuildTextGlyphs(state);

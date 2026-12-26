@@ -34,6 +34,8 @@ using Json = nlohmann::json;
 struct FileReads {
     int         opened { 0 };
     const void* read_into { nullptr };
+    /// The most the next read delivers, as when a disk fails under it; 0 delivers everything.
+    std::size_t cut_next_to { 0 };
 };
 
 class TextWorld {
@@ -50,11 +52,17 @@ public:
 
     /// The reads of a file so far, by the path scenes know it by (`/assets/<path>`).
     FileReads ReadsOf(const std::string& path) const;
+    /// Cuts the next read of a file short after `bytes` bytes.
+    void CutNextRead(const std::string& path, std::size_t bytes);
 
     /// Parses `scene_json`; null when the parser refuses it.
     std::shared_ptr<wallpaper::Scene> Load(const Json& document, wallpaper::ProjectProperties properties = {});
+    /// Parses `scene_json` with no property table, which makes a scene without a runtime.
+    std::shared_ptr<wallpaper::Scene> LoadWithoutRuntime(const Json& document);
 
 private:
+    std::shared_ptr<wallpaper::Scene> Parse(const Json& document, const wallpaper::ProjectProperties* properties);
+
     std::filesystem::path                  root_;
     std::shared_ptr<std::map<std::string, FileReads>> reads_;
     std::unique_ptr<wallpaper::audio::SoundManager> sound_;

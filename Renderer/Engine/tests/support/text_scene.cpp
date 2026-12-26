@@ -19,6 +19,7 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include <unistd.h>
 
@@ -38,6 +39,7 @@ public:
     usize Read(void* buffer, usize size) override
     {
         reads_.read_into = buffer;
+        if (const usize cut = std::exchange(reads_.cut_next_to, 0); cut > 0) size = std::min(size, cut);
         return LimitedBinaryStream::Read(buffer, size);
     }
 
@@ -109,7 +111,16 @@ FileReads TextWorld::ReadsOf(const std::string& path) const
     return found == reads_->end() ? FileReads {} : found->second;
 }
 
+void TextWorld::CutNextRead(const std::string& path, std::size_t bytes) { (*reads_)[path].cut_next_to = bytes; }
+
 std::shared_ptr<Scene> TextWorld::Load(const Json& document, ProjectProperties properties)
+{
+    return Parse(document, &properties);
+}
+
+std::shared_ptr<Scene> TextWorld::LoadWithoutRuntime(const Json& document) { return Parse(document, nullptr); }
+
+std::shared_ptr<Scene> TextWorld::Parse(const Json& document, const ProjectProperties* properties)
 {
     auto vfs = std::make_unique<fs::VFS>();
     for (const std::string folder : { "assets", "provided" }) {
@@ -120,7 +131,7 @@ std::shared_ptr<Scene> TextWorld::Load(const Json& document, ProjectProperties p
 
     SceneParseRequest request;
     request.scene_id           = "text-world";
-    request.project_properties = &properties;
+    request.project_properties = properties;
 
     Random::seed(1);
     WPSceneParser parser;

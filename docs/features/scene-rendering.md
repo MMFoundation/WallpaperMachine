@@ -1463,9 +1463,10 @@ the bytes shared by every layer that names it, whether the scene file has the la
 makes it (`createLayer`) or a script gives it the font. A copy read for each layer would be
 thrown away again, but the memory of a large one stays with the process. The scene finds the
 font again by its path in its own file system, since two wallpapers can ship different files
-under one name, and only while a layer uses it: the bytes go with the last such layer, or with
-the scene, and the next layer that names the font reads the file again. A missing file is
-looked for each time.
+under one name, and only while its bytes are in use: they go with the last layer that has the
+font, here or in another scene with the same file, and the next layer that names it reads the
+file again. A missing file is looked for each time, and one whose read was cut short is read
+again for the next layer.
 
 The glyphs are drawn as Wallpaper Engine draws them (Appendix G of the parity plan): one
 quad per glyph from an atlas, through the shipped `font` shader and its

@@ -330,6 +330,40 @@ TEST_F(TextParseScene, AScriptsFontChangeReadsOnlyAFontNoLayerHasAndLetsTheUnuse
     EXPECT_TRUE(font_b.lock().empty()) << "a font outlives its scene";
 }
 
+TEST_F(TextParseScene, ASceneWithoutARuntimeReadsItsFontsOnceToo)
+{
+    // Nothing keeps a layer's state here, so the parse itself has to keep the fonts.
+    world.PutAsset("fonts/shared.ttf", kFontBytes);
+    world.PutAsset("fonts/TwemojiMozilla.ttf", "twemoji-stand-in");
+    const auto parsed = world.LoadWithoutRuntime(SceneDocument({
+        TextObject(1, "one", "a", { { "font", "fonts/shared.ttf" } }),
+        TextObject(2, "two", "a", { { "font", "fonts/shared.ttf" } }),
+        TextObject(3, "three", "a", { { "font", "fonts/shared.ttf" } }),
+    }));
+    ASSERT_NE(parsed, nullptr);
+    ASSERT_EQ(parsed->runtime, nullptr);
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/shared.ttf").opened, 1);
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/TwemojiMozilla.ttf").opened, 1);
+}
+
+TEST_F(TextParseScene, AFontWhoseReadWasCutShortIsReadAgainForTheNextLayer)
+{
+    world.PutAsset("fonts/shared.ttf", kFontBytes);
+    world.CutNextRead("/assets/fonts/shared.ttf", 4);
+    ASSERT_TRUE(Load(SceneDocument({
+        TextObject(1, "one", "a", { { "font", "fonts/shared.ttf" } }),
+        TextObject(2, "two", "a", { { "font", "fonts/shared.ttf" } }),
+        TextObject(3, "three", "a", { { "font", "fonts/shared.ttf" } }),
+    })));
+    const auto bytes = [&](const std::string& layer) {
+        return Runtime().NodeTextState(layer).value_or(TextLayerState {}).resolved_font_data.bytes();
+    };
+    EXPECT_EQ(bytes("one"), BytesOf(kFontBytes.substr(0, 4)));
+    EXPECT_EQ(bytes("two"), BytesOf(kFontBytes));
+    EXPECT_EQ(bytes("three"), BytesOf(kFontBytes));
+    EXPECT_EQ(world.ReadsOf("/assets/fonts/shared.ttf").opened, 2) << "only the cut read is repeated";
+}
+
 TEST_F(TextParseScene, AMissingFontIsArialForEveryLayerAndIsFoundOnceItIsThere)
 {
     ASSERT_TRUE(Load(SceneDocument({

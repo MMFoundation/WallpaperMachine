@@ -28,14 +28,19 @@ protected:
         return value;
     }
 
-    // Every byte from the current position to the end, read straight into the container.
+    // Every byte from the current position to the end, read straight into the container. A read
+    // that is cut short gives back the room it did not fill.
     template<typename TBytes>
     TBytes _ReadAll() {
         const isize left = Size() - Tell();
         if (left <= 0) return {};
         TBytes bytes;
         bytes.resize(static_cast<usize>(left));
-        bytes.resize(Read(bytes.data(), bytes.size()));
+        const usize got = Read(bytes.data(), bytes.size());
+        if (got < bytes.size()) {
+            bytes.resize(got);
+            bytes.shrink_to_fit();
+        }
         return bytes;
     }
 
