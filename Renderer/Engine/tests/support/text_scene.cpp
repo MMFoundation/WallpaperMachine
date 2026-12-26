@@ -39,12 +39,17 @@ public:
     usize Read(void* buffer, usize size) override
     {
         reads_.read_into = buffer;
-        if (const usize cut = std::exchange(reads_.cut_next_to, 0); cut > 0) size = std::min(size, cut);
+        if (const usize cut = std::exchange(reads_.cut_next_to, 0); cut > 0) size = shrunk_to_ = std::min(size, cut);
         return LimitedBinaryStream::Read(buffer, size);
+    }
+    isize Size() const override
+    {
+        return shrunk_to_ > 0 ? static_cast<isize>(shrunk_to_) : LimitedBinaryStream::Size();
     }
 
 private:
     FileReads& reads_;
+    usize      shrunk_to_ { 0 };
 };
 
 /// A folder of real files whose reads are noted under the paths scenes know them by.

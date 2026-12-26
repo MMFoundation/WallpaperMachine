@@ -482,9 +482,11 @@ public:
         }
         const auto file = m_vfs.Open(path);
         if (file == nullptr) return {};
-        auto       bytes = file->ReadAllBytes();
-        const bool whole = bytes.size() == file->Usize();
-        auto       font  = SharedFontData::Interned(std::move(bytes));
+        // The size is asked for first: a file that shrinks under the read would match it afterwards.
+        const usize size  = file->Usize();
+        auto        bytes = file->ReadAllBytes();
+        const bool  whole = bytes.size() == size;
+        auto        font  = SharedFontData::Interned(std::move(bytes));
         if (font.empty() || ! whole) return font;
         std::erase_if(m_read, [](const auto& read) { return read.second.lock().empty(); });
         m_read.insert_or_assign(path, font);

@@ -34,7 +34,7 @@ using Json = nlohmann::json;
 struct FileReads {
     int         opened { 0 };
     const void* read_into { nullptr };
-    /// The most the next read delivers, as when a disk fails under it; 0 delivers everything.
+    /// What the file shrinks to under the next read; 0 leaves it whole.
     std::size_t cut_next_to { 0 };
 };
 
@@ -52,7 +52,8 @@ public:
 
     /// The reads of a file so far, by the path scenes know it by (`/assets/<path>`).
     FileReads ReadsOf(const std::string& path) const;
-    /// Cuts the next read of a file short after `bytes` bytes.
+    /// Cuts the next read of a file short after `bytes` bytes, as when it shrinks meanwhile: its
+    /// size is `bytes` from then on, until it is opened again.
     void CutNextRead(const std::string& path, std::size_t bytes);
 
     /// Parses `scene_json`; null when the parser refuses it.
