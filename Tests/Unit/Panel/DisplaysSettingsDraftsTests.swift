@@ -179,18 +179,6 @@ final class DisplaysSettingsDraftsTests: SettingsBTestCase {
     XCTAssertTrue(DisplaysPlaylistList.rows(of: ["gone"], titles: [:]).isEmpty)
   }
 
-  func testADropPutsTheWallpaperWhereItLandedFromEitherSide() {
-    let ids = ["a", "b", "c", "d"]
-    XCTAssertEqual(DisplaysPlaylistList.dropped(ids, moving: "a", onto: "c"), ["b", "c", "a", "d"], "from above: behind it")
-    XCTAssertEqual(DisplaysPlaylistList.dropped(ids, moving: "d", onto: "b"), ["a", "d", "b", "c"], "from below: ahead of it")
-    XCTAssertEqual(DisplaysPlaylistList.dropped(ids, moving: "a", onto: "a"), ids)
-    XCTAssertEqual(DisplaysPlaylistList.dropped(ids, moving: "x", onto: "a"), ids)
-    XCTAssertEqual(DisplaysPlaylistList.dropped(ids, moving: "a", onto: "x"), ids)
-    // An id that left the library stays where it was among the neighbours it is not shown with.
-    XCTAssertEqual(
-      DisplaysPlaylistList.dropped(["a", "gone", "b"], moving: "a", onto: "b"), ["gone", "b", "a"])
-  }
-
   /// After a move the moved row keeps the keyboard on the button that was pressed, unless the row
   /// reached the end that disables it; then on its other move button.
   func testAfterAMoveFocusStaysOnTheButtonPressedUnlessTheRowReachedThatEnd() {

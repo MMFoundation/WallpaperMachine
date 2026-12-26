@@ -1,19 +1,5 @@
 import SwiftUI
 
-/// What a drag of one wallpaper of a display's list carries: the display it belongs to, the
-/// wallpaper, and the order the list had when the row was drawn, so a drop is checked against that
-/// order and a list that changed meanwhile refuses it. It travels as private JSON, so nothing
-/// outside the panel can make sense of it.
-struct PlaylistRowDrag: Codable, Transferable {
-  let display: String
-  let id: String
-  let expected: [String]
-
-  static var transferRepresentation: some TransferRepresentation {
-    CodableRepresentation(contentType: .data, encoder: JSONEncoder(), decoder: JSONDecoder())
-  }
-}
-
 /// "This display's list": the wallpapers a rotation draws from, in the order it plays them, as rows
 /// that can be dragged, moved a place with the buttons, or removed. The list holds only wallpapers
 /// the library still has; ids that left it stay in the stored list. A search keeps the whole list
@@ -47,8 +33,15 @@ struct DisplaysOrderEditor: View {
             ))
         } else {
           if whole { DisplaysItemNote(item: item, forced: true) }
-          ForEach(rows.filter { whole || card.listMatches.contains($0.id) }) { row in
-            DisplaysOrderRow(display: display.id, row: row, expected: stored, off: off, focus: $focus)
+          ReorderableRows(
+            items: rows.filter { whole || card.listMatches.contains($0.id) }, order: stored,
+            isEnabled: !off
+          ) { id, order, expected in
+            controller.launch(PanelActionCoordinator.key("playlistReorder", id: display.id)) {
+              try await model.dropListWallpaper(id, to: order, expected: expected, display: display.id)
+            }
+          } row: { row in
+            DisplaysOrderRow(display: display.id, row: row, off: off, focus: $focus)
           }
         }
       }
@@ -65,21 +58,17 @@ struct DisplaysOrderEditor: View {
   }
 }
 
-/// One wallpaper of the list: its place, its title, and the buttons that move or remove it. Dropping
-/// another row on it puts that row in this one's place.
+/// One wallpaper of the list: its place, its title, and the buttons that move or remove it.
 private struct DisplaysOrderRow: View {
   let display: String
   let row: DisplaysListRow
-  let expected: [String]
   let off: Bool
   var focus: FocusState<DisplaysSettingsModel.ListFocus?>.Binding
 
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
-  @State private var isTargeted = false
 
   var body: some View {
-    let model = controller.displaysSettings
     HStack(spacing: 8) {
       Text(verbatim: "\(row.position)")
         .font(.system(size: 12).monospacedDigit())
@@ -107,16 +96,7 @@ private struct DisplaysOrderRow: View {
     }
     .padding(.horizontal, 12)
     .frame(height: 36)
-    .background(isTargeted ? theme.accent.accent.color.opacity(0.14) : Color.clear)
     .contentShape(Rectangle())
-    .modifier(DisplaysOrderDragging(isEnabled: !off, drag: PlaylistRowDrag(display: display, id: row.id, expected: expected)))
-    .dropDestination(for: PlaylistRowDrag.self) { drops, _ in
-      guard !off, let drop = drops.first, drop.display == display, drop.id != row.id else { return false }
-      controller.launch(PanelActionCoordinator.key("playlistReorder", id: display)) {
-        try await model.dropListWallpaper(drop.id, onto: row.id, expected: drop.expected, display: display)
-      }
-      return true
-    } isTargeted: { isTargeted = $0 }
     .help(off ? "" : L("Drag to reorder"))
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("displays.playlist-item.\(display).\(row.id)")
@@ -164,19 +144,5 @@ private struct DisplaysIconButtonBody: View {
     configuration.label
       .foregroundStyle(configuration.isPressed ? theme.surface.text.color : theme.surface.muted.color)
       .panelDisabledOpacity(isEnabled)
-  }
-}
-
-/// Makes a row draggable unless the display is off.
-private struct DisplaysOrderDragging: ViewModifier {
-  let isEnabled: Bool
-  let drag: PlaylistRowDrag
-
-  func body(content: Content) -> some View {
-    if isEnabled {
-      content.draggable(drag)
-    } else {
-      content
-    }
   }
 }

@@ -477,13 +477,10 @@ final class DisplaysSettingsModel {
         of: id, pressed: direction < 0 ? .up : .down, in: order.filter(installed.contains)))
   }
 
-  /// A drag ended on `target`: the wallpaper takes its place. `expected` is the order the drag
-  /// started from, so a list that changed meanwhile refuses the change instead of being overwritten.
+  /// A drag of `id` ended with the list in `order`. `expected` is the order the drag started from, so a list that changed meanwhile refuses the change instead of being overwritten.
   func dropListWallpaper(
-    _ id: String, onto target: String, expected: [String], display: String
+    _ id: String, to order: [String], expected: [String], display: String
   ) async throws {
-    let order = DisplaysPlaylistList.dropped(expected, moving: id, onto: target)
-    guard order != expected else { return }
     try await controller.reorderPlaylist(order, expected: expected, display: display)
     announceMove(of: id, in: order, installed: Set(controller.store.librarySnapshot.wallpapers.map(\.id)))
   }
@@ -584,10 +581,8 @@ final class DisplaysSettingsModel {
     }
   }
 
-  /// Moves a dragged time rule onto `target`, checking `expected` so concurrent edits are not lost.
-  func dropRule(_ id: String, onto target: String, expected: [String], display: String) async throws {
-    let order = DisplaysPlaylistList.dropped(expected, moving: id, onto: target)
-    guard order != expected else { return }
+  /// Puts the rules in `order` after a drag of `id`, checking `expected` so concurrent edits are not lost.
+  func dropRule(_ id: String, to order: [String], expected: [String], display: String) async throws {
     try await controller.reorderAutomationRules(order, expected: expected, display: display)
     announceRuleMove(of: id, in: controller.automationState(for: display).rules)
   }

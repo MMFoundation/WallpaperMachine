@@ -440,7 +440,7 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
       installLibrary(panel)
       let model = panel.controller.displaysSettings
       panel.playlists.update("primary") { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a", "b", "c"] }
-      try await model.dropListWallpaper("b", onto: "c", expected: ["a", "b", "c"], display: "primary")
+      try await model.dropListWallpaper("b", to: ["a", "c", "b"], expected: ["a", "b", "c"], display: "primary")
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "c", "b"])
       XCTAssertEqual(PlaylistStore(defaults: panel.defaults).playlist(for: "primary").wallpaperIDs, ["a", "c", "b"])
 
@@ -448,14 +448,10 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
       let started = panel.playlists.playlist(for: "primary").wallpaperIDs
       panel.playlists.add(["d"], to: "primary")
       do {
-        try await model.dropListWallpaper("a", onto: "b", expected: started, display: "primary")
+        try await model.dropListWallpaper("a", to: ["c", "a", "b"], expected: started, display: "primary")
         XCTFail("the list changed while the row was dragged")
       } catch {}
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "c", "b", "d"], "d was not dropped")
-
-      // Dropping a row on itself, or on nothing, is not a change.
-      try await model.dropListWallpaper("a", onto: "a", expected: ["a", "c", "b", "d"], display: "primary")
-      XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "c", "b", "d"])
     }
   }
 
@@ -587,13 +583,13 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
       "Move down is disabled on the last rule, so focus moves to Move up")
 
     let beforeDrop = panel.automations.configuration(for: "primary").rules.map(\.id)
-    try await model.dropRule(initial[0], onto: initial[1], expected: beforeDrop, display: "primary")
+    try await model.dropRule(initial[0], to: initial, expected: beforeDrop, display: "primary")
     XCTAssertEqual(panel.automations.configuration(for: "primary").rules.map(\.id), [initial[0], initial[1], initial[2]])
     XCTAssertEqual(model.ruleAnnouncement, "Ocean <img src=x> moved to position 1 of 3.")
 
     // A stale drag expected order is rejected without overwriting the current order.
     do {
-      try await model.dropRule(initial[2], onto: initial[1], expected: beforeDrop, display: "primary")
+      try await model.dropRule(initial[2], to: [initial[2], initial[1], initial[0]], expected: beforeDrop, display: "primary")
       XCTFail("stale drag order must be rejected")
     } catch {}
     XCTAssertEqual(panel.automations.configuration(for: "primary").rules.map(\.id), [initial[0], initial[1], initial[2]])

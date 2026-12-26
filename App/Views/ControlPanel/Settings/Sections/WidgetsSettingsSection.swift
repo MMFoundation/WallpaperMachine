@@ -299,11 +299,8 @@ struct WidgetsSettingsSection: View {
         SettingsRow(Self.readyMade) {
           ReadyMadeWidgetsButton()
         }
-        if !controller.settings.search.isActive {
-          let order = widgets.map(\.id)
-          ForEach(widgets) { widget in
-            WidgetLayerRow(widget: widget, screens: screens, order: order)
-          }
+        if !controller.settings.search.isActive, !widgets.isEmpty {
+          WidgetLayerRows(widgets: widgets, screens: screens)
         }
       }
       if let widget = model.lastChosen {
@@ -1081,14 +1078,22 @@ struct WidgetEditor: View {
   }
 }
 
-/// What a drag of a widget's handle carries: the widget, and the layers' order when its row was
-/// drawn, so a drop on a list that changed meanwhile changes nothing. It travels as private JSON.
-struct WidgetLayerDrag: Codable, Transferable {
-  let widget: String
-  let expected: [String]
+/// The widgets' layers, front first, dragged into another order.
+struct WidgetLayerRows: View {
+  let widgets: [DesktopWidget]
+  let screens: [DesktopWidgetController.Screen]
 
-  static var transferRepresentation: some TransferRepresentation {
-    CodableRepresentation(contentType: .data, encoder: JSONEncoder(), decoder: JSONDecoder())
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    let order = widgets.map(\.id)
+    ReorderableRows(items: widgets, order: order) { id, order, expected in
+      controller.launch(PanelActionCoordinator.key("moveDesktopWidget")) {
+        try await controller.moveDesktopWidget(id, to: order.firstIndex(of: id) ?? 0, expected: expected)
+      }
+    } row: { widget in
+      WidgetLayerRow(widget: widget, screens: screens, order: order)
+    }
   }
 }
 
@@ -1105,7 +1110,6 @@ struct WidgetLayerRow: View {
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
   @State private var isHovering = false
-  @State private var isTargeted = false
   @State private var confirmsRemoval = false
 
   var body: some View {
@@ -1137,13 +1141,6 @@ struct WidgetLayerRow: View {
     .background(background(isSelected: isSelected))
     .contentShape(Rectangle())
     .onHover { isHovering = $0 }
-    .dropDestination(for: WidgetLayerDrag.self) { drops, _ in
-      guard let drop = drops.first, drop.widget != widget.id, drop.expected == order,
-        let index = order.firstIndex(of: widget.id)
-      else { return false }
-      move(drop.widget, to: index, expected: drop.expected)
-      return true
-    } isTargeted: { isTargeted = $0 }
     .contextMenu { menu }
     .onChange(of: model.selectedID) { confirmsRemoval = false }
     .accessibilityElement(children: .contain)
@@ -1159,16 +1156,6 @@ struct WidgetLayerRow: View {
       .foregroundStyle(theme.surface.faint.color)
       .frame(width: 18, height: 28)
       .contentShape(Rectangle())
-      .draggable(WidgetLayerDrag(widget: widget.id, expected: order)) {
-        Label {
-          Text(verbatim: title).lineLimit(1)
-        } icon: {
-          Image(systemName: WidgetsSettingsSection.symbol(of: widget.kind))
-        }
-        .font(.panel(.body))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-      }
       .help(L("Drag to reorder"))
       .accessibilityHidden(true)
   }
@@ -1268,9 +1255,7 @@ struct WidgetLayerRow: View {
     let inset: CGFloat = 4
     let shape = RoundedRectangle(cornerRadius: PanelCardSurface.cornerRadius - inset, style: .continuous)
     let fill: Color =
-      isTargeted
-      ? theme.accent.accent.color.opacity(0.14)
-      : isSelected ? theme.surface.selected.color : isHovering ? theme.surface.hover.color : .clear
+      isSelected ? theme.surface.selected.color : isHovering ? theme.surface.hover.color : .clear
     return shape.fill(fill).padding(inset)
   }
 
@@ -1297,9 +1282,9 @@ struct WidgetLayerRow: View {
     move(widget.id, to: target)
   }
 
-  private func move(_ id: String, to index: Int, expected: [String]? = nil) {
+  private func move(_ id: String, to index: Int) {
     controller.launch(PanelActionCoordinator.key("moveDesktopWidget")) {
-      try await controller.moveDesktopWidget(id, to: index, expected: expected)
+      try await controller.moveDesktopWidget(id, to: index)
     }
   }
 }

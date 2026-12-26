@@ -251,17 +251,6 @@ struct DisplaysTargetPicker: View {
 
 // MARK: - Time schedule
 
-/// Private drag payload for reordering a display's time rules.
-struct AutomationRuleDrag: Codable, Transferable {
-  let display: String
-  let id: String
-  let expected: [String]
-
-  static var transferRepresentation: some TransferRepresentation {
-    CodableRepresentation(contentType: .data, encoder: JSONEncoder(), decoder: JSONDecoder())
-  }
-}
-
 private struct DisplaysScheduleRows: View {
   let display: DisplayRow
   let state: AutomationState
@@ -286,13 +275,22 @@ private struct DisplaysScheduleRows: View {
       if state.rules.isEmpty && editing == nil {
         DisplaysNote(text: L("No time rules yet. Add one to choose when this display changes."))
       }
-      ForEach(Array(state.rules.enumerated()), id: \.element.id) { index, rule in
-        if let editing, editing.id == rule.id {
-          DisplaysRuleEditor(display: display, targets: targets, focus: focus)
-        } else {
-          DisplaysScheduleRuleRow(
-            display: display, rule: rule, index: index, count: state.rules.count, order: order,
-            targets: targets, locked: locked, removalArmed: $removalArmed, focus: focus)
+      if !state.rules.isEmpty {
+        ReorderableRows(
+          items: state.rules, order: order, isEnabled: !locked,
+          canMove: { $0.id != editing?.id && $0.id != removalArmed }
+        ) { id, order, expected in
+          controller.launch(PanelActionCoordinator.key("automationRuleReorder", id: display.id)) {
+            try await model.dropRule(id, to: order, expected: expected, display: display.id)
+          }
+        } row: { rule in
+          if editing?.id == rule.id {
+            DisplaysRuleEditor(display: display, targets: targets, focus: focus)
+          } else {
+            DisplaysScheduleRuleRow(
+              display: display, rule: rule, index: order.firstIndex(of: rule.id) ?? 0, count: order.count,
+              targets: targets, locked: locked, removalArmed: $removalArmed, focus: focus)
+          }
         }
       }
       if let editing, editing.id == nil {
@@ -332,13 +330,12 @@ private struct DisplaysScheduleRows: View {
 }
 
 /// One scheduled time rule: its enable switch, target title, schedule summary, and controls to
-/// reorder, edit or remove it. Dragging a row onto another reorders rules in place.
+/// reorder, edit or remove it.
 private struct DisplaysScheduleRuleRow: View {
   let display: DisplayRow
   let rule: WallpaperAutomationRule
   let index: Int
   let count: Int
-  let order: [String]
   let targets: AutomationTargets
   let locked: Bool
   @Binding var removalArmed: String?
@@ -346,12 +343,10 @@ private struct DisplaysScheduleRuleRow: View {
 
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
-  @State private var isTargeted = false
 
   var body: some View {
     let model = controller.displaysSettings
     let targetTitle = targets.title(of: rule.target) ?? L("Unavailable")
-    let canDrag = !locked && count > 1 && removalArmed != rule.id
     DisplaysRowLayout {
       HStack(spacing: 8) {
         Toggle(
@@ -418,21 +413,7 @@ private struct DisplaysScheduleRuleRow: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
-    .background(isTargeted ? theme.accent.accent.color.opacity(0.14) : Color.clear)
     .contentShape(Rectangle())
-    .modifier(
-      DisplaysRuleDragging(
-        isEnabled: canDrag, drag: AutomationRuleDrag(display: display.id, id: rule.id, expected: order))
-    )
-    .dropDestination(for: AutomationRuleDrag.self) { drops, _ in
-      guard canDrag, let drop = drops.first, drop.display == display.id, drop.id != rule.id else {
-        return false
-      }
-      controller.launch(PanelActionCoordinator.key("automationRuleReorder", id: display.id)) {
-        try await model.dropRule(drop.id, onto: rule.id, expected: drop.expected, display: display.id)
-      }
-      return true
-    } isTargeted: { isTargeted = $0 }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("displays.automation-rule.\(display.id).\(rule.id)")
   }
@@ -458,19 +439,6 @@ private struct DisplaysScheduleRuleRow: View {
     .disabled(disabled)
     .help(help)
     .accessibilityLabel(Text(verbatim: label))
-  }
-}
-
-private struct DisplaysRuleDragging: ViewModifier {
-  let isEnabled: Bool
-  let drag: AutomationRuleDrag
-
-  func body(content: Content) -> some View {
-    if isEnabled {
-      content.draggable(drag)
-    } else {
-      content
-    }
   }
 }
 

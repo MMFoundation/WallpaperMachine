@@ -254,15 +254,6 @@ enum DisplaysPlaylistList {
         isLast: index == visible.count - 1)
     }
   }
-
-  /// The order after `moving` takes the place of `target` in a drag: ahead of it when it comes from
-  /// below, behind it when it comes from above, so the wallpaper lands where it was dropped. The
-  /// list is returned as it was when either is not in it or they are the same.
-  static func dropped(_ ids: [String], moving: String, onto target: String) -> [String] {
-    guard moving != target, let from = ids.firstIndex(of: moving), let to = ids.firstIndex(of: target)
-    else { return ids }
-    return PlaylistOrdering.reordered(ids, moving: moving, relativeTo: target, after: from < to)
-  }
 }
 
 // MARK: - Today's sunrise and sunset

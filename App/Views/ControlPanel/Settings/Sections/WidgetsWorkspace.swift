@@ -187,7 +187,6 @@ struct WidgetsWorkspace: View {
   private func layers(screens: [DesktopWidgetController.Screen]) -> some View {
     let model = controller.widgetsSettings
     let widgets = model.widgets
-    let order = widgets.map(\.id)
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         Text("Layers")
@@ -211,9 +210,7 @@ struct WidgetsWorkspace: View {
           .panelCardSurface()
       } else {
         PanelCard {
-          ForEach(widgets) { widget in
-            WidgetLayerRow(widget: widget, screens: screens, order: order)
-          }
+          WidgetLayerRows(widgets: widgets, screens: screens)
         }
       }
     }

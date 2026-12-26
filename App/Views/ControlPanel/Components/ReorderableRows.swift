@@ -1,0 +1,241 @@
+import AppKit
+import SwiftUI
+
+/// Rows of a card that are dragged into another order: the row lifts and follows the pointer inside
+/// the list, the others make room, and it settles where it is let go.
+///
+/// The new order is on show from the drop on, before it is saved. When the save fails or is refused
+/// the rows go back to the stored order.
+struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == String {
+  /// The rows on show, which may leave out some of `order`.
+  let items: [Item]
+  /// The whole stored order.
+  let order: [String]
+  var isDivided = true
+  var isEnabled = true
+  /// Whether a row can be picked up; one with fields to edit cannot.
+  var canMove: (Item) -> Bool = { _ in true }
+  /// Saves the order after a drop. `expected` is the order the drag started from, so a list that
+  /// changed meanwhile refuses it.
+  let move: @MainActor (_ id: String, _ order: [String], _ expected: [String]) -> Task<Void, Never>
+  @ViewBuilder let row: (Item) -> Row
+
+  @Environment(\.panelTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var heights: [String: CGFloat] = [:]
+  /// The top of the list in the window; it moves when the page scrolls under a drag.
+  @State private var top: CGFloat = 0
+  @State private var drag: ReorderDrag?
+  /// The row dragged last, which stays above the others while it settles.
+  @State private var raised: String?
+  /// The order of a drop that is being saved.
+  @State private var pending: [String]?
+  /// Turns false when a drag ends in any way, also one the system cancels without a drop.
+  @GestureState private var isPressed = false
+  @State private var scroller = ReorderScroller()
+
+  private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.25) }
+
+  var body: some View {
+    let shown = Self.arranged(items, by: pending)
+    VStack(spacing: 0) {
+      ForEach(shown) { item in
+        let isDragged = drag?.id == item.id
+        row(item)
+          .frame(maxWidth: .infinity)
+          .background {
+            RoundedRectangle(cornerRadius: PanelCardSurface.cornerRadius, style: .continuous)
+              .fill(theme.surface.card.color)
+              .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+              .opacity(isDragged ? 1 : 0)
+          }
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
+          .offset(y: drag?.offset(of: item.id, listTop: top) ?? 0)
+          // The dragged row keeps to the pointer while the others slide.
+          .transaction { if isDragged { $0.animation = nil } }
+          .zIndex(raised == item.id ? 1 : 0)
+          // Ahead of the row's buttons, which still take a click that does not move.
+          .highPriorityGesture(
+            gesture(item, among: shown),
+            including: isEnabled && pending == nil && shown.count > 1 && canMove(item) ? .all : .subviews)
+      }
+    }
+    .background(alignment: .top) {
+      if isDivided { dividers(between: drag?.slots ?? shown.map { heights[$0.id] ?? 0 }) }
+    }
+    .background { ReorderScrollAnchor(scroller: scroller) }
+    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+      top = $0
+      retarget()
+    }
+    .animation(animation, value: shown.map(\.id))
+    .onChange(of: isPressed) { _, pressed in if !pressed { finish(drops: false) } }
+    .onDisappear { scroller.stop() }
+  }
+
+  /// The lines belong to the places in the list, not to the rows, so they stay while rows move.
+  private func dividers(between slots: [CGFloat]) -> some View {
+    ZStack(alignment: .top) {
+      ForEach(Array(slots.indices.dropFirst()), id: \.self) { index in
+        Rectangle().fill(theme.surface.divider.color).frame(height: 0.5).padding(.leading, 12)
+          .offset(y: slots.prefix(index).reduce(0, +))
+      }
+    }
+  }
+
+  private func gesture(_ item: Item, among shown: [Item]) -> some Gesture {
+    DragGesture(minimumDistance: 4, coordinateSpace: .global)
+      .updating($isPressed) { _, pressed, _ in pressed = true }
+      .onChanged { value in
+        if drag == nil {
+          let ids = shown.map(\.id)
+          guard let index = ids.firstIndex(of: item.id) else { return }
+          let sizes = ids.map { heights[$0] ?? 0 }
+          let rowTop = top + sizes.prefix(index).reduce(0, +)
+          raised = item.id
+          withAnimation(animation) {
+            drag = ReorderDrag(
+              rows: ids, heights: sizes, index: index, expected: order, grab: value.startLocation.y - rowTop,
+              pointer: value.startLocation.y)
+          }
+          scroller.start()
+        }
+        scroller.event = NSApp.currentEvent
+        drag?.pointer = value.location.y
+        retarget()
+      }
+      .onEnded { _ in finish(drops: true) }
+  }
+
+  /// Slides the other rows to where the dragged one would land now.
+  private func retarget() {
+    guard let target = drag?.landing(listTop: top), target != drag?.target else { return }
+    withAnimation(animation) { drag?.target = target }
+  }
+
+  private func finish(drops: Bool) {
+    guard let drag else { return }
+    scroller.stop()
+    let moved = drag.order
+    let saves = drops && moved != drag.expected
+    withAnimation(animation) {
+      self.drag = nil
+      if saves { pending = moved }
+    }
+    guard saves else { return }
+    let save = move(drag.id, moved, drag.expected)
+    Task {
+      await save.value
+      pending = nil
+    }
+  }
+
+  /// `items` in the order of `ids`, or as they are when `ids` does not cover them.
+  static func arranged(_ items: [Item], by ids: [String]?) -> [Item] {
+    guard let ids else { return items }
+    let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let arranged = ids.compactMap { byID[$0] }
+    return arranged.count == items.count ? arranged : items
+  }
+}
+
+/// A row on its way to another place. Heights and places are those of the list as the drag began.
+struct ReorderDrag {
+  let rows: [String]
+  let heights: [CGFloat]
+  let index: Int
+  /// The stored order the drag started from.
+  let expected: [String]
+  /// How far below the row's top edge it was picked up.
+  let grab: CGFloat
+  /// The pointer's height in the window.
+  var pointer: CGFloat
+  /// The place the row would take now.
+  var target: Int
+
+  init(rows: [String], heights: [CGFloat], index: Int, expected: [String], grab: CGFloat, pointer: CGFloat) {
+    self.rows = rows
+    self.heights = heights
+    self.index = index
+    self.expected = expected
+    self.grab = grab
+    self.pointer = pointer
+    target = index
+  }
+
+  var id: String { rows[index] }
+  /// The whole stored order if the row were let go now.
+  var order: [String] {
+    PlaylistOrdering.dropped(id, inGap: target > index ? target + 1 : target, of: rows, in: expected)
+  }
+
+  /// The heights of the places as the rows would lie if the dragged one were let go now.
+  var slots: [CGFloat] {
+    var slots = heights
+    slots.insert(slots.remove(at: index), at: target)
+    return slots
+  }
+
+  private func start(of index: Int) -> CGFloat { heights.prefix(index).reduce(0, +) }
+
+  /// The dragged row's top in the list, which it does not leave.
+  private func position(listTop: CGFloat) -> CGFloat {
+    min(max(0, pointer - listTop - grab), start(of: rows.count) - heights[index])
+  }
+
+  /// The place of the dragged row: past each row whose middle its edge has crossed.
+  func landing(listTop: CGFloat) -> Int {
+    let top = position(listTop: listTop)
+    let bottom = top + heights[index]
+    let middle = { (row: Int) in start(of: row) + heights[row] / 2 }
+    return index - (0..<index).count { top < middle($0) }
+      + (index + 1..<rows.count).count { bottom > middle($0) }
+  }
+
+  /// How far a row is drawn from its place.
+  func offset(of id: String, listTop: CGFloat) -> CGFloat {
+    guard let row = rows.firstIndex(of: id) else { return 0 }
+    if row == index { return position(listTop: listTop) - start(of: index) }
+    if row < index, row >= target { return heights[index] }
+    if row > index, row <= target { return -heights[index] }
+    return 0
+  }
+}
+
+/// Scrolls the page while a drag is held past its edge, as AppKit does for a dragged selection.
+@MainActor
+final class ReorderScroller {
+  weak var view: NSView?
+  /// The pointer's last event, repeated while it rests.
+  var event: NSEvent?
+  private var task: Task<Void, Never>?
+
+  func start() {
+    task?.cancel()
+    task = Task { [weak self] in
+      while !Task.isCancelled {
+        if let self, let event, event.type == .leftMouseDragged { view?.autoscroll(with: event) }
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+    }
+  }
+
+  func stop() {
+    task?.cancel()
+    task = nil
+    event = nil
+  }
+}
+
+/// The view `ReorderScroller` reaches the page's scroll view through.
+private struct ReorderScrollAnchor: NSViewRepresentable {
+  let scroller: ReorderScroller
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    scroller.view = view
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) { scroller.view = view }
+}
