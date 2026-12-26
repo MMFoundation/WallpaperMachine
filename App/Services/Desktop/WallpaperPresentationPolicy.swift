@@ -428,26 +428,31 @@ final class WallpaperPresentationPolicy {
         // The topology can arrive before AppKit updates isOnActiveSpace. Neither the wallpaper
         // nor a probe is guaranteed to emit an occlusion event when that bit catches up.
         // A window may temporarily have no screen, even though its renderer remains suspended.
-        let waiting = suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil })
-            .union(failedDisplays).subtracting(nonDesktopDisplays())
+        let waiting = heldDisplays.subtracting(nonDesktopDisplays())
         guard isRunning, !waiting.isEmpty || isDesktopCoveredForSound else { return }
         spaceRecheck = Task { [weak self] in
             defer { if !Task.isCancelled { self?.spaceRecheck = nil } }
             for delay: Duration in [.milliseconds(100), .milliseconds(300)] {
                 do { try await Task.sleep(for: delay) } catch { return }
                 guard let self, !Task.isCancelled else { return }
-                let stillWaiting = waiting.filter {
-                    self.suspendedDisplayIDs.contains($0) || self.appliedDisplays[$0] == true
-                        || self.failedDisplays.contains($0)
-                }
-                guard !stillWaiting.isEmpty else { continue }
-                // Leave the ordinary suspension settle alone unless a display can resume.
-                if self.currentSurfaces().contains(where: { $0.isVisible && stillWaiting.contains($0.displayID) }) {
-                    self.evaluate()
-                }
+                self.resumeRevealed(among: waiting)
             }
             self?.recheckCoverage(of: waiting)
         }
+    }
+
+    /// The displays that are suspended, or whose renderer may still be.
+    private var heldDisplays: Set<UInt32> {
+        suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil }).union(failedDisplays)
+    }
+
+    /// Resumes the displays in `waiting` whose wallpaper is in view by now. The ordinary suspension
+    /// settle is left alone unless one can resume.
+    private func resumeRevealed(among waiting: Set<UInt32>) {
+        let held = waiting.intersection(heldDisplays)
+        guard !held.isEmpty,
+              currentSurfaces().contains(where: { $0.isVisible && held.contains($0.displayID) }) else { return }
+        evaluate()
     }
 
     /// Ends what only a stale coverage probe keeps up: the pause of a display in `waiting`, or the
