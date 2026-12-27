@@ -379,12 +379,13 @@ final class WallpaperAutomationScheduler {
             try await apply(event.target, display)
             try store.finishFocusChange(on: display, expecting: capture(display).playlist)
         } catch {
-            if capture(display) == current { try takeBack(record, to: previous, on: display) }
+            // Only the wallpaper tells whether the change took hold: a playlist can be edited or deleted meanwhile.
+            if capture(display).wallpaperID == current.wallpaperID { try takeBack(record, to: previous, on: display) }
             throw error
         }
     }
 
-    /// The change failed and left the display as it was, so the record from before it counts again,
+    /// The change failed and left the wallpaper as it was, so the record from before it counts again,
     /// with what was edited or deleted in its playlists meanwhile.
     private func takeBack(_ record: FocusWallpaperRestore, to previous: FocusWallpaperRestore?,
                           on display: String) throws {

@@ -265,6 +265,20 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.plans.count, 4, "only once")
     }
 
+    func testASavedPlaylistComesBackAsItIsSavedAfterAFocus() throws {
+        let store = PlaylistStore(defaults: defaults)
+        let plan = try store.savePlan(name: "Evening", playlist: playlist { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a", "missing"] })
+        try store.applyPlan(plan.id, to: "primary")
+        var installed = store.playlist(for: "primary")
+        installed.wallpaperIDs = ["a"]
+        store.restore(installed, on: "primary")
+        XCTAssertEqual(store.playlist(for: "primary").wallpaperIDs, ["a", "missing"])
+        installed.mode = .off
+        store.restore(installed, on: "primary")
+        XCTAssertEqual(store.playlist(for: "primary").mode, .off)
+        XCTAssertEqual(store.playlist(for: "primary").planID, plan.id)
+    }
+
     /// Before a saved playlist and its displays were kept alike, a sync could change the saved one alone.
     func testADisplayThatDiffersFromItsSavedPlaylistKeepsItsOwn() throws {
         let store = PlaylistStore(defaults: defaults)

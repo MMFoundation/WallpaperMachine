@@ -66,7 +66,6 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
                 if target.kind == .wallpaper {
                     self.states[display]?.wallpaperID = target.id
                     self.states[display]?.playlist.mode = .off
-                    self.states[display]?.playlist.planID = nil
                 } else {
                     self.states[display]?.playlist.mode = .rotate
                     self.states[display]?.playlist.planID = target.id
@@ -365,6 +364,7 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         states["primary"]?.playlist.planID = "deleted"
         focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
         let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        states["primary"]?.playlist = DisplayPlaylist()
         try rules.forgetPlan("deleted")
         focus.set(nil); await settle()
         XCTAssertEqual(states["primary"]?.playlist, DisplayPlaylist())
@@ -385,10 +385,20 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
         let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
         failures = ["broken"]
-        whileApplying = { try self.rules.forgetPlan("deleted") }
+        whileApplying = {
+            self.states["primary"]?.playlist = DisplayPlaylist()
+            try self.rules.forgetPlan("deleted")
+        }
         focus.set(nil, selection: .init(target: target("broken"), displayID: "primary")); await settle()
         XCTAssertEqual(rules.focusRestore["primary"]?.pending, false, "the first Focus wallpaper is still in place")
         XCTAssertEqual(rules.focusRestore["primary"]?.before.playlist, DisplayPlaylist())
+
+        var chosen = DisplayPlaylist()
+        chosen.mode = .rotate
+        chosen.planID = "chosen"
+        states["primary"]?.playlist = chosen
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.playlist, chosen, "a playlist chosen meanwhile stays")
     }
 
     func testChangingFocusKeepsTheOriginalBaselineAndPinsAnImplicitDisplay() async throws {

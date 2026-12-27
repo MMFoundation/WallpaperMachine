@@ -509,8 +509,16 @@ final class PlaylistStore {
     }
 
     /// Returns from a temporary Focus override without detaching a saved plan or
-    /// immediately advancing its rotation past the restored wallpaper.
+    /// immediately advancing its rotation past the restored wallpaper. A saved plan comes back as it is
+    /// saved: `playlist` may leave out wallpapers that are not installed now.
     func restore(_ playlist: DisplayPlaylist, on display: String, now: Date = Date()) {
+        var playlist = playlist
+        if let saved = playlist.planID.flatMap(plan(id:)) {
+            let isOff = playlist.mode == .off
+            playlist = saved.playlist
+            playlist.planID = saved.id
+            if isOff { playlist.mode = .off }
+        }
         revisions[display, default: 0] &+= 1
         playlists[display] = playlist
         recent[display] = nil
