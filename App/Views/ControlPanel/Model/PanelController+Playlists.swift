@@ -106,11 +106,12 @@ extension PanelController {
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
       guard let id = plan, playlists.plan(id: id) != nil else {
-        let changed = try edited(current, by: edit)
+        var changed = current
+        try apply(edit, to: &changed)
         playlists.update(display) { $0 = changed }
         return
       }
-      try changePlan(id) { $0 = try edited($0, by: edit) }
+      try changePlan(id) { try apply(edit, to: &$0) }
       // Choosing what a stopped display does starts it again.
       if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
     }
@@ -183,23 +184,18 @@ extension PanelController {
   {
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
-      // Starting what a stopped display last played starts that playlist, not a copy of it.
-      if let plan = linkedPlan(of: display), playlists.plan(id: plan)?.playlist.mode == .rotate,
-        order == nil || order == current.order,
-        source == .current(for: current, collectionExists: { collections.collection(id: $0) != nil })
-      {
-        guard hasPlayableWallpaper(try rotation(through: source, from: current)) else {
-          throw WallpaperActionError(message: L("None of these wallpapers can play on this Mac."))
-        }
-        try playlists.applyPlan(plan, to: display)
-        // A rotation that waits for the unlock or the end of a video has nothing due yet.
-        if playlists.nextChange[display] == nil { _ = playlists.skipHandler?(display) }
-        return
-      }
       var playlist = try rotation(through: source, from: current)
+      playlist.planID = nil
       if let order { playlist.order = order }
       guard hasPlayableWallpaper(playlist) else {
         throw WallpaperActionError(message: L("None of these wallpapers can play on this Mac."))
+      }
+      // Starting what a stopped display last played starts that playlist, not a copy of it.
+      if let saved = current.planID.flatMap(playlists.plan(id:)), saved.playlist == playlist {
+        try playlists.applyPlan(saved.id, to: display)
+        // A rotation that waits for the unlock or the end of a video has nothing due yet.
+        if playlists.nextChange[display] == nil { _ = playlists.skipHandler?(display) }
+        return
       }
       playlists.update(display) { $0 = playlist }
       // Already showing the only wallpaper it has is not a failure: the rotation is set either way.
@@ -265,7 +261,7 @@ extension PanelController {
   /// One change to a playlist, on every display that plays it.
   func editPlaylist(_ id: String, by edit: PlaylistEdit) async throws {
     try validate(edit)
-    try await run(.immediateQueued) { try changePlan(id) { $0 = try edited($0, by: edit) } }
+    try await run(.immediateQueued) { try changePlan(id) { try apply(edit, to: &$0) } }
   }
 
   /// Answers how many of them the playlist did not hold yet.
@@ -391,8 +387,7 @@ extension PanelController {
 
   /// The edit itself, inside the queue turn: the refusals that depend on the library and on the
   /// collections as they are when the turn comes.
-  private func edited(_ playlist: DisplayPlaylist, by edit: PlaylistEdit) throws -> DisplayPlaylist {
-    var playlist = playlist
+  private func apply(_ edit: PlaylistEdit, to playlist: inout DisplayPlaylist) throws {
     switch edit {
     case .mode(let mode): playlist.mode = mode
     case .source(let source):
@@ -432,7 +427,6 @@ extension PanelController {
       guard start.minutes != playlist.dayStart else { throw Self.sameStartTimes() }
       playlist.nightStart = start.minutes
     }
-    return playlist
   }
 
   private static func sameStartTimes() -> WallpaperActionError {
