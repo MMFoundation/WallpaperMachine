@@ -63,8 +63,9 @@ buttons: the eye shows or hides it on the desktop, and the trash removes it afte
 in place (**Cancel** or **Remove**) to guard against misclicks (removal can also be undone); the
 editor then moves to
 the next widget. A click picks the widget the inspector edits, and the selected row is
-highlighted. Dragging a row's handle onto another row puts it in that row's place; a drop made
-from an order that has changed since is refused. The row's context menu has **Show on the
+highlighted. Dragging a row, by its handle or anywhere else on it, moves it while the others make
+room, and holding it past the edge of the list scrolls; a drop made from an order that has changed
+since is refused. The row's context menu has **Show on the
 desktop** or **Hide on the desktop**, **Duplicate** (a copy just in front of it, a little lower on
 the display, opened in the editor), **Copy Style**, **Paste Style** (copies typography, italics,
 spacing, case, colours, fill, gradient, outline, glow, shadow and background plate without
