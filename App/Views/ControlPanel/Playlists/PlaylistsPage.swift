@@ -178,7 +178,7 @@ private struct PlaylistEditor: View {
     let rotates = playlist.mode != .dayNight
     return PlaylistRow(
       title: L("Type"),
-      note: rotates ? L("Moves through a set of wallpapers.") : L("Shows one wallpaper by day and another by night.")
+      note: L("Rotate through several wallpapers, or show one by day and another by night.")
     ) {
       DisplaysTitleMenu(
         selection: choice(playlist.mode, "mode") { .mode($0) },
