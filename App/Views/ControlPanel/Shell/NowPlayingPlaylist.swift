@@ -133,6 +133,13 @@ struct NowPlayingPlaylistDetails: View {
     return .all
   }
 
+  /// Whether Play has something to start. A day and night playlist needs no wallpaper to rotate through.
+  @MainActor
+  static func canStart(_ source: PlaylistSourceChoice, for state: PlaylistState, controller: PanelController) -> Bool {
+    let last = controller.playlistPlanRows.first { $0.id == state.playlist.planID }
+    return last?.playlist.mode == .dayNight || controller.canPlay(source)
+  }
+
   var body: some View {
     let display = controller.targetDisplayID
     let state = controller.playlistState(for: display)
@@ -140,7 +147,7 @@ struct NowPlayingPlaylistDetails: View {
     let startSource = Self.startSource(for: state, controller: controller)
     let canStart =
       !isDisabled && !controller.isBusy(PanelActionCoordinator.key("playlistPlay"))
-      && controller.canStartPlaylist(startSource, display: display)
+      && Self.canStart(startSource, for: state, controller: controller)
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
         Text("Playlist")

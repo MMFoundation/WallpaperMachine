@@ -498,10 +498,13 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     try await controller.applyPlaylistPlan(id, display: "primary")
     try await controller.editPlaylist(.mode(.off), display: "primary")
     for wallpaper in ["a", "b"] { panel.metadata.setExcludedFromRotation(true, for: wallpaper) }
+    func canStart() -> Bool {
+      NowPlayingPlaylistDetails.canStart(.all, for: controller.playlistState(for: "primary"), controller: controller)
+    }
     XCTAssertFalse(controller.canPlay(.all))
-    XCTAssertTrue(controller.canStartPlaylist(.all, display: "primary"))
+    XCTAssertTrue(canStart())
     try await controller.editPlaylist(id, by: .mode(.rotate))
-    XCTAssertFalse(controller.canStartPlaylist(.all, display: "primary"))
+    XCTAssertFalse(canStart())
   }
 
   func testPlayChangesTheWallpaperOfAPlaylistThatWaitsForTheUnlock() async throws {
