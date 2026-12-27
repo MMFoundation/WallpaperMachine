@@ -428,6 +428,8 @@ private struct PlaylistWallpapers: View {
   @Environment(\.panelTheme) private var theme
   @FocusState private var isFocused: Bool
   @State private var selectedID: String?
+  /// The wallpaper whose trash button was pressed and asks once more, as a widget's row does.
+  @State private var removingID: String?
   /// Where a dragged row would land: above the row of this number, or after the last one.
   @State private var gap: Int?
 
@@ -465,6 +467,7 @@ private struct PlaylistWallpapers: View {
       remove(selectedID)
       return .handled
     }
+    .onChange(of: selectedID) { removingID = nil }
     .accessibilityElement(children: .contain)
   }
 
@@ -479,6 +482,16 @@ private struct PlaylistWallpapers: View {
           .accessibilityHidden(true)
       }
       face(row).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityActions {
+          if isOrdered {
+            Button("Move up") { step(row.id, by: -1) }
+            Button("Move down") { step(row.id, by: 1) }
+          }
+        }
+        .accessibilityIdentifier("playlist-wallpaper-\(row.id)")
+      removal(row)
     }
     .padding(.horizontal, 12)
     .frame(height: Self.rowHeight)
@@ -492,20 +505,42 @@ private struct PlaylistWallpapers: View {
       if isOrdered {
         Button("Move up") { step(row.id, by: -1) }.disabled(stepped(row.id, by: -1) == nil)
         Button("Move down") { step(row.id, by: 1) }.disabled(stepped(row.id, by: 1) == nil)
-        Divider()
       }
-      Button("Remove") { remove(row.id) }
     }
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .accessibilityActions {
-      if isOrdered {
-        Button("Move up") { step(row.id, by: -1) }
-        Button("Move down") { step(row.id, by: 1) }
+    .accessibilityElement(children: .contain)
+  }
+
+  /// The trash button, and once pressed Cancel and Remove in its place.
+  @ViewBuilder
+  private func removal(_ row: LibraryRow) -> some View {
+    let label = L("Remove \(row.title) from playlist")
+    if removingID == row.id {
+      HStack(spacing: 6) {
+        Button("Cancel") { removingID = nil }
+          .accessibilityIdentifier("playlist-remove-cancel-\(row.id)")
+        Button("Remove", role: .destructive) {
+          removingID = nil
+          remove(row.id)
+        }
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityIdentifier("playlist-remove-confirm-\(row.id)")
       }
-      Button("Remove") { remove(row.id) }
+      .buttonStyle(.panelSecondary(size: .small))
+      .fixedSize()
+    } else {
+      Button {
+        removingID = row.id
+      } label: {
+        Image(systemName: "trash")
+          .font(.panel(.proportional(to: 26, ratio: 12 / 26, weight: .medium)))
+          .frame(width: 26, height: 26)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(DisplaysIconButtonStyle())
+      .help(L("Remove"))
+      .accessibilityLabel(Text(verbatim: label))
+      .accessibilityIdentifier("playlist-remove-\(row.id)")
     }
-    .accessibilityIdentifier("playlist-wallpaper-\(row.id)")
   }
 
   private func face(_ row: LibraryRow) -> some View {

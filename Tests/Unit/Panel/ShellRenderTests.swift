@@ -584,6 +584,45 @@ final class ShellRenderTests: PanelTestCase {
     }
   }
 
+  func testAPlaylistsWallpaperIsRemovedByItsTrashButtonOnlyOnceConfirmed() async throws {
+    try await withPanel { panel in
+      try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
+      let controller = panel.controller
+      let ids = controller.libraryRows.prefix(3).map(\.id)
+      let playlist = try await controller.createPlaylist(with: ids)
+      controller.playlistsPage.show(playlist)
+      let hosting = NSHostingView(
+        rootView: PlaylistsPage()
+          .environment(controller)
+          .environment(\.panelImages, controller.images)
+          .panelTheme(theme: controller.theme, locale: PanelLocale.shared))
+      let size = NSRect(x: 0, y: 0, width: 760, height: 900)
+      hosting.frame = size
+      let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = hosting
+      defer {
+        window.contentView = nil
+        window.close()
+      }
+      @MainActor func press(_ identifier: String) async throws {
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        let button = try XCTUnwrap(
+          AccessibilityElement.everything(in: hosting).first { $0.role == "AXButton" && $0.identifier == identifier },
+          identifier)
+        _ = button.object.perform(#selector(NSAccessibilityButton.accessibilityPerformPress))
+      }
+      @MainActor func listed() -> [String]? { panel.playlists.plan(id: playlist)?.playlist.wallpaperIDs }
+      try await press("playlist-remove-\(ids[1])")
+      try await press("playlist-remove-cancel-\(ids[1])")
+      try await press("playlist-remove-\(ids[1])")
+      XCTAssertEqual(listed(), ids, "asking removes nothing")
+      try await press("playlist-remove-confirm-\(ids[1])")
+      try await panel.waitUntil { listed() == [ids[0], ids[2]] }
+    }
+  }
+
   func testTheChooserAddsTheTickedWallpapersInTheOrderTheyWereTicked() async throws {
     try await withPanel { panel in
       try await ShellFixtures.seed(panel.store, bridge: panel.bridge)

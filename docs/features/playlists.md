@@ -23,8 +23,8 @@ yet. Clicking ticks them, and **Add** puts them at the end in the order they wer
 **Rename…** and **Delete…** are in the **…** menu beside the title and in a playlist's right-click menu.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
 Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one
-lands. **Move up**, **Move down** and **Remove** are in a wallpaper's right-click menu, and `Delete` removes
-the selected one. Shuffled playlists have no handles, because their order says nothing.
+lands. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button asks once more in
+place before removing it, and `Delete` removes the selected one. Shuffled playlists have no handles, because their order says nothing.
 
 Playing All wallpapers, Favorites or a collection from Installed needs no playlist.
 
