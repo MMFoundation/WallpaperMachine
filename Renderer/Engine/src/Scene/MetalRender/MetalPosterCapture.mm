@@ -44,8 +44,17 @@ struct MetalPosterCapture::State
     /// bump has nothing meaningful to deliver -- the surface it composed for is
     /// gone -- so it drops its result instead of calling back into a host that
     /// has moved on.
-    std::atomic<uint64_t> generation { 0 };
-    std::atomic<bool>     in_flight { false };
+    std::atomic<uint64_t> generation { 1 };
+    // Zero means idle. Only the completion of this generation may clear its slot. A separate
+    // generation check and store could clear a new capture if the surface changed in between.
+    std::atomic<uint64_t> in_flight { 0 };
+
+    void Land(uint64_t ticket)
+    {
+        if (in_flight.compare_exchange_strong(ticket, 0, std::memory_order_release)) {
+            in_flight.notify_all();
+        }
+    }
 };
 
 MetalPosterCapture::MetalPosterCapture() : state_(std::make_shared<State>()) {}
@@ -65,12 +74,20 @@ void MetalPosterCapture::configure(id<MTLDevice> device, WantsPoster wants, Post
 
 void MetalPosterCapture::invalidate()
 {
-    state_->generation.fetch_add(1, std::memory_order_acq_rel);
-    // Cleared here rather than left to the handler: a capture that is dropped
-    // must not leave the next request answered with `Busy` forever. The handler
-    // only clears the flag while its own generation is still current, so this
-    // can never release a flag a later capture has taken.
-    state_->in_flight.store(false, std::memory_order_release);
+    // A dropped capture must not leave the next request answered with `Busy` forever.
+    const auto previous = state_->generation.fetch_add(1, std::memory_order_acq_rel);
+    state_->Land(previous);
+}
+
+bool MetalPosterCapture::inFlight() const
+{
+    return state_->in_flight.load(std::memory_order_acquire) != 0;
+}
+
+void MetalPosterCapture::waitUntilDelivered() const
+{
+    const auto ticket = state_->in_flight.load(std::memory_order_acquire);
+    if (ticket != 0) state_->in_flight.wait(ticket, std::memory_order_acquire);
 }
 
 MetalPosterCapture::Outcome MetalPosterCapture::fail(std::string message)
@@ -95,7 +112,7 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
     // takes the pending request and arms its retry backoff. Answering `Busy`
     // without consuming the request is what bounds concurrent captures to one
     // and lets the next call serve whatever the host still wants.
-    if (state_->in_flight.load(std::memory_order_acquire)) return Outcome::Busy;
+    if (inFlight()) return Outcome::Busy;
 
     if (width == 0 || height == 0) {
         return fail("poster size " + std::to_string(width) + "x" + std::to_string(height) +
@@ -115,7 +132,7 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
     if (! wants_()) return Outcome::NotRequested;
 
     const uint64_t generation = state_->generation.load(std::memory_order_acquire);
-    state_->in_flight.store(true, std::memory_order_release);
+    state_->in_flight.store(generation, std::memory_order_release);
 
     // Allocated per request and released when the handler's block is destroyed:
     // a full-screen texture kept alive between posters would cost the wallpaper
@@ -134,13 +151,13 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
 
     id<MTLTexture> texture = [device_ newTextureWithDescriptor:descriptor];
     if (texture == nil) {
-        state_->in_flight.store(false, std::memory_order_release);
+        state_->Land(generation);
         return fail("poster texture could not be allocated");
     }
 
     if (! encode || ! encode(command, texture)) {
         texture = nil;
-        state_->in_flight.store(false, std::memory_order_release);
+        state_->Land(generation);
         return fail("the final composition could not be encoded into the poster texture");
     }
 
@@ -155,9 +172,7 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
         // Metal-owned thread, possibly after the renderer is gone. Only `state`
         // and the texture are touched, and both are kept alive by this block.
         if (completed.status != MTLCommandBufferStatusCompleted) {
-            if (state->generation.load(std::memory_order_acquire) == generation) {
-                state->in_flight.store(false, std::memory_order_release);
-            }
+            state->Land(generation);
             return;
         }
         if (state->generation.load(std::memory_order_acquire) != generation) return;
@@ -210,9 +225,7 @@ MetalPosterCapture::Outcome MetalPosterCapture::encodeIfRequested(id<MTLCommandB
         // the frame that was presented.
         if (ready) ready(std::span<const uint8_t>(pixels.data, pixels.size), width, height,
                          IsBGRA(format));
-        if (state->generation.load(std::memory_order_acquire) == generation) {
-            state->in_flight.store(false, std::memory_order_release);
-        }
+        state->Land(generation);
     }];
 
     return Outcome::Encoded;

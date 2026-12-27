@@ -348,11 +348,17 @@ final class WorkshopSourceTests: XCTestCase {
     now.addTimeInterval(86_401)
     await follows.refresh(ifDue: true)?.value
     XCTAssertEqual(follows.entries.map(\.unread), [true, true])
+    XCTAssertEqual(follows.entries.first?.additions, ["3"])
+    XCTAssertNil(follows.entries.last?.additions, "a reorder is not a new wallpaper")
+    XCTAssertEqual(follows.entries.last?.updateTitle, L("Updated"))
+    XCTAssertEqual(follows.updateSummary, "\(L("Author")) · Artist · \(L("1 new item")) · \(L("and \(1) more"))")
     let reopened = WorkshopFollows(defaults: defaults, service: fixture.service)
     XCTAssertTrue(reopened.hasUpdates)
-    reopened.markRead(author)
+    XCTAssertEqual(reopened.markRead(author), ["3"])
     await reopened.refresh(ifDue: false)?.value
     XCTAssertEqual(reopened.entries.map(\.unread), [false, true])
+    XCTAssertEqual(reopened.updatesFirst.map(\.name), ["Library", "Artist"])
+    XCTAssertEqual(reopened.updateSummary, "\(L("Collection")) · Library · \(L("Updated"))")
     fixture.collection = Data("bad response".utf8)
     await reopened.refresh(ifDue: false)?.value
     XCTAssertEqual(reopened.failed.count, 1)
@@ -360,8 +366,136 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertNil(reopened.refresh(ifDue: true))
     reopened.toggle(collection, name: "Renamed")
     XCTAssertFalse(reopened.hasUpdates)
+    XCTAssertNil(reopened.updateSummary)
     XCTAssertFalse(reopened.contains(collection))
     XCTAssertTrue(fixture.cookies.compactMap { $0 }.isEmpty)
+  }
+
+  func testRepeatedChecksKeepOnlyDistinctAdditionsThatAreStillAvailable() async throws {
+    let follows = fixture.store.follows
+    let author = WorkshopSource.creator(id: Self.author, name: "Artist")
+    let collection = WorkshopSource.collection(id: "42", title: "Artist")
+    fixture.profiles[Self.author] = profileHTML(ids: ["1"], name: "Artist", total: "1")
+    fixture.collection = collectionJSON(children: [("1", 0)])
+    await follows.toggle(collection, name: nil)?.value
+    await follows.toggle(author, name: nil)?.value
+    XCTAssertNil(follows.updateSummary)
+    fixture.profiles[Self.author] = profileHTML(ids: ["1", "2"], name: "Artist", total: "2")
+    fixture.collection = collectionJSON(children: [("1", 0), ("2", 1), ("2", 2)])
+    await follows.refresh(ifDue: false)?.value
+    XCTAssertEqual(follows.entries.map { $0.additions?.count }, [1, 1])
+    fixture.profiles[Self.author] = profileHTML(ids: ["3", "2"], name: "Artist", total: "2")
+    fixture.collection = collectionJSON(children: [("3", 0), ("2", 1)])
+    await follows.refresh(ifDue: false)?.value
+    await follows.refresh(ifDue: false)?.value
+    XCTAssertEqual(follows.entries.map(\.updateTitle), [L("\(2) new items"), L("\(2) new items")])
+    XCTAssertNotEqual(follows.entries[0].panelDescription, follows.entries[1].panelDescription)
+    fixture.collection = Data("unavailable".utf8)
+    fixture.profiles[Self.author] = profileHTML(ids: ["2"], name: "Artist", total: "1")
+    await follows.refresh(ifDue: false)?.value
+    XCTAssertEqual(follows.entries.first?.additions, ["2", "3"], "a failed check keeps the last update")
+    XCTAssertEqual(follows.entries.last?.additions, ["2"])
+    fixture.collection = collectionJSON(children: [("1", 0)])
+    fixture.profiles[Self.author] = profileHTML(ids: ["1"], name: "Artist", total: "1")
+    await follows.refresh(ifDue: false)?.value
+    XCTAssertEqual(follows.entries.first?.additions, ["1"])
+    XCTAssertEqual(follows.entries.last?.additions, ["1"])
+    XCTAssertEqual(fixture.detailsRequests, 0, "follow checks do not fetch wallpaper details")
+  }
+
+  func testLegacyUnreadFollowNamesTheSourceWithoutInventingAnAdditionCount() throws {
+    let defaults = try TemporaryDefaults.make(for: self).defaults
+    let saved = """
+      [{"kind":"collection","itemID":"42","name":"Night","id":"\(UUID().uuidString)","members":["1"],"unread":true}]
+      """
+    defaults.set(Data(saved.utf8), forKey: "WallpaperMachine.workshopFollows")
+    let follows = WorkshopFollows(defaults: defaults, service: fixture.service)
+    XCTAssertEqual(follows.updateSummary, "\(L("Collection")) · Night · \(L("Updated"))")
+    follows.markRead(.collection(id: "42", title: "Renamed"))
+    XCTAssertFalse(follows.hasUpdates)
+    XCTAssertEqual(follows.entries.count, 1)
+  }
+
+  func testCachedBackDoesNotDismissAnUpdateThatArrivedAfterThePageWasRead() async throws {
+    let store = fixture.store
+    let author = WorkshopSource.creator(id: Self.author, name: "Artist")
+    fixture.profiles[Self.author] = profileHTML(ids: ["1"], name: "Artist", total: "1")
+    fixture.collection = collectionJSON(children: [("1", 0)])
+    fixture.details = ["1": detailsRow("1", tags: ["Scene", "Everyone"])]
+    await store.follows.toggle(author, name: nil)?.value
+    store.open(author)
+    try await finished(store)
+    store.open(.collection(id: "42", title: "Night"))
+    try await finished(store)
+    fixture.profiles[Self.author] = profileHTML(ids: ["1", "2"], name: "Artist", total: "2")
+    await store.follows.refresh(ifDue: false)?.value
+    store.back()
+    XCTAssertEqual(store.items.map(\.id), ["1"])
+    XCTAssertTrue(store.follows.hasUpdates)
+    XCTAssertTrue(store.newFollowedItemIDs.isEmpty)
+    fixture.profiles[Self.author] = profileHTML(ids: ["1"], name: "Artist", total: "1")
+    await store.follows.refresh(ifDue: false)?.value
+    XCTAssertFalse(store.follows.hasUpdates, "the only new upload was withdrawn")
+  }
+
+  func testFollowingIsLocalAndOnlyOpeningTheChangedSourceAcknowledgesItsUpdates() async throws {
+    let store = fixture.store
+    let collection = WorkshopSource.collection(id: "42", title: "Night")
+    let author = WorkshopSource.creator(id: Self.author, name: "Artist")
+    fixture.profiles[Self.author] = profileHTML(ids: ["1"], name: "Artist", total: "1")
+    fixture.collection = collectionJSON(children: [("1", 0)])
+    await store.follows.toggle(collection, name: nil)?.value
+    await store.follows.toggle(author, name: nil)?.value
+    fixture.profiles[Self.author] = profileHTML(ids: ["1", "2"], name: "Artist", total: "2")
+    let children = (1...31).map { (String($0), $0) }
+    let response = collectionJSON(children: children)
+    fixture.collection = response
+    fixture.details = Dictionary(uniqueKeysWithValues: children.map { ($0.0, detailsRow($0.0, tags: ["Scene", "Everyone"])) })
+    await store.follows.refresh(ifDue: false)?.value
+    let before = fixture.cookies.count
+    let collections = fixture.collectionRequests
+    store.open(.following)
+    XCTAssertTrue(store.hasLoaded)
+    XCTAssertFalse(store.isLoading)
+    XCTAssertEqual(store.committedQuery?.source, .following)
+    XCTAssertEqual(store.follows.entries.map(\.unread), [true, true])
+    XCTAssertEqual(fixture.cookies.count, before)
+    XCTAssertEqual(fixture.collectionRequests, collections)
+    XCTAssertEqual(fixture.detailsRequests, 0)
+    fixture.collection = Data("offline".utf8)
+    store.open(collection)
+    try await finished(store)
+    XCTAssertNotNil(store.errorMessage)
+    XCTAssertEqual(store.follows.entries.map(\.unread), [true, true])
+    fixture.collection = response
+    store.retrySearch()
+    try await finished(store)
+    XCTAssertEqual(store.follows.entries.map(\.unread), [false, true])
+    XCTAssertNil(store.follows.entries.first?.additions)
+    XCTAssertFalse(store.newFollowedItemIDs.contains("1"))
+    XCTAssertTrue(store.newFollowedItemIDs.contains("2"))
+    store.tags = ["Scene"]
+    store.search()
+    try await finished(store)
+    XCTAssertTrue(store.newFollowedItemIDs.contains("2"), "changing filters keeps the marks")
+    store.loadPage(2)
+    try await finished(store)
+    XCTAssertEqual(store.items.map(\.id), ["31"])
+    XCTAssertTrue(store.newFollowedItemIDs.contains("31"))
+    store.back()
+    XCTAssertEqual(store.source, .following)
+    XCTAssertTrue(store.newFollowedItemIDs.isEmpty)
+    XCTAssertTrue(store.follows.hasUpdates)
+    store.open(author)
+    try await finished(store)
+    XCTAssertEqual(store.newFollowedItemIDs, ["2"])
+    XCTAssertFalse(store.follows.hasUpdates)
+    store.back()
+    store.unload()
+    store.loadIfNeeded()
+    XCTAssertEqual(store.committedQuery?.source, .following)
+    XCTAssertTrue(store.newFollowedItemIDs.isEmpty)
+    XCTAssertTrue(store.sourceHistory.isEmpty)
   }
 
   func testAnAuthorsPageIsTitledWithTheirNameAndTheirItemsCarryIt() async throws {

@@ -207,7 +207,8 @@ final class SettingsBRenderTests: SettingsBTestCase {
         AccessibilityElement.everything(in: host.hosting.view).first {
           $0.role == "AXTextField" && $0.label == "Scale factor for LG UltraFine 5K (2)"
         }, "the numeric scale factor field is drawn beside the slider")
-      XCTAssertEqual(field.value, "1.25", "the >1.0 zoom-in factor is preserved without clamping")
+      let factor = 1.25.formatted(.number.locale(PanelLocale.shared.locale))
+      XCTAssertEqual(field.value, factor, "the >1.0 zoom-in factor is preserved without clamping")
       try await assertFits(host, at: NSSize(width: 760, height: 560), "displays scale >1.0 narrow")
       host.close()
     }

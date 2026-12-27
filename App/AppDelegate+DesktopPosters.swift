@@ -21,11 +21,45 @@ extension AppDelegate {
         case surfacesChanged
     }
 
+    /// Handles a host surface notification (`nativeVideo`, `stillSpan`, or `webHost`): refreshes
+    /// presentation policy, settling observers, window auditing, and Space pinning, then forwards
+    /// `trigger` to desktop poster sync unless an animated lock screen claims the desktop.
+    func hostSurfacesDidChange(
+        lockScreen: LockScreenWallpaperService?,
+        trigger: DesktopPosterTrigger = .surfacesChanged
+    ) {
+        guard !shutdownInProgress else { return }
+        presentationPolicy?.evaluate()
+        observeWallpaperSettling()
+        windowAuditor?.windowsMayHaveChanged()
+        spacePinning?.update()
+        requestDesktopPosterSync(trigger, lockScreen: lockScreen)
+    }
+
+    /// A cancelled lock-screen request may never acquire or hand back the desktop. Reconcile
+    /// the current windows once it gives up, including any web page that painted while waiting.
+    func requestDesktopPosterSync(_ trigger: DesktopPosterTrigger, lockScreen: LockScreenWallpaperService?) {
+        if let lockScreen, lockScreen.claimsDesktopPicture {
+            deferDesktopPosterSync(for: lockScreen)
+            return
+        }
+        do { try startDesktopWallpaperSync(trigger) } catch {
+            lastError = error
+            AppLog.error("Desktop poster sync could not be restarted: \(error.localizedDescription)")
+        }
+    }
+
+    func deferDesktopPosterSync(for lockScreen: LockScreenWallpaperService) {
+        lockScreen.deferDesktopRefresh { [weak self] in
+            self?.requestDesktopPosterSync(.refresh, lockScreen: nil)
+        }
+    }
+
     /// A sync that starts takes every poster. A running one does what `trigger` asks.
     func startDesktopWallpaperSync(_ trigger: DesktopPosterTrigger = .refresh) throws {
         guard !shutdownInProgress else { return }
         // Every start comes through here, so with the switch off no poster can be written.
-        guard PlaybackPreferences.shared.writesDesktopPicture else { return }
+        guard desktopPicturePreferences.writesDesktopPicture else { return }
         // A restore the switch started still owns the journal and the posters folder, and its
         // sync is suspended: a second sync would write posters the restore then overwrites.
         // The restore re-runs this through `applyDesktopPicturePreference` when it ends.
@@ -46,11 +80,11 @@ extension AppDelegate {
             }
             return
         }
-        let sync = try DesktopWallpaperSync(folder: ClientPaths.desktopPostersURL,
+        guard let sync = try DesktopWallpaperSync(folder: ClientPaths.desktopPostersURL,
             scope: { [weak self] display in self?.desktopPosterScope(display) ?? .all },
             retainedDisplays: { [weak self] in self?.retainedSpacePosterDisplays() ?? [] },
             beforeDesktopChange: { [weak self] in self?.desktopSpaces?.refresh() },
-            excludedWindows: { [weak self] in self?.keptWallpaperWindows() ?? [] })
+            excludedWindows: { [weak self] in self?.keptWallpaperWindows() ?? [] }) else { return }
         desktopWallpaperSync = sync
         sync.canCapture = { [weak self] surface in
             guard let policy = self?.presentationPolicy else { return true }
@@ -74,7 +108,7 @@ extension AppDelegate {
             self?.wallpaperStills.keepDesktopPoster(poster, of: wallpaperID)
         }
         sync.posterLook = { [weak self] surface in self?.desktopPosterLook(surface) }
-        sync.refreshesPeriodically = PlaybackPreferences.shared.refreshesDesktopPicturePeriodically
+        sync.refreshesPeriodically = desktopPicturePreferences.refreshesDesktopPicturePeriodically
         sync.start()
         sync.snapshotApplied(desktopPosterLayout())
     }
@@ -90,7 +124,7 @@ extension AppDelegate {
         defer { spacePinning?.update() }
         guard store != nil, !shutdownInProgress, !shutdownComplete, restoringDesktopPicture == nil,
               store?.lockScreenWallpaper?.claimsDesktopPicture != true else { return }
-        if PlaybackPreferences.shared.writesDesktopPicture {
+        if desktopPicturePreferences.writesDesktopPicture {
             desktopPictureRestoreSettled = false
             // Another preference changing must not take every poster again.
             if desktopWallpaperSync?.isSuspended == false { return }
@@ -106,7 +140,10 @@ extension AppDelegate {
         if let running = desktopWallpaperSync {
             sync = running
         } else if DesktopWallpaperLedger.needsRecovery(in: folder, afterNativeRecovery: afterNativeRecovery) {
-            do { sync = try DesktopWallpaperSync(folder: folder) } catch {
+            do {
+                guard let recovery = try DesktopWallpaperSync(folder: folder) else { return }
+                sync = recovery
+            } catch {
                 lastError = error
                 AppLog.error("Desktop picture could not be restored: \(error.localizedDescription)")
                 return
@@ -143,7 +180,7 @@ extension AppDelegate {
 
     func refreshPlaylistPicturePolicy() {
         let next = PlaylistStore.shared.heldPictureDisplays(
-            writesPlaylistPictures: PlaybackPreferences.shared.writesPlaylistPictures)
+            writesPlaylistPictures: desktopPicturePreferences.writesPlaylistPictures)
         guard next != heldPictureDisplays else { return }
         heldPictureDisplays = next
         if desktopWallpaperSync != nil { schedulePosterRefresh() }

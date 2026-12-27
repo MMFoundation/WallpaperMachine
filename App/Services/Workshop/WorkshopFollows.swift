@@ -14,6 +14,9 @@ final class WorkshopFollows {
     fileprivate var members: [String]?
     fileprivate var checkedAt: Date?
     fileprivate(set) var unread = false
+    /// Absent from older saves. Reordering or removing a collection member also sets
+    /// unread, but must never be reported as a new item.
+    fileprivate(set) var additions: Set<String>?
 
     var source: WorkshopSource {
       switch kind {
@@ -41,6 +44,27 @@ final class WorkshopFollows {
     func matches(_ source: WorkshopSource) -> Bool {
       itemID == source.id && self.source.key == source.key
     }
+
+    fileprivate mutating func record(_ current: [String], at date: Date) {
+      checkedAt = date
+      guard let before = members else {
+        members = current
+        return
+      }
+      guard current != before else { return }
+      let ids = Set(current)
+      // A second check before the person visits must keep earlier additions that
+      // are still available, without counting duplicates or withdrawn items.
+      var pending = ids.subtracting(before)
+      if let additions { pending.formUnion(additions.intersection(ids)) }
+      if kind == .collection || !pending.isEmpty {
+        unread = true
+      } else if additions != nil {
+        unread = false
+      }
+      additions = pending.isEmpty ? nil : pending
+      members = current
+    }
   }
 
   private static let key = "WallpaperMachine.workshopFollows"
@@ -51,6 +75,13 @@ final class WorkshopFollows {
   private(set) var checking = Set<UUID>()
   private(set) var failed = Set<UUID>()
   var hasUpdates: Bool { entries.contains(where: \.unread) }
+
+  /// Keep the saved order within each group. A new check moves an updated source
+  /// to the top without changing the order the person followed them in.
+  var updatesFirst: [Entry] {
+    guard hasUpdates else { return entries }
+    return entries.filter(\.unread) + entries.filter { !$0.unread }
+  }
 
   init(defaults: UserDefaults, service: WorkshopService, now: @escaping @MainActor () -> Date = Date.init) {
     self.defaults = defaults
@@ -79,10 +110,15 @@ final class WorkshopFollows {
     return check([entry.id])
   }
 
-  func markRead(_ source: WorkshopSource) {
-    guard let index = entries.firstIndex(where: { $0.matches(source) && $0.unread }) else { return }
+  /// Hand the additions to the source that opened so it can identify them on its tiles.
+  @discardableResult
+  func markRead(_ source: WorkshopSource) -> Set<String>? {
+    guard let index = entries.firstIndex(where: { $0.matches(source) && $0.unread }) else { return nil }
+    let additions = entries[index].additions
     entries[index].unread = false
+    entries[index].additions = nil
     save()
+    return additions
   }
 
   @discardableResult
@@ -114,12 +150,7 @@ final class WorkshopFollows {
       try Task.checkCancellation()
       // Removing and re-adding the same author or collection starts a new baseline.
       guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
-      if let before = entries[index].members {
-        let changed = entry.kind == .collection ? members != before : !Set(members).isSubset(of: before)
-        if changed { entries[index].unread = true }
-      }
-      entries[index].members = members
-      entries[index].checkedAt = now()
+      entries[index].record(members, at: now())
       failed.remove(id)
       save()
     } catch {

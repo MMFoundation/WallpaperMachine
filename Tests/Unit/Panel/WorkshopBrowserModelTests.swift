@@ -39,6 +39,46 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
 
   // MARK: Typing, pasting and Return
 
+  func testFollowingTabIsLocalAndKeepsTheFilterAndInspectorChoicesForTheNextList() async throws {
+    let panel = try makePanel()
+    try await open(panel)
+    let controller = panel.controller
+    let shell = controller.shell
+    let model = controller.workshopBrowser
+    shell.setFiltersShown(true)
+    XCTAssertTrue(shell.areFiltersShown)
+    panel.workshop.selectedItem = panel.workshop.items.first
+    let requests = WorkshopBrowseProtocol.requests
+    let sleeper = ManualSleeper()
+    model.sleep = sleeper.closure
+    model.edit(text: "pending")
+    await sleeper.waitUntilPending(1)
+    model.open(.following)
+    try await waitFor { panel.workshop.source == .following }
+    XCTAssertFalse(model.hasPendingSearch)
+    XCTAssertEqual(controller.workshopTitleSubtitle, L("Following"))
+    XCTAssertFalse(shell.hasInspector)
+    XCTAssertFalse(shell.areFiltersShown)
+    XCTAssertFalse(shell.canToggleFilters)
+    XCTAssertNil(controller.workshopSelectedItem)
+    XCTAssertTrue(panel.workshop.items.isEmpty)
+    XCTAssertTrue(panel.workshop.hasLoaded)
+    XCTAssertFalse(panel.workshop.isLoading)
+    XCTAssertFalse(controller.workshopBrowse.source.isSearchable)
+    XCTAssertFalse(controller.workshopBrowse.source.isSortable)
+    XCTAssertEqual(WorkshopBrowseProtocol.requests, requests)
+    let collection = WorkshopSource.collection(id: "42", title: "Garden")
+    await panel.workshop.follows.toggle(collection, name: nil)?.value
+    let entry = try XCTUnwrap(panel.workshop.follows.entries.first)
+    model.openFollowed(entry)
+    try await waitFor { panel.workshop.source == collection && !panel.workshop.isLoading }
+    XCTAssertTrue(shell.hasInspector)
+    XCTAssertTrue(shell.areFiltersShown)
+    await model.goBack().value
+    XCTAssertEqual(controller.workshopBrowse.source.list, .following)
+    XCTAssertNil(controller.workshopBrowse.errorMessage, "the previous offline collection does not leak into Following")
+  }
+
   func testTypingSearchesAfterThePauseAndTheNewestEditWins() async throws {
     let panel = try makePanel()
     let model = panel.controller.workshopBrowser

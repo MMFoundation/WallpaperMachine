@@ -48,6 +48,15 @@ final class WallpaperCollectionStore {
         return collection
     }
 
+    /// A sync plan has already resolved local IDs for collection-backed playlists. Publish one
+    /// complete list so observers never see an empty store while matching records are replaced.
+    func importCollections(_ records: [WallpaperCollection], replacing: Bool) throws {
+        let imported = try records.map {
+            WallpaperCollection(id: $0.id, name: try Self.validatedName($0.name), wallpaperIDs: Self.unique($0.wallpaperIDs))
+        }
+        try commit(replacing ? imported : collections + imported)
+    }
+
     func rename(_ id: String, name: String) throws {
         var updated = collections
         guard let index = updated.firstIndex(where: { $0.id == id }) else { throw LibraryOrganizationError.missingCollection }

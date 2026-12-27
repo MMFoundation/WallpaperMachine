@@ -32,6 +32,7 @@ public:
     bool prime(std::string* error) override;
     bool syncPlayback(const VideoPlaybackState& state, std::string* error) override;
     bool refreshFrame(std::string* error) override;
+    bool waitForClock(std::chrono::milliseconds limit) override;
     [[nodiscard]] VideoTextureFrame currentFrame() const override;
     [[nodiscard]] bool retainCurrentFrame(VideoTextureFrame* out) const override;
     [[nodiscard]] double durationSeconds() const override;
@@ -69,6 +70,7 @@ private:
         /// How far behind the clock the last seek that landed left its first frame:
         /// the clip's time that passed while it was being fetched.
         double   landing_lag { 0.0 };
+        uint64_t first_generation { 0 }; ///< first frame that can belong to this seek
         uint64_t epoch { 0 };           ///< identity of the latest request; decoded frames carry it
         uint64_t requests { 0 };        ///< requests made, counted when made
 
@@ -104,10 +106,19 @@ private:
     [[nodiscard]] bool seekInFlightCoversLocked(double desired_absolute_seconds, double backward_slack,
                                                 double forward_slack) const;
     [[nodiscard]] bool displayFrameCoversDesiredLocked(double desired_absolute_seconds) const;
+    /// Whether the next refresh replaces the frame on display with the first pending one.
+    [[nodiscard]] bool nextFrameIsDueLocked(double desired_absolute_seconds) const;
+    /// Whether the frame on display is the one for the clock and none that follows it has fallen
+    /// due, whether that one is here already or still to be decoded. A seek lands on the frame
+    /// that ends at the clock when the clock stands on a frame's first moment.
+    [[nodiscard]] bool displayFrameIsLastDueLocked(double desired_absolute_seconds) const;
+    /// Whether no further frame will come: the source stopped or failed.
+    [[nodiscard]] bool endedLocked() const;
     bool promoteNextFrameLocked();
     bool seekBackendToAbsolute(double absolute_seconds, std::string* error);
-    DecodeOutcome decodeNextFrame(double minimum_absolute_seconds, DecodedFrameSlot* out, std::string* error);
-    void queueDecodedFrame(DecodedFrameSlot frame_slot, uint64_t seek_ticket);
+    DecodeOutcome decodeNextFrame(double fallback, DecodedFrameSlot* out, std::string* error);
+    DecodeOutcome decodeAndQueue(double target, uint64_t ticket, bool seeking, std::string* error);
+    void queueDecodedFrame(DecodedFrameSlot frame_slot, uint64_t seek_ticket, DecodedFrameSlot* preceding = nullptr);
     void fail(std::string error);
     [[nodiscard]] bool stopRequested() const;
     void decodeLoop();

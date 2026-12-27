@@ -127,6 +127,7 @@ enum WorkshopSummary: Equatable {
     source: WorkshopSource, isLoading: Bool, isSignedIn: Bool, hasLoaded: Bool, totalCount: Int,
     isLookup: Bool, isDegraded: Bool, hasPartialResults: Bool = false
   ) -> WorkshopSummary {
+    if source == .following { return .idle }
     if isLoading { return .searching }
     if source == .subscriptions, isSignedIn {
       return .subscriptions(count: hasLoaded ? totalCount : nil)
@@ -252,6 +253,7 @@ extension WorkshopList {
     case .collections: L("Collections")
     case .subscriptions: L("Your subscriptions")
     case .favorites: L("Your favorites")
+    case .following: L("Following")
     }
   }
 
@@ -261,6 +263,7 @@ extension WorkshopList {
     case .collections: "square.stack"
     case .subscriptions: "bookmark"
     case .favorites: "heart"
+    case .following: "star"
     }
   }
 }

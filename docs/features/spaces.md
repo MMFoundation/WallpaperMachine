@@ -87,8 +87,8 @@ all prepared scenes, even before the host finishes updating that plan.
 A paused scene's frame clock is stopped, a clip is paused and a page is suspended and taken out
 of the window tree, as for any paused wallpaper, so a kept wallpaper costs no CPU, GPU or power;
 a web page that ignores the pause may still run timers under WebKit's inactive scheduling. The
-cost is memory: everything the wallpaper loaded stays loaded, a few hundred megabytes for a scene
-([measured footprints](performance.md#2d-scene-resolution)), so a display holds at most one
+cost is memory: a scene holds [what a paused scene keeps](scene-rendering.md#what-a-paused-scene-keeps),
+about 80 to 200 MB at 5120×2880, so a display holds at most one
 loaded wallpaper for each different wallpaper its desktops are chosen for. After relaunch the
 current desktop loads normally and the others are prepared in the background. A scene's first-frame
 callback pauses only the prepared instance; a switch that promotes it first keeps it running.

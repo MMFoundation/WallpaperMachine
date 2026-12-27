@@ -246,6 +246,33 @@ final class PanelGeneralSettingsTests: PanelTestCase {
     }
   }
 
+  func testLockScreenBlocksStackedAutomationStatusOnlyWhilePerDesktopChoicesAreEnabled() async throws {
+    let spaces = WallpaperSpaceMonitor(provider: {
+      ["1": .init(displayUUID: "screen", spaces: [.init(id: "a", number: 1)], current: "a")]
+    })
+    spaces.refresh()
+    defer { spaces.stop() }
+    try await withPanel(spaces: spaces) { panel in
+      panel.configureDisplays()
+      panel.store.settingsSnapshot.displays[0].title = "Main (1 - Primary)"
+      let controller = panel.controller
+      try await controller.setAutomationMode(.schedule)
+      try await controller.setDesktopWallpapers(true)
+      XCTAssertEqual(NowPlayingAutomation(controller: controller)?.shortTitle, L("Time schedule"))
+
+      panel.store.lockScreenWallpaper = try await lockScreen(requested: true)
+      XCTAssertNil(NowPlayingAutomation(controller: controller))
+      try await controller.setAutomationRuleMode(.appearance)
+      XCTAssertNil(NowPlayingAutomation(controller: controller))
+
+      panel.automations.setStatus(on: "primary", next: nil, focused: true)
+      XCTAssertEqual(NowPlayingAutomation(controller: controller)?.shortTitle, L("Focus"))
+      panel.automations.setStatus(on: "primary", next: nil, focused: false)
+      try await controller.setDesktopWallpapers(false)
+      XCTAssertEqual(NowPlayingAutomation(controller: controller)?.shortTitle, L("Follow system appearance"))
+    }
+  }
+
   /// The animated lock screen shows one wallpaper per display, so it is refused while a display's
   /// automatic wallpaper follows the desktop Space.
   func testTheLockScreenIsRefusedWhileADisplayFollowsDesktopSpaces() async throws {

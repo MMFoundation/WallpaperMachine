@@ -12,15 +12,23 @@ sign-in](#signing-in-with-a-qr-code), which downloads without SteamCMD.
 
 ## Follow authors and collections
 
-Open an author or collection in Discover and select the star next to its name. The star
-menu above the grid lists saved sources. A bell marks an author with new public uploads
-or a collection whose members or order changed. Open the entry to clear its alert.
-The initial check establishes a baseline. A failed check keeps the previous result.
+Open an author or collection in Discover and select the star next to its name. The
+**Following** tab lists saved authors and collections even when offline. Use the
+star on a row to unfollow that source. The star menu above the grid also opens
+saved sources directly.
 
-These bookmarks and alerts stay on this Mac. They use public listings and the existing
-daily Workshop update schedule. The menu also offers a manual check. The collection's
-download button queues missing items through the regular download dialog. Following
-a source never subscribes or downloads on its own.
+The first check establishes a baseline. A notice above the grid names a source
+with changes. Select the notice to see all updated sources first in **Following**.
+Each row shows how many items were added since your last visit. A collection
+whose items were removed or reordered shows **Updated**. Opening a source clears
+its alert once the first page loads. A sparkle marks newly added items in the
+grid. A failed check keeps the previous result.
+
+Bookmarks and alerts stay on this Mac. Checks use public listings on the existing
+daily Workshop update schedule. Select **Check for updates** in **Following** or
+the star menu to check manually. Following a source never subscribes or downloads
+on its own. The collection's download button queues missing items through the
+regular download dialog.
 
 ## Discover
 
@@ -274,12 +282,12 @@ cache.
 
 ## Collections, authors and subscriptions
 
-A segmented control leading Discover's header chooses what it lists: **Wallpapers**
-(the browse page above), **Collections**, **Your subscriptions** or **Your favorites**. In the narrowest
-column it becomes one menu; the arrow keys move between the segments, and Space or
-Return chooses one. An author's wallpapers and a
-collection's items are opened from a tile instead: no segment is current, and a
-back button appears beside the name of the author or collection. Back returns to the
+A segmented control in Discover's header offers **Wallpapers** (the browse page
+above), **Collections**, **Your subscriptions**, **Your favorites** and
+[**Following**](#follow-authors-and-collections). In the narrowest column it
+becomes one menu. The arrow keys move between the segments, and Space or Return
+chooses one. Opening an author or collection from a tile or a saved source clears
+the active segment and shows a back button beside the name. Back returns to the
 list they were opened from as it was left (`WorkshopStore.open`, `back` and
 `sourceHistory`): its tiles, page, search, sort and filters, the selected tile and the
 grid's scroll position come back at once, from the pages it read before, without
@@ -298,8 +306,10 @@ list that failed.
 
 Steam searches and sorts Wallpapers and Collections. An [author's wallpapers](#authors)
 can be searched locally in their original order. The other lists have no search field;
-Your favorites has an order menu of its own ([favorites](#favorites)). The filters apply everywhere: Steam applies them to the two lists,
-and `WorkshopService.matching` applies the same rules to the other sources'
+Your favorites has an order menu of its own ([favorites](#favorites)). Following
+hides the tile filters and wallpaper inspector until you open a source.
+Steam applies filters to Wallpapers and Collections.
+`WorkshopService.matching` applies the same rules to the other sources'
 pages, which can therefore show fewer than 30 tiles, or none while Steam's count
 says more exist; such a page says the filters hide everything on it and offers
 the next page, even when filters differ from their defaults. A personal list whose
@@ -999,8 +1009,8 @@ resources needed") is a choice between two full-width buttons, each carrying its
 title and the one fact that decides it: **Download from Steam** (needs a Steam
 account that owns Wallpaper Engine and several gigabytes free while downloading)
 and **Use an existing installation** (choose its folder, nothing downloads), with
-**Not now** beneath. Steam downloads the full Windows build into temporary
-storage — hence the space — and only the shared resources are kept afterwards. No
+**Not now** beneath. SteamCMD stages Wallpaper Engine's Windows content depot into temporary
+storage, and only the validated shared resources are kept afterwards. No
 Windows program is ever run; the Settings page still says so. A resource failure
 does not discard an already downloaded wallpaper; scene playback stays
 unavailable until its resources are installed.

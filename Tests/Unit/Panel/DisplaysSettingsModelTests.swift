@@ -296,7 +296,7 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
     try await withPanel { panel in
       let model = panel.controller.displaysSettings
       panel.playlists.update("primary") { $0.mode = .rotate; $0.interval = 30 }
-      for typed in ["", "abc", "7.5", "0", "10081"] {
+      for typed in ["", "abc", "7.5", "7,5", "0", "10081"] {
         try await model.chooseInterval(.custom, display: "primary")
         model.setIntervalText(typed, display: "primary")
         try await model.leaveCustomInterval(display: "primary")
@@ -322,7 +322,7 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
       XCTAssertFalse(untouched, "Return on the saved minutes, untouched, is not a change")
       XCTAssertTrue(model.intervalDraft(of: "primary").customChosen, "the field stays open")
 
-      for typed in ["0", "abc", "10081", "7.5", ""] {
+      for typed in ["0", "abc", "10081", "7.5", "7,5", ""] {
         model.setIntervalText(typed, display: "primary")
         let saved = try await model.commitCustomInterval(display: "primary")
         XCTAssertFalse(saved, typed.debugDescription)
@@ -643,8 +643,9 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
 
     try await model.setSolarSource(.coordinates)
     XCTAssertEqual(panel.solarLocationManager.stops, 1)
-    model.latitudeText = "51.5"
-    model.longitudeText = "-0.1"
+    let locale = PanelLocale.shared.locale
+    model.latitudeText = 51.5.formatted(.number.locale(locale))
+    model.longitudeText = (-0.1).formatted(.number.locale(locale))
     let saved = try await model.saveLocation()
     XCTAssertTrue(saved)
     panel.solarLocationManager.send(.init(latitude: 40.7, longitude: -74.0))
@@ -670,8 +671,9 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
     defer { Task { await panel.shutdown() } }
     let controller = panel.controller
     let model = controller.displaysSettings
-    model.latitudeText = "-33.87"
-    model.longitudeText = "151.21"
+    let locale = PanelLocale.shared.locale
+    model.latitudeText = (-33.87).formatted(.number.locale(locale))
+    model.longitudeText = 151.21.formatted(.number.locale(locale))
     let saved = try await model.saveLocation()
     XCTAssertTrue(saved)
     XCTAssertEqual(controller.solarLocation, WallpaperSolarLocation(latitude: -33.87, longitude: 151.21))

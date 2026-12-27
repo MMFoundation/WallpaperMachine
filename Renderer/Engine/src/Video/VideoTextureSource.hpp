@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -83,6 +84,11 @@ public:
     virtual bool prime(std::string* error) = 0;
     virtual bool syncPlayback(const VideoPlaybackState& state, std::string* error) = 0;
     virtual bool refreshFrame(std::string* error) = 0;
+    /// Waits, up to `limit`, until the frame on offer is the one the clock given last asks
+    /// for: a source opened in the middle of its clip offers the head of it until its seek
+    /// lands. False when the time ran out or the source failed; the frame on offer is then
+    /// whatever it was. A source that keeps no clock of its own has nothing to wait for.
+    virtual bool waitForClock(std::chrono::milliseconds) { return true; }
     [[nodiscard]] virtual VideoTextureFrame currentFrame() const = 0;
     /// Like `currentFrame`, but takes an independent reference on the frame's
     /// platform objects so the caller can outlive the producer's own copy.

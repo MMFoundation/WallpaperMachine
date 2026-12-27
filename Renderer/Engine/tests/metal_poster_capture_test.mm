@@ -250,11 +250,9 @@ TEST_F(MetalPosterCaptureTest, InvalidateDropsTheResultAndLeavesTheCaptureUsable
                   MetalPosterCapture::Outcome::Encoded)
             << capture.lastError();
 
+        EXPECT_TRUE(capture.inFlight());
         capture.invalidate();
-        [dropped commit];
-        [dropped waitUntilCompleted];
-        EXPECT_FALSE(delivery.wait(1, std::chrono::milliseconds(500)))
-            << "a capture composed for a surface that is gone was still delivered";
+        EXPECT_FALSE(capture.inFlight());
 
         // A dropped capture must not leave the next request stuck on `Busy`.
         capture.configure(device_, [] { return true; }, delivery.callback());
@@ -263,7 +261,14 @@ TEST_F(MetalPosterCaptureTest, InvalidateDropsTheResultAndLeavesTheCaptureUsable
                                             ClearTo(kClearRed, kClearGreen, kClearBlue)),
                   MetalPosterCapture::Outcome::Encoded)
             << capture.lastError();
+        // The dropped capture finishes after its replacement has taken the slot.
+        [dropped commit];
+        [dropped waitUntilCompleted];
+        EXPECT_EQ(delivery.deliveries(), 0);
+        EXPECT_TRUE(capture.inFlight()) << "an old completion cleared the new capture";
         [command commit];
+        [command waitUntilCompleted];
+        EXPECT_FALSE(capture.inFlight());
         ASSERT_TRUE(delivery.wait(1, std::chrono::seconds(5)));
         EXPECT_EQ(delivery.deliveries(), 1);
     }

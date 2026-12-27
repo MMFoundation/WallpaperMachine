@@ -63,6 +63,52 @@ struct NowPlayingRotation {
   }
 }
 
+/// The target display's active temporary override (Focus, App rules, Battery) or automatic
+/// wallpaper selection mode (Wallpaper per Desktop, Time schedule, Follow system appearance)
+/// as Now Playing and its details popover surface it; nil when none applies or the display is not selectable.
+struct NowPlayingAutomation: Equatable {
+  let shortTitle: String
+  let detail: String
+  let systemImage: String
+  let isOverride: Bool
+
+  @MainActor init?(controller: PanelController) {
+    guard let source = controller.currentAutomationSource(for: controller.targetDisplayID) else { return nil }
+    switch source {
+    case .temporary(.focus):
+      isOverride = true
+      shortTitle = L("Focus")
+      detail = L("A Focus filter is active for this display. Manual choices remain available.")
+      systemImage = "moon.fill"
+    case .temporary(.app):
+      isOverride = true
+      shortTitle = L("App rules")
+      detail = L("An app rule is temporarily overriding this display’s wallpaper. Manual choices remain available.")
+      systemImage = "app.badge"
+    case .temporary(.battery):
+      isOverride = true
+      shortTitle = L("Battery")
+      detail = L("The battery wallpaper override is active for this display. Manual choices remain available.")
+      systemImage = "battery.25"
+    case .desktop:
+      isOverride = false
+      shortTitle = L("Wallpaper per Desktop")
+      detail = L("Different wallpaper for each desktop")
+      systemImage = "menubar.dock.rectangle"
+    case .schedule:
+      isOverride = false
+      shortTitle = L("Time schedule")
+      detail = shortTitle
+      systemImage = "calendar.badge.clock"
+    case .appearance:
+      isOverride = false
+      shortTitle = L("Follow system appearance")
+      detail = shortTitle
+      systemImage = "circle.lefthalf.filled"
+    }
+  }
+}
+
 /// The playlist above the bar: what the target display rotates through (or Day and night), inline
 /// order and interval controls for rotation, when it changes next, and Play / Change now, Stop and
 /// Settings….

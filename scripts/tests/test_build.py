@@ -40,6 +40,26 @@ class RepositoryCommitTests(unittest.TestCase):
             self.assertEqual(build.repository_commit(root), application)
 
 
+class CcacheTests(unittest.TestCase):
+    def environment(self, installed=True, **environment):
+        with mock.patch.object(build.shutil, "which", return_value="/brew/bin/ccache" if installed else None):
+            build.use_ccache(environment)
+        return environment
+
+    def test_every_engine_language_goes_through_an_installed_ccache(self):
+        environment = self.environment()
+        for language in ("C", "CXX", "OBJC", "OBJCXX"):
+            self.assertEqual(environment[f"CMAKE_{language}_COMPILER_LAUNCHER"], "ccache")
+        self.assertEqual(environment["CCACHE_BASEDIR"], str(build.ROOT))
+
+    def test_a_machine_without_ccache_builds_as_before(self):
+        self.assertEqual(self.environment(installed=False, PATH="/usr/bin"), {"PATH": "/usr/bin"})
+
+    def test_settings_already_in_the_environment_win(self):
+        chosen = {"CMAKE_CXX_COMPILER_LAUNCHER": "distcc", "CCACHE_BASEDIR": "/checkout", "CCACHE_COMPILERCHECK": "mtime"}
+        self.assertEqual({name: self.environment(**chosen)[name] for name in chosen}, chosen)
+
+
 class XcodeSettingTests(unittest.TestCase):
     def xcodebuild_arguments(self, *arguments):
         calls = []
@@ -143,6 +163,46 @@ class LateAppIconTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.main("--install-app-icon", str(self.root / "empty"))
         self.assertEqual(self.calls, [])
+
+
+class EnvironmentAndPathTests(unittest.TestCase):
+    def test_cargo_environment_pins_renderer_target_directory(self):
+        with mock.patch.object(
+            build, "build_environment",
+            return_value={"CARGO_TARGET_DIR": "/tmp/shared-cargo-target", "MACOSX_DEPLOYMENT_TARGET": "15.0"},
+        ):
+            env = build.cargo_environment()
+        self.assertEqual(env["CARGO_TARGET_DIR"], str(build.RENDERER / "target"))
+        self.assertEqual(env["OWE_MACOSX_DEPLOYMENT_TARGET"], "15.0")
+        self.assertNotIn("MACOSX_DEPLOYMENT_TARGET", env)
+
+    def test_relative_override_belongs_to_the_checkout_regardless_of_invocation_directory(self):
+        from lib import paths
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            custom = paths.resolve_build_dir(root, {"WALLPAPER_MACHINE_BUILD_DIR": "shared"})
+            self.assertEqual(custom.parent, root / "shared")
+            self.assertTrue(custom.name.endswith(paths.CHECKOUT_CACHE_SUFFIX))
+
+    def test_build_dir_relocates_off_external_macos_volumes_and_honors_override(self):
+        from lib import paths
+
+        root = Path("/Volumes/ExternalDisk/WallpaperMachine")
+        home = Path("/Users/tester")
+        with mock.patch.object(paths, "is_external_macos_checkout", return_value=True):
+            relocated = paths.resolve_build_dir(root=root, environ={}, home=home)
+        self.assertTrue(str(relocated).startswith(str(home / "Library/Caches/WallpaperMachine/DerivedData/WallpaperMachine-")))
+
+        with mock.patch.object(paths, "is_external_macos_checkout", return_value=False):
+            internal = paths.resolve_build_dir(root=root, environ={}, home=home)
+        self.assertEqual(internal, root / "build")
+
+        custom = paths.resolve_build_dir(root=root, environ={"WALLPAPER_MACHINE_BUILD_DIR": "/tmp/wm-custom-build"}, home=home)
+        self.assertEqual(custom.parent, Path("/tmp/wm-custom-build").resolve())
+        self.assertEqual(custom.name, relocated.name)
+        other = paths.resolve_build_dir(root=home / root.name, environ={"WALLPAPER_MACHINE_BUILD_DIR": str(custom.parent)})
+        self.assertNotEqual(custom, other)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """The commits of a release, read from git.
 
-Each commit is classified by the `type(scope): subject` convention docs/conventions.md
+Each commit is classified by the `type(scope): subject` convention CONTRIBUTING.md
 describes, and linked to the issues it closes and to itself on GitHub. A `Release` names
 the version a run is about, the tag before it, the revision and the repository.
 """
@@ -15,7 +15,7 @@ from typing import NamedTuple
 from lib.notes.versions import NotesError, VERSION_TAG, display_version, version_key
 from lib.paths import ROOT
 
-# `type(scope)!: subject`, the convention docs/conventions.md describes.
+# `type(scope)!: subject`, the convention CONTRIBUTING.md describes.
 CONVENTIONAL = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]*)\))?(?P<breaking>!)?:[ \t]*(?P<subject>.+)$")
 # The Version workflow's own commit; it describes the release, it is not part of it.
 BUMP_COMMIT = re.compile(r"^chore: bump version to \d+\.\d+\.\d+$")

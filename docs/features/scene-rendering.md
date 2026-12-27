@@ -1145,6 +1145,11 @@ runs while the seek is made being where it should be. A seek of any length there
 the frames after it are decoded on to the clock, at several times the pace the clip plays,
 instead of sought to again.
 
+During a seek the decoder keeps the last candidate until it sees the following timestamp.
+In a variable-rate clip a picture can span a much longer interval than the average frame period.
+A poster requested while paused waits for a frame from the current seek, so a later sample
+cannot make the clip's opening frame count as the picture at the requested time.
+
 Particle systems follow Wallpaper Engine 2.8's own rules, on both renderers, because
 one simulation feeds both. A system is simulated for its file's `starttime` before the
 first frame (steps of 0.05 s, or 0.2 s once the file holds 500 or more particles; at most
@@ -1453,10 +1458,20 @@ Gothic Neo for Malgun Gothic, and Arial Unicode MS last), each opened only when 
 already held has the glyph, so the list is gone down as far as the text needs, once for
 a layout, and a glyph that none has is skipped. That list is Wallpaper Engine's order:
 Arial, Apple Color Emoji for Segoe UI Emoji, Segoe UI's stand-in, the wallpaper assets'
-`fonts/TwemojiMozilla.ttf` (read once a scene and shared by every layer), Apple Symbols,
-PingFang SC, Apple SD Gothic Neo, Arial Unicode MS. A colour glyph (`FT_LOAD_COLOR`; a
-bitmap-only face is drawn from the strike nearest the layer's size, scaled to it) comes
-from the layer's colour atlas in its own colours, through `basefontrgba`.
+`fonts/TwemojiMozilla.ttf`, Apple Symbols, PingFang SC, Apple SD Gothic Neo, Arial Unicode
+MS. A colour glyph (`FT_LOAD_COLOR`; a bitmap-only face is drawn from the strike nearest the
+layer's size, scaled to it) comes from the layer's colour atlas in its own colours, through
+`basefontrgba`.
+
+A font file that comes with the wallpaper or the assets is read once a scene, straight into
+the bytes shared by every layer that names it, whether the scene file has the layer, a script
+makes it (`createLayer`) or a script gives it the font. A copy read for each layer would be
+thrown away again, but the memory of a large one stays with the process. The scene finds the
+font again by its path in its own file system, since two wallpapers can ship different files
+under one name, and only while its bytes are in use: they go with the last layer that has the
+font, here or in another scene with the same file, and the next layer that names it reads the
+file again. A missing file is looked for each time, and one whose read was cut short is read
+again for the next layer.
 
 The glyphs are drawn as Wallpaper Engine draws them (Appendix G of the parity plan): one
 quad per glyph from an atlas, through the shipped `font` shader and its
@@ -1753,7 +1768,14 @@ parents, visibility and scripts. An effect of more than one pass is left out.
 Desktop posters work on both backends and need no setting: each re-draws its final
 composition — fit, zoom, flip and position included — into an image of its own only
 when a poster is requested, including while the scene is idle or paused. The
-Compatibility drawable is therefore only ever rendered to, never read back.
+Compatibility drawable is therefore only ever rendered to, never read back. A scene that
+[let go of its memory](#what-a-paused-scene-keeps) is built again for the request and drawn once
+where it stands, on copies of the pictures it goes on from and without a drawable, and lets go
+again when the poster has reached the host. The layer keeps its picture, and the scene resumes as
+if nobody had asked. The scene is drawn at the render scale of the picture on the layer, but a
+property changed since the pause already shows, and a scene that samples its previous frame is one
+step further on. When the graph cannot be built, or a video does not get back to its frame in
+time, the request waits for the resume; neither stops the scene or is reported as a failure.
 
 Where the picture sits is one layout shared by both backends, the pointer mapping and
 the posters. The scaling mode and the scale factor decide how large the picture is;
@@ -2675,7 +2697,9 @@ wait happens only at teardown or reconfiguration; steady frames do not wait.
 
 When a reconnect replaces the Metal layer of a paused scene, the new layer has
 no picture. The renderer draws the scene once on it without advancing the
-simulation or restarting playback. Keeping the same layer keeps its picture.
+simulation or restarting playback. Keeping the same layer keeps its picture. A scene
+that had [let go of its memory](#what-a-paused-scene-keeps) is built again for that one
+frame and lets go five seconds later.
 
 A failure before the first frame is not retried: the app is still inside its first-frame
 wait, which has its own timeout and rollback, and a retry of its own would race it. The
@@ -2958,24 +2982,12 @@ formats. After compilation, compiled `MTLLibrary` objects are released while bui
 `MTLRenderPipelineState` objects remain cached, and `CAMetalLayer` uses double
 buffering (`maximumDrawableCount = 2`).
 
-When presentation stays paused for five seconds, Native Metal marks its transient
-targets, non-heap render targets, and ref-counted `SharedImageCache` textures
-`MTLPurgeableStateVolatile`, restoring `MTLPurgeableStateNonVolatile` and re-uploading
-any macOS-reclaimed static textures before resuming. While running, static images and
-retained non-heap render targets unused for 60 consecutive frames transition to
-`MTLPurgeableStateVolatile` (`WALLPAPER_MACHINE_DORMANT_IMAGE_PURGE=0` and
-`WALLPAPER_MACHINE_DORMANT_TARGET_PURGE=0` disable). Large (`>= 256 KiB`) texture
-decode buffers and poster readbacks use anonymous `mmap`/`munmap` allocations on macOS
-so freed buffers return to the kernel without dirtying malloc magazines.
-
-The lock-screen extension keeps its renderer paused while unlocked or asleep to
-avoid a cold reload on wake; see [lock-screen memory tradeoff](lock-screen.md#how-the-surface-behaves).
-The desktop renderer still needs the textures and render targets of the active
-wallpaper. An idle control-panel benchmark cannot establish its playback memory
-usage, and the extension must be measured separately from the app coalition. Its
-Metal layer remains nonopaque so a missing drawable reveals the retained frame
-below it; that gives up the layer's opaque-compositing guarantee, and the
-WindowServer blending and energy cost has not been measured.
+While running, static images and retained non-heap render targets unused for 60 consecutive
+frames transition to `MTLPurgeableStateVolatile`
+(`WALLPAPER_MACHINE_DORMANT_IMAGE_PURGE=0` and `WALLPAPER_MACHINE_DORMANT_TARGET_PURGE=0`
+disable). Large (`>= 256 KiB`) texture decode buffers and poster readbacks use anonymous
+`mmap`/`munmap` allocations on macOS so freed buffers return to the kernel without dirtying
+malloc magazines.
 
 Closing the control panel releases its window's controller and everything the panel
 held, rather than keeping a hidden panel alive, and a hidden or minimized panel does no
@@ -2986,6 +2998,68 @@ The app records macOS memory-pressure events together with its process footprint
 the scenes it is presenting ([diagnostics](diagnostics.md#memory-pressure)). It does
 not unload, pause or stop a wallpaper on them: the footprint is for the whole process,
 so a scene cannot be singled out, and no threshold has been measured.
+
+### What a paused scene keeps
+
+Five seconds into a pause, whatever paused it, the renderer lets go of everything the scene is
+drawn with (`MetalRender::ReleaseForSuspension`): its uploaded pictures, render targets,
+geometry and uniform buffers, passes, open videos and all but the shown one of the layer's
+drawables. The `CAMetalLayer` keeps the frame it was paused on, so nothing on screen changes and
+nothing is drawn. A pause shorter than that costs nothing to end.
+
+What stays is what playback goes on from. The parsed scene keeps its scripts, particles,
+animations and clocks, a few megabytes. Of the render targets, only the ones a frame starts from
+are kept: a target that carries the previous frame, the composite of a layer that another layer
+samples, and any uncleared scene or planar reflection output. Each layer keeps its own place
+in its sprite sheet through a graph rebuild, including a change of render scale. A poster uses
+the exact elapsed time and frame duration of the last draw when seeking videos and setting
+shader uniforms. It leaves the clock and pending sprite commands ready for the next live frame.
+
+Resuming builds the graph again from the scene in memory, as a script that changes the layers
+does while it plays; the package is not parsed again and the shader programs are still cached.
+The next frame is the one that would have followed without the pause, byte for byte
+(`scene_suspension_test.mm`). The layer shows the paused frame until that one is presented.
+Nearly all of the time goes into decoding the scene's pictures, so four threads decode them ahead
+of the upload (`ImageDecodeAhead`); a first load still decodes them one at a time, which keeps
+its peak in memory low. A scene video opens at the head of its clip, so the first frame waits, up
+to 1.5 seconds for all of them, until each has reached the scene's clock. One that needs longer,
+as a 4K clip at 60 frames a second with ten seconds between keyframes can, shows the head of its
+clip until it gets there. A scene that cannot be built again keeps the paused frame and is
+reported to the host like a failed frame.
+
+Settings and property changes made meanwhile are kept and apply when the scene resumes.
+
+Measured on 17 library scenes at 5120×2880 with two drawables, headless and composited offscreen,
+15 seconds into a pause (footprint plus what macOS may reclaim but has not):
+
+| | Kept loaded | Let go |
+| --- | --- | --- |
+| Memory while paused, median (range) | 408 MB (226–728) | 98 MB (81–204) |
+| Play to the first new frame, median (range) | 25 ms (17–26) | 96 ms (27–323) |
+| The same after a pause under five seconds | 21 ms (17–26) | 19 ms (17–25) |
+
+The frame on the layer is 57 MB of what is left. The slowest scene decodes an 8192×4096 picture. A
+synthetic scene of 16 large pictures, about 1 GB decoded, kept 82 MB and took 430–441 ms.
+
+In the app with a scene on each of two displays (5120×2880 and 4112×2658), the whole process went
+from 1,160–1,280 MB playing to 380–650 MB paused with three scenes tried on the main display.
+Resuming builds everything at once, so the footprint can pass its playing level for a second or
+two. The time to resume has not been measured in the app.
+
+A host that would rather hold the memory than build it again sets
+`owe_property_keep_loaded_while_paused`. The renderer then only marks its transient targets,
+non-heap render targets, and ref-counted `SharedImageCache` textures
+`MTLPurgeableStateVolatile` at the five-second mark, restoring `MTLPurgeableStateNonVolatile`
+and re-uploading any macOS-reclaimed static textures before resuming.
+
+The lock-screen extension is such a host: it keeps its renderer paused while unlocked or
+asleep to avoid a cold reload on wake; see [lock-screen memory tradeoff](lock-screen.md#how-the-surface-behaves).
+The desktop renderer still needs the textures and render targets of the active
+wallpaper. An idle control-panel benchmark cannot establish its playback memory
+usage, and the extension must be measured separately from the app coalition. Its
+Metal layer remains nonopaque so a missing drawable reveals the retained frame
+below it; that gives up the layer's opaque-compositing guarantee, and the
+WindowServer blending and energy cost has not been measured.
 
 ## Repeated-work reduction
 

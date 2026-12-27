@@ -83,7 +83,7 @@ class DevToolsTests(unittest.TestCase):
     def test_a_tool_that_is_not_on_path_fails_and_points_at_the_documentation(self):
         code, lines, _ = self.check(absent=("peekaboo",))
         self.assertEqual(code, 1)
-        self.assertIn("MISSING Peekaboo: see docs/development-tools.md", lines)
+        self.assertIn("MISSING Peekaboo: see docs/testing/README.md", lines)
 
     def test_an_installed_tool_that_cannot_report_its_version_is_a_warning_and_fails(self):
         for condition in ("broken", "unstartable"):
@@ -116,7 +116,7 @@ class DevToolsTests(unittest.TestCase):
         self.assertIn("  cs 1.0", lines)
         code, lines, _ = self.check(absent=("cs",))
         self.assertEqual(code, 1)
-        self.assertIn("MISSING CodeScene CLI: see docs/development-tools.md", lines)
+        self.assertIn("MISSING CodeScene CLI: see docs/testing/README.md", lines)
         code, lines, machine = self.check(broken=("cs",))
         self.assertEqual(code, 1)
         self.assertIn(f"WARN CodeScene CLI: {machine.bin}/cs", lines)

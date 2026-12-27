@@ -88,7 +88,8 @@ with another Mac.
 
 - **What is exported:** strict numeric Steam Workshop wallpaper IDs (with optional display titles
   for preview), selected sanitized property presets (`WallpaperPresetDocument` entries with all
-  `retainedPath` values, external filesystem paths and binary attachments removed), portable
+  `retainedPath` values, external filesystem paths, custom app and Apple Shortcut
+  bindings and binary attachments removed), portable
   [desktop widgets](desktop-widgets.md) (static image sticker widgets are omitted, and per-Space
   UUID bindings are downgraded to show on all Spaces with a clear note), and saved display layouts
   using portable display slot IDs rather than raw hardware UUIDs.
@@ -99,11 +100,15 @@ with another Mac.
   checks JSON nesting depth (linearly before parsing) and total node counts, rejects unknown
   top-level keys, unsupported schema versions, path traversal, non-numeric Workshop IDs and
   non-portable path references, and downgrades any incoming Space-pinned widget scope to
-  `everywhere`.
+  `everywhere`. Older packs keep their other preset settings when custom app and Apple
+  Shortcut bindings are cleared during import.
 - **Interactive preview and in-place apply:** the import sheet lists which Workshop wallpapers
   are already installed versus missing, suggests a best-fit mapping from exported displays to
   currently connected displays (with an interactive picker to remap or skip each display), and
-  lets you choose which presets, display layouts and widgets to import. Chosen components apply
+  lets you choose which presets, display layouts and widgets to import. If two source displays
+  map to one destination, your explicit choice takes priority, followed by the source primary
+  display. A widget pinned to a disconnected display or a secondary display without a stable
+  screen identifier is skipped with a note. Chosen components apply
   immediately without restarting the app and without clobbering unrelated settings. Missing
   Workshop wallpapers are **never** downloaded silently: queueing downloads is opt-in and requires
   an explicit confirmation step before anything is added to the Steam download queue.
@@ -143,9 +148,19 @@ drive), without background directory watchers, real-time merge races or CloudKit
   counts (added, updated, conflicting), selectable categories, and an explicit conflict strategy:
   **Merge** (default: union sets, keep this Mac’s value on same-item conflicts, append non-duplicate
   items) or **Replace** (replace only the checked categories, leaving unchecked categories untouched).
+  A playlist can use an existing collection on this Mac even when you pull only **Saved playlists**.
+  Matching collections and playlists keep their local IDs, with an exact ID taking precedence
+  over a case-insensitive name match. **Replace** keeps local collections that saved or active
+  playlists still use. When a required collection is missing, **Merge** skips the affected
+  playlists and **Replace** leaves saved playlists unchanged. The result includes a note.
   Display layouts and display-pinned widgets offer interactive display remapping with an explicit
-  **Skip** option, imported layouts always save with `autoApplyOnConnect` turned off so local
-  auto-apply layouts are never clobbered, missing Workshop downloads require explicit user opt-in
-  confirmation, and changes apply immediately in place with no restart.
+  **Skip** option. The same display priorities as setup packs apply. If every incoming layout
+  or widget is skipped or loses its destination, **Replace** keeps that local category intact.
+  A genuinely empty category still clears local entries when explicitly selected for replacement.
+  Preset replacement validates the entire incoming list before writing it once. Cleanup runs
+  afterward and keeps files in use or whose references could not be checked.
+  The preview warns when replacing layouts would remove local auto-apply layouts. Choose
+  **Merge** to keep them. Imported layouts have `autoApplyOnConnect` turned off. Missing Workshop downloads
+  require explicit user opt-in confirmation, and changes apply immediately without a restart.
 
 

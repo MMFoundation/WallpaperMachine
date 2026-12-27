@@ -186,6 +186,19 @@ public:
     /// the last one exactly.
     void InvalidatePresentedFrame() { OWE_FORWARD_VOID(InvalidatePresentedFrame()); }
 
+    bool ReleaseForSuspension(Scene& scene) {
+        OWE_FORWARD(ReleaseForSuspension(scene));
+        return false;
+    }
+    bool BeginPosterWhileReleased(Scene& scene) {
+        OWE_FORWARD(BeginPosterWhileReleased(scene));
+        return false;
+    }
+    bool DrawPosterWhileReleased(Scene& scene) {
+        OWE_FORWARD(DrawPosterWhileReleased(scene));
+        return false;
+    }
+    void EndPosterWhileReleased(Scene& scene) { OWE_FORWARD_VOID(EndPosterWhileReleased(scene)); }
     void TrimForSuspension() { OWE_FORWARD_VOID(TrimForSuspension()); }
     bool RestoreFromSuspension(Scene& scene) {
         OWE_FORWARD(RestoreFromSuspension(scene));

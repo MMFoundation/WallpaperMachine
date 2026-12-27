@@ -9,7 +9,10 @@ layout, are in [control panel](control-panel.md#selection-versus-apply).
 
 **Settings → Desktop & Lock Screen → Disable mouse parallax for all scenes** is off
 by default. The renderer applies it after resolving the project's defaults and
-the saved wallpaper options. Turning it off restores the individual choices.
+the saved wallpaper options. While it is on, the inspector still shows a scene's
+own **Mouse parallax** row in [**Wallpaper Engine options**](#wallpaper-engine-options)
+but disables that switch with a note linking to **Desktop & Lock Screen** settings.
+Turning it off restores the individual choices.
 Other animations, mouse events, and playback speed are independent.
 
 ## Live preview

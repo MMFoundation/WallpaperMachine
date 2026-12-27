@@ -24,8 +24,13 @@ struct ReleaseNotesEntryView: View {
     return HStack(alignment: .firstTextBaseline, spacing: 8) {
       Group {
         if let url = release.url, ExternalLink.isAllowed(url) {
-          Link(destination: url) { Text(verbatim: title) }
-            .help(url.absoluteString)
+          Button {
+            ExternalLink.open(url)
+          } label: {
+            Text(verbatim: title)
+          }
+          .buttonStyle(.panelLink)
+          .help(url.absoluteString)
         } else {
           Text(verbatim: title)
         }

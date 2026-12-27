@@ -294,17 +294,73 @@ final class WallpaperPresetStoreTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(changed.first).stagedPath)), Data("new".utf8))
   }
 
+  func testSyncValidatesAllReplacementsBeforeChangingThePresetArchive() async throws {
+    let context = try Context()
+    defer { context.close() }
+    let saved = try await context.store.save(
+      name: "Local", options: options(properties: [property("active", .bool, .bool(value: true))]),
+      hasPendingEdits: false)
+    var valid = saved
+    valid.name = "Incoming"
+    let invalid = WallpaperPropertyPreset(
+      id: UUID().uuidString, wallpaperID: "wallpaper", name: "Invalid",
+      properties: [.init(id: "file", kind: "file", value: .string("/private/file.png"), usesDefault: false)])
+    await assertFailure { _ = try await context.store.replacePortablePresets([valid, invalid]) }
+    XCTAssertEqual(context.store.items, [saved])
+    XCTAssertEqual(context.reopen().items, [saved])
+  }
+
+  func testUnreadableAssetManifestCannotInterruptPresetReplacementOrDiscardAttachments() async throws {
+    let context = try Context()
+    defer { context.close() }
+    let (_, directory) = try await importSlides(named: "attachment", in: context)
+    let root = try context.managed.wallpaperRoot("wallpaper")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let manifest = root.appendingPathComponent(UserAssetManifest.fileName)
+    try Data("broken".utf8).write(to: manifest)
+    let incoming = ["One", "Two"].map { name in
+      WallpaperPropertyPreset(
+        id: UUID().uuidString, wallpaperID: "wallpaper", name: name,
+        properties: [.init(id: "active", kind: "bool", value: .bool(true), usesDefault: false)])
+    }
+    let count = try await context.store.replacePortablePresets(incoming)
+    XCTAssertEqual(count, 2)
+    XCTAssertEqual(context.reopen().items.map(\.name), ["One", "Two"])
+    XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("a.png")), Data("attachment".utf8))
+    try FileManager.default.removeItem(at: manifest)
+    try await context.store.pruneRetainedAssets(options: options())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  func testReplacingPresetsKeepsActiveFilesAndRetiresOnlyUnusedAttachments() async throws {
+    let context = try Context()
+    defer { context.close() }
+    let (_, active) = try await importSlides(named: "playing", in: context)
+    let (_, unused) = try await importSlides(named: "unused", in: context)
+    let count = try await context.store.replacePortablePresets([], preservingPaths: [active.path])
+    XCTAssertEqual(count, 0)
+    XCTAssertTrue(context.reopen().items.isEmpty)
+    XCTAssertEqual(try Data(contentsOf: active.appendingPathComponent("a.png")), Data("playing".utf8))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: unused.path))
+  }
+
+  private func importSlides(named name: String, in context: Context) async throws -> (String, URL) {
+    let preset = WallpaperPropertyPreset(
+      id: UUID().uuidString, wallpaperID: "wallpaper", name: name,
+      properties: [.init(id: "slides", kind: "directory", value: .string(""), usesDefault: false)])
+    let bytes = Data(name.utf8)
+    let document = WallpaperPresetDocument(preset: preset, assets: ["slides": [.init(name: "a.png", bytes: bytes)]])
+    let imported = try await context.store.importDocument(
+      JSONEncoder().encode(document), options: options(properties: [property("slides", .directory, .empty)]))
+    return (imported.id, URL(fileURLWithPath: try XCTUnwrap(imported.properties[0].retainedPath)))
+  }
+
   func testDeletingPresetBeforeHostRestagePreservesCommittedSource() async throws {
     let context = try Context()
     defer { context.close() }
-    let preset = WallpaperPropertyPreset(id: UUID().uuidString, wallpaperID: "wallpaper", name: "Slides", properties: [
-      .init(id: "slides", kind: "directory", value: .string(""), usesDefault: false),
-    ])
-    let document = WallpaperPresetDocument(preset: preset, assets: ["slides": [.init(name: "a.png", bytes: Data("kept".utf8))]])
-    let imported = try await context.store.importDocument(JSONEncoder().encode(document), options: options(properties: [property("slides", .directory, .empty)]))
-    let source = URL(fileURLWithPath: try XCTUnwrap(imported.properties[0].retainedPath))
+    let (id, source) = try await importSlides(named: "kept", in: context)
     let committed = options(properties: [property("slides", .directory, .string(value: source.path))])
-    try await context.store.delete(id: imported.id, preservingPaths: WallpaperPresetStore.resourcePaths(committed))
+    try await context.store.delete(id: id, preservingPaths: WallpaperPresetStore.resourcePaths(committed))
     XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("a.png")), Data("kept".utf8))
     try await context.store.pruneRetainedAssets(options: committed)
     XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("a.png")), Data("kept".utf8))

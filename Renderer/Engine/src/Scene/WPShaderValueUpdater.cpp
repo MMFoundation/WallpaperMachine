@@ -1299,19 +1299,25 @@ std::optional<uint64_t> WPShaderValueUpdater::AudioStateHash(SceneNode* node,
 
 void WPShaderValueUpdater::UpdateSprites(SceneNode* node, sprite_map_t& sprites,
                                          const UpdateUniformOp& write) {
+    if (sprites.empty()) return;
     bool        reported = false;
     const auto& command  = node->PendingSheetCommand();
     const bool  detached = node->SheetDetached();
     const double step    = node->TextureAnimationStep(m_scene->frameTime);
     for (auto& [slot, animation] : sprites) {
         if (animation.FrameCount() == 0 || ! SlotInRange(static_cast<uint32_t>(slot))) continue;
-        // A script command lands on the frame last drawn, before this frame's time.
-        animation.Command(command.serial, command.copy_clock, command.frame);
-        const SpriteFrame* frame = &animation.Present(m_scene->frameTime, detached, step);
-        if (! reported) {
-            reported = true;
-            node->SetTextureAnimationFrame(static_cast<double>(animation.CurFrameIndex()));
-            node->SetSheetCommandDrawn(command.serial);
+        const SpriteFrame* frame;
+        if (m_scene->replayingFrame) {
+            frame = &animation.GetCurFrame();
+        } else {
+            // A script command lands on the frame last drawn, before this frame's time.
+            animation.Command(command.serial, command.copy_clock, command.frame);
+            frame = &animation.Present(m_scene->frameTime, detached, step);
+            if (! reported) {
+                reported = true;
+                node->SetTextureAnimationFrame(static_cast<double>(animation.CurFrameIndex()));
+                node->SetSheetCommandDrawn(command.serial);
+            }
         }
         write(WE_GLTEX_ROTATION_NAMES[slot],
               Vec({ frame->xAxis[0], frame->xAxis[1], frame->yAxis[0], frame->yAxis[1] }));

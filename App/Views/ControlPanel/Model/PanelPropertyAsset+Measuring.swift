@@ -16,6 +16,7 @@ extension PanelPropertyAsset {
     let url = URL(fileURLWithPath: path)
     var asset = PanelPropertyAsset(path: path, name: url.lastPathComponent)
     guard directory else { return asset }
+    asset.directoryFilter = filter
     guard
       let entries = try? FileManager.default.contentsOfDirectory(
         at: url, includingPropertiesForKeys: [.isRegularFileKey],

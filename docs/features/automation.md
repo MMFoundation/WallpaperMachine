@@ -28,6 +28,14 @@ choices across multiple independent displays.
 | Different wallpaper for each desktop | Toggled independently above on the display's card (`spacesEnabled`, plus backward-compatible `mode: "spaces"`). Choices are keyed by desktop UUID and can now **stack** with **Time schedule** or **Follow system appearance**: desktops with an explicit choice keep that wallpaper or saved playlist (including a Day/Night playlist), while desktops without a choice follow the stacked schedule or appearance rule (or Desktop 1's choice when no schedule or appearance rule is set). Only the current desktop plays; in Mission Control the others show a still picture. See [a wallpaper for each desktop](spaces.md) for stacking, pause/Focus behavior and native lock-screen limits. |
 | On battery (per display & global) | Optional wallpaper or saved playlist override while the Mac runs on battery power, configurable globally in **Settings → Playback & Power → Wallpaper on battery** (all displays) and per display in **Settings → Displays → a display → Automatic wallpaper selection → On battery** (overrides the global choice). Driven strictly by IOKit power-source notifications (`PowerSourceMonitor`, zero polling; Wi-Fi SSID triggers are intentionally excluded because macOS 14+ requires Location permission for SSID reads). Works harmoniously alongside **On battery: Reduced quality** so the battery wallpaper also runs under the reduced scale and frame-rate ceiling. |
 
+**Follow system appearance** reads AppKit's effective appearance when the app
+uses System (Auto). It observes changes to that value as well as the macOS theme
+notification, which can arrive before AppKit changes. A fixed app theme applies
+to every window and popover. In that mode an appearance rule uses SkyLight's
+optional read-only `SLSGetAppearanceThemeLegacy` getter, falling back to the
+global `AppleInterfaceStyle` preference if the symbol is unavailable. The
+preference can remain stale after a Control Center switch on macOS 27.
+
 A wallpaper target turns that display's playlist off after successful activation.
 A saved playlist copies its current settings, then the existing playlist scheduler
 takes over. Editing a saved plan does not update an already applied copy. Appearance

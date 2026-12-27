@@ -1,5 +1,6 @@
 // Surface-free coverage for scene video textures on the native Metal backend.
-// Every frame is synthetic: no media file, no decoder and no display.
+// Every frame is synthetic and, but for the one test of a real clip, handed over
+// without a media file or a decoder. No display.
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
@@ -11,19 +12,25 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
+
+#include <unistd.h>
 
 #include "Image.hpp"
 #include "Interface/IImageParser.h"
 #include "MetalRender/MetalVideoSupport.hpp"
 #include "Scene/MetalRender/MetalVideoTextures.hpp"
 #include "Scene/Scene.h"
+#include "Utils/AutoDeletor.hpp"
 #include "Video/VideoColorConversion.hpp"
 #include "Video/VideoTextureSource.hpp"
 #include "hdr_reference.hpp"
+#include "synthetic_video.hpp"
 #include "video_orientation_cases.hpp"
+#include "video_project_image.hpp"
 
 namespace
 {
@@ -245,6 +252,9 @@ public:
     double frameDurationSeconds() const override { return frame_duration_seconds; }
 
     double frame_duration_seconds { 1.0 / 30.0 };
+
+    bool waitForClock(std::chrono::milliseconds) override { return at_clock; }
+    bool at_clock { true };
 
 private:
     CVPixelBufferRef          m_buffer { nullptr };
@@ -905,6 +915,87 @@ TEST_F(MetalVideoTexture, AVideoSetAsideThatFailedWhileItWaitedIsOpenedAgainLike
     EXPECT_EQ(parser->parses, 1);
     EXPECT_NE(error.find("failed to parse video texture"), std::string::npos) << error;
     EXPECT_TRUE(watcher.expired()) << "a decoder that had failed was kept";
+}
+
+/// Hands out one clip on disk, as the scene's own parser does for a video it names.
+class ClipParser final : public IImageParser {
+public:
+    explicit ClipParser(std::shared_ptr<Image> clip): m_clip(std::move(clip)) {}
+    std::shared_ptr<Image> Parse(const std::string&) override { return m_clip; }
+    ImageHeader            ParseHeader(const std::string&) override { return m_clip->header; }
+
+private:
+    std::shared_ptr<Image> m_clip;
+};
+
+// The videos of a scene that stays paused are closed, and opened again when it plays on. The
+// frame it comes back with is the one of the scene's clock, not the head of the clip on its way
+// to it: the clip has one keyframe, so the seek has every frame up to there to decode.
+TEST_F(MetalVideoTexture, ASuspendedVideoComesBackOnTheFrameOfTheClock)
+{
+    namespace media = video::testing_media;
+    const auto folder = std::filesystem::temp_directory_path() /
+                        ("wm-suspended-video-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(folder);
+    AUTO_DELETER(folder, [&folder]() {
+        std::error_code ignored;
+        std::filesystem::remove_all(folder, ignored);
+    });
+    ASSERT_TRUE(media::WriteLongGopVideo(folder / "clip.mp4", "suspended-video"));
+    std::string error;
+    auto        clip = video::CreateVideoProjectImage(folder, "clip.mp4", &error);
+    ASSERT_NE(clip, nullptr) << error;
+    scene.textures["video"] = SceneTexture { .url = "video", .isVideo = true };
+    scene.imageParser       = std::make_unique<ClipParser>(clip);
+
+    ASSERT_TRUE(textures->prepare(scene, { "video" }, &error)) << error;
+    ASSERT_TRUE(RunFrame(&error)) << error;
+    ASSERT_NE(textures->texture("video"), nil);
+
+    constexpr double kClock = 4.0;
+    scene.elapsingTime      = kClock;
+    textures->suspend();
+    EXPECT_TRUE(textures->empty()) << "a suspended video is still open";
+    EXPECT_FALSE(textures->owns("video"));
+    EXPECT_EQ(textures->texture("video"), nil);
+
+    ASSERT_TRUE(textures->prepare(scene, { "video" }, &error)) << error;
+    ASSERT_TRUE(RunFrame(&error)) << error;
+    textures->closeHeld();
+    id<MTLTexture> texture = textures->texture("video");
+    ASSERT_NE(texture, nil);
+    // The bar of the frame shown tells which frame it is.
+    const int expected = media::LongGopBarColumn(static_cast<int>(kClock * 30.0));
+    int       brightest = -1, level = -1;
+    for (int x = 0; x < media::kFrameWidth; ++x) {
+        const auto pixel = ReadPixel(texture, static_cast<NSUInteger>(x), media::kFrameHeight / 2);
+        if (pixel[1] > level) {
+            level     = pixel[1];
+            brightest = x;
+        }
+    }
+    EXPECT_NEAR(brightest, expected, media::kBarWidth + 2)
+        << "the frame shown is number " << media::LongGopFrameOfColumn(brightest);
+}
+
+// A video that does not get back to the clock in time may show the head of its clip, which a
+// poster of the paused scene must not. It counts until those textures are gone.
+TEST_F(MetalVideoTexture, SaysWhenAVideoThatWasSuspendedIsNotAtTheClock)
+{
+    auto source = std::make_shared<FakeVideoSource>();
+    source->produce(120, 128, 128);
+    std::string error;
+    for (const bool at_clock : { true, false, true }) {
+        SCOPED_TRACE(at_clock);
+        source->at_clock = at_clock;
+        ASSERT_TRUE(textures->prepareForTests("video", source, &error)) << error;
+        textures->setSuspended({ "video" });
+        ASSERT_TRUE(textures->prepare(scene, { "video" }, &error)) << error;
+        EXPECT_EQ(textures->onClock(), at_clock);
+        textures->closeHeld();
+        textures->release();
+        EXPECT_TRUE(textures->onClock());
+    }
 }
 
 TEST(MetalVideoTextureRejection, AcceptsAPlainVideoTextureAndRejectsASpriteSheet)

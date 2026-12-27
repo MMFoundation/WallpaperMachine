@@ -11,6 +11,7 @@
 #include "Core/RendererCounters.hpp"
 #include "Platform/Apple/SceneWallpaperBindings.h"
 #include "Presentation/WallpaperScaling.hpp"
+#include "Scene/SceneBackendFaults.hpp"
 #include "Scene/SceneResolution.hpp"
 #include "Scene/SceneWallpaper.hpp"
 #include "Scene/SceneWallpaperSurface.hpp"
@@ -60,6 +61,8 @@ extern "C" int proc_listcoalitions(int flavor, int coalition_type, void* buffer,
 
 using namespace wallpaper;
 using namespace std::chrono_literals;
+using wallpaper::testing::SceneBackendFault;
+using wallpaper::testing::SceneBackendFaults;
 
 namespace
 {
@@ -110,7 +113,9 @@ struct PosterProbe
     std::mutex              mutex;
     std::condition_variable changed;
     bool                    requested { false };
-    int                     delivered { 0 };
+    /// How often the renderer asked whether a poster is wanted without taking the request.
+    std::atomic<int>        asked { 0 };
+    std::atomic<int>        delivered { 0 };
     std::vector<uint8_t>    pixels;
     /// What the renderer bound for the host to poke it with. A renderer that
     /// can only answer from inside a frame never needs it; the native one
@@ -122,13 +127,26 @@ struct PosterProbe
     /// that is not drawing has to do; without it the request waits for a frame.
     void Request(bool wake_renderer = false)
     {
-        std::function<void()> poke;
         {
             std::scoped_lock lock(mutex);
             requested = true;
-            if (wake_renderer) poke = wake;
+        }
+        if (wake_renderer) Wake();
+    }
+    /// The poke alone, as it comes when another one was answered with the same poster.
+    void Wake()
+    {
+        std::function<void()> poke;
+        {
+            std::scoped_lock lock(mutex);
+            poke = wake;
         }
         if (poke) poke();
+    }
+    bool WaitAsked(int count)
+    {
+        std::unique_lock lock(mutex);
+        return changed.wait_for(lock, 5s, [&] { return asked >= count; });
     }
     bool WaitDelivered(int count)
     {
@@ -388,6 +406,36 @@ public:
     SceneWallpaper& wallpaper() { return m_wallpaper; }
     PosterProbe&    poster() { return *m_poster; }
 
+    CGSize DrawableSize() const { return m_layer.drawableSize; }
+
+    /// Waits until `holds` is true of the counters.
+    bool WaitFor(const std::function<bool(const Counters&)>& holds)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (! holds(Read())) {
+            if (std::chrono::steady_clock::now() > deadline) return false;
+            std::this_thread::sleep_for(2ms);
+        }
+        return true;
+    }
+    /// Waits until a paused scene holds no render target any more.
+    bool WaitUntilLetGo()
+    {
+        return WaitFor([this](const Counters& c) {
+            return SceneWallpaperInputTestAccess::GraphReleased(m_wallpaper) &&
+                   c[OWE_RC_RENDER_TARGET_BYTES] == 0;
+        });
+    }
+    /// The picture the host is given when it asks for one now.
+    std::vector<uint8_t> TakePoster()
+    {
+        const int delivered = m_poster->delivered;
+        m_poster->Request(true);
+        EXPECT_TRUE(m_poster->WaitDelivered(delivered + 1)) << "the host was given no picture";
+        std::scoped_lock lock(m_poster->mutex);
+        return m_poster->pixels;
+    }
+
     bool FirstFrameSeen()
     {
         std::scoped_lock lock(m_mutex);
@@ -446,6 +494,12 @@ private:
             const bool wanted = poster->requested;
             poster->requested = false;
             return wanted;
+        };
+        info.poster_pending = [poster] {
+            std::scoped_lock lock(poster->mutex);
+            ++poster->asked;
+            poster->changed.notify_all();
+            return poster->requested;
         };
         info.poster_ready = [poster](std::span<const uint8_t> pixels, uint32_t, uint32_t, bool) {
             std::scoped_lock lock(poster->mutex);
@@ -859,7 +913,11 @@ TEST_F(UnchangedPresent, APausedScenePresentsOnceOnEachReplacementDisplayLayer)
     ASSERT_EQ(running.Read()[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
     const auto ticks = running.Read()[OWE_RC_SIMULATION_TICKS];
 
+    // The first replacement uses the live graph. Later ones must recreate it without advancing
+    // the simulation, then let it go again while the desktop remains paused.
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
     for (int connection = 1; connection <= 3; ++connection) {
+        if (connection > 1) ASSERT_TRUE(running.WaitUntilLetGo());
         const bool external = connection % 2 != 0;
         const uint16_t height = external ? 360 : 400;
         const auto before = running.wallpaper().surfaceHealth();
@@ -880,6 +938,293 @@ TEST_F(UnchangedPresent, APausedScenePresentsOnceOnEachReplacementDisplayLayer)
     running.poster().Request();
     running.wallpaper().play();
     EXPECT_TRUE(running.poster().WaitDelivered(4)) << "normal playback must still resume";
+}
+
+// A scene that stays paused lets go of what it is drawn with, while the layer keeps the frame
+// it stopped on. Nothing about that is news to the host: the surface is running, nothing
+// failed, nothing is presented, and the clock of the scene stands still.
+TEST_F(UnchangedPresent, ASceneThatStaysPausedGivesItsMemoryBackAndPlaysOnFromWhereItStopped)
+{
+    RunningWallpaper running(WriteHistoryScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    ASSERT_TRUE(running.WaitFor([](const Counters& c) { return c[OWE_RC_SIMULATION_TICKS] >= 10; }));
+    const auto targets = running.Read()[OWE_RC_RENDER_TARGET_BYTES];
+    ASSERT_GT(targets, 0u);
+
+    for (int pause = 0; pause < 3; ++pause) {
+        SCOPED_TRACE("pause " + std::to_string(pause));
+        running.wallpaper().pause();
+        ASSERT_TRUE(running.WaitFor([](const Counters& c) {
+            return c[OWE_RC_GEOMETRY_BUFFER_BYTES] == 0;
+        })) << "a scene that stayed paused kept its memory";
+        const auto paused = running.Read();
+        const auto health = running.wallpaper().surfaceHealth();
+        EXPECT_GT(paused[OWE_RC_RENDER_TARGET_BYTES], 0u) << "the picture the next frame starts from went too";
+        EXPECT_LT(paused[OWE_RC_RENDER_TARGET_BYTES], targets) << "more than that picture was kept";
+        EXPECT_EQ(paused[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
+        EXPECT_EQ(health.stop_reason, SurfaceStopReason::Running);
+        EXPECT_TRUE(CGSizeEqualToSize(running.DrawableSize(), CGSizeMake(1280, 720)));
+
+        std::this_thread::sleep_for(150ms);
+        const auto still = running.Read();
+        EXPECT_EQ(still[OWE_RC_SIMULATION_TICKS], paused[OWE_RC_SIMULATION_TICKS]);
+        EXPECT_EQ(still[OWE_RC_DRAWS_EXECUTED], paused[OWE_RC_DRAWS_EXECUTED]) << "a paused scene drew";
+        EXPECT_EQ(running.wallpaper().surfaceHealth().frames_presented, health.frames_presented);
+
+        running.wallpaper().play();
+        ASSERT_TRUE(running.WaitFor([&](const Counters& c) {
+            return c[OWE_RC_SIMULATION_TICKS] >= paused[OWE_RC_SIMULATION_TICKS] + 5;
+        })) << "the scene did not play on";
+        const auto after = running.wallpaper().surfaceHealth();
+        EXPECT_GT(after.frames_presented, health.frames_presented);
+        EXPECT_EQ(after.failed_frames, 0u);
+        EXPECT_EQ(running.Read()[OWE_RC_RENDER_TARGET_BYTES], targets);
+    }
+}
+
+// Pausing and playing in quick succession never waits for anything to be built again.
+TEST_F(UnchangedPresent, AShortPauseLetsGoOfNothing)
+{
+    RunningWallpaper running(WriteStaticScene(root_ / "scene"), root_ / "run");
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    ASSERT_TRUE(running.WaitFor([](const Counters& c) { return c[OWE_RC_SIMULATION_TICKS] >= 5; }));
+    const auto playing = running.Read();
+    for (int pause = 0; pause < 10; ++pause) {
+        running.wallpaper().pause();
+        std::this_thread::sleep_for(30ms);
+        const auto paused = running.Read();
+        EXPECT_EQ(paused[OWE_RC_RENDER_TARGET_BYTES], playing[OWE_RC_RENDER_TARGET_BYTES]);
+        EXPECT_EQ(paused[OWE_RC_GEOMETRY_BUFFER_BYTES], playing[OWE_RC_GEOMETRY_BUFFER_BYTES]);
+        running.wallpaper().play();
+        ASSERT_TRUE(running.WaitFor([&](const Counters& c) {
+            return c[OWE_RC_SIMULATION_TICKS] > paused[OWE_RC_SIMULATION_TICKS];
+        }));
+    }
+}
+
+// A pause that ended before its delay ran out does not take the memory of the one after it.
+TEST_F(UnchangedPresent, ThePauseThatIsOverDoesNotLetGoOfAPlayingScene)
+{
+    RunningWallpaper running(WriteStaticScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 100ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    running.wallpaper().pause();
+    std::this_thread::sleep_for(30ms);
+    const auto paused = running.Read();
+    running.wallpaper().play();
+    ASSERT_TRUE(running.WaitFor([&](const Counters& c) {
+        return c[OWE_RC_SIMULATION_TICKS] > paused[OWE_RC_SIMULATION_TICKS];
+    }));
+    const auto deadline = std::chrono::steady_clock::now() + 300ms;
+    while (std::chrono::steady_clock::now() < deadline) {
+        ASSERT_GT(running.Read()[OWE_RC_RENDER_TARGET_BYTES], 0u);
+        std::this_thread::sleep_for(5ms);
+    }
+}
+
+// The host may want a picture of a scene that holds nothing to draw it with. It gets the one
+// that is on the layer, which is given nothing new and asked for no drawable, the scene stays
+// paused where it stands, and the memory goes again.
+TEST_F(UnchangedPresent, APosterOfAPausedSceneThatLetGoIsThePictureOnTheLayer)
+{
+    RunningWallpaper running(WriteFullCanvasScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    std::this_thread::sleep_for(200ms);
+    const auto shown = running.TakePoster();
+    ASSERT_FALSE(shown.empty());
+
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+    const auto paused = running.Read();
+    for (int request = 0; request < 2; ++request) {
+        EXPECT_EQ(running.TakePoster(), shown);
+        EXPECT_TRUE(running.WaitUntilLetGo()) << "the memory a poster needed was kept";
+        const auto after = running.Read();
+        EXPECT_EQ(after[OWE_RC_SIMULATION_TICKS], paused[OWE_RC_SIMULATION_TICKS]);
+        EXPECT_EQ(after[OWE_RC_PRESENT_REQUESTS], paused[OWE_RC_PRESENT_REQUESTS])
+            << "the layer was drawn to";
+        EXPECT_EQ(after[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
+    }
+    running.wallpaper().play();
+    EXPECT_TRUE(running.WaitFor([&](const Counters& c) {
+        return c[OWE_RC_SIMULATION_TICKS] > paused[OWE_RC_SIMULATION_TICKS];
+    })) << "the scene did not play on";
+    EXPECT_EQ(running.wallpaper().surfaceHealth().failed_frames, 0u);
+}
+
+// A still that cannot be made is no reason to stop a scene that is only paused: nothing is
+// reported, the request stays open for the next wake, and the scene plays on.
+TEST_F(UnchangedPresent, APosterThatCannotBeDrawnLeavesThePausedSceneAsItWas)
+{
+    FailureProbe     failures;
+    RunningWallpaper running(WriteFullCanvasScene(root_ / "scene"), root_ / "run");
+    running.wallpaper().setPropertyObject(PROPERTY_RENDER_FAILURE_CALLBACK, failures.Callback());
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    const auto shown = running.TakePoster();
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+    const auto paused = running.Read();
+
+    auto&     faults    = SceneBackendFaults::Instance();
+    const int delivered = running.poster().delivered;
+    faults.Arm(SceneBackendFault::NativeCompile, "forced compile failure");
+    running.poster().Request(true);
+    // Nobody asks again: this wake comes after the attempt that failed, and is answered only
+    // when that one left the request open.
+    running.poster().Wake();
+    ASSERT_TRUE(running.poster().WaitDelivered(delivered + 1)) << "the request was lost";
+    EXPECT_FALSE(faults.Consume(SceneBackendFault::NativeCompile).has_value())
+        << "no compile failed, so nothing is shown here";
+    EXPECT_TRUE(running.WaitUntilLetGo());
+    {
+        std::scoped_lock lock(running.poster().mutex);
+        EXPECT_EQ(running.poster().delivered, delivered + 1);
+        EXPECT_EQ(running.poster().pixels, shown);
+    }
+    EXPECT_FALSE(running.wallpaper().sceneBackendSelection().failed());
+    EXPECT_EQ(running.wallpaper().surfaceHealth().stop_reason, SurfaceStopReason::Running);
+    EXPECT_EQ(running.Read()[OWE_RC_RENDER_FAILURES], 0u);
+    EXPECT_EQ(running.Read()[OWE_RC_PAUSE_REASONS], OWE_RC_PAUSE_CLOCK_STOPPED);
+
+    running.wallpaper().play();
+    EXPECT_TRUE(running.WaitFor([&](const Counters& c) {
+        return c[OWE_RC_SIMULATION_TICKS] > paused[OWE_RC_SIMULATION_TICKS];
+    })) << "the scene did not play on";
+    EXPECT_EQ(failures.Reports(), 0);
+}
+
+// Every request wakes the renderer, and one poster answers all that came before it. The wakes
+// that are left then find nothing to do, and must not build a scene to find that out.
+TEST_F(UnchangedPresent, AWakeForAnAnsweredPosterDoesNotBuildAScenePausedForLong)
+{
+    RunningWallpaper running(WriteFullCanvasScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+    ASSERT_FALSE(running.TakePoster().empty());
+
+    // The first compile from here on takes the fault.
+    auto& faults = SceneBackendFaults::Instance();
+    faults.Arm(SceneBackendFault::NativeCompile, "a graph was built");
+    const int asked = running.poster().asked;
+    // Wakes are handled one after the other, so the first is over when the second one asks.
+    running.poster().Wake();
+    running.poster().Wake();
+    ASSERT_TRUE(running.poster().WaitAsked(asked + 2));
+    EXPECT_TRUE(faults.Consume(SceneBackendFault::NativeCompile).has_value());
+    EXPECT_FALSE(running.TakePoster().empty());
+}
+
+// The render scale follows the power source, which may change while a scene is paused. The layer
+// keeps the picture as it was drawn, and a poster is that picture; the scene that plays on has the
+// new scale. The scene's own shader reports the raster it is drawn into, and marks one half.
+TEST_F(UnchangedPresent, APosterOfAPausedSceneHasTheQualityThatIsOnTheLayer)
+{
+    struct Restore
+    {
+        ~Restore() { SetSceneResolution(SceneResolution::Canvas); }
+    } restore;
+    SetSceneResolution(SceneResolution::Display);
+    const auto project = WriteRasterProbeScene(root_ / "probe");
+    WriteText(root_ / "probe/shaders/card.frag",
+              "uniform vec2 g_TexelSize;\n"
+              "varying vec2 v_TexCoord;\n"
+              "void main() {\n"
+              "gl_FragColor = vec4(0.0, g_TexelSize.y * 256.0, step(0.5, v_TexCoord.x), 1.0);\n"
+              "}\n");
+    // Byte `channel` (blue, then green) of a pixel in the left half of a 1280 x 720 poster.
+    const auto left = [](const std::vector<uint8_t>& pixels, std::size_t channel) {
+        return pixels.size() == 1280u * 720u * 4u ? pixels[(360u * 1280u + 320u) * 4u + channel] : -1;
+    };
+    RunningWallpaper running(project, root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    const auto shown = running.TakePoster();
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+
+    // A setting reaches the renderer later than a request for a poster. The mirrored picture
+    // tells that this one has, and with it the scale sent before.
+    running.wallpaper().setPropertyFloat(PROPERTY_RENDER_SCALE, 0.5f);
+    running.wallpaper().setPropertyBool(PROPERTY_HORIZONTAL_FLIP, true);
+    auto       poster   = running.TakePoster();
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (left(poster, 0) == left(shown, 0) && std::chrono::steady_clock::now() < deadline) {
+        poster = running.TakePoster();
+    }
+    ASSERT_NE(left(poster, 0), left(shown, 0));
+    EXPECT_EQ(left(poster, 1), left(shown, 1));
+
+    const auto ticks = running.Read()[OWE_RC_SIMULATION_TICKS];
+    running.wallpaper().play();
+    ASSERT_TRUE(running.WaitFor([&](const Counters& c) {
+        return c[OWE_RC_SIMULATION_TICKS] > ticks + 1;
+    }));
+    EXPECT_GT(left(running.TakePoster(), 1), left(shown, 1)) << "the new scale was lost";
+}
+
+TEST_F(UnchangedPresent, AHostThatWantsPausedScenesKeptLoadedHasThemKept)
+{
+    RunningWallpaper running(WriteStaticScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    running.wallpaper().setPropertyBool(PROPERTY_KEEP_LOADED_WHILE_PAUSED, true);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    std::this_thread::sleep_for(100ms);
+    const auto playing = running.Read();
+    running.wallpaper().pause();
+    std::this_thread::sleep_for(300ms);
+    const auto paused = running.Read();
+    EXPECT_EQ(paused[OWE_RC_RENDER_TARGET_BYTES], playing[OWE_RC_RENDER_TARGET_BYTES]);
+    EXPECT_EQ(paused[OWE_RC_GEOMETRY_BUFFER_BYTES], playing[OWE_RC_GEOMETRY_BUFFER_BYTES]);
+    running.wallpaper().play();
+    EXPECT_TRUE(running.WaitFor([&](const Counters& c) {
+        return c[OWE_RC_SIMULATION_TICKS] > paused[OWE_RC_SIMULATION_TICKS] + 3;
+    }));
+}
+
+// Settings and the display may change while a scene holds nothing. The scene that plays on is
+// the one a fresh load with those settings on that display shows.
+TEST_F(UnchangedPresent, WhatChangedWhileASceneHadLetGoShowsWhenItPlaysOn)
+{
+    constexpr uint16_t kWide = 1280, kTall = 800;
+    const auto project = WriteFullCanvasScene(root_ / "scene");
+    const auto change  = [](RunningWallpaper& running) {
+        running.wallpaper().setPropertyInt32(PROPERTY_SCALINGMODE,
+                                             static_cast<int32_t>(WallpaperScalingMode::FIT));
+        running.wallpaper().setFraming(WallpaperFraming { 0.5f, 0.0f });
+        running.wallpaper().setPropertyBool(PROPERTY_HORIZONTAL_FLIP, true);
+    };
+    std::vector<uint8_t> fresh;
+    {
+        RunningWallpaper running(project, root_ / "fresh", kWide, kTall);
+        change(running);
+        ASSERT_TRUE(running.WaitForFirstFrame());
+        std::this_thread::sleep_for(300ms);
+        fresh = running.TakePoster();
+    }
+    RunningWallpaper running(project, root_ / "run", 1280, 720);
+    running.wallpaper().setPropertyInt32(PROPERTY_SCALINGMODE,
+                                         static_cast<int32_t>(WallpaperScalingMode::FILL));
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+
+    change(running);
+    std::this_thread::sleep_for(100ms);
+    EXPECT_EQ(running.Read()[OWE_RC_RENDER_TARGET_BYTES], 0u) << "a setting brought the memory back";
+    ASSERT_TRUE(running.Resize(kWide, kTall));
+    EXPECT_TRUE(running.WaitUntilLetGo()) << "the memory the new surface needed was kept";
+
+    const auto ticks = running.Read()[OWE_RC_SIMULATION_TICKS];
+    running.wallpaper().play();
+    ASSERT_TRUE(running.WaitFor([&](const Counters& c) { return c[OWE_RC_SIMULATION_TICKS] > ticks + 3; }));
+    EXPECT_EQ(running.TakePoster(), fresh);
+    EXPECT_EQ(running.wallpaper().surfaceHealth().failed_frames, 0u);
 }
 
 // A scene moved to a display of another shape and scale (an external 16:9

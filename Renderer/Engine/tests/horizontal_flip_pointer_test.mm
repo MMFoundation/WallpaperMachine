@@ -244,4 +244,13 @@ TEST_F(HorizontalFlipPointerTest, ThePropertyIsABoolAndOtherKindsAreRefused)
     EXPECT_NE(owe_scene_wallpaper_set_property_string(native_, owe_property_horizontal_flip(), "true"), 0);
 }
 
+TEST_F(HorizontalFlipPointerTest, KeepingAPausedSceneLoadedIsABoolToo)
+{
+    const char* name = owe_property_keep_loaded_while_paused();
+    EXPECT_EQ(owe_scene_wallpaper_set_property_bool(native_, name, true), 0) << owe_last_error();
+    EXPECT_NE(owe_scene_wallpaper_set_property_int32(native_, name, 1), 0);
+    EXPECT_NE(owe_scene_wallpaper_set_property_float(native_, name, 1.0f), 0);
+    EXPECT_NE(owe_scene_wallpaper_set_property_string(native_, name, "true"), 0);
+}
+
 } // namespace

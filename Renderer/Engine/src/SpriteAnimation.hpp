@@ -27,6 +27,25 @@ struct SpriteFrame {
 
 class SpriteAnimation {
 public:
+    struct Cursor {
+        idx    frame { 0 };
+        double remain { 0 };
+    };
+    /// Where a sheet stands: its clock, the frame it shows, and the last script command it took.
+    struct Position {
+        Cursor   clock;
+        Cursor   shown;
+        uint64_t command { 0 };
+    };
+    [[nodiscard]] Position Place() const { return { m_clock, m_shown, m_command }; }
+    /// Goes on from where a copy of the same sheet stood.
+    void GoOnFrom(const Position& place) {
+        const auto last = static_cast<idx>(m_frames.size()) - 1;
+        if (std::max(place.clock.frame, place.shown.frame) > last) return;
+        m_clock   = place.clock;
+        m_shown   = place.shown;
+        m_command = place.command;
+    }
     /// Advances the sheet by `newtime` and shows its frame: the sheet follows
     /// its own clock.
     const SpriteFrame& GetAnimateFrame(double newtime) { return Present(newtime, false, 0.0); }
@@ -88,10 +107,6 @@ private:
     static double FrameDuration(const SpriteFrame& frame) {
         return std::isfinite(frame.frametime) && frame.frametime > 0.0f ? frame.frametime : 0.0;
     }
-    struct Cursor {
-        idx    frame { 0 };
-        double remain { 0 };
-    };
     // Moves to the next frame (the last wraps to the first) and returns its duration.
     double StepForward(Cursor& at) const {
         at.frame = (at.frame + 1) % (idx)m_frames.size();

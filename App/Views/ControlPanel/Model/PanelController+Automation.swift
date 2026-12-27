@@ -41,6 +41,39 @@ extension PanelController {
       } ?? [])
   }
 
+  enum AutomationSource {
+    case temporary(WallpaperAutomationOverrideKind)
+    case desktop, schedule, appearance
+  }
+
+  /// Resolve only the current desktop for Now Playing. Building all the settings rows on each
+  /// redraw would also look up every missing desktop and every saved choice.
+  func currentAutomationSource(for display: String) -> AutomationSource? {
+    guard let row = store.settingsSnapshot.displays.first(where: { $0.displayId == display }),
+      row.isIndependent
+    else { return nil }
+    _ = revisions.automationStatus
+    if let override = automations.activeOverrides[display] { return .temporary(override) }
+
+    _ = revisions.automationSettings
+    let configuration = automations.configuration(for: display)
+    if configuration.usesSpaces {
+      _ = revisions.spaces
+      // Like the scheduler, suppress the whole stack until there is a usable Space visit.
+      guard !isSpaceSelectionBlocked, let physical = spaces.physicalDisplay(display, title: row.title),
+        let visit = spaces.visit(for: physical)
+      else { return nil }
+      if configuration.desktopTarget(visit.spaceID, firstDesktop: visit.firstSpaceID) != nil {
+        return .desktop
+      }
+    }
+    switch configuration.ruleMode {
+    case .schedule: return .schedule
+    case .appearance: return .appearance
+    case .off: return nil
+    }
+  }
+
   /// Optional wallpaper or saved playlist applied across all displays while on battery power.
   var globalBatteryTarget: WallpaperAutomationTarget? {
     _ = revisions.automationSettings

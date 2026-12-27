@@ -21,3 +21,12 @@ naga = { path = "../ThirdParty/naga", default-features = false, features = ["gls
 
 # The static library is called from C++ across a C ABI, so panics must unwind
 # to be caught at the boundary: never set panic = "abort" here.
+
+# Full debug info was nearly a quarter of a debug target directory, which every worktree
+# has its own copy of. Line tables keep file and line in panics, backtraces and crash
+# reports. To inspect variables in a debugger, build with `CARGO_PROFILE_DEV_DEBUG=2`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

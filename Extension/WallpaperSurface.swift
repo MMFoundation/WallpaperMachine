@@ -189,6 +189,21 @@ final class WallpaperSurface: LockScreenSurfaceLifecycle {
     }
   }
 
+  /// What the engine does differently here than on the desktop, set before the scene loads.
+  private func applyLockScreenBehavior() throws {
+    // The lock-screen process never plays sound or forwards clicks/keyboard input; hover
+    // cursor tracking, media integration and audio response stay off until `syncLiveCapabilities()`
+    // confirms an active, unpaused lock-screen (or screen-saver, for media/audio) presentation.
+    try check(
+      owe_scene_wallpaper_set_property_bool(
+        renderer, owe_property_audio_response_enabled(), false))
+    // The lock screen has to move as soon as it is shown, so a paused scene here stays ready to
+    // draw. Its memory is marked for macOS to take back instead.
+    try check(
+      owe_scene_wallpaper_set_property_bool(
+        renderer, owe_property_keep_loaded_while_paused(), true))
+  }
+
   /// The scene engine's start: its Metal layer, the renderer and its configuration.
   private func startEngine(
     project: URL, assets: URL, completion: @escaping (Error?) -> Void
@@ -225,12 +240,7 @@ final class WallpaperSurface: LockScreenSurfaceLifecycle {
       owe_scene_wallpaper_init_metal(
         renderer, Unmanaged.passUnretained(metal).toOpaque(), UInt32(metal.drawableSize.width),
         UInt32(metal.drawableSize.height), 0, 0, Double(scale)))
-    // The lock-screen process never plays sound or forwards clicks/keyboard input; hover
-    // cursor tracking, media integration and audio response stay off until `syncLiveCapabilities()`
-    // confirms an active, unpaused lock-screen (or screen-saver, for media/audio) presentation.
-    try check(
-      owe_scene_wallpaper_set_property_bool(
-        renderer, owe_property_audio_response_enabled(), false))
+    try applyLockScreenBehavior()
     // The scripts' localStorage as published with this revision, read-only (plan decision I3).
     if let path = scene.sceneStoragePath, let key = scene.sceneStorageScreenKey {
       let storage = try WallpaperRuntime.asset(path)

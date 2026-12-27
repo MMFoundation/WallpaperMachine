@@ -135,6 +135,34 @@ final class WorkshopBrowserRenderTests: MediaPanelTestCase {
     XCTAssertTrue(offersSignIn())
   }
 
+  func testFollowingShowsSavedSourcesEvenOfflineWithoutTheWallpaperControls() async throws {
+    let panel = try await makePanel()
+    let controller = panel.controller
+    let host = PanelHost(controller: controller)
+    defer { host.close() }
+    let size = NSSize(width: 760, height: 560)
+    try await controller.openWorkshop(.following)
+    try await settle(host, size: size)
+    assertFits(host, size, "empty Following")
+    let follows = panel.workshop.follows
+    let author = WorkshopSource.creator(id: "76561198000000001", name: "Artist")
+    let collection = WorkshopSource.collection(id: "42", title: String(repeating: "Night skies ", count: 40))
+    await follows.toggle(author, name: nil)?.value
+    await follows.toggle(collection, name: nil)?.value
+    XCTAssertEqual(follows.failed.count, 2)
+    try await settle(host, size: size)
+    assertFits(host, size, "offline Following")
+    let ids = identifiers(in: host.hosting.view)
+    XCTAssertTrue(ids.contains("workshop-follow-refresh"))
+    for entry in follows.entries {
+      XCTAssertTrue(ids.contains("workshop-follow-open-\(entry.id)"))
+      XCTAssertTrue(ids.contains("workshop-unfollow-\(entry.id)"))
+    }
+    XCTAssertTrue(ids.isDisjoint(with: [
+      "page-search-field", "workshop-filter", "workshop-sort", "workshop-browse-sign-in", "workshop-page-field",
+    ]))
+  }
+
   func testThePageAndItsInspectorFitTheWindowInEveryLanguageAndAppearanceAtBothSizes() async throws {
     for language in AppLanguage.supported.map(\.tag) {
       let panel = try await makePanel(language: language)

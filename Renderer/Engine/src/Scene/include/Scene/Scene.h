@@ -262,6 +262,8 @@ public:
     uint64_t             display_clip_generation {0};
     std::array<float, 3> clearColor { 1.0f, 1.0f, 1.0f };
     bool                 clearEnabled { true };
+    /// A poster repeats the last drawn uniforms without consuming animation commands again.
+    bool                 replayingFrame { false };
 
     double elapsingTime { 0.0f }, frameTime { 0.0f };
     void   PassFrameTime(double t) {

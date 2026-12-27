@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <vector>
 #include "Core/NoCopyMove.hpp"
 #include "Core/Literals.hpp"
 
@@ -25,6 +26,22 @@ protected:
         T value { 0 };
         if (Read(&value, sizeof(T)) != sizeof(T)) return T { 0 };
         return value;
+    }
+
+    // Every byte from the current position to the end, read straight into the container. A read
+    // that is cut short gives back the room it did not fill.
+    template<typename TBytes>
+    TBytes _ReadAll() {
+        const isize left = Size() - Tell();
+        if (left <= 0) return {};
+        TBytes bytes;
+        bytes.resize(static_cast<usize>(left));
+        const usize got = Read(bytes.data(), bytes.size());
+        if (got < bytes.size()) {
+            bytes.resize(got);
+            bytes.shrink_to_fit();
+        }
+        return bytes;
     }
 
 public:
@@ -74,11 +91,10 @@ public:
 
     // Every byte from the current position to the end.
     std::string ReadAllStr() {
-        const isize left = Size() - Tell();
-        if (left <= 0) return {};
-        std::string text(static_cast<usize>(left), '\0');
-        text.resize(Read(text.data(), text.size()));
-        return text;
+        return _ReadAll<std::string>();
+    }
+    std::vector<u8> ReadAllBytes() {
+        return _ReadAll<std::vector<u8>>();
     }
 
     // Back to the first byte.

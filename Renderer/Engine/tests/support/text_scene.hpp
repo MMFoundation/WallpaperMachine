@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -29,6 +30,14 @@ namespace we_test
 
 using Json = nlohmann::json;
 
+/// How the scenes of a world read one file: how often, and where the last read put its bytes.
+struct FileReads {
+    int         opened { 0 };
+    const void* read_into { nullptr };
+    /// What the file shrinks to under the next read; 0 leaves it whole.
+    std::size_t cut_next_to { 0 };
+};
+
 class TextWorld {
 public:
     TextWorld();
@@ -41,11 +50,22 @@ public:
     /// Writes a file the scene reads as `/provided/<path>`.
     void PutProvided(const std::string& path, std::string_view bytes);
 
+    /// The reads of a file so far, by the path scenes know it by (`/assets/<path>`).
+    FileReads ReadsOf(const std::string& path) const;
+    /// Cuts the next read of a file short after `bytes` bytes, as when it shrinks meanwhile: its
+    /// size is `bytes` from then on, until it is opened again.
+    void CutNextRead(const std::string& path, std::size_t bytes);
+
     /// Parses `scene_json`; null when the parser refuses it.
     std::shared_ptr<wallpaper::Scene> Load(const Json& document, wallpaper::ProjectProperties properties = {});
+    /// Parses `scene_json` with no property table, which makes a scene without a runtime.
+    std::shared_ptr<wallpaper::Scene> LoadWithoutRuntime(const Json& document);
 
 private:
+    std::shared_ptr<wallpaper::Scene> Parse(const Json& document, const wallpaper::ProjectProperties* properties);
+
     std::filesystem::path                  root_;
+    std::shared_ptr<std::map<std::string, FileReads>> reads_;
     std::unique_ptr<wallpaper::audio::SoundManager> sound_;
 };
 

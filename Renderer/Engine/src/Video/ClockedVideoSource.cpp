@@ -156,7 +156,6 @@ bool ClockedVideoSource::refreshFrame(std::string* error)
 
     const auto   started  = std::chrono::steady_clock::now();
     const double desired  = currentDesiredAbsoluteLocked();
-    const double slack    = presentationSlackSeconds();
     const double backward = backwardSlackSecondsLocked();
     const double forward  = forwardSlackSecondsLocked();
 
@@ -173,10 +172,7 @@ bool ClockedVideoSource::refreshFrame(std::string* error)
 
     // Every frame that has fallen due is passed over except the last, which is shown.
     bool promoted = false;
-    while (!m_pending_frames.empty() &&
-           (!m_display_frame_ready || m_pending_frames.front().absolute_seconds <= desired + slack)) {
-        promoted = promoteNextFrameLocked() || promoted;
-    }
+    while (nextFrameIsDueLocked(desired)) promoted = promoteNextFrameLocked() || promoted;
     if (promoted || m_seek.unclaimed || !m_display_frame_ready) m_condition.notify_all();
     if (m_display_frame_ready) return true;
 
@@ -190,6 +186,47 @@ bool ClockedVideoSource::refreshFrame(std::string* error)
     if (!m_last_error.empty()) return SetError(error, m_last_error);
     return SetError(error, "video frame is not ready");
 }
+
+bool ClockedVideoSource::waitForClock(std::chrono::milliseconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    // The refresh asks for the seek and shows what has fallen due; between two of them the
+    // decode thread is given until the next frame to be shown is there.
+    while (refreshFrame(nullptr)) {
+        std::unique_lock lock(m_mutex);
+        const double desired = currentDesiredAbsoluteLocked();
+        const auto   arrived = [&] { return displayFrameIsLastDueLocked(desired); };
+        if (endedLocked()) return false;
+        if (arrived()) return true;
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        const bool woken = m_condition.wait_until(lock, deadline, [&] {
+            return endedLocked() || nextFrameIsDueLocked(desired) || arrived();
+        });
+        if (!woken) return false;
+    }
+    return false;
+}
+
+bool ClockedVideoSource::nextFrameIsDueLocked(double desired_absolute_seconds) const
+{
+    if (m_pending_frames.empty()) return false;
+    const double latest = desired_absolute_seconds + presentationSlackSeconds();
+    return !m_display_frame_ready || m_pending_frames.front().absolute_seconds <= latest;
+}
+
+bool ClockedVideoSource::displayFrameIsLastDueLocked(double desired_absolute_seconds) const
+{
+    const double latest = desired_absolute_seconds + presentationSlackSeconds();
+    if (!m_display_frame_ready || m_display_frame.absolute_seconds > latest) return false;
+    // A future seek result does not extend the old display frame across the entire jump.
+    if (m_display_frame.frame.generation < m_seek.first_generation) return false;
+    if (!m_pending_frames.empty()) return latest < m_pending_frames.front().absolute_seconds;
+    // Between irregularly spaced samples the next timestamp, not the average period, tells
+    // which one covers the clock. At the requested timestamp there is no gap to establish.
+    return desired_absolute_seconds <= m_display_frame.absolute_seconds + presentationSlackSeconds();
+}
+
+bool ClockedVideoSource::endedLocked() const { return m_stop_requested || !m_last_error.empty(); }
 
 VideoTextureFrame ClockedVideoSource::currentFrame() const
 {
@@ -313,6 +350,7 @@ double ClockedVideoSource::latestBufferedAbsoluteLocked() const
 void ClockedVideoSource::requestSeekLocked(double absolute_seconds)
 {
     clearPendingFramesLocked();
+    m_seek.first_generation = m_next_generation;
     m_seek.Arm(std::max(0.0, absolute_seconds), std::chrono::steady_clock::now());
 }
 
@@ -403,50 +441,63 @@ bool ClockedVideoSource::seekBackendToAbsolute(double absolute_seconds, std::str
         error);
 }
 
-ClockedVideoSource::DecodeOutcome ClockedVideoSource::decodeNextFrame(double minimum_absolute_seconds,
-                                                                       DecodedFrameSlot* out,
-                                                                       std::string* error)
+ClockedVideoSource::DecodeOutcome ClockedVideoSource::decodeNextFrame(double fallback,
+                                                                      DecodedFrameSlot* out,
+                                                                      std::string* error)
 {
-    if (out == nullptr) {
-        SetError(error, "decoded frame output must not be null");
-        return DecodeOutcome::Failed;
+    VideoFrameBackend::DecodedPosition position;
+    switch (m_backend->decodeNext(fallback, &position, error)) {
+    case VideoFrameBackend::Decode::Cancelled: return DecodeOutcome::Cancelled;
+    case VideoFrameBackend::Decode::Failed: return DecodeOutcome::Failed;
+    case VideoFrameBackend::Decode::Frame: break;
     }
-    bool           filter     = std::isfinite(minimum_absolute_seconds) && minimum_absolute_seconds > 0.0;
-    const double   fallback   = WrapSeconds(minimum_absolute_seconds, m_duration_seconds);
-    const uint64_t start_pass = m_backend->loopIndex();
-    for (;;) {
-        VideoFrameBackend::DecodedPosition position;
-        switch (m_backend->decodeNext(fallback, &position, error)) {
-        case VideoFrameBackend::Decode::Cancelled: return DecodeOutcome::Cancelled;
-        case VideoFrameBackend::Decode::Failed: return DecodeOutcome::Failed;
-        case VideoFrameBackend::Decode::Frame: break;
-        }
-        const double absolute = (m_duration_seconds > 0.0 ? static_cast<double>(position.loop_index) * m_duration_seconds : 0.0) +
-                                position.pts_seconds;
-        if (filter && absolute + m_frame_duration_seconds < minimum_absolute_seconds) {
-            // Ends before the target: decoded to feed what follows, never shown.
-            m_backend->discardFrame();
-            // A whole pass without a frame at the target: the target lies beyond the stream.
-            if (m_backend->loopIndex() > start_pass) filter = false;
-            continue;
-        }
-        DecodedFrameSlot slot;
-        if (!m_backend->takeFrame(&slot.frame, error)) return DecodeOutcome::Failed;
-        slot.pts_seconds       = position.pts_seconds;
-        slot.absolute_seconds  = absolute;
-        slot.loop_index        = position.loop_index;
-        slot.frame.pts_seconds = absolute;
-        slot.ready             = true;
-        *out                   = slot;
-        return DecodeOutcome::Frame;
-    }
+    if (!m_backend->takeFrame(&out->frame, error)) return DecodeOutcome::Failed;
+    const double pass = m_duration_seconds > 0.0 ? static_cast<double>(position.loop_index) * m_duration_seconds : 0.0;
+    out->pts_seconds       = position.pts_seconds;
+    out->absolute_seconds  = pass + position.pts_seconds;
+    out->loop_index        = position.loop_index;
+    out->frame.pts_seconds = out->absolute_seconds;
+    out->ready             = true;
+    return DecodeOutcome::Frame;
 }
 
-void ClockedVideoSource::queueDecodedFrame(DecodedFrameSlot frame_slot, uint64_t seek_epoch)
+ClockedVideoSource::DecodeOutcome ClockedVideoSource::decodeAndQueue(double target, uint64_t ticket,
+                                                                    bool seeking, std::string* error)
+{
+    const double   fallback   = WrapSeconds(target, m_duration_seconds);
+    const uint64_t start_pass = m_backend->loopIndex();
+    DecodedFrameSlot slot;
+    auto result = decodeNextFrame(fallback, &slot, error);
+    if (result != DecodeOutcome::Frame) return result;
+
+    // Only a seek has to walk from a keyframe. Keep the last picture before the target until
+    // the following timestamp proves it was too early. A variable-rate picture can last much
+    // longer than the nominal frame period.
+    while (seeking && slot.loop_index == start_pass && slot.absolute_seconds + m_frame_duration_seconds < target) {
+        DecodedFrameSlot next;
+        result = decodeNextFrame(fallback, &next, error);
+        if (result != DecodeOutcome::Frame) {
+            releaseFrameSlot(&slot);
+            return result;
+        }
+        if (next.absolute_seconds > target + presentationSlackSeconds()) {
+            queueDecodedFrame(next, ticket, &slot);
+            return DecodeOutcome::Frame;
+        }
+        releaseFrameSlot(&slot);
+        slot = next;
+    }
+    queueDecodedFrame(slot, ticket);
+    return DecodeOutcome::Frame;
+}
+
+void ClockedVideoSource::queueDecodedFrame(DecodedFrameSlot frame_slot, uint64_t seek_epoch,
+                                          DecodedFrameSlot* preceding)
 {
     std::lock_guard lock(m_mutex);
     const bool stale = m_stop_requested || seek_epoch != m_seek.epoch;
     if (stale) {
+        releaseFrameSlot(preceding);
         releaseFrameSlot(&frame_slot);
         return;
     }
@@ -460,12 +511,16 @@ void ClockedVideoSource::queueDecodedFrame(DecodedFrameSlot frame_slot, uint64_t
     // An empty display, or one still showing the picture from before a backward seek, takes the
     // first frame at once.
     const bool replace_display   = !m_display_frame_ready || m_display_frame_stale;
-    frame_slot.ready             = true;
-    frame_slot.frame.generation  = m_next_generation;
-    m_pacing.Observe(frame_slot.absolute_seconds, frame_slot.loop_index, seek_epoch);
-    m_pending_frames.push_back(std::move(frame_slot));
-    ++m_next_generation;
-    ++m_decoded_frame_count;
+    const auto append = [&](DecodedFrameSlot& slot) {
+        slot.frame.generation = m_next_generation++;
+        m_pacing.Observe(slot.absolute_seconds, slot.loop_index, seek_epoch);
+        m_pending_frames.push_back(std::move(slot));
+        ++m_decoded_frame_count;
+    };
+    // A seek cleared the queue. Publish both sides of a gap together so a refresh cannot
+    // mistake its earlier edge for a decoder that needs to seek again.
+    if (preceding) append(*preceding);
+    append(frame_slot);
     if (replace_display) promoteNextFrameLocked();
     m_condition.notify_all();
 }
@@ -532,13 +587,12 @@ void ClockedVideoSource::decodeLoop()
         // the clock and loses nothing; one that does not stops spending itself on frames
         // nobody will see, instead of falling behind until the source seeks ahead.
         m_backend->skipDisposableBefore(std::max(clock, target));
-        DecodedFrameSlot slot;
-        switch (decodeNextFrame(target, &slot, &error)) {
+        switch (decodeAndQueue(target, ticket, seeking, &error)) {
         case DecodeOutcome::Cancelled: return;
         case DecodeOutcome::Failed:
             if (!stopRequested()) fail(error.empty() ? std::string("video decoding failed") : std::move(error));
             return;
-        case DecodeOutcome::Frame: queueDecodedFrame(std::move(slot), ticket); break;
+        case DecodeOutcome::Frame: break;
         }
     }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -107,6 +108,12 @@ constexpr std::string_view PROPERTY_PROJECT_PROPERTY_RESET =
 /// only while it loads stay at the value the scene loaded with.
 constexpr std::string_view PROPERTY_PROJECT_PROPERTY_PREVIEW_JSON =
     "project_property_preview_json";
+/// Bool property, off by default: a scene that stays paused keeps its pictures, render targets
+/// and videos, marked for macOS to take back when it needs the memory, instead of letting go of
+/// them. For a host that would rather hold the memory than build them again on resume. Read when
+/// a pause has lasted long enough to matter, so it counts for the pause under way too.
+constexpr std::string_view PROPERTY_KEEP_LOADED_WHILE_PAUSED =
+    "keep_loaded_while_paused";
 constexpr std::string_view PROPERTY_CACHE_PATH             = "cache_path";
 constexpr std::string_view PROPERTY_FORCE_SHADER_REFRESH   = "force_shader_refresh";
 constexpr std::string_view PROPERTY_FIRST_FRAME_CALLBACK   = "first_frame_callback";
@@ -288,6 +295,10 @@ struct SceneWallpaperInputTestAccess {
     /// Whether the render thread has taken a surface, so that a configuration loads
     /// the scene as soon as it is handled.
     static bool SurfaceHandedOver(SceneWallpaper&);
+    /// How long the pauses that begin from now on last before the scene gives its memory back.
+    static void SetSuspendDelay(SceneWallpaper&, std::chrono::milliseconds);
+    /// Whether a scene that stayed paused has let go of what it is drawn with.
+    static bool GraphReleased(SceneWallpaper&);
 };
 #endif
 } // namespace wallpaper

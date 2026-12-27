@@ -341,10 +341,13 @@ final class DesktopWallpaperSync {
 
     /// `excludedWindows` names windows that are not a desktop's picture now, such as the paused
     /// wallpaper a display keeps for a desktop the person left: their frame belongs to that desktop.
-    convenience init(folder: URL, scope: @escaping @MainActor (String) -> DesktopPosterScope = { _ in .all },
+    convenience init?(folder: URL, scope: @escaping @MainActor (String) -> DesktopPosterScope = { _ in .all },
                      retainedDisplays: @escaping @MainActor () -> Set<String> = { [] },
                      beforeDesktopChange: @escaping @MainActor () -> Void = {},
                      excludedWindows: @escaping @MainActor () -> Set<Int> = { [] }) throws {
+        // Posters and native lock screens share the desktop selection. A development copy
+        // with its own restoration journal must neither install nor restore system pictures.
+        guard ClientPaths.isolatedHome() == nil else { return nil }
         try self.init(folder: folder, workspace: SystemDesktopPictureWorkspace(), surfaces: {
             let excluded = excludedWindows()
             return WallpaperPresentationPolicy.wallpaperWindows().compactMap { window in

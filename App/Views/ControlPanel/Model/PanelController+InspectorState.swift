@@ -85,46 +85,55 @@ extension PanelController {
 
   // MARK: Measured files and folders
 
-  /// What each enabled `file` / `directory` property of this wallpaper currently points at, keeping
-  /// the measurement until the chosen path changes. Measuring a folder is a directory read and the
-  /// inspector reads its state many times a second, so the answer is remembered; the panel closing
-  /// throws the cache away and the next read measures once more, which is why the row survives a
-  /// reopen without the panel holding the wallpaper's staged files open. A property a visibility
-  /// rule hides is never read: a folder nobody can see is not measured.
+  /// Match the real cache instead of retaining and comparing a second list of paths. A cache
+  /// invalidation must still refill a selected folder when the options themselves are unchanged.
+  var hasUnmeasuredAssets: Bool {
+    guard let options = store.wallpaperOptionsSnapshot else { return false }
+    let cached = propertyAssets[options.wallpaperId]
+    return options.properties.contains { property in
+      guard let input = AssetInput(property) else { return false }
+      return !input.matches(cached?[property.id])
+    }
+  }
+
+  private struct AssetInput {
+    let path: String
+    let directoryFilter: UserAssetFilter?
+
+    init?(_ property: BridgePropertyDescriptor) {
+      guard property.enabled, property.kind == .file || property.kind == .directory,
+        case .string(let path) = property.value, !path.isEmpty
+      else { return nil }
+      self.path = path
+      directoryFilter = property.kind == .directory ? PanelPropertyAsset.filter(for: property.fileFilter) : nil
+    }
+
+    func matches(_ asset: PanelPropertyAsset?) -> Bool {
+      asset?.path == path && asset?.directoryFilter == directoryFilter
+    }
+  }
+
+  /// Measure each enabled file or folder once per path and filter. A hidden folder is never read.
   func measuredAssets(for options: BridgeWallpaperOptionsSnapshot) -> [String: PanelPropertyAsset] {
+    assets(of: options, remembering: true)
+  }
+
+  /// A read from a view never writes the cache. The inspector observation fills misses a turn later.
+  private func assets(of options: BridgeWallpaperOptionsSnapshot, remembering: Bool = false)
+    -> [String: PanelPropertyAsset]
+  {
     var measured: [String: PanelPropertyAsset] = [:]
-    for property in options.properties where property.enabled {
-      guard let asset = asset(of: property, in: options, remembering: true) else { continue }
+    for property in options.properties {
+      guard let input = AssetInput(property) else { continue }
+      if let cached = propertyAssets[options.wallpaperId]?[property.id], input.matches(cached) {
+        measured[property.id] = cached
+        continue
+      }
+      let asset = PanelPropertyAsset.measure(
+        path: input.path, directory: input.directoryFilter != nil, filter: input.directoryFilter ?? .any)
+      if remembering { propertyAssets[options.wallpaperId, default: [:]][property.id] = asset }
       measured[property.id] = asset
     }
     return measured
-  }
-
-  /// `measuredAssets` without remembering, for a read from a view: a cache miss is measured now and
-  /// stored by `reconcileInspectorContext()` a turn later, never by the read itself.
-  private func assets(of options: BridgeWallpaperOptionsSnapshot) -> [String: PanelPropertyAsset] {
-    var measured: [String: PanelPropertyAsset] = [:]
-    for property in options.properties where property.enabled {
-      guard let asset = asset(of: property, in: options, remembering: false) else { continue }
-      measured[property.id] = asset
-    }
-    return measured
-  }
-
-  private func asset(
-    of property: BridgePropertyDescriptor, in options: BridgeWallpaperOptionsSnapshot,
-    remembering: Bool
-  ) -> PanelPropertyAsset? {
-    guard property.kind == .file || property.kind == .directory,
-      case .string(let path) = property.value, !path.isEmpty
-    else { return nil }
-    if let cached = propertyAssets[options.wallpaperId]?[property.id], cached.path == path {
-      return cached
-    }
-    let asset = PanelPropertyAsset.measure(
-      path: path, directory: property.kind == .directory,
-      filter: PanelPropertyAsset.filter(for: property.fileFilter))
-    if remembering { propertyAssets[options.wallpaperId, default: [:]][property.id] = asset }
-    return asset
   }
 }

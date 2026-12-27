@@ -2,6 +2,9 @@
 # locally delivered app; everything under build/ is regenerable.
 build/
 DerivedData/
+# Private per-checkout Xcode output and reviewable idle-worktree backups.
+*.wm-derived/
+*.wm-recovery/
 *.xcuserstate
 **/xcuserdata/
 

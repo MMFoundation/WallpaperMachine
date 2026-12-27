@@ -103,8 +103,14 @@ final class WallpaperPresentationPolicy {
     private let desktopCoveredAction: @MainActor () -> DesktopCoveredAction
     private let keepsCoverageProbes: @MainActor () -> Bool
     private let coveredDisplays: @MainActor () -> Set<UInt32>
+    /// Replaces the display's coverage probe if windows leave its area free although AppKit
+    /// reports it hidden, and says whether it did.
+    private let replaceStaleProbe: @MainActor (UInt32) -> Bool
     /// The last Space snapshot, not a window-server query during an occlusion callback.
     private let nonDesktopDisplays: @MainActor () -> Set<UInt32>
+    /// The displays that show a full-screen app in the Space snapshot. `nonDesktopDisplays` pauses
+    /// its displays; these only keep the coverage probe they have.
+    private let fullScreenDisplays: @MainActor () -> Set<UInt32>
     private let inactiveDisplays: @MainActor (Set<UInt32>) -> Set<UInt32>
     private let screenLayout: @MainActor () -> [NSRect]
     private let requestedQualityReductions: @MainActor () -> Set<QualityReduction>
@@ -139,6 +145,9 @@ final class WallpaperPresentationPolicy {
     private var settle: Task<Void, Never>?
     private var spaceRecheck: Task<Void, Never>?
     private var wakeRecheck: Task<Void, Never>?
+    /// Displays whose probe was replaced since the last Space change. A second probe that reports
+    /// hidden is believed, so the two answers can never disagree in a loop.
+    private var replacedProbes: Set<UInt32> = []
     private var appliedGlobal: GlobalPresentation? = .running
     private var appliedAudio: Bool? = false
     /// The gain the bridge was last told; it starts at each wallpaper's own volume. Nil after a
@@ -263,6 +272,7 @@ final class WallpaperPresentationPolicy {
         desktopCoveredAction: (@MainActor () -> DesktopCoveredAction)? = nil,
         keepsCoverageProbes: (@MainActor () -> Bool)? = nil,
         coveredDisplays: (@MainActor () -> Set<UInt32>)? = nil,
+        replaceStaleProbe: (@MainActor (UInt32) -> Bool)? = nil,
         nonDesktopDisplays: (@MainActor () -> Set<UInt32>)? = nil,
         inactiveDisplays: (@MainActor (Set<UInt32>) -> Set<UInt32>)? = nil,
         screenLayout: (@MainActor () -> [NSRect])? = nil,
@@ -294,19 +304,13 @@ final class WallpaperPresentationPolicy {
             ? WallpaperCoverageProbes() : nil
         self.probes = probes
         self.coveredDisplays = coveredDisplays ?? { probes?.coveredDisplayIDs() ?? [] }
-        if let surfaces {
-            self.surfaces = surfaces
-        } else {
-            let probeOcclusion = probeOcclusion ?? { probes?.occlusionState(on: $0) }
-            let spaceTopology = spaceTopology ?? { WallpaperSpaceMonitor.shared.displays }
-            self.surfaces = {
-                if let windows {
-                    return Self.windowSurfaces(windows(), probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
-                }
-                let systemWindows = Self.wallpaperWindows().lazy.map { $0 as any WallpaperPresentationWindow }
-                return Self.windowSurfaces(systemWindows, probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
-            }
-        }
+        self.replaceStaleProbe = replaceStaleProbe ?? { probes?.replaceStaleProbe(on: $0) ?? false }
+        let spaceTopology = spaceTopology ?? { WallpaperSpaceMonitor.shared.displays }
+        self.surfaces = surfaces ?? Self.surfaces(
+            of: windows,
+            probeOcclusion: probeOcclusion ?? { probes?.occlusionState(on: $0) },
+            spaceTopology: spaceTopology)
+        self.fullScreenDisplays = { WallpaperSpaceMonitor.nonDesktopDisplayIDs(in: spaceTopology() ?? [:]) }
         self.nonDesktopDisplays = nonDesktopDisplays ?? { [] }
         self.inactiveDisplays = inactiveDisplays ?? { _ in [] }
         self.screenLayout = screenLayout ?? { Self.systemScreenLayout() }
@@ -319,6 +323,21 @@ final class WallpaperPresentationPolicy {
         self.applyAudioGain = applyAudioGain ?? { _, completion in completion(.success(())) }
         self.applyQuality = applyQuality ?? { _, completion in completion(.success(())) }
         self.applyDisplay = applyDisplay
+    }
+
+    /// Reads the surfaces from `windows`, or from the app's own wallpaper windows without it.
+    private static func surfaces(
+        of windows: (@MainActor () -> [any WallpaperPresentationWindow])?,
+        probeOcclusion: @escaping @MainActor (UInt32) -> NSWindow.OcclusionState?,
+        spaceTopology: @escaping WallpaperSpaceMonitor.Provider
+    ) -> @MainActor () -> [WallpaperSurfaceVisibility] {
+        {
+            if let windows {
+                return windowSurfaces(windows(), probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+            }
+            let systemWindows = wallpaperWindows().lazy.map { $0 as any WallpaperPresentationWindow }
+            return windowSurfaces(systemWindows, probeOcclusion: probeOcclusion, spaceTopology: spaceTopology)
+        }
     }
 
     func start() {
@@ -404,29 +423,55 @@ final class WallpaperPresentationPolicy {
     private func spaceChanged() {
         spaceRecheck?.cancel()
         spaceRecheck = nil
+        replacedProbes.removeAll()
         evaluate()
         // The topology can arrive before AppKit updates isOnActiveSpace. Neither the wallpaper
         // nor a probe is guaranteed to emit an occlusion event when that bit catches up.
         // A window may temporarily have no screen, even though its renderer remains suspended.
-        let waiting = suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil })
-            .union(failedDisplays).subtracting(nonDesktopDisplays())
-        guard isRunning, !waiting.isEmpty else { return }
+        let waiting = heldDisplays.subtracting(nonDesktopDisplays())
+        guard isRunning, !waiting.isEmpty || isDesktopCoveredForSound else { return }
         spaceRecheck = Task { [weak self] in
             defer { if !Task.isCancelled { self?.spaceRecheck = nil } }
             for delay: Duration in [.milliseconds(100), .milliseconds(300)] {
                 do { try await Task.sleep(for: delay) } catch { return }
                 guard let self, !Task.isCancelled else { return }
-                let stillWaiting = waiting.filter {
-                    self.suspendedDisplayIDs.contains($0) || self.appliedDisplays[$0] == true
-                        || self.failedDisplays.contains($0)
-                }
-                guard !stillWaiting.isEmpty else { return }
-                // Leave the ordinary suspension settle alone unless a display can resume.
-                if self.currentSurfaces().contains(where: { $0.isVisible && stillWaiting.contains($0.displayID) }) {
-                    self.evaluate()
-                }
+                self.resumeRevealed(among: waiting)
             }
+            self?.recheckCoverage(of: waiting)
         }
+    }
+
+    /// The displays that are suspended, or whose renderer may still be.
+    private var heldDisplays: Set<UInt32> {
+        suspendedDisplayIDs.union(appliedDisplays.compactMap { $0.value ? $0.key : nil }).union(failedDisplays)
+    }
+
+    /// Resumes the displays in `waiting` whose wallpaper is in view by now. The ordinary suspension
+    /// settle is left alone unless one can resume.
+    private func resumeRevealed(among waiting: Set<UInt32>) {
+        let held = waiting.intersection(heldDisplays)
+        guard !held.isEmpty,
+              currentSurfaces().contains(where: { $0.isVisible && held.contains($0.displayID) }) else { return }
+        evaluate()
+    }
+
+    /// Ends what only a stale coverage probe keeps up: the pause of a display in `waiting`, or the
+    /// mute or lower volume of covered desktops.
+    private func recheckCoverage(of waiting: Set<UInt32>) {
+        let paused = suspendedDisplayIDs.intersection(waiting)
+        let covered = isDesktopCoveredForSound ? paused.union(coveredDisplays()) : paused
+        guard !replaceStaleProbes(among: covered).isEmpty else { return }
+        evaluate()
+    }
+
+    /// Gives the displays in `hidden` a new coverage probe where the windows on screen contradict
+    /// the old one, and returns those. A display hidden for another reason keeps its probe.
+    private func replaceStaleProbes(among hidden: Set<UInt32>) -> Set<UInt32> {
+        let stale = hidden.subtracting(replacedProbes).subtracting(fullScreenDisplays()).filter(replaceStaleProbe)
+        guard !stale.isEmpty else { return [] }
+        replacedProbes.formUnion(stale)
+        AppLog.info("coverage probe replaced on displays \(stale.sorted()): no window covers them")
+        return stale
     }
 
     /// An XDR display posts a screen change for every frame of an EDR headroom ramp.
@@ -475,6 +520,7 @@ final class WallpaperPresentationPolicy {
         spaceRecheck = nil
         settle?.cancel()
         settle = nil
+        replacedProbes.removeAll()
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
         probes?.removeAll()
@@ -781,12 +827,21 @@ final class WallpaperPresentationPolicy {
             guard let self else { return }
             do { try await Task.sleep(for: self.occlusionSettleDelay) } catch { return }
             guard !Task.isCancelled else { return }
-            let settled = self.currentSurfaces()
-            if coversSound, self.soundCoverage(settled) == true { self.coverSound() }
-            let stillHidden = Set(settled.filter { !$0.isVisible }.map(\.displayID))
-            self.commitHidden(newlyHidden.intersection(stillHidden))
+            self.commitSettled(newlyHidden, coversSound: coversSound)
         }
         deliverPending()
+    }
+
+    /// Suspends the displays in `newlyHidden` that are still hidden after the settle, and mutes or
+    /// lowers the sound if the desktops are still covered.
+    private func commitSettled(_ newlyHidden: Set<UInt32>, coversSound: Bool) {
+        let settled = currentSurfaces()
+        let stillHidden = newlyHidden.intersection(settled.filter { !$0.isVisible }.map(\.displayID))
+        let stale = replaceStaleProbes(among: coversSound ? stillHidden.union(coveredDisplays()) : stillHidden)
+        if coversSound, stale.isEmpty, soundCoverage(settled) == true { coverSound() }
+        commitHidden(stillHidden.subtracting(stale))
+        // A display hidden for another reason too waits out one more settle.
+        if !stale.isEmpty { evaluate() }
     }
 
     /// Takes the audio decisions as they stand now, the mute and then the gain, and logs each

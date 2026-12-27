@@ -13,6 +13,8 @@ struct WorkshopTile: Identifiable, Equatable {
   let isFavorite: Bool
   /// The signed-in Steam account subscribes to it.
   var isSubscribed = false
+  /// Added since the last visit to this followed author or collection.
+  var isRecentlyAdded = false
   let download: TileDownloadState?
 
   var id: String { item.id }

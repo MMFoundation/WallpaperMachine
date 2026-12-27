@@ -87,9 +87,6 @@ extension PanelController {
   /// picture being written, a lock screen or screen saver the Mac cannot offer or is changing.
   func isSwitchEnabled(_ key: SettingsSwitchKey) -> Bool {
     switch key {
-    case .disableMouseParallax: store.settingsSnapshot.disableMouseParallax
-    case .mirrorNewDisplays: store.settingsSnapshot.mirrorNewDisplays
-    case .permanentlyDeleteWallpapers: permanentlyDeletesWallpapers
     case .launchAtLogin: generalSettings.launchAtLogin.isAvailable
     case .menuBarEnergy: generalSettings.showsMenuBarIcon
     case .writeDesktopPicture: desktopSettings.canChangeWritesDesktopPicture

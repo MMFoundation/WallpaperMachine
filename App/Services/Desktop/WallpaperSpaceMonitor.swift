@@ -51,8 +51,11 @@ final class WallpaperSpaceMonitor {
     /// Known full-screen (non-desktop) Spaces, from the last event-driven topology read.
     /// Missing topology contributes no hold: occlusion remains the fallback.
     var nonDesktopDisplayIDs: Set<UInt32> {
-        guard available else { return [] }
-        return Set(displays.compactMap { id, spaces in spaces.current == nil ? UInt32(id) : nil })
+        available ? Self.nonDesktopDisplayIDs(in: displays) : []
+    }
+
+    static func nonDesktopDisplayIDs(in displays: [String: WallpaperDisplaySpaces]) -> Set<UInt32> {
+        Set(displays.compactMap { id, spaces in spaces.current == nil ? UInt32(id) : nil })
     }
 
     init(defaults: UserDefaults? = nil, provider: @escaping Provider = { nil },

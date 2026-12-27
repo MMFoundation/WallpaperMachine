@@ -5,8 +5,8 @@
 # object cache for each macOS. A release then rebuilds only the renderer sources that
 # changed since the last of these runs (scripts/source_times.py). GitHub also evicts an
 # entry nobody has read for seven days. Scheduled runs use main, whose caches every ref,
-# including release tags, can read. On macOS 15 it also warms the Release compiler
-# when the matching main snapshot is missing. It publishes no release.
+# including release tags, can read. Warming the Release compiler on macOS 15 is
+# opt-in. See docs/release.md. This workflow never publishes a release.
 name: Warm caches
 
 on:
@@ -44,7 +44,9 @@ jobs:
         run: python3 scripts/build.py --renderer-only
 
       - name: Check for a current Release compiler snapshot
-        if: matrix.runner == 'macos-15' && github.ref == 'refs/heads/main'
+        if: >-
+          vars.WALLPAPER_MACHINE_RELEASE_COMPILER_CACHE == 'true' &&
+          matrix.runner == 'macos-15' && github.ref == 'refs/heads/main'
         id: compiler
         continue-on-error: true
         uses: ./.github/actions/release-compiler-cache

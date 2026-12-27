@@ -5,7 +5,7 @@ A `ProgressView` without a `value:` (a spinner, or a linear bar of unknown lengt
 window and with Reduce Motion. The panel draws `ProgressRing(value: nil)` or `LoadingRing` for a
 spinner and `ProgressBar(value: nil)` for a bar, which read `\\.panelIsVisible` and Reduce Motion
 and stop when either says so. A `ProgressView(value:)` with a known amount is fine. This scans
-`App/Views/` for the others. See docs/conventions.md#swiftui-control-panel.
+`App/Views/` for the others. See docs/features/control-panel.md.
 """
 from pathlib import Path
 import re
@@ -44,7 +44,7 @@ class PanelProgressIndicatorTests(unittest.TestCase):
             problems, [],
             "The system's indeterminate ProgressView keeps animating in a hidden window and with"
             " Reduce Motion; draw ProgressRing(value: nil) or LoadingRing for a spinner and"
-            " ProgressBar(value: nil) for a bar (docs/conventions.md#swiftui-control-panel).")
+            " ProgressBar(value: nil) for a bar (docs/features/control-panel.md).")
 
     def test_the_scan_finds_indicators_without_an_amount_and_nothing_else(self):
         source = """

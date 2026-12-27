@@ -17,7 +17,7 @@ struct SetupPackImportSheet: View {
   @State private var includePresets: Bool
   @State private var includeLayouts: Bool
   @State private var includeWidgets: Bool
-  @State private var displayMapping: [String: String?]
+  @State private var displayMapping: [String: String?] = [:]
   /// Strictly off by default so missing Workshop items are never downloaded silently.
   @State private var queueMissingDownloads = false
   @State private var isApplying = false
@@ -34,11 +34,6 @@ struct SetupPackImportSheet: View {
     _includePresets = State(initialValue: !preview.document.presets.isEmpty)
     _includeLayouts = State(initialValue: !preview.document.layouts.isEmpty)
     _includeWidgets = State(initialValue: !preview.document.widgets.isEmpty)
-    var initialMap: [String: String?] = [:]
-    for source in preview.sourceDisplays {
-      initialMap[source.id] = preview.suggestedDisplayMapping[source.id]
-    }
-    _displayMapping = State(initialValue: initialMap)
   }
 
   var body: some View {
@@ -222,7 +217,9 @@ struct SetupPackImportSheet: View {
             Picker(
               L("Target display for \(source.name)"),
               selection: Binding<String>(
-                get: { displayMapping[source.id].flatMap { $0 } ?? Self.skipSentinel },
+                get: {
+                  (displayMapping[source.id] ?? preview.suggestedDisplayMapping[source.id]) ?? Self.skipSentinel
+                },
                 set: { value in
                   displayMapping.updateValue(value == Self.skipSentinel ? nil : value, forKey: source.id)
                 })

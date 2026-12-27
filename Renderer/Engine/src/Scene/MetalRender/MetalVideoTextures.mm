@@ -23,7 +23,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace wallpaper::metal
@@ -40,6 +42,11 @@ constexpr MTLPixelFormat kVideoDestinationPixelFormat = MTLPixelFormatBGRA8Unorm
 /// the one this frame writes. A destination a command buffer may still be
 /// reading is therefore never the one chosen next.
 constexpr std::size_t kDestinationSlots = 3;
+
+/// How long a scene coming back from a suspension waits for its videos to reach the pictures they
+/// stopped on. The surface shows those meanwhile, so waiting looks like the pause going on; a seek
+/// that takes longer than this shows the head of the clip until it lands.
+constexpr std::chrono::milliseconds kSuspendedSeekLimit { 1500 };
 
 bool SetError(std::string* error, std::string message)
 {
@@ -251,12 +258,42 @@ struct MetalVideoTextures::State {
     /// What a graph being rebuilt set aside (`hold`) for the compile that follows
     /// to take back: each one's decoder, with what is reported of its work so far.
     std::map<std::string, VideoSourceEntry> held;
+    /// The videos `suspend` closed, for the compile that brings the scene back.
+    std::set<std::string>                   suspended;
+    bool                                    on_clock { true };
     std::map<std::string, VideoConsumerDemand> demand;
     RendererCounters*                       counters { nullptr };
     bool                                    paused { false };
     float                                   rate { 1.0f };
     std::uint64_t                           conversions_encoded { 0 };
     std::uint64_t                           imports { 0 };
+
+    /// Why a pipeline could not be built, or `otherwise` when building gave no reason.
+    std::string missingPipeline(const char* otherwise) const
+    {
+        return pipeline_error.empty() ? otherwise : pipeline_error;
+    }
+
+    /// Waits, up to a limit for all of them together, until the videos `suspend` closed show the
+    /// pictures of the scene's clock. Called once all of them are open, because every one seeks
+    /// on a thread of its own.
+    void waitForSuspended()
+    {
+        on_clock = true;
+        const auto deadline = std::chrono::steady_clock::now() + kSuspendedSeekLimit;
+        for (const auto& key : suspended) {
+            const auto found = sources.find(key);
+            if (found == sources.end()) continue;
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::max(deadline - std::chrono::steady_clock::now(),
+                         std::chrono::steady_clock::duration::zero()));
+            if (! found->second.source->waitForClock(left)) {
+                on_clock = false;
+                LOG_INFO("video texture \"%s\" did not reach the scene's clock in time",
+                         key.c_str());
+            }
+        }
+    }
 
     /// Entries go before the device objects they were made from.
     ~State()
@@ -539,22 +576,20 @@ bool MetalVideoTextures::prepare(Scene&                          scene,
         if (kind == PixelKind::TenBit && ! state.ensureTenBitPipeline(error)) return false;
         const bool is_nv12 = kind == PixelKind::Nv12;
         if (is_nv12 && state.nv12_pipeline == nil) {
-            return SetError(error,
-                            state.pipeline_error.empty()
-                                ? std::string("no NV12 conversion pipeline for video textures")
-                                : state.pipeline_error);
+            return SetError(
+                error, state.missingPipeline("no NV12 conversion pipeline for video textures"));
         }
 
         if (kind == PixelKind::Bgra && frame.needsDisplayTransform() && state.bgra_pipeline == nil) {
-            return SetError(error,
-                            state.pipeline_error.empty()
-                                ? std::string("no BGRA display-transform pipeline for video textures")
-                                : state.pipeline_error);
+            return SetError(
+                error,
+                state.missingPipeline("no BGRA display-transform pipeline for video textures"));
         }
 
         state.sources.emplace(key, std::move(entry));
     }
 
+    state.waitForSuspended();
     state.publishSourceIdentity();
     return true;
 }
@@ -604,6 +639,7 @@ void MetalVideoTextures::release()
     // is owned by that command buffer's pending block and outlives this call.
     m_state->sources.clear();
     m_state->demand.clear();
+    m_state->on_clock = true;
 }
 
 void MetalVideoTextures::hold()
@@ -624,7 +660,30 @@ void MetalVideoTextures::hold()
     release();
 }
 
-void MetalVideoTextures::closeHeld() { m_state->held.clear(); }
+void MetalVideoTextures::suspend()
+{
+    auto& state = *m_state;
+    state.suspended.clear();
+    for (const auto& [key, entry] : state.sources) {
+        if (entry.source) state.suspended.insert(key);
+    }
+    release();
+}
+
+void MetalVideoTextures::closeHeld()
+{
+    m_state->held.clear();
+    m_state->suspended.clear();
+}
+
+bool MetalVideoTextures::onClock() const { return m_state->on_clock; }
+
+const std::set<std::string>& MetalVideoTextures::suspended() const { return m_state->suspended; }
+
+void MetalVideoTextures::setSuspended(std::set<std::string> keys)
+{
+    m_state->suspended = std::move(keys);
+}
 
 bool MetalVideoTextures::owns(const std::string& key) const
 {
@@ -740,7 +799,7 @@ bool MetalVideoTextures::beginFrame(Scene& scene, id<MTLCommandBuffer> command, 
                         : nv12                     ? state.nv12_pipeline
                                                    : state.bgra_pipeline;
         if (pipeline == nil) {
-            SetError(error, state.pipeline_error.empty() ? "video conversion pipeline is unavailable" : state.pipeline_error);
+            SetError(error, state.missingPipeline("video conversion pipeline is unavailable"));
             return -1;
         }
         DestinationSlot* slot = nullptr;

@@ -18,7 +18,7 @@ extension PanelController {
   }
 
   var isTranslatingWorkshopSearch: Bool {
-    !workshop.source.isAuthor && searchTranslation.isTranslating
+    !workshop.source.isAuthor && workshop.source != .following && searchTranslation.isTranslating
   }
 
   /// Everything one Discover tile wears. A tile calls this itself, so a progress tick re-renders
@@ -28,6 +28,7 @@ extension PanelController {
       item: item, isInstalled: mediaLibraryContains(item.id),
       isFavorite: favoriteIDs.contains(item.id),
       isSubscribed: workshop.subscribedIDs.contains(item.id),
+      isRecentlyAdded: workshop.newFollowedItemIDs.contains(item.id),
       download: item.isCollection
         ? nil
         : TileDownloadState.workshop(
@@ -132,7 +133,7 @@ extension PanelController {
       if author != nil || typed == workshop.declinedTranslationText { nil } else {
         await searchTranslation.translation(for: text)
       }
-    guard !isStopped, workshop.source.authorID == author else { return }
+    guard !isStopped, workshop.source.authorID == author, workshop.source != .following else { return }
     try await run(.immediate) {
       workshop.searchText = text
       if author == nil {
@@ -147,16 +148,18 @@ extension PanelController {
     }
   }
 
-  /// Shows one of the three lists from its first page, and forgets where Back would have gone.
+  /// Shows one of the lists from its first page, and forgets where Back would have gone.
   /// Choosing the list already on show searches it again.
   func openWorkshop(_ list: WorkshopList) async throws {
     try await run(.immediate) { openWorkshopSource(list.source) }
   }
 
   private func openWorkshopSource(_ source: WorkshopSource, leavingAt offset: Double = 0) {
-    let changesSearchScope = source.isAuthor || workshop.source.isAuthor
+    let changesSearchScope = source.isAuthor || workshop.source.isAuthor || source == .following
+    let leavingFollowing = workshop.source == .following && source != .following
     workshop.open(source, leavingAt: offset)
     if changesSearchScope { workshopBrowser.resetSearchText() }
+    if leavingFollowing { workshopBrowser.readSubscriptionsOnce() }
   }
 
   /// Lists Your favorites in another of Steam's orders, from the first page.

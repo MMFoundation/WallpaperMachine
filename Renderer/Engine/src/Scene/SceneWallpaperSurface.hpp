@@ -35,7 +35,10 @@ struct RenderInitInfo {
     bool display_hdr_output_allowed {true};
     uint32_t display_id {0};
 
+    /// Whether the host wants a poster now. Asking takes the request.
     std::function<bool()> wants_poster;
+    /// The same without taking it. May be empty.
+    std::function<bool()> poster_pending;
     std::function<void(std::span<const uint8_t>, uint32_t, uint32_t, bool)> poster_ready;
     /// Lets the host wake the render handler when a poster is requested.
     ///

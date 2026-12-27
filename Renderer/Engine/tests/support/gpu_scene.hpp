@@ -142,6 +142,13 @@ public:
     /// Builds and compiles the render graph again over the same scene, which is what the host
     /// does whenever a change needs a new graph. The first picture afterwards draws every pass.
     bool Rebuild();
+    /// Lets go of the graph as the host does with a scene that stays paused.
+    bool Suspend();
+    /// Builds again what `Suspend()` let go of, as the host does when the scene resumes.
+    bool Resume();
+    /// The picture the host is given when it asks a suspended scene for one: drawn for the
+    /// request alone, after which the scene is as suspended as before. Empty on failure.
+    Image PictureWhileSuspended();
     /// How many times the graph was compiled after the first time, whether by `Rebuild()` or
     /// because a frame's tick asked for it.
     [[nodiscard]] int RebuildCount() const;

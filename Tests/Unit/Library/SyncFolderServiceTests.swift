@@ -647,6 +647,24 @@ final class SyncFolderServiceTests: XCTestCase {
     XCTAssertEqual(Set(selectiveReplace.confirmedDownloadWorkshopItems.map(\.id)), Set(["2002", "3003"]))
   }
 
+  func testCollectionMatchingReservesExactIDsBeforeNamesAndNeverDuplicatesALocalID() throws {
+    let first = WallpaperCollection(id: "first", name: "Desk", wallpaperIDs: ["100"])
+    let second = WallpaperCollection(id: "second", name: "Desk", wallpaperIDs: ["200"])
+    let foreign = WallpaperCollection(id: "remote", name: "DESK", wallpaperIDs: ["300"])
+    let incoming = SyncFolderSnapshot(collections: [foreign, first])
+    let sync = service()
+    let local = SyncFolderLocalState(collections: [first, second])
+    let preview = try sync.previewPull(
+      data: PortableSetupCodec.makeEncoder().encode(incoming), folderURL: syncDir, localState: local)
+    let plan = try sync.preparePullPlan(
+      preview: preview,
+      options: .init(selectedCategories: [.collections], conflictStrategy: .replace), localState: local)
+    XCTAssertEqual(preview.diff(for: .collections).localOnlyCount, 0)
+    let records = try XCTUnwrap(plan.collections?.collectionsToCreate)
+    XCTAssertEqual(records.map(\.id), [second.id, first.id])
+    XCTAssertEqual(records.map(\.wallpaperIDs), [["300"], ["100"]])
+  }
+
   func testPreParseJSONGuardsAndMultiDisplayWidgetMergeDoNotCollapseDistinctDisplays() throws {
     let sync = service()
 

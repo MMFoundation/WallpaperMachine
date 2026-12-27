@@ -354,6 +354,23 @@ final class PlaylistStore {
         return plan
     }
 
+    /// A sync replacement retains matched plan IDs, including references held by active
+    /// display copies and automatic wallpaper rules. Only genuinely removed plans detach.
+    func importPlans(_ records: [PlaylistPlan], replacing: Bool) throws {
+        let updated = replacing ? records : plans + records
+        guard updated != plans else { return }
+        let data = try PreservedJSON.writeArray(updated, keeping: unreadPlans)
+        let removed = Set(plans.map(\.id)).subtracting(updated.map(\.id))
+        plans = updated
+        defaults.set(data, forKey: Self.plansKey)
+        for display in playlists.keys {
+            if let id = playlists[display]?.planID, removed.contains(id) {
+                playlists[display]?.planID = nil
+            }
+        }
+        persist()
+    }
+
     func renamePlan(_ id: String, name: String) throws {
         guard let index = plans.firstIndex(where: { $0.id == id }) else { throw LibraryOrganizationError.missingPlan }
         let name = try WallpaperCollectionStore.validatedName(name)

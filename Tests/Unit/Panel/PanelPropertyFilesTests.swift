@@ -61,6 +61,56 @@ final class PanelPropertyFilesTests: XCTestCase {
     }
   }
 
+  func testCancellingTheFolderPickerKeepsTheMeasurementAndRechoosingRefreshesIt() async throws {
+    try await PanelPropertyContext.with { context in
+      let folder = context.panel.root.appendingPathComponent("album")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data().write(to: folder.appendingPathComponent("a.png"))
+      let album = PanelPropertyContext.property("album", .directory, .string(value: folder.path))
+      let options = BridgeSnapshotFixtures.options(wallpaperId: "wp", kind: .webpage, properties: [album])
+      context.bridge.options["wp"] = options
+      context.store.wallpaperOptionsSnapshot = options
+      let controller = context.controller
+      controller.start()
+      controller.startInspectorContextObservation()
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.matches == 1 }
+
+      try Data().write(to: folder.appendingPathComponent("b.png"))
+      try await controller.chooseAssetPath("wp", property: "album")
+      XCTAssertTrue(context.bridge.paths.isEmpty)
+      XCTAssertEqual(controller.propertyAssets["wp"]?["album"]?.matches, 1)
+
+      context.panel.dialogs.chosenURL = folder
+      try await controller.chooseAssetPath("wp", property: "album")
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.matches == 2 }
+    }
+  }
+
+  func testInspectorRefillsInvalidatedMeasurementsAndRechecksChangedFiltersAtTheSamePath() async throws {
+    try await PanelPropertyContext.with { context in
+      let folder = context.panel.root.appendingPathComponent("album")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data().write(to: folder.appendingPathComponent("a.png"))
+      var album = PanelPropertyContext.property("album", .directory, .string(value: folder.path))
+      album.fileFilter = .image
+      context.store.wallpaperOptionsSnapshot = BridgeSnapshotFixtures.options(
+        wallpaperId: "wp", kind: .webpage, properties: [album])
+      let controller = context.controller
+      controller.start()
+      controller.startInspectorContextObservation()
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.matches == 1 }
+      controller.propertyAssets["wp"]?["album"] = nil
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.matches == 1 }
+
+      context.store.wallpaperOptionsSnapshot?.properties[0].fileFilter = .video
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.matches == 0 }
+      context.store.wallpaperOptionsSnapshot?.properties[0].kind = .file
+      try await context.panel.waitUntil { controller.propertyAssets["wp"]?["album"]?.directoryFilter == nil }
+      XCTAssertNil(controller.propertyAssets["wp"]?["album"]?.matches)
+      XCTAssertEqual(controller.propertyAssets["wp"]?["album"]?.path, folder.path)
+    }
+  }
+
   func testATexturePropertyIsRefusedByThePathEditorAndAFileByTheImagePicker() async throws {
     try await PanelPropertyContext.with { context in
       install(context)

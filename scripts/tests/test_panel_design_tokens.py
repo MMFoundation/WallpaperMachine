@@ -8,7 +8,7 @@ The panel's type comes from the roles of `PanelFont` and its colours from `\\.pa
 aside, for those. Files that still hold them are listed below with the reason; the lists only
 shrink: a file not on them fails on its first hit, and a listed file with none left fails until
 its entry is deleted. Shadows and alpha masks are not colours a person reads, so `.shadow(...)`
-arguments and `.mask { }` closures are skipped. See docs/conventions.md#swiftui-control-panel.
+arguments and `.mask { }` closures are skipped. See docs/features/appearance.md.
 """
 from pathlib import Path
 import re
@@ -307,7 +307,7 @@ class PanelDesignTokenTests(unittest.TestCase):
         ]
         self.assertEqual(
             unlisted, [],
-            f"Raw {kind} in panel code: {fix} See docs/conventions.md#swiftui-control-panel.")
+            f"Raw {kind} in panel code: {fix} See docs/features/appearance.md.")
         stale = [path for path in allowlist if path not in found]
         self.assertEqual(
             stale, [],

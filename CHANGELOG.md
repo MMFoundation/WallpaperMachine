@@ -12,6 +12,107 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.25.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.24.0...v1.25.0) (2026-12-27)
+
+### English
+
+See what’s new from the Workshop creators you follow and which rule picked your current wallpaper
+
+#### Highlights
+
+- Find the authors and collections you follow in one place, with new wallpapers marked on their tiles (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565))
+- Paused desktop scenes use less memory while keeping the last frame visible ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- Your wallpaper resumes when you swipe back from a full-screen app ([541d5b6](https://github.com/MMFoundation/WallpaperMachine/commit/541d5b63f1a99b810face5efa51e3d6878a7c53b))
+
+#### Features
+
+- Open Following in Steam Workshop to see which authors or collections changed, how many items they added and your saved list even when offline (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565), [2c75c5f](https://github.com/MMFoundation/WallpaperMachine/commit/2c75c5ffe6c7cee9db48bce1a8fa88f8cc864d1c))
+- Now Playing shows the active desktop, schedule or appearance rule and any temporary override from Focus, an app or battery power ([a1325d6](https://github.com/MMFoundation/WallpaperMachine/commit/a1325d6a686354474e18404dadcb6206c89e18dd))
+
+#### Improvements
+
+- After a longer pause, a scene rebuilds its graphics when playback resumes and continues from where it stopped ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b517bfa](https://github.com/MMFoundation/WallpaperMachine/commit/b517bfa0f7f4a719a870361c0f2c294c27fe1660), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- Scenes read each font file once and share it across text layers ([964d0da](https://github.com/MMFoundation/WallpaperMachine/commit/964d0dac8a5b77bf07980c11cce1daf2386b5a60))
+- The inspector explains when mouse parallax is off for all scenes and skips repeat checks when unrelated settings change ([f8172df](https://github.com/MMFoundation/WallpaperMachine/commit/f8172df1191f8d1125424a6889886282965309f0), [5d9ed10](https://github.com/MMFoundation/WallpaperMachine/commit/5d9ed10364d43025e728c41c534fe193f9ef3f09))
+- Shared setup packs leave out local file paths, custom app actions and Apple Shortcut bindings while keeping the other preset settings ([4b4ad94](https://github.com/MMFoundation/WallpaperMachine/commit/4b4ad9495cfdd40a91ed78bb8e0e37ac0cdf09e9))
+- Sync previews warn before replacing automatic display layouts, and skipping every display mapping keeps your existing layouts and display widgets ([8054d83](https://github.com/MMFoundation/WallpaperMachine/commit/8054d83f95741cf611a9276220519b04323cbaf1), [d04d983](https://github.com/MMFoundation/WallpaperMachine/commit/d04d9833873465761e7df5d0c50f39af9f9ecd1c))
+
+#### Bug Fixes
+
+- You can turn on permanent deletion, mirror new displays to the main display and disable mouse parallax for all scenes again (closes [#446](https://github.com/MMFoundation/WallpaperMachine/issues/446)) ([9cb5057](https://github.com/MMFoundation/WallpaperMachine/commit/9cb50570f348e103720052172b15619e463fdb6a))
+- Displays now rejects the wrong decimal separator, so entering 7.6 in a region that uses a comma cannot turn into 76 minutes ([524f261](https://github.com/MMFoundation/WallpaperMachine/commit/524f26134c2afeda1c76e7b89adbe7ba9627808e), [f14e154](https://github.com/MMFoundation/WallpaperMachine/commit/f14e1545187ccdde78c3ff38c5add5800c8a71dc), [b178431](https://github.com/MMFoundation/WallpaperMachine/commit/b17843132a632b4298a948d1f1b21264288955f6))
+- Follow system appearance switches back to the light wallpaper when you choose Light in Control Center on macOS 27 (closes [#440](https://github.com/MMFoundation/WallpaperMachine/issues/440)) ([8601616](https://github.com/MMFoundation/WallpaperMachine/commit/860161659722071b46049fb974a1cd6eff276163))
+- Syncing collections and playlists separately preserves their links, and replacing presets checks the whole list before changing your saved settings ([1c1351e](https://github.com/MMFoundation/WallpaperMachine/commit/1c1351e3e6fc5203b89f6db7e904543c5b02297d), [eb7636e](https://github.com/MMFoundation/WallpaperMachine/commit/eb7636e53e7d5822811c36f97596c13d7445891f))
+- Starting or quitting a development copy with a separate library leaves the installed app’s lock screen and screen saver alone (closes [#448](https://github.com/MMFoundation/WallpaperMachine/issues/448)) ([abf6827](https://github.com/MMFoundation/WallpaperMachine/commit/abf6827802215e3b05d6a0eabb70a77a2e43d844))
+
+Thanks to [@zztee](https://github.com/zztee), [@jmalinkiewicz](https://github.com/jmalinkiewicz) and [@rafabittt](https://github.com/rafabittt) for contributing to this release.
+
+### 简体中文
+
+看看关注的创意工坊作者和合集有哪些更新，也能知道每个桌面的壁纸由哪条规则选定
+
+#### 亮点
+
+- 在“关注”页集中查看作者和合集，新壁纸会在缩略图上标出来 (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565))
+- 桌面场景暂停一段时间后会释放部分内存，画面仍停在最后一帧 ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- 从全屏应用滑回桌面时，壁纸会恢复播放 ([541d5b6](https://github.com/MMFoundation/WallpaperMachine/commit/541d5b63f1a99b810face5efa51e3d6878a7c53b))
+
+#### 新功能
+
+- Steam 创意工坊的“关注”页会列出有更新的作者和合集及新增数量，离线时也能查看关注列表 (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565), [2c75c5f](https://github.com/MMFoundation/WallpaperMachine/commit/2c75c5ffe6c7cee9db48bce1a8fa88f8cc864d1c))
+- “正在播放”会显示当前生效的桌面、时间或外观规则，以及专注模式、应用或电池供电引起的临时切换 ([a1325d6](https://github.com/MMFoundation/WallpaperMachine/commit/a1325d6a686354474e18404dadcb6206c89e18dd))
+
+#### 改进
+
+- 场景长时间暂停后会释放可重建的图形资源，恢复播放时从暂停处继续 ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b517bfa](https://github.com/MMFoundation/WallpaperMachine/commit/b517bfa0f7f4a719a870361c0f2c294c27fe1660), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- 同一场景的多个文字图层可以共用一次读取的字体文件 ([964d0da](https://github.com/MMFoundation/WallpaperMachine/commit/964d0dac8a5b77bf07980c11cce1daf2386b5a60))
+- 检查器会提示鼠标视差已对所有场景关闭，无关设置变化时也会减少重复检查 ([f8172df](https://github.com/MMFoundation/WallpaperMachine/commit/f8172df1191f8d1125424a6889886282965309f0), [5d9ed10](https://github.com/MMFoundation/WallpaperMachine/commit/5d9ed10364d43025e728c41c534fe193f9ef3f09))
+- 分享设置包时会保留预设中的其他设置，并移除本机文件路径、自定义应用操作和快捷指令绑定 ([4b4ad94](https://github.com/MMFoundation/WallpaperMachine/commit/4b4ad9495cfdd40a91ed78bb8e0e37ac0cdf09e9))
+- 同步预览会在替换自动应用的多屏壁纸方案前发出提醒，跳过所有显示器映射时会保留本地方案和对应的小组件 ([8054d83](https://github.com/MMFoundation/WallpaperMachine/commit/8054d83f95741cf611a9276220519b04323cbaf1), [d04d983](https://github.com/MMFoundation/WallpaperMachine/commit/d04d9833873465761e7df5d0c50f39af9f9ecd1c))
+
+#### 问题修复
+
+- “永久删除壁纸”“新连接的显示器镜像主显示器”和“为所有场景关闭鼠标视差”三个开关现在都能正常开启 (closes [#446](https://github.com/MMFoundation/WallpaperMachine/issues/446)) ([9cb5057](https://github.com/MMFoundation/WallpaperMachine/commit/9cb50570f348e103720052172b15619e463fdb6a))
+- “显示器”设置会拒绝不符合地区格式的小数分隔符，使用小数逗号时输入 7.6 不会再变成 76 分钟 ([524f261](https://github.com/MMFoundation/WallpaperMachine/commit/524f26134c2afeda1c76e7b89adbe7ba9627808e), [f14e154](https://github.com/MMFoundation/WallpaperMachine/commit/f14e1545187ccdde78c3ff38c5add5800c8a71dc), [b178431](https://github.com/MMFoundation/WallpaperMachine/commit/b17843132a632b4298a948d1f1b21264288955f6))
+- 在 macOS 27 控制中心切回浅色外观时，“跟随系统外观”会一并切回浅色壁纸 (closes [#440](https://github.com/MMFoundation/WallpaperMachine/issues/440)) ([8601616](https://github.com/MMFoundation/WallpaperMachine/commit/860161659722071b46049fb974a1cd6eff276163))
+- 单独同步合集或播放列表时会保留两者的关联，替换预设也会先校验整批内容再写入 ([1c1351e](https://github.com/MMFoundation/WallpaperMachine/commit/1c1351e3e6fc5203b89f6db7e904543c5b02297d), [eb7636e](https://github.com/MMFoundation/WallpaperMachine/commit/eb7636e53e7d5822811c36f97596c13d7445891f))
+- 使用独立数据目录的开发副本在启动或退出时，不会再停用已安装应用的锁定屏幕和屏幕保护程序 (closes [#448](https://github.com/MMFoundation/WallpaperMachine/issues/448)) ([abf6827](https://github.com/MMFoundation/WallpaperMachine/commit/abf6827802215e3b05d6a0eabb70a77a2e43d844))
+
+感谢 [@zztee](https://github.com/zztee)、[@jmalinkiewicz](https://github.com/jmalinkiewicz) 和 [@rafabittt](https://github.com/rafabittt) 为本版本做出的贡献。
+
+### 한국어
+
+팔로우하는 창작마당의 새 소식과 각 데스크탑에서 배경화면을 선택한 규칙을 확인할 수 있습니다
+
+#### 주요 변경 사항
+
+- 팔로잉 탭에서 작가와 컬렉션을 한눈에 보고 썸네일의 표시로 새 배경화면을 알아볼 수 있습니다 (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565))
+- 데스크탑 장면을 잠시 멈춰 두면 마지막 프레임은 그대로 보이고 메모리 사용량은 줄어듭니다 ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- 전체 화면 앱에서 데스크탑으로 쓸어넘겨 돌아오면 배경화면이 다시 재생됩니다 ([541d5b6](https://github.com/MMFoundation/WallpaperMachine/commit/541d5b63f1a99b810face5efa51e3d6878a7c53b))
+
+#### 새로운 기능
+
+- Steam 창작마당의 팔로잉 탭에서 업데이트된 작가와 컬렉션별 새 항목 수를 확인하고 오프라인에서도 목록을 볼 수 있습니다 (closes [#444](https://github.com/MMFoundation/WallpaperMachine/issues/444)) ([042b06a](https://github.com/MMFoundation/WallpaperMachine/commit/042b06a489f227796831c7c3604e93ad61730565), [2c75c5f](https://github.com/MMFoundation/WallpaperMachine/commit/2c75c5ffe6c7cee9db48bce1a8fa88f8cc864d1c))
+- 지금 재생 중에서 데스크탑, 시간 예약, 화면 모드 규칙과 집중 모드, 앱 또는 배터리 사용에 따른 일시적인 변경을 확인할 수 있습니다 ([a1325d6](https://github.com/MMFoundation/WallpaperMachine/commit/a1325d6a686354474e18404dadcb6206c89e18dd))
+
+#### 개선 사항
+
+- 장면을 오래 일시 정지하면 다시 만들 수 있는 그래픽 리소스를 해제하고 재생을 시작할 때 멈춘 지점부터 이어집니다 ([7950e33](https://github.com/MMFoundation/WallpaperMachine/commit/7950e33edc9bdde5ca93f29bc6739119611f0dce), [b517bfa](https://github.com/MMFoundation/WallpaperMachine/commit/b517bfa0f7f4a719a870361c0f2c294c27fe1660), [b0c205a](https://github.com/MMFoundation/WallpaperMachine/commit/b0c205a2e86460969b015fa1176ba5ff0a225ae2))
+- 같은 장면에서 동일한 글꼴을 쓰는 텍스트 레이어는 글꼴 파일을 한 번만 읽어 공유합니다 ([964d0da](https://github.com/MMFoundation/WallpaperMachine/commit/964d0dac8a5b77bf07980c11cce1daf2386b5a60))
+- 인스펙터에 모든 장면의 마우스 시차 효과가 꺼져 있는지 표시하고 관련 없는 설정이 바뀔 때 중복 검사를 줄였습니다 ([f8172df](https://github.com/MMFoundation/WallpaperMachine/commit/f8172df1191f8d1125424a6889886282965309f0), [5d9ed10](https://github.com/MMFoundation/WallpaperMachine/commit/5d9ed10364d43025e728c41c534fe193f9ef3f09))
+- 설정 팩을 공유하면 로컬 파일 경로와 사용자 지정 앱 및 단축어 연결은 제외하고 나머지 프리셋 설정은 유지합니다 ([4b4ad94](https://github.com/MMFoundation/WallpaperMachine/commit/4b4ad9495cfdd40a91ed78bb8e0e37ac0cdf09e9))
+- 동기화 미리보기에서 자동 적용 레이아웃을 대체하기 전에 알려 주며 모든 디스플레이 매핑을 건너뛰면 기존 레이아웃과 해당 위젯을 유지합니다 ([8054d83](https://github.com/MMFoundation/WallpaperMachine/commit/8054d83f95741cf611a9276220519b04323cbaf1), [d04d983](https://github.com/MMFoundation/WallpaperMachine/commit/d04d9833873465761e7df5d0c50f39af9f9ecd1c))
+
+#### 버그 수정
+
+- 배경화면 영구 삭제, 새 디스플레이에 기본 디스플레이 미러링, 모든 장면에서 마우스 시차 효과 끄기 옵션을 다시 켤 수 있습니다 (closes [#446](https://github.com/MMFoundation/WallpaperMachine/issues/446)) ([9cb5057](https://github.com/MMFoundation/WallpaperMachine/commit/9cb50570f348e103720052172b15619e463fdb6a))
+- 디스플레이 설정에서 지역과 다른 소수점 기호를 거부하므로 소수점에 쉼표를 쓰는 지역에서 7.6을 입력해도 76분으로 바뀌지 않습니다 ([524f261](https://github.com/MMFoundation/WallpaperMachine/commit/524f26134c2afeda1c76e7b89adbe7ba9627808e), [f14e154](https://github.com/MMFoundation/WallpaperMachine/commit/f14e1545187ccdde78c3ff38c5add5800c8a71dc), [b178431](https://github.com/MMFoundation/WallpaperMachine/commit/b17843132a632b4298a948d1f1b21264288955f6))
+- macOS 27 제어 센터에서 라이트 모드로 돌아가면 시스템 모양 따르기가 밝은 배경화면으로 전환됩니다 (closes [#440](https://github.com/MMFoundation/WallpaperMachine/issues/440)) ([8601616](https://github.com/MMFoundation/WallpaperMachine/commit/860161659722071b46049fb974a1cd6eff276163))
+- 컬렉션과 재생목록을 따로 동기화해도 연결이 유지되며 프리셋을 대체할 때는 저장 전에 전체 목록을 검사합니다 ([1c1351e](https://github.com/MMFoundation/WallpaperMachine/commit/1c1351e3e6fc5203b89f6db7e904543c5b02297d), [eb7636e](https://github.com/MMFoundation/WallpaperMachine/commit/eb7636e53e7d5822811c36f97596c13d7445891f))
+- 별도 보관함을 사용하는 개발용 앱을 실행하거나 종료해도 설치된 앱의 잠금 화면과 화면 보호기 설정이 유지됩니다 (closes [#448](https://github.com/MMFoundation/WallpaperMachine/issues/448)) ([abf6827](https://github.com/MMFoundation/WallpaperMachine/commit/abf6827802215e3b05d6a0eabb70a77a2e43d844))
+
+이번 릴리스에 기여해 주신 [@zztee](https://github.com/zztee), [@jmalinkiewicz](https://github.com/jmalinkiewicz), [@rafabittt](https://github.com/rafabittt) 님께 감사드립니다.
+
 ## [1.24.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.23.0...v1.24.0) (2026-12-23)
 
 ### English

@@ -9,6 +9,8 @@ import Foundation
 struct PanelPropertyAsset: Equatable {
   let path: String
   let name: String
+  /// Nil for a single file. A directory's count is valid only for this filter.
+  var directoryFilter: UserAssetFilter?
   var matches: Int?
   var truncated = false
 }

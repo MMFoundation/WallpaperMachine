@@ -14,6 +14,8 @@ enum WorkshopSource: Hashable, Sendable {
     case subscriptions
     /// The wallpapers the signed-in Steam account marked as favorites, in the order it chose.
     case favorites
+    /// The authors and collections starred on this Mac. No Steam session is needed.
+    case following
 
     /// A list of the signed-in account's own, which Steam reads with its session.
     var isPersonal: Bool { self == .subscriptions || self == .favorites }
@@ -36,6 +38,7 @@ enum WorkshopSource: Hashable, Sendable {
         case .creator: "creator"
         case .subscriptions: "subscriptions"
         case .favorites: "favorites"
+        case .following: "following"
         }
     }
 

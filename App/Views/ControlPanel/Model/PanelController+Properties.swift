@@ -444,9 +444,9 @@ extension PanelController {
         descriptor.kind == .file || descriptor.kind == .directory
       else { throw InvalidControlValue() }
       propertyPathErrors[id]?[propertyID] = nil
-      propertyAssets[id]?[propertyID] = nil
       guard choosing else {
         try await store.setPropertyPathAsync(wallpaperId: id, propertyId: propertyID, path: nil)
+        propertyAssets[id]?[propertyID] = nil
         return
       }
       let directory = descriptor.kind == .directory
@@ -485,6 +485,8 @@ extension PanelController {
         try await store.setPropertyPathAsync(
           wallpaperId: id, propertyId: propertyID, path: url.path)
       }
+      // Cancel and failures preserve the measurement. Re-choosing the same folder refreshes it.
+      propertyAssets[id]?[propertyID] = nil
     }
   }
 

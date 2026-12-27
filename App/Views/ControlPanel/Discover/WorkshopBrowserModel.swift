@@ -336,8 +336,8 @@ final class WorkshopBrowserModel {
     }
   }
 
-  /// **More by this author**: the author's wallpapers, with Back returning here as it was left.
-  /// Needs an author whose SteamID is known.
+  /// Open a source from Following or the quick menu. Only a successful first page
+  /// acknowledges its updates.
   func openFollowed(_ entry: WorkshopFollows.Entry) {
     let offset = scrollOffset
     scrollToTop()
@@ -351,6 +351,7 @@ final class WorkshopBrowserModel {
     }
   }
 
+  /// **More by this author** needs an author whose SteamID is known.
   func openAuthor(of item: WorkshopItem) {
     guard let id = item.authorProfileID else { return }
     let offset = scrollOffset
@@ -642,7 +643,7 @@ final class WorkshopBrowserModel {
         try await controller.navigate(.workshop)
       }
     }
-    readSubscriptionsOnce()
+    if workshop.source != .following { readSubscriptionsOnce() }
   }
 
   /// Signed in, the tiles and the Installed inspector's menu mark the account's subscriptions;

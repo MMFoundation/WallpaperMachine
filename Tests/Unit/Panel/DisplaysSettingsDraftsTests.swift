@@ -20,6 +20,42 @@ final class DisplaysSettingsDraftsTests: SettingsBTestCase {
     XCTAssertNil(DisplaysNumberInput.parse("nan", locale: english))
   }
 
+  func testIntegerFieldsRejectWholeNumbersThatWouldOverflowBeforeRangeValidation() {
+    var rule = DisplaysRuleDraft()
+    for text in ["99999999999999999999", "-99999999999999999999"] {
+      XCTAssertNil(DisplaysIntervalDraft.minutes(from: text, locale: english))
+      rule.offsetText = text
+      XCTAssertNil(rule.offset(locale: english))
+    }
+  }
+
+  func testDisplaysRefusesForeignSeparatorsInsteadOfChangingTheValue() {
+    for region in ["pt_BR", "de_DE", "en_US"] {
+      let locale = Locale(identifier: region)
+      func submit(_ text: String, accepts: (Double) -> Bool) -> DisplaysNumberCommit {
+        DisplaysNumberCommit.outcome(typed: text, stored: 1, locale: locale, accepts: accepts)
+      }
+      XCTAssertNil(DisplaysIntervalDraft.minutes(from: "7.6", locale: locale))
+      XCTAssertNil(DisplaysIntervalDraft.minutes(from: "7,6", locale: locale))
+      XCTAssertEqual(DisplaysIntervalDraft.minutes(from: "76", locale: locale), 76)
+      let positive: (Double) -> Bool = { $0 > 0 }
+      let latitude: (Double) -> Bool = { (-90...90).contains($0) }
+      for (dot, comma, value, accepts) in [
+        ("8.5", "8,5", 8.5, latitude),
+        ("48.137154", "48,137154", 48.137154, latitude), ("1.25", "1,25", 1.25, positive),
+      ] {
+        let usesDot = region == "en_US"
+        XCTAssertEqual(submit(usesDot ? dot : comma, accepts: accepts), .send(value), region)
+        XCTAssertEqual(submit(usesDot ? comma : dot, accepts: accepts), .refuse, region)
+      }
+      XCTAssertEqual(submit(region == "en_US" ? "７．５" : "７，５", accepts: positive), .send(7.5))
+      XCTAssertEqual(submit(region == "en_US" ? "7,5" : "7.5", accepts: positive), .refuse)
+      XCTAssertEqual(submit("1", accepts: positive), .none)
+      XCTAssertEqual(submit("1.234,5", accepts: positive), .refuse)
+      XCTAssertEqual(submit("1,234.5", accepts: positive), .refuse)
+    }
+  }
+
   func testAStoredNumberIsWrittenWithoutGroupingAndWithAFewFractionDigits() {
     XCTAssertEqual(DisplaysNumberInput.text(1.5, digits: 2, locale: english), "1.5")
     XCTAssertEqual(DisplaysNumberInput.text(1, digits: 2, locale: english), "1")

@@ -260,11 +260,18 @@ final class SettingsEditingModelTests: PanelTestCase {
     try await withRecordingPanel { panel, _ in
       panel.store.snapshotRevision = 1
       let controller = panel.controller
-      let keys: [SettingsSwitchKey] = [.disableMouseParallax, .mirrorNewDisplays, .writePlaylistPictures, .permanentlyDeleteWallpapers, .prepareWallpaperSwitch]
+      let settings = controller.settings
+      let keys: [SettingsSwitchKey] = [
+        .disableMouseParallax, .mirrorNewDisplays, .writePlaylistPictures,
+        .permanentlyDeleteWallpapers, .prepareWallpaperSwitch,
+      ]
       for key in keys {
-        XCTAssertFalse(controller.isSwitchOn(key))
-        try await controller.setSwitch(key, to: true)
-        XCTAssertTrue(controller.isSwitchOn(key))
+        XCTAssertFalse(settings.isOn(key), key.rawValue)
+        XCTAssertFalse(settings.isDisabled(key), "Can turn on \(key.rawValue) while it is off")
+        let change = try XCTUnwrap(settings.set(key, to: true))
+        await change.value
+        XCTAssertTrue(controller.isSwitchOn(key), key.rawValue)
+        XCTAssertFalse(settings.isDisabled(key), "Can turn off \(key.rawValue) while it is on")
       }
       panel.dialogs.confirmAnswer = true
       try await controller.resetAllSettings()

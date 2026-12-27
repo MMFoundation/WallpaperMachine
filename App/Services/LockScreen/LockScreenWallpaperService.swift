@@ -40,6 +40,7 @@ final class LockScreenWallpaperService {
   var locksDesktopPictureChoice: Bool { isRequested || ownsDesktopProvider }
   @ObservationIgnored var beforeActivation: (() async throws -> Void)?
   @ObservationIgnored var afterDeactivation: (() throws -> Void)?
+  @ObservationIgnored private var deferredDesktopRefresh: (() -> Void)?
   @ObservationIgnored var onAvailabilityChanged: (() -> Void)?
 
   private static let preference = "WallpaperMachineAnimateLockScreen"
@@ -99,12 +100,15 @@ final class LockScreenWallpaperService {
   @ObservationIgnored private var rendererFailure: String?
   @ObservationIgnored private let displaysAreAway: () -> Bool
 
-  convenience init(
+  convenience init?(
     bridge: WallpaperBridge, contentRevision: @escaping () -> UInt64 = { 0 },
     renderScale: @escaping @MainActor () -> Double = { 1.0 },
     language: (@MainActor () -> String)? = nil,
     playlistResolver: LockScreenPlaylistResolver? = nil
   ) {
+    // Both recovery on launch and clearing the extension manifest on quit affect every copy.
+    // Returning no live service also prevents the app delegate from starting the shared feed.
+    guard ClientPaths.isolatedHome() == nil else { return nil }
     let registration = LockScreenExtensionRegistration(processes: .live)
     let manifestCache = SmartPlaylistManifestCache(libraryURL: ClientPaths.libraryURL)
     let resolver = playlistResolver ?? LockScreenPlaylistResolver(
@@ -457,6 +461,19 @@ final class LockScreenWallpaperService {
     if !anyRequested { electionRepairOffered = false }
   }
 
+  /// A real handoff has its own reactivation in afterDeactivation. Before then, remember
+  /// one full refresh across superseded requests in case preparation fails or is cancelled.
+  func deferDesktopRefresh(_ refresh: @escaping () -> Void) {
+    guard !ownsDesktopProvider, !stopping, deferredDesktopRefresh == nil else { return }
+    deferredDesktopRefresh = refresh
+  }
+
+  private func resumeDeferredDesktopRefresh() {
+    guard recovered, !claimsDesktopPicture, !stopping, let refresh = deferredDesktopRefresh else { return }
+    deferredDesktopRefresh = nil
+    refresh()
+  }
+
   func refresh() {
     guard !stopping else { return }
     if !isBusy && !canRefreshAutomatically { resetExtensionPreparation() }
@@ -473,6 +490,7 @@ final class LockScreenWallpaperService {
       self.isChangingSettings = false
       self.electionRepairArmed = false
       self.updateMonitor()
+      self.resumeDeferredDesktopRefresh()
     }
   }
 
@@ -517,6 +535,7 @@ final class LockScreenWallpaperService {
 
   func shutdown(restoringDesktop: () async throws -> Void = {}) async throws {
     stopping = true
+    deferredDesktopRefresh = nil
     updateMonitor()
     rotation.stop()
     rendererWatch.cancel()
@@ -780,6 +799,7 @@ final class LockScreenWallpaperService {
       try await beforeActivation?()
       try Task.checkCancellation()
       ownsDesktopProvider = true
+      deferredDesktopRefresh = nil
     }
     // Publishing notifies the old renderer before WallpaperAgent's reload ends it. Remember
     // those processes before the notification can replace their readiness files.

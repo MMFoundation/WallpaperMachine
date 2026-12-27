@@ -234,6 +234,16 @@ public:
         std::unique_lock lock(m_mutex);
         return m_changed.wait_for(lock, 10s, [&] { return m_failure_reports >= count; });
     }
+    /// Waits until a scene that stays paused has let go of what it is drawn with.
+    bool WaitUntilLetGo()
+    {
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        while (! SceneWallpaperInputTestAccess::GraphReleased(m_wallpaper)) {
+            if (std::chrono::steady_clock::now() > deadline) return false;
+            std::this_thread::sleep_for(2ms);
+        }
+        return true;
+    }
     int FirstFrames()
     {
         std::scoped_lock lock(m_mutex);
@@ -507,6 +517,38 @@ TEST_F(SceneFailurePolicy, AFrameThatFailsMidRunHoldsTheLastFrameAndReportsOnce)
     SceneBackendFaults::Instance().Arm(SceneBackendFault::NativeDraw, "second forced failure");
     ASSERT_TRUE(running.WaitForFailureReports(2));
     EXPECT_EQ(LogCapture::Count(kFailureLine), 2);
+}
+
+// A scene that stayed paused is compiled again when it plays on. One that no longer compiles
+// keeps the frame it was paused on and is reported to the host like a failed frame, because the
+// host may still have a scene to get back: rebuilding the surface tries again.
+TEST_F(SceneFailurePolicy, AScenePausedForLongThatDoesNotComeBackHoldsItsFrameAndTellsTheHost)
+{
+    LogCapture log;
+    Running running(WriteScene(root_ / "scene"), root_ / "run");
+    SceneWallpaperInputTestAccess::SetSuspendDelay(running.wallpaper(), 30ms);
+    ASSERT_TRUE(running.WaitForFirstFrame());
+    std::this_thread::sleep_for(200ms);
+    ASSERT_GT(running.Presented(), 0u);
+    running.wallpaper().pause();
+    ASSERT_TRUE(running.WaitUntilLetGo());
+    const auto shown = running.Presented();
+    EXPECT_EQ(running.FailureReports(), 0);
+
+    SceneBackendFaults::Instance().Arm(SceneBackendFault::NativeCompile, "forced compile failure");
+    running.wallpaper().play();
+    ASSERT_TRUE(running.WaitForFailureReports(1)) << "the host was never told the scene stopped";
+    std::this_thread::sleep_for(200ms);
+    ExpectHeld(running, SceneFailureStage::Compile, "forced compile failure");
+    EXPECT_EQ(running.Presented(), shown);
+    EXPECT_EQ(running.FailureReports(), 1);
+    EXPECT_EQ(running.layer().sublayers.count, 0u) << "the preview was laid over the frame";
+
+    ASSERT_TRUE(running.Resize(1280, 720));
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(running.wallpaper().surfaceHealth().stop_reason, SurfaceStopReason::Running);
+    EXPECT_GT(running.Presented(), shown);
+    EXPECT_EQ(running.FailureReports(), 1);
 }
 
 // The refusal comes on a surface that is already drawing another wallpaper. The

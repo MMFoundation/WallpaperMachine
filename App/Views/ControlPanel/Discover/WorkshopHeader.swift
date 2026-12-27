@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What sits above the Workshop grid: one row with the three lists, the Filter button, the sort menu
+/// What sits above the Workshop grid: one row with the lists, the Filter button, the sort menu
 /// and Refresh; under it, while an author's or a collection's wallpapers are open, the way back out;
 /// for a search typed in another language, the English it was sent as (`WorkshopTranslationBar`);
 /// and, for Your subscriptions, who is signed in and the download of what is missing. The search
@@ -27,10 +27,17 @@ struct WorkshopHeader: View {
           .layoutPriority(1)
         Spacer(minLength: 8)
         HStack(spacing: 8) {
-          WorkshopFollowMenu()
-          WorkshopTools(isSortable: source.isSortable, iconsOnly: density != .wide)
+          if source.list == .following {
+            WorkshopFollowRefresh(iconsOnly: density != .wide)
+          } else {
+            WorkshopFollowMenu()
+            WorkshopTools(isSortable: source.isSortable, iconsOnly: density != .wide)
+          }
         }
         .fixedSize()
+      }
+      if source.list != .following {
+        WorkshopFollowNotice()
       }
       if source.list == nil {
         WorkshopSourceBar(
@@ -40,7 +47,7 @@ struct WorkshopHeader: View {
       if let translation = browse.translation {
         WorkshopTranslationBar(translation: translation)
       }
-      if !source.source.isPersonal, !browse.isSignedInToSteam {
+      if source.list != .following, !source.source.isPersonal, !browse.isSignedInToSteam {
         Button {
           model.signInToSteam()
         } label: {
@@ -63,6 +70,7 @@ struct WorkshopHeader: View {
     .padding(.horizontal, 20)
     .padding(.top, 12)
     .padding(.bottom, 10)
+    .announcesChanges(of: controller.workshop.follows.updateSummary)
   }
 }
 
@@ -73,15 +81,16 @@ private struct WorkshopFollowMenu: View {
     let follows = controller.workshop.follows
     if !follows.entries.isEmpty {
       Menu {
-        ForEach(follows.entries) { entry in
+        Button("Followed authors and collections") { controller.workshopBrowser.open(.following) }
+        Divider()
+        ForEach(follows.updatesFirst) { entry in
           Button {
             controller.workshopBrowser.openFollowed(entry)
           } label: {
             Label {
-              Text(verbatim: entry.name)
+              Text(verbatim: entry.panelDescription)
             } icon: {
-              Image(systemName: entry.unread ? "bell.badge.fill" :
-                (entry.kind == .author ? "person" : "square.stack"))
+              Image(systemName: entry.unread ? "bell.badge.fill" : entry.systemImage)
             }
           }
         }
@@ -97,7 +106,7 @@ private struct WorkshopFollowMenu: View {
       .menuStyle(.button)
       .menuIndicator(.hidden)
       .buttonStyle(.panelCapsule)
-      .help(follows.hasUpdates ? L("New updates from followed authors or collections") : L("Followed authors and collections"))
+      .help(follows.updateSummary ?? L("Followed authors and collections"))
       .accessibilityLabel(Text("Followed authors and collections"))
       .accessibilityIdentifier("workshop-following")
     }
@@ -106,8 +115,7 @@ private struct WorkshopFollowMenu: View {
 
 // MARK: - Lists
 
-/// Wallpapers, Collections and Your subscriptions: a segmented control that reads as three places to
-/// go. Choosing the one on show searches it again from the first page, and while an author or a
+/// Discover's lists. Choosing a Steam list again searches it from the first page. While an author or a
 /// collection is open none is current. The arrow keys move between the tabs (and wrap), Home and End
 /// jump to the first and last, Space and Return choose.
 ///

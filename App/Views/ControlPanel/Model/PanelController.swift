@@ -214,6 +214,13 @@ final class PanelController {
   /// Runs `reconcileInspectorContext()` whenever the selection, the target display, the options or
   /// a library refresh changes; started the first time an inspector reads its state.
   @ObservationIgnored var inspectorContextLoop: ObservationLoop?
+  /// Last inspector inputs applied by `reconcileInspectorContext()`, used by the observation loop
+  /// to skip unrelated `appSnapshot`, `settingsSnapshot`, and `librarySnapshot` mutations.
+  @ObservationIgnored var lastObservedInspectorContext: InspectorObservedContext?
+  #if DEBUG
+  /// Number of observed or explicitly requested reconciliations, inspected by unit tests.
+  @ObservationIgnored var inspectorContextReconcileCount: UInt64 = 0
+  #endif
   // MARK: end M-inspector state
 
   /// The panel's typed state blocks are spaced apart so that parallel edits never touch the

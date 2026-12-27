@@ -116,6 +116,7 @@ struct WorkshopTileCell: View {
   /// The marks in the tile's top corner, in the order they stack.
   static func marks(of tile: WorkshopTile) -> [TileMark] {
     var marks: [TileMark] = []
+    if tile.isRecentlyAdded { marks.append(.recentlyAdded) }
     if tile.isInstalled { marks.append(.inLibrary) }
     if tile.item.isApproved { marks.append(.approved) }
     if tile.isFavorite { marks.append(.favorite) }

@@ -966,9 +966,10 @@ unsafe extern "C-unwind" fn io_callback(
 }
 
 /// Hands one device buffer list to the consumer in chunks of bounded size. It gives
-/// up silently when its lock is poisoned or the buffer list is malformed.
+/// up silently without blocking the Core Audio real-time thread when its scratch
+/// lock is already held or poisoned, or when the buffer list is malformed.
 fn deliver(state: &CallbackState, list: &AudioBufferList) {
-    let Ok(mut scratch) = state.scratch.lock() else {
+    let Ok(mut scratch) = state.scratch.try_lock() else {
         return;
     };
     let Some((_, frames)) = inspect(list) else {
@@ -1512,6 +1513,61 @@ mod tests {
         assert_eq!(
             *recording.0.lock().unwrap(),
             vec![(super::super::AudioResponseResampler::TARGET_SAMPLE_RATE, 3200, true)]
+        );
+    }
+
+    #[test]
+    fn deliver_drops_contended_callbacks_without_blocking_realtime_thread() {
+        struct StereoRecorder(Mutex<Vec<Vec<f32>>>);
+        impl AudioFrameConsumer for StereoRecorder {
+            fn submit_audio_frames(
+                &self,
+                frames: InterleavedStereoF32<'_>,
+            ) -> Result<(), AudioCaptureError> {
+                self.0.lock().unwrap().push(frames.samples().to_vec());
+                Ok(())
+            }
+            fn submit_mono_audio_frames(
+                &self,
+                _frames: MonoPcmF32<'_>,
+            ) -> Result<(), AudioCaptureError> {
+                panic!("stereo state must not submit mono frames")
+            }
+        }
+
+        let recorder = Arc::new(StereoRecorder(Mutex::new(Vec::new())));
+        let state = Arc::new(CallbackState {
+            consumer: recorder.clone(),
+            channel_mode: AudioTapChannelMode::Stereo,
+            sample_rate: 48_000,
+            scratch: Mutex::new(vec![0.0; CALLBACK_CHUNK_FRAMES * 2]),
+            callbacks: AtomicU64::new(0),
+        });
+
+        fn submit(state: &CallbackState) {
+            let mut samples = [0.25_f32, -0.25, 0.5, -0.5];
+            let buffers = TestBufferList::new([buffer(2, &mut samples)]);
+            deliver(state, buffers.as_list());
+        }
+
+        let guard = state.scratch.lock().unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let callback_state = Arc::clone(&state);
+        let callback = std::thread::spawn(move || {
+            submit(&callback_state);
+            done_tx.send(()).unwrap();
+        });
+        // A blocking regression must fail the test, not strand the callback and test forever.
+        let completed = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+        drop(guard);
+        callback.join().unwrap();
+        completed.expect("contended callback waited for its scratch lock");
+        assert!(recorder.0.lock().unwrap().is_empty());
+
+        submit(&state);
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            vec![vec![0.25, -0.25, 0.5, -0.5]]
         );
     }
 }

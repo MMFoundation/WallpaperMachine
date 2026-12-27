@@ -183,6 +183,26 @@ public:
     /// whatever it would have presented anyway.
     void InvalidatePresentedFrame();
 
+    /// Lets go of the compiled graph of a scene whose presentation stays paused, with all that
+    /// only it uses: render targets, uploaded pictures, buffers, open videos and the layer's
+    /// spare drawables. The layer keeps showing the last frame. Kept are the pictures the next
+    /// frame starts from, for the `compileRenderGraph` that brings the same scene back.
+    /// The caller sees to it that the layer has a picture. Changes nothing and returns false
+    /// without a compiled graph, or while a poster is being read back.
+    bool ReleaseForSuspension(Scene& scene);
+    /// A poster of a scene `ReleaseForSuspension` let go of, which nothing is left to read back
+    /// for: begin, compile the graph, draw it with `DrawPosterWhileReleased`, serve the request
+    /// with `ServicePosterRequest`, and end, whatever failed in between. The frame drawn for it
+    /// takes no drawable and works on copies (none is drawn when the picture itself was kept,
+    /// because the scene never clears it), and the end lets go of the graph again, so that the
+    /// picture on the layer and the frame the scene resumes with are those of a scene no poster
+    /// was asked of. False from the first when there is no released scene or no memory for the
+    /// copies; nothing has changed then. False from the second when the frame cannot be drawn, or
+    /// would show a video somewhere else than where the scene stopped. The end waits until the
+    /// poster has reached the host.
+    bool BeginPosterWhileReleased(Scene& scene);
+    bool DrawPosterWhileReleased(Scene& scene);
+    void EndPosterWhileReleased(Scene& scene);
     /// Marks transient GPU targets and shared textures purgeable when presentation is suspended.
     void TrimForSuspension();
     /// Restores purgeable GPU memory before resuming presentation; re-uploads any purged textures.

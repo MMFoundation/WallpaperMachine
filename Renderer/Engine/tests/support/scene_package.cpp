@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 
@@ -150,6 +151,42 @@ std::string MakeTex(const Image& image, TexOptions options)
         levels.push_back(Halve(levels.back()));
     }
     return MakeTexWithLevels(levels, options);
+}
+
+std::string MakeSpriteSheetTex(const Image& sheet, uint32_t columns, uint32_t rows,
+                               float frame_seconds)
+{
+    std::string bytes = MakeTex(sheet);
+    // After the two 9-byte stamps come the format word and then the flag word.
+    constexpr std::size_t kFlagsAt = 22;
+    uint32_t              flags    = 0;
+    std::memcpy(&flags, bytes.data() + kFlagsAt, sizeof(flags));
+    flags |= 1u << 2;
+    std::memcpy(bytes.data() + kFlagsAt, &flags, sizeof(flags));
+
+    const uint32_t width  = sheet.width / columns;
+    const uint32_t height = sheet.height / rows;
+    const auto     put    = [&](const auto& value) {
+        bytes.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    const auto put_u32 = [&](uint32_t value) { put(value); };
+    const auto put_f32 = [&](float value) { put(value); };
+    bytes.append("TEXS0003", 8);
+    bytes.push_back('\0');
+    put_u32(columns * rows);
+    put_u32(width);
+    put_u32(height);
+    for (uint32_t frame = 0; frame < columns * rows; ++frame) {
+        put_u32(0); // picture 0
+        put_f32(frame_seconds);
+        put_f32(static_cast<float>((frame % columns) * width));
+        put_f32(static_cast<float>((frame / columns) * height));
+        put_f32(static_cast<float>(width)); // x axis
+        put_f32(0.0f);
+        put_f32(0.0f); // y axis
+        put_f32(static_cast<float>(height));
+    }
+    return bytes;
 }
 
 std::string MakeTex(Rgba colour) { return MakeTex(Image::Solid(1, 1, colour)); }

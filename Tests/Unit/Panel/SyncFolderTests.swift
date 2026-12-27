@@ -145,6 +145,180 @@ final class SyncFolderTests: PanelTestCase {
     }
   }
 
+  private func collectionPlaylist(_ id: String) -> DisplayPlaylist {
+    var playlist = DisplayPlaylist()
+    playlist.mode = .rotate
+    playlist.source = .collection
+    playlist.collectionID = id
+    return playlist
+  }
+
+  private func preview(
+    _ snapshot: SyncFolderSnapshot, in panel: PanelFixture, service: SyncFolderService
+  ) throws -> SyncFolderPullPreview {
+    try service.previewPull(
+      data: PortableSetupCodec.makeEncoder().encode(snapshot), folderURL: panel.root,
+      localState: panel.controller.makeSyncFolderLocalState())
+  }
+
+  func testReplacingCollectionsPreservesLocalIdentitiesAndUnselectedPlaylistDependencies() async throws {
+    try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      let shared = try panel.collections.create(name: "Calm", wallpaperIDs: ["100"])
+      let savedOnly = try panel.collections.create(name: "Saved only", wallpaperIDs: ["200"])
+      let activeOnly = try panel.collections.create(name: "Active only", wallpaperIDs: ["300"])
+      let unused = try panel.collections.create(name: "Unused")
+      let plan = try panel.playlists.savePlan(name: "Morning", playlist: collectionPlaylist(shared.id))
+      try panel.playlists.applyPlan(plan.id, to: "primary")
+      try panel.playlists.savePlan(name: "Evening", playlist: collectionPlaylist(savedOnly.id))
+      panel.playlists.update("secondary") { $0 = collectionPlaylist(activeOnly.id) }
+      let originalPlans = panel.playlists.plans
+      let originalCopies = panel.playlists.playlists
+      let options = SyncFolderPullOptions(selectedCategories: [.collections], conflictStrategy: .replace)
+      let identical = try preview(.init(collections: panel.collections.collections), in: panel, service: service)
+      try await panel.controller.applySyncFolderPull(identical, options: options, service: service)
+      XCTAssertEqual(panel.collections.collection(id: shared.id), shared)
+
+      let changed = WallpaperCollection(id: "foreign", name: "CALM", wallpaperIDs: ["400"])
+      let incoming = try preview(.init(collections: [changed]), in: panel, service: service)
+      let report = try await panel.controller.applySyncFolderPull(incoming, options: options, service: service)
+      XCTAssertEqual(report.collectionsCreatedCount, 0)
+      XCTAssertEqual(report.collectionsUpdatedCount, 1)
+      XCTAssertFalse(report.notes.isEmpty)
+      let saved = WallpaperCollectionStore(defaults: panel.defaults)
+      XCTAssertEqual(saved.collection(id: shared.id)?.wallpaperIDs, ["400"])
+      XCTAssertEqual(saved.collection(id: savedOnly.id), savedOnly)
+      XCTAssertEqual(saved.collection(id: activeOnly.id), activeOnly)
+      XCTAssertNil(saved.collection(id: unused.id))
+      XCTAssertEqual(panel.playlists.plans, originalPlans)
+      XCTAssertEqual(panel.playlists.playlists, originalCopies)
+    }
+  }
+
+  func testPullingOnlyPlaylistsResolvesSameNamedCollectionsAndKeepsMatchedPlansAttached() async throws {
+    try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      let local = try panel.collections.create(name: "Calm", wallpaperIDs: ["100"])
+      let foreign = WallpaperCollection(id: "remote", name: "calm", wallpaperIDs: ["200"])
+      let plan = PlaylistPlan(id: "remote-plan", name: "Morning", playlist: collectionPlaylist(foreign.id))
+      let snapshot = SyncFolderSnapshot(collections: [foreign], playlists: [plan])
+      let first = try preview(snapshot, in: panel, service: service)
+      try await panel.controller.applySyncFolderPull(
+        first, options: .init(selectedCategories: [.playlists]), service: service)
+      let saved = try XCTUnwrap(panel.playlists.plans.first)
+      XCTAssertEqual(saved.playlist.collectionID, local.id)
+      try panel.playlists.applyPlan(saved.id, to: "primary")
+
+      let second = try preview(snapshot, in: panel, service: service)
+      XCTAssertEqual(second.diff(for: .playlists).unchangedCount, 1)
+      try await panel.controller.applySyncFolderPull(
+        second, options: .init(selectedCategories: [.playlists], conflictStrategy: .replace), service: service)
+      let reopened = PlaylistStore(defaults: panel.defaults)
+      XCTAssertEqual(reopened.plans, [saved])
+      XCTAssertEqual(reopened.playlist(for: "primary").planID, saved.id)
+      XCTAssertEqual(reopened.playlist(for: "primary").collectionID, local.id)
+      XCTAssertEqual(panel.collections.collections, [local])
+    }
+  }
+
+  func testMissingCollectionSkipsMergeEntryAndProtectsReplacementUntilBothCategoriesArePulled() async throws {
+    try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      let existing = try panel.playlists.savePlan(name: "Keep", playlist: DisplayPlaylist())
+      let source = WallpaperCollection(id: "remote", name: "Chill", wallpaperIDs: ["100"])
+      let incoming = PlaylistPlan(id: "remote-plan", name: "Morning", playlist: collectionPlaylist(source.id))
+      let independent = PlaylistPlan(id: "independent", name: "Other", playlist: DisplayPlaylist())
+      let snapshot = SyncFolderSnapshot(collections: [source], playlists: [incoming, independent])
+      let pull = try preview(snapshot, in: panel, service: service)
+
+      let skipped = try await panel.controller.applySyncFolderPull(
+        pull, options: .init(selectedCategories: [.playlists], conflictStrategy: .replace), service: service)
+      XCTAssertEqual(skipped.playlistsAppliedCount, 0)
+      XCTAssertFalse(skipped.notes.isEmpty)
+      XCTAssertEqual(panel.playlists.plans, [existing])
+
+      let merged = try await panel.controller.applySyncFolderPull(
+        pull, options: .init(selectedCategories: [.playlists]), service: service)
+      XCTAssertEqual(merged.playlistsAppliedCount, 1)
+      XCTAssertFalse(merged.notes.isEmpty)
+      XCTAssertEqual(panel.playlists.plans.map(\.name), ["Keep", "Other"])
+      XCTAssertTrue(panel.collections.collections.isEmpty)
+
+      try await panel.controller.applySyncFolderPull(
+        pull, options: .init(selectedCategories: [.collections, .playlists], conflictStrategy: .replace),
+        service: service)
+      let created = try XCTUnwrap(panel.collections.collections.first)
+      XCTAssertNotEqual(created.id, source.id)
+      XCTAssertEqual(panel.playlists.plans.map(\.name), ["Morning", "Other"])
+      XCTAssertEqual(panel.playlists.plans.first?.playlist.collectionID, created.id)
+    }
+  }
+
+  func testLayoutReplacementWarningAgreesWithPullPlan() async throws {
+    try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      var local = panel.controller.makeSyncFolderLocalState()
+      local.displays = [
+        SetupPackTargetDisplay(
+          displayID: "primary", title: "Main", isPrimary: true)
+      ]
+      let source = WallpaperDisplayAssignment(displayID: "primary", displayTitle: "Main", wallpaperID: "100")
+      let layout = WallpaperDisplayLayout(name: "Remote", assignments: [source])
+      for snapshot in [SyncFolderSnapshot(), SyncFolderSnapshot(layouts: [layout])] {
+        let preview = try service.previewPull(
+          data: PortableSetupCodec.makeEncoder().encode(snapshot), folderURL: panel.root, localState: local)
+        let choices: [[String: String?]] = [[:], ["primary": "primary"], ["primary": nil], ["primary": "offline"]]
+        for choice in choices {
+          let plan = try service.preparePullPlan(
+            preview: preview,
+            options: .init(selectedCategories: [.layouts], conflictStrategy: .replace, displayMapping: choice),
+            localState: local)
+          XCTAssertEqual(
+            SyncFolderPullSheet.wouldReplaceLayouts(preview, connected: local.displays, chosen: choice),
+            plan.layouts?.replaceAll == true)
+        }
+      }
+    }
+  }
+
+  func testReplaceProtectsLocalWidgetsAndLayoutsWhenAllDisplayMappingsAreSkippedOrUnavailable() async throws {
+    try await withRecordingPanel { panel, _ in
+      let controller = panel.controller
+      let service = SyncFolderService(supportRoot: panel.root)
+      let localWidget = try controller.desktopWidgets.add(.time)
+      let assignment = WallpaperDisplayAssignment(displayID: "primary", displayTitle: "Main", wallpaperID: "100")
+      let localLayout = try controller.displayLayouts.save(
+        name: "Keep me", assignments: [assignment], autoApplyOnConnect: true)
+      var widget = DesktopWidget(kind: .date)
+      widget.placement = .display(uuid: "primary", name: "Main")
+      let layout = WallpaperDisplayLayout(name: "Incoming", assignments: [assignment])
+      let incoming = SyncFolderSnapshot(widgets: [widget], layouts: [layout])
+      let preview = try service.previewPull(
+        data: PortableSetupCodec.makeEncoder().encode(incoming), folderURL: panel.root,
+        localState: controller.makeSyncFolderLocalState())
+      let mappings: [[String: String?]] = [["primary": nil], ["primary": "disconnected"]]
+      for mapping in mappings {
+        let report = try await controller.applySyncFolderPull(
+          preview, options: .init(
+            selectedCategories: [.layouts, .widgets], conflictStrategy: .replace, displayMapping: mapping),
+          service: service)
+        XCTAssertEqual(report.layoutsAppliedCount, 0)
+        XCTAssertEqual(report.widgetsAppliedCount, 0)
+        XCTAssertEqual(report.notes.count, 2)
+        XCTAssertEqual(controller.displayLayouts.layouts, [localLayout])
+        XCTAssertEqual(controller.desktopWidgets.widgets, [localWidget])
+      }
+
+      let empty = try service.previewPull(
+        data: PortableSetupCodec.makeEncoder().encode(SyncFolderSnapshot()), folderURL: panel.root,
+        localState: controller.makeSyncFolderLocalState())
+      try await controller.applySyncFolderPull(
+        empty, options: .init(selectedCategories: [.layouts, .widgets], conflictStrategy: .replace), service: service)
+      XCTAssertTrue(controller.displayLayouts.layouts.isEmpty)
+      XCTAssertTrue(controller.desktopWidgets.widgets.isEmpty)
+    }
+  }
+
   // MARK: - Explicit Opt-In Download Confirmation Gate
 
   func testPullRequiresExplicitConfirmationBeforeQueueingMissingWorkshopDownloads() async throws {

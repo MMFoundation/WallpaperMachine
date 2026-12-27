@@ -87,6 +87,8 @@ struct SetupPackSanitizationSummary: Codable, Equatable, Sendable {
     var downgradedSpaceWidgets: Int = 0
     var omittedImageWidgets: Int = 0
     var strippedPresetPaths: Int = 0
+    /// Earlier version 1 packs have no count for custom bindings.
+    var strippedUserShortcutBindings: Int?
     var omittedNonWorkshopPresets: Int = 0
     var omittedNonWorkshopLayouts: Int = 0
     var omittedNonWorkshopAssignments: Int = 0
@@ -94,8 +96,8 @@ struct SetupPackSanitizationSummary: Codable, Equatable, Sendable {
 
     var hasAdjustments: Bool {
         downgradedSpaceWidgets > 0 || omittedImageWidgets > 0 || strippedPresetPaths > 0
-            || omittedNonWorkshopPresets > 0 || omittedNonWorkshopLayouts > 0
-            || omittedNonWorkshopAssignments > 0 || omittedNonWorkshopWidgetScopes > 0
+            || (strippedUserShortcutBindings ?? 0) > 0 || omittedNonWorkshopPresets > 0
+            || omittedNonWorkshopLayouts > 0 || omittedNonWorkshopAssignments > 0 || omittedNonWorkshopWidgetScopes > 0
     }
 }
 

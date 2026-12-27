@@ -7,6 +7,14 @@ file exchange between the app and the sandboxed extension is specified in
 [architecture](../architecture.md); this document describes
 what the user gets and the rules that keep the two native modes consistent.
 
+A development copy with a nonempty `WALLPAPER_MACHINE_HOME` leaves the installed
+app's lock screen and screen saver alone. Both controls are unavailable in that
+copy. It skips native selection recovery, extension registration and exchange
+publishing, including on quit. Its own recovery journal cannot describe the
+installed app's choices in the per-user macOS wallpaper store. For the same
+reason it also skips [system desktop picture](desktop-picture.md) writes and
+restoration. The copy can still render wallpapers in its own windows.
+
 ## Enabling it
 
 Apply a scene, video, web or still wallpaper to a display, then enable **Settings → Desktop & Lock Screen →
@@ -65,7 +73,9 @@ for using the wallpaper as the macOS desktop picture, which stays locked while t
 lock screen is requested ([desktop picture](desktop-picture.md#leaving-macoss-own-wallpaper-alone)).
 
 Once settled, the surface pauses its renderer while retaining scene state, textures
-and device allocations, and reads the held frame back. That frame is committed
+and device allocations (it opts out of the desktop's
+[release while paused](scene-rendering.md#what-a-paused-scene-keeps)), and reads the held frame
+back. That frame is committed
 beneath the nonopaque Metal layer (no implicit animation) before readiness is
 acknowledged, so there are real wallpaper pixels when a drawable is not yet
 available or is reclaimed across sleep; later drawables cover it without a timed

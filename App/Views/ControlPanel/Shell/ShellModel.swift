@@ -116,11 +116,14 @@ final class ShellModel {
   /// Whether the pages around the guide are disabled and hidden from VoiceOver.
   var isWelcomeOpen: Bool { !controller.welcomeSeen || isWelcomeRequested }
 
-  /// Whether the page on show has an inspector column.
-  var hasInspector: Bool { selection != .settings }
+  /// Following lists local sources, so a wallpaper inspector and tile filters have
+  /// nothing to act on. Keep the column choices for the next wallpaper list.
+  private var showsWallpaperList: Bool {
+    selection != .settings && !(selection == .workshop && controller.workshop.source == .following)
+  }
 
-  /// Whether the page on show has filters, and so a Filters sidebar.
-  var hasFilters: Bool { selection != .settings }
+  var hasInspector: Bool { showsWallpaperList }
+  var hasFilters: Bool { showsWallpaperList }
 
   /// Whether the Filters sidebar is on show: open, on a page that has filters.
   var areFiltersShown: Bool { hasFilters && isFiltersChoice }

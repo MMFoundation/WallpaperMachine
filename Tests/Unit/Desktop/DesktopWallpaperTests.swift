@@ -2426,6 +2426,103 @@ final class DesktopWallpaperTests: XCTestCase {
     }
 
     @MainActor
+    private func withIsolatedDesktopPosterHome(
+        _ body: (AppDelegate, LockScreenServiceFixture) async throws -> Void
+    ) async throws {
+        let fixture = try LockScreenServiceFixture(for: self)
+        defer { try? fixture.tearDown() }
+        let preferences = PlaybackPreferences(defaults: fixture.defaults)
+        try await body(AppDelegate(desktopPicturePreferences: preferences), fixture)
+    }
+
+    @MainActor
+    func testHostSurfacesDidChangeForwardsRequestedTriggerAndRestoresClosedDisplays() async throws {
+        try await withIsolatedDesktopPosterHome { app, _ in
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [])
+            defer { drain(rig.finish()) }
+            rig.workspace.pictures = [one: original("one")]
+            let video = CAMetalLayer()
+            rig.shown = [video]
+            rig.sync.refresh()
+            let written = rig.workspace.writes.count
+            post(Data([1]), layer: video, center: rig.frames)
+            try await waitUntil { rig.workspace.writes.count > written }
+
+            app.desktopWallpaperSync = rig.sync
+            // Let the initial refresh interval elapse so an accidental full refresh asks
+            // for a second frame immediately, instead of hiding behind the coalescing delay.
+            try await Task.sleep(for: .milliseconds(550))
+            app.hostSurfacesDidChange(lockScreen: nil)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.asked(video), 1)
+
+            app.hostSurfacesDidChange(lockScreen: nil, trigger: .refresh)
+            try await waitUntil { rig.asked(video) == 2 }
+
+            rig.shown = []
+            app.hostSurfacesDidChange(lockScreen: nil)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.workspace.pictures[one], original("one"))
+        }
+    }
+
+    @MainActor
+    func testHostSurfacesDidChangeYieldsWhileRequestedLockScreenClaimsDesktop() async throws {
+        try await withIsolatedDesktopPosterHome { app, fixture in
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [])
+            defer { drain(rig.finish()) }
+            rig.workspace.pictures = [one: original("one")]
+            let web = CAMetalLayer()
+            rig.shown = [web]
+            rig.sync.refresh()
+            let written = rig.workspace.writes.count
+            post(Data([1]), layer: web, center: rig.frames)
+            try await waitUntil { rig.workspace.writes.count > written }
+            let settledPoster = rig.workspace.pictures[one]
+
+            fixture.defaults.set(true, forKey: "WallpaperMachineAnimateLockScreen")
+            let requestedLockScreen = fixture.makeService(scenes: { [] })
+            try await requestedLockScreen.start()
+            XCTAssertTrue(requestedLockScreen.claimsDesktopPicture)
+            XCTAssertFalse(requestedLockScreen.ownsDesktopProvider)
+
+            app.desktopWallpaperSync = rig.sync
+            app.hostSurfacesDidChange(lockScreen: requestedLockScreen, trigger: .refresh)
+            rig.shown = []
+            app.hostSurfacesDidChange(lockScreen: requestedLockScreen)
+            await rig.sync.drainPendingWrites()
+            XCTAssertEqual(rig.asked(web), 1)
+            XCTAssertEqual(rig.workspace.pictures[one], settledPoster)
+
+            requestedLockScreen.setEnabled(false)
+            try await waitUntil { !requestedLockScreen.isBusy && rig.workspace.pictures[self.one] == self.original("one") }
+            XCTAssertFalse(requestedLockScreen.ownsDesktopProvider)
+        }
+    }
+
+    @MainActor
+    func testWebHostRefreshResumesWhenLockScreenPreparationFailsBeforeTakingTheDesktop() async throws {
+        try await withIsolatedDesktopPosterHome { app, fixture in
+            let rig = try OpeningWindowsRig(root: root, settleDelays: [])
+            defer { drain(rig.finish()) }
+            let web = CAMetalLayer()
+            rig.shown = [web]
+            rig.workspace.pictures = [one: original("one")]
+            app.desktopWallpaperSync = rig.sync
+            let lockScreen = fixture.makeService(scenes: { throw CocoaError(.fileReadCorruptFile) })
+            try await lockScreen.start()
+            lockScreen.setEnabled(true)
+            app.hostSurfacesDidChange(lockScreen: lockScreen, trigger: .refresh)
+            app.hostSurfacesDidChange(lockScreen: lockScreen)
+            XCTAssertEqual(rig.asked(web), 0)
+            try await waitUntil { !lockScreen.isBusy }
+            XCTAssertNotNil(lockScreen.errorMessage)
+            XCTAssertFalse(lockScreen.claimsDesktopPicture)
+            XCTAssertEqual(rig.asked(web), 1)
+        }
+    }
+
+    @MainActor
     func testAPictureThatCouldNotBePutBackIsTriedAgainByTheNextHostPass() async throws {
         let rig = try OpeningWindowsRig(root: root, settleDelays: [])
         defer { drain(rig.finish()) }

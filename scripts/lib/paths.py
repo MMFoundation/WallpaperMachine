@@ -2,13 +2,59 @@
 
 Two rules the layout depends on:
 
-* `build/` holds Xcode derived data and built products, nothing else.
+* `BUILD` (`build/` on the startup disk, or an internal cache directory when the
+  checkout lives on an external macOS volume) holds Xcode derived data and built
+  products, nothing else.
 * `artifacts/` holds every piece of test or verification evidence. It is
   Git-ignored and disposable; `scripts/clean.py` removes it.
 """
+import hashlib
+import os
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+# Other checkouts may share the configured parent, including under a local build/ tree.
+CHECKOUT_CACHE_SUFFIX = ".wm-derived"
+
+
+def is_external_macos_checkout(root=ROOT, home=None):
+    """Whether `root` is mounted on a different volume than the macOS home/startup disk.
+
+    Xcode's hosted unit-test runner launches the ad-hoc-signed `WallpaperMachine.app`
+    as its own TCC responsible process. Each rebuild produces a new ad-hoc CDHash, so
+    keeping `-derivedDataPath` on an external `/Volumes/...` disk would trigger a new
+    `kTCCServiceSystemPolicyRemovableVolumes` prompt on every test run.
+    """
+    if sys.platform != "darwin":
+        return False
+    try:
+        target_home = Path.home() if home is None else Path(home)
+        return os.stat(root).st_dev != os.stat(target_home).st_dev
+    except OSError:
+        return False
+
+
+def checkout_cache_name(root):
+    """Two worktrees with the same folder name must never share a built app."""
+    checkout = Path(root).resolve()
+    digest = hashlib.sha256(os.fsencode(checkout)).hexdigest()[:16]
+    return f"{checkout.name}-{digest}{CHECKOUT_CACHE_SUFFIX}"
+
+
+def resolve_build_dir(root=ROOT, environ=None, home=None):
+    """Give Xcode a private directory, even when the configured *parent* is shared."""
+    env = os.environ if environ is None else environ
+    override = env.get("WALLPAPER_MACHINE_BUILD_DIR", "").strip()
+    if override:
+        parent = (Path(root) / Path(override).expanduser()).resolve()
+    elif is_external_macos_checkout(root, home=home):
+        target_home = Path.home() if home is None else Path(home)
+        parent = target_home / "Library/Caches/WallpaperMachine/DerivedData"
+    else:
+        return Path(root) / "build"
+    return parent / checkout_cache_name(root)
+
 
 APP = ROOT / "App"
 EXTENSION = ROOT / "Extension"
@@ -31,7 +77,7 @@ PROVENANCE = THIRD_PARTY / "provenance.json"
 PROJECT_YML = ROOT / "project.yml"
 XCODEPROJ = ROOT / "WallpaperMachine.xcodeproj"
 
-BUILD = ROOT / "build"
+BUILD = resolve_build_dir()
 PRODUCTS = BUILD / "Build/Products"
 
 ARTIFACTS = ROOT / "artifacts"

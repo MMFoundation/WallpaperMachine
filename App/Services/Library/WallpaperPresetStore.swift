@@ -734,23 +734,53 @@ final class WallpaperPresetStore {
   /// atomically without clobbering existing presets.
   @discardableResult
   func importPortablePresets(_ incoming: [WallpaperPropertyPreset]) throws -> [WallpaperPropertyPreset] {
-    guard error == nil else { throw WallpaperPresetError(message: error!) }
-    guard !incoming.isEmpty else { return [] }
-    var added: [WallpaperPropertyPreset] = []
+    let added = try portableCopies(incoming, alongside: items)
+    if !added.isEmpty { try publish(items + added) }
+    return added
+  }
+
+  /// Validate and publish a complete replacement before retiring any attachments. A broken
+  /// asset manifest must never leave a sync pull halfway through deleting the old archive.
+  func replacePortablePresets(
+    _ incoming: [WallpaperPropertyPreset], preservingPaths: Set<String> = []
+  ) async throws -> Int {
+    let replacements = try portableCopies(incoming, alongside: [])
+    let retired = items.filter { $0.properties.contains { $0.retainedPath != nil } }
+    try publish(replacements)
+    guard !retired.isEmpty else { return replacements.count }
+    await Task.detached(priority: .utility) {
+      let saved = Set(replacements.map(\.id))
+      let retiredIDs = Set(retired.map(\.id))
+      for wallpaper in Set(retired.map(\.wallpaperID)) {
+        do {
+          try self.pruneRetained(wallpaperID: wallpaper, savedIDs: saved, preservingPaths: preservingPaths,
+                                 retiringOnly: retiredIDs)
+        } catch {
+          // A future apply/delete can reclaim these files once their references are readable.
+          AppLog.warn("Sync kept preset attachments because their cleanup could not finish.")
+        }
+      }
+    }.value
+    return replacements.count
+  }
+
+  private func portableCopies(
+    _ incoming: [WallpaperPropertyPreset], alongside existing: [WallpaperPropertyPreset]
+  ) throws -> [WallpaperPropertyPreset] {
+    if let error { throw WallpaperPresetError(message: error) }
+    var combined = existing
     for raw in incoming {
       try Self.validatePortableStructure(raw)
-      let duplicate = (items + added).contains { existing in
-        existing.wallpaperID == raw.wallpaperID && existing.name == raw.name
-          && existing.properties == raw.properties
+      let duplicate = combined.contains { preset in
+        preset.wallpaperID == raw.wallpaperID && preset.name == raw.name
+          && preset.properties == raw.properties
       }
       guard !duplicate else { continue }
       var copy = raw
       copy.id = UUID().uuidString
-      added.append(copy)
+      combined.append(copy)
     }
-    guard !added.isEmpty else { return [] }
-    try publish(items + added)
-    return added
+    return Array(combined.dropFirst(existing.count))
   }
 
   /// Validates that `preset` has sound structure and carries no machine-local retained paths or
@@ -760,11 +790,11 @@ final class WallpaperPresetStore {
     for property in preset.properties {
       guard property.retainedPath == nil else { throw invalidDocument() }
       if property.kind == "file" || property.kind == "directory" {
-        if !property.usesDefault, property.value != .empty && property.value != .string("") {
+        if property.value != .empty && property.value != .string("") {
           throw WallpaperPresetError(
             message: String(localized: "External file references are not portable. Choose the files in the property editor and save a new preset."))
         }
-      } else if property.kind == "texture", !property.usesDefault, case .string(let path) = property.value {
+      } else if property.kind == "texture", case .string(let path) = property.value {
         if Self.looksLikeLocalOrUnsafePath(path) {
           throw WallpaperPresetError(
             message: String(localized: "External file references are not portable. Choose the files in the property editor and save a new preset."))
@@ -947,7 +977,7 @@ final class WallpaperPresetStore {
   }
 
   nonisolated private func pruneRetained(wallpaperID: String, savedIDs: Set<String>, preservingPaths: Set<String>,
-                                       includeManagedReferences: Bool = true) throws {
+                                       includeManagedReferences: Bool = true, retiringOnly: Set<String>? = nil) throws {
     guard Self.safeComponent(wallpaperID) else { throw Self.invalidDocument() }
     var paths = preservingPaths
     if includeManagedReferences {
@@ -963,6 +993,7 @@ final class WallpaperPresetStore {
     guard fileManager.fileExists(atPath: retentionRoot.path) else { return }
     for directory in try fileManager.contentsOfDirectory(at: retentionRoot, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
       let id = directory.lastPathComponent
+      if let retiringOnly, !retiringOnly.contains(id) { continue }
       guard UUID(uuidString: id) != nil, !protectedIDs.contains(id) else { continue }
       let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
       let components = directory.resolvingSymlinksInPath().pathComponents

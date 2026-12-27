@@ -120,6 +120,18 @@ class ScriptTests(unittest.TestCase):
         path.write_text(f"import sys, time\ntime.sleep({delay})\nsys.exit({exit_status})\n")
         return path
 
+    def test_script_modules_ignore_inherited_git_configuration_and_paths(self):
+        module = self.root / "test_fixture_env.py"
+        module.write_text(
+            "import os\n"
+            "assert os.environ['GIT_CONFIG_GLOBAL'] == os.devnull\n"
+            "assert os.environ['GIT_CONFIG_NOSYSTEM'] == '1'\n"
+            "assert 'GIT_DIR' not in os.environ and 'GIT_CONFIG_COUNT' not in os.environ\n"
+        )
+        with patch.dict(runner.os.environ, GIT_DIR="elsewhere", GIT_CONFIG_COUNT="1", GIT_CONFIG_GLOBAL="host"), \
+                patch("sys.stdout"):
+            self.assertEqual(runner.run_script_tests([module]), 0)
+
     def test_passing_modules_report_success(self):
         with patch("sys.stdout"):
             status = runner.run_script_tests([self.module("test_a.py", 0), self.module("test_b.py", 0)])
@@ -163,6 +175,70 @@ class OptInVariables(unittest.TestCase):
         env = runner.test_host_environment({"WALLPAPER_MACHINE_MEDIA_TESTS": "1"})
         self.assertEqual(env["TEST_RUNNER_WALLPAPER_MACHINE_MEDIA_TESTS"], "1")
         self.assertNotIn("TEST_RUNNER_WALLPAPER_MACHINE_NETWORK_TESTS", env)
+
+
+class RelocatedBuildExecution(unittest.TestCase):
+    def test_same_volume_compares_existing_ancestors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.assertTrue(runner.same_volume(base / "a/missing", base / "b/missing"))
+
+    def test_failed_results_propagate_even_if_xcodebuild_exits_zero(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "Tests-example.xcresult"
+            result.mkdir()
+            (result / "Info.plist").write_text("ok")
+            with patch.object(runner, "test_summary", return_value=(["1 failed"], 1)), patch("sys.stdout"):
+                status = runner.report_native_outcome(result, unittest.mock.Mock(returncode=0), result.with_suffix(".log"))
+            self.assertNotEqual(status, 0)
+
+    def test_relocated_results_never_replace_existing_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            result = base / "artifacts/Tests-example.xcresult"
+            result.mkdir(parents=True)
+            with patch.object(runner, "BUILD", base / "build"):
+                staged = runner.prepare_live_result(result, True)
+                staged.mkdir()
+                with self.assertRaises(FileExistsError):
+                    runner.prepare_live_result(result, True)
+                with self.assertRaises(FileExistsError):
+                    runner.publish_live_result(staged, result, True)
+                self.assertTrue(staged.is_dir())
+                self.assertTrue(result.is_dir())
+
+    def test_relocated_build_stages_result_bundle_and_cwd_off_checkout_volume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = base / "external-checkout"
+            derived = base / "internal-derived"
+            artifacts = checkout / "artifacts/tests"
+            artifacts.mkdir(parents=True)
+            final_result = artifacts / "Tests-20261225-000000.xcresult"
+            captured = {}
+
+            def fake_run_quiet(command, log, cwd, env, verbose):
+                captured["command"] = command
+                captured["cwd"] = cwd
+                captured["pwd"] = env.get("PWD")
+                staged = Path(command[command.index("-resultBundlePath") + 1])
+                staged.mkdir(parents=True, exist_ok=True)
+                (staged / "Info.plist").write_text("ok")
+                return unittest.mock.Mock(returncode=0), log
+
+            with (
+                patch.object(runner, "ROOT", checkout),
+                patch.object(runner, "BUILD", derived),
+                patch.object(runner, "same_volume", return_value=False),
+                patch.object(runner, "run_quiet", side_effect=fake_run_quiet),
+            ):
+                runner.run_native_tests("WallpaperMachine", "WallpaperMachineTests", final_result, ["Suite"], True, False)
+
+            self.assertEqual(captured["cwd"], derived)
+            self.assertEqual(captured["pwd"], str(derived))
+            staged_arg = Path(captured["command"][captured["command"].index("-resultBundlePath") + 1])
+            self.assertEqual(staged_arg.parent, derived / "TestResults")
+            self.assertTrue((final_result / "Info.plist").is_file())
 
 
 if __name__ == "__main__":

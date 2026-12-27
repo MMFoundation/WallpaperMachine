@@ -42,7 +42,7 @@ export function init(value) {
 )JS","0 0 0");
     scene["objects"].push_back(host);
 }
-void MakeReflectionScene(ScenePackage& package, bool reflection=true, bool hdr_canvas=false) {
+void MakeReflectionScene(ScenePackage& package, bool reflection=true, bool hdr_canvas=false, bool clear=true) {
     package.AddShader("reflection_source",
         "attribute vec3 a_Position;uniform mat4 g_ModelViewProjectionMatrix;void main(){gl_Position=mul(vec4(a_Position,1.0),g_ModelViewProjectionMatrix);}",
         "uniform vec4 g_Color4;void main(){gl_FragColor=g_Color4;}");
@@ -77,6 +77,7 @@ void MakeReflectionScene(ScenePackage& package, bool reflection=true, bool hdr_c
                 {"shader","reflection_hdr_output"},{"blending","normal"},{"cullmode","nocull"},
                 {"depthtest","disabled"},{"depthwrite","disabled"},{"textures",Json::array({nullptr,nullptr})}}})}});
     }
+    if (!clear) json["general"]["clearenabled"]=false;
     AddReflectionRequest(package,json,reflection);
     package.SetProject();package.SetScene(json);
 }
@@ -98,6 +99,19 @@ TEST(PlanarReflectionGpu, WorldPlaneReflectsBothSidesAndUnchangedFramesIdle) {
     EXPECT_FALSE(scene.RenderTarget("_rt_Reflection").empty());
     ASSERT_TRUE(scene.Step(2));
     EXPECT_EQ(scene.LastFramePasses().total(),0u);
+}
+TEST(PlanarReflectionGpu, AnUnclearedReflectionKeepsItsPictureThroughSuspension) {
+    WE_SKIP_WITHOUT_METAL();
+    ScenePackage package;
+    MakeReflectionScene(package, true, false, false);
+    GpuScene scene(package, { .width=128, .height=128 });
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    ASSERT_TRUE(scene.Step());
+    const auto before = scene.RenderTarget("_rt_Reflection");
+    ASSERT_GT(ColourBounds(before, {255,0,0,255}).count, 30u);
+    ASSERT_TRUE(scene.Suspend());
+    ASSERT_TRUE(scene.Resume()) << scene.error();
+    EXPECT_EQ(scene.RenderTarget("_rt_Reflection").rgba, before.rgba);
 }
 TEST(PlanarReflectionGpu, CameraAndSourceChangesRefreshTheReflectedPictureWithoutRebuilding) {
     WE_SKIP_WITHOUT_METAL();

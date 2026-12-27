@@ -78,13 +78,14 @@ final class WorkshopSearchTriggerTests: XCTestCase {
 
   func testTheTabsMoveFocusWithTheArrowsHomeAndEndAndNeverChooseOne() {
     let all = WorkshopList.allCases
-    XCTAssertEqual(all, [.browse, .collections, .subscriptions, .favorites])
+    XCTAssertEqual(all, [.browse, .collections, .subscriptions, .favorites, .following])
     XCTAssertEqual(WorkshopSourceTabs.destination(from: .browse, key: .rightArrow), .collections)
     XCTAssertEqual(WorkshopSourceTabs.destination(from: .subscriptions, key: .rightArrow), .favorites)
-    XCTAssertEqual(WorkshopSourceTabs.destination(from: .favorites, key: .rightArrow), .browse, "wraps")
-    XCTAssertEqual(WorkshopSourceTabs.destination(from: .browse, key: .leftArrow), .favorites, "wraps")
+    XCTAssertEqual(WorkshopSourceTabs.destination(from: .favorites, key: .rightArrow), .following)
+    XCTAssertEqual(WorkshopSourceTabs.destination(from: .following, key: .rightArrow), .browse, "wraps")
+    XCTAssertEqual(WorkshopSourceTabs.destination(from: .browse, key: .leftArrow), .following, "wraps")
     XCTAssertEqual(WorkshopSourceTabs.destination(from: .collections, key: .home), .browse)
-    XCTAssertEqual(WorkshopSourceTabs.destination(from: .collections, key: .end), .favorites)
+    XCTAssertEqual(WorkshopSourceTabs.destination(from: .collections, key: .end), .following)
     XCTAssertNil(WorkshopSourceTabs.destination(from: .collections, key: .upArrow))
   }
 }

@@ -67,7 +67,11 @@ final class PanelLocale {
   var locale: Locale {
     let tag = tag
     if let cached = locales[tag] { return cached }
-    let made = Locale(identifier: region.map { "\(tag)_\($0)" } ?? tag)
+    // A language tag can already include a region. Appending another one leaves the original
+    // in effect, so replace that component while keeping the language and script.
+    var components = Locale.Components(identifier: tag)
+    if let region { components.languageComponents.region = Locale.Region(region) }
+    let made = Locale(components: components)
     locales[tag] = made
     return made
   }

@@ -168,6 +168,9 @@ final class WorkshopInspectorTests: MediaPanelTestCase {
     var subscribed = tile()
     subscribed.isSubscribed = true
     XCTAssertEqual(WorkshopTileCell.marks(of: subscribed), [.subscribed])
+    subscribed.isRecentlyAdded = true
+    XCTAssertEqual(WorkshopTileCell.marks(of: subscribed), [.recentlyAdded, .subscribed])
+    XCTAssertEqual(TileMark.recentlyAdded.label, L("Recently added"))
     XCTAssertEqual(
       WorkshopTileCell.marks(of: tile(installed: true, tags: ["Preset", "Approved"])),
       [.inLibrary, .approved, .preset], "a preset is marked after what it shares with any wallpaper")

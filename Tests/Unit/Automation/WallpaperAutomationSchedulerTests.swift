@@ -1,5 +1,17 @@
+import AppKit
 import XCTest
 @testable import WallpaperMachine
+
+/// A key-value observable source with no connection to the app's windows or macOS settings.
+private final class AutomationAppearanceFixture: NSObject, NSAppearanceCustomization {
+    @objc dynamic var appearance: NSAppearance?
+    @objc dynamic var effectiveAppearance: NSAppearance
+
+    init(_ effective: NSAppearance) {
+        effectiveAppearance = effective
+        super.init()
+    }
+}
 
 @MainActor
 final class WallpaperAutomationSchedulerTests: XCTestCase {
@@ -40,7 +52,8 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
     private func target(_ id: String, _ kind: WallpaperAutomationTarget.Kind = .wallpaper) -> WallpaperAutomationTarget { .init(kind: kind, id: id) }
     private func scheduler(appearanceCenter: NotificationCenter = NotificationCenter(),
                            center: NotificationCenter = .default,
-                           spaceMonitor: WallpaperSpaceMonitor? = nil) -> WallpaperAutomationScheduler {
+                           spaceMonitor: WallpaperSpaceMonitor? = nil,
+                           readDark: (@MainActor () -> Bool)? = nil) -> WallpaperAutomationScheduler {
         WallpaperAutomationScheduler(store: rules, focus: focus, displays: { Array(self.states.keys) }, targetDisplay: { self.targetDisplay },
             canRun: { _ in self.running }, capture: { self.states[$0]! }, queue: { display, action in
                 try await self.queue.runReporting(slot: BridgeStore.activationSlot(displayId: display), origin: .automation, action)
@@ -59,7 +72,7 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
                 self.restores += 1
                 self.states[display]?.playlist = original.playlist
                 if !preserve { self.states[display]?.wallpaperID = original.wallpaperID }
-            }, dark: { self.dark }, now: { self.clock }, calendar: calendar,
+            }, dark: readDark ?? { self.dark }, now: { self.clock }, calendar: calendar,
             center: center, appearanceCenter: appearanceCenter,
             sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
             spaceMonitor: spaceMonitor, spaceVisit: { self.spaceVisits[$0] },
@@ -215,6 +228,75 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         scheduler.evaluate(); await settle()
         XCTAssertEqual(states["primary"]?.wallpaperID, "forest")
         XCTAssertNil(rules.focusRestore["primary"])
+    }
+
+    func testSystemAppearanceReadsAppKitBeforeStaleDefaultsAndIgnoresAppOverrides() throws {
+        let light = try XCTUnwrap(NSAppearance(named: .aqua))
+        let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
+        let source = AutomationAppearanceFixture(light)
+        var systemReads = 0
+        func systemDark(_ dark: Bool) -> Bool { systemReads += 1; return dark }
+
+        XCTAssertFalse(WallpaperSystemAppearance.resolve(
+            application: source, systemDark: systemDark(true), storedStyle: "Dark"))
+        source.effectiveAppearance = dark
+        XCTAssertTrue(WallpaperSystemAppearance.resolve(
+            application: source, systemDark: systemDark(false), storedStyle: nil))
+        XCTAssertEqual(systemReads, 0, "AppKit alone supplies the appearance when the app follows the system")
+
+        source.appearance = dark
+        XCTAssertFalse(WallpaperSystemAppearance.resolve(
+            application: source, systemDark: systemDark(false), storedStyle: "Dark"))
+        source.appearance = light
+        source.effectiveAppearance = light
+        XCTAssertTrue(WallpaperSystemAppearance.resolve(
+            application: source, systemDark: systemDark(true), storedStyle: nil))
+        XCTAssertEqual(systemReads, 2)
+        XCTAssertTrue(WallpaperSystemAppearance.resolve(application: source, systemDark: nil, storedStyle: "Dark"))
+        XCTAssertFalse(WallpaperSystemAppearance.resolve(application: nil, systemDark: nil, storedStyle: nil))
+    }
+
+    func testLateEffectiveAppearanceSwitchesBackToLightOnceWithStaleDarkPreference() async throws {
+        let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
+        let light = try XCTUnwrap(NSAppearance(named: .aqua))
+        let source = AutomationAppearanceFixture(dark)
+        let center = NotificationCenter()
+        let changed = Notification.Name("AppleInterfaceThemeChangedNotification")
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("day"); $0.dark = target("night") }
+        let scheduler = scheduler(appearanceCenter: center, readDark: {
+            WallpaperSystemAppearance.resolve(application: source, systemDark: nil, storedStyle: "Dark")
+        })
+        scheduler.start()
+        scheduler.observeEffectiveAppearance(of: source)
+        await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, ["night"])
+
+        center.post(name: changed, object: nil)
+        await settle()
+        XCTAssertEqual(changes.count, 1, "The distributed notification arrived before AppKit switched")
+        source.effectiveAppearance = light
+        await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, ["night", "day"])
+        center.post(name: changed, object: nil)
+        await settle()
+        XCTAssertEqual(changes.count, 2, "A duplicate notification cannot apply the same wallpaper twice")
+
+        scheduler.stop()
+        source.effectiveAppearance = dark
+        await settle()
+        XCTAssertEqual(changes.count, 2)
+    }
+
+    func testRulesUnrelatedToAppearanceDoNotReadTheSystemTheme() async throws {
+        try rules.update("primary") {
+            $0.mode = .schedule
+            $0.rules = [.init(minute: 8 * 60, target: target("morning"))]
+        }
+        let scheduler = scheduler(readDark: { XCTFail("No appearance rule needs a theme"); return false })
+        scheduler.start()
+        defer { scheduler.stop() }
+        await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, ["morning"])
     }
 
     func testAppearanceChangesOnceAndAStoredHandledEventSurvivesRestart() async throws {

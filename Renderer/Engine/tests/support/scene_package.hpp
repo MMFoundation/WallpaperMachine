@@ -38,6 +38,10 @@ std::string MakeTex(const Image& image, TexOptions options = {});
 /// A container whose levels are exactly `levels` (largest first), for tests that need a
 /// different picture in each level.
 std::string MakeTexWithLevels(const std::vector<Image>& levels, TexOptions options = {});
+/// A container that plays `sheet` as `columns` x `rows` equal frames, row by row, each on screen
+/// for `frame_seconds`.
+std::string MakeSpriteSheetTex(const Image& sheet, uint32_t columns, uint32_t rows,
+                               float frame_seconds);
 /// A single flat-coloured texel texture.
 std::string MakeTex(Rgba colour);
 /// The same picture as a PNG file, which the loader also accepts beside `.tex` files.

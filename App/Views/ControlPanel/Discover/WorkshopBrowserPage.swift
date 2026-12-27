@@ -27,7 +27,8 @@ struct WorkshopBrowserPage: View {
     let model = controller.workshopBrowser
     let browse = controller.workshopBrowse
     let visibleItems = model.visibleItems(in: browse)
-    let activeChips = controller.shell.areFiltersShown ? [] : model.activeFilterChips
+    let isFollowing = browse.source.list == .following
+    let activeChips = isFollowing || controller.shell.areFiltersShown ? [] : model.activeFilterChips
     let footer = WorkshopFooterContent.make(
       hasItems: !visibleItems.isEmpty, pages: browse.pager.pages)
     return VStack(spacing: 0) {
@@ -37,7 +38,12 @@ struct WorkshopBrowserPage: View {
           chips: activeChips, identifierPrefix: "workshop-active-filters",
           onClear: { model.clearFilters() })
       }
-      content(browse: browse, visibleItems: visibleItems, model: model)
+      if isFollowing {
+        WorkshopFollowingList()
+          .onAppear { model.previews.releaseAll() }
+      } else {
+        content(browse: browse, visibleItems: visibleItems, model: model)
+      }
       if !footer.isEmpty {
         Divider()
         WorkshopFooter(density: density, content: footer)

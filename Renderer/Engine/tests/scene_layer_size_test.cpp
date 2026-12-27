@@ -156,38 +156,6 @@ private:
     std::string                          error_;
 };
 
-// A texture container flagged as a sprite sheet of `columns` x `rows` equal frames, with the frame
-// table that follows its pictures.
-std::string MakeSpriteSheet(uint32_t columns, uint32_t rows, uint32_t cell)
-{
-    const Image sheet = Image::Solid(columns * cell, rows * cell, { 90, 160, 220, 255 });
-    std::string bytes = MakeTex(sheet);
-    // After the two 9-byte stamps come the format word and then the flag word.
-    uint32_t flags = 0;
-    std::memcpy(&flags, bytes.data() + 22, sizeof(flags));
-    flags |= 1u << 2;
-    std::memcpy(bytes.data() + 22, &flags, sizeof(flags));
-
-    const auto put_u32 = [&](uint32_t value) { bytes.append(reinterpret_cast<const char*>(&value), 4); };
-    const auto put_f32 = [&](float value) { bytes.append(reinterpret_cast<const char*>(&value), 4); };
-    bytes.append("TEXS0003", 8);
-    bytes.push_back('\0');
-    put_u32(columns * rows);
-    put_u32(cell);
-    put_u32(cell);
-    for (uint32_t frame = 0; frame < columns * rows; ++frame) {
-        put_u32(0);   // picture 0
-        put_f32(0.1f); // seconds on screen
-        put_f32(static_cast<float>((frame % columns) * cell));
-        put_f32(static_cast<float>((frame / columns) * cell));
-        put_f32(static_cast<float>(cell)); // x axis
-        put_f32(0.0f);
-        put_f32(0.0f);                      // y axis
-        put_f32(static_cast<float>(cell));
-    }
-    return bytes;
-}
-
 struct Case {
     std::optional<std::array<float, 2>> saved_size;
     std::optional<std::array<float, 2>> model_size;
@@ -200,7 +168,8 @@ std::optional<Card> CardOf(const Case& which, std::array<float, 3> origin = { 12
     ScenePackage package;
     std::string  model;
     if (which.sprite_sheet) {
-        package.Put("materials/sheet.tex", MakeSpriteSheet(2, 2, 64));
+        const Image sheet = Image::Solid(128, 128, { 90, 160, 220, 255 });
+        package.Put("materials/sheet.tex", MakeSpriteSheetTex(sheet, 2, 2, 0.1f));
         model = package.AddImageModel("sized", "sheet");
     } else {
         model = package.AddImageModel("sized", package.AddTexture("sized", Image::Solid(64, 64, { 90, 160, 220, 255 })));

@@ -5,6 +5,7 @@ set(LIB_NAME wpMetalRender)
 # description -- is plain C++ and builds anywhere. Only the renderer itself is
 # Objective-C++ and needs Metal, so it is the only source gated on Apple.
 set(METAL_RENDER_SOURCES
+    ImageDecodeAhead.cpp
     MetalBackendRouter.cpp
     MetalBlend.cpp
     MetalCapability.cpp

@@ -526,6 +526,32 @@ bool GpuScene::Rebuild()
     return impl.CompileGraph();
 }
 
+bool GpuScene::Suspend()
+{
+    Impl& impl = *impl_;
+    if (!ok()) return false;
+    if (!impl.render->ReleaseForSuspension(*impl.scene)) return impl.Fail("the graph was not let go of");
+    impl.graph.reset();
+    return true;
+}
+
+bool GpuScene::Resume() { return !impl_->broken && !impl_->released && impl_->CompileGraph(); }
+
+Image GpuScene::PictureWhileSuspended()
+{
+    Impl& impl = *impl_;
+    if (impl.broken || impl.released) return {};
+    if (!impl.render->BeginPosterWhileReleased(*impl.scene)) {
+        impl.Fail("nothing was let go of");
+        return {};
+    }
+    Image picture;
+    if (Resume() && impl.render->DrawPosterWhileReleased(*impl.scene)) picture = Picture();
+    impl.render->EndPosterWhileReleased(*impl.scene);
+    impl.graph.reset();
+    return picture;
+}
+
 int GpuScene::RebuildCount() const { return std::max(0, impl_->compiles - 1); }
 
 void GpuScene::Release() { impl_->ReleaseAll(); }

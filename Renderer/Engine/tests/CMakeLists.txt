@@ -972,6 +972,8 @@ if(APPLE)
         DISCOVERY_TIMEOUT 60
     )
   endforeach()
+  # One test plays a real clip.
+  target_link_libraries(metal_video_texture_test PRIVATE wescene_testing_media)
 endif()
 
 # The synthetic scene harness: a scratch wallpaper project, the engine's texture container,
@@ -1074,13 +1076,14 @@ if(APPLE)
   endforeach()
 
   # What a running wallpaper holds in memory: the pipeline-archive stores, the pictures
-  # displays share and the levels a picture's texture holds. Private textures and archive
+  # displays share, the levels a picture's texture holds and what a paused scene lets go of. Private textures and archive
   # files in the temp directory only.
   add_executable(metal_memory_test
       metal_archive_store_test.mm
       metal_image_levels_test.mm
       metal_vram_gauges_test.mm
-      scene_shared_pictures_test.mm)
+      scene_shared_pictures_test.mm
+      scene_suspension_test.mm)
   target_link_libraries(metal_memory_test PRIVATE scene_test_support GTest::gtest_main)
   set_target_properties(metal_memory_test PROPERTIES
       OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)

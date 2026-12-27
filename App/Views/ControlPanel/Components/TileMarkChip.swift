@@ -23,6 +23,8 @@ enum TileMark: Hashable, CaseIterable {
   case preset
   /// Its author published an update.
   case update
+  /// Newly listed by a followed Workshop author or added to a followed collection.
+  case recentlyAdded
 
   /// The tooltip, and the words VoiceOver reads with the tile.
   @MainActor
@@ -34,6 +36,7 @@ enum TileMark: Hashable, CaseIterable {
     case .subscribed: L("Subscribed on Steam")
     case .preset: L("Preset")
     case .update: L("Update available")
+    case .recentlyAdded: L("Recently added")
     }
   }
 
@@ -45,6 +48,7 @@ enum TileMark: Hashable, CaseIterable {
     case .subscribed: "bookmark.fill"
     case .preset: "slider.horizontal.3"
     case .update: "arrow.down"
+    case .recentlyAdded: "sparkles"
     }
   }
 
@@ -55,7 +59,7 @@ enum TileMark: Hashable, CaseIterable {
     case .update: return (theme.accent.onPrimary, theme.accent.primary)
     case .approved: return (surface.markApproved, surface.markFill)
     case .favorite: return (surface.markHeart, surface.markFill)
-    case .inLibrary, .subscribed, .preset: return (surface.markGlyph, surface.markFill)
+    case .inLibrary, .subscribed, .preset, .recentlyAdded: return (surface.markGlyph, surface.markFill)
     }
   }
 }

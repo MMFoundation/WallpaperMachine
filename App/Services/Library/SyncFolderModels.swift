@@ -333,6 +333,8 @@ struct SyncFolderLocalState: Equatable, Sendable {
     var collections: [WallpaperCollection]
     var metadata: [String: WallpaperMetadata]
     var playlists: [PlaylistPlan]
+    /// Live display copies and pending override restores stay local and may still need a collection.
+    var activeCollectionIDs: Set<String>
     var presets: [WallpaperPropertyPreset]
     var widgets: [DesktopWidget]
     var layouts: [WallpaperDisplayLayout]
@@ -349,6 +351,7 @@ struct SyncFolderLocalState: Equatable, Sendable {
         collections: [WallpaperCollection] = [],
         metadata: [String: WallpaperMetadata] = [:],
         playlists: [PlaylistPlan] = [],
+        activeCollectionIDs: Set<String> = [],
         presets: [WallpaperPropertyPreset] = [],
         widgets: [DesktopWidget] = [],
         layouts: [WallpaperDisplayLayout] = [],
@@ -364,6 +367,7 @@ struct SyncFolderLocalState: Equatable, Sendable {
         self.collections = collections
         self.metadata = metadata
         self.playlists = playlists
+        self.activeCollectionIDs = activeCollectionIDs
         self.presets = presets
         self.widgets = widgets
         self.layouts = layouts
@@ -509,12 +513,11 @@ struct SyncFolderPullPlan: Equatable, Sendable {
 
     struct CollectionsAction: Equatable, Sendable {
         var replaceAll: Bool
-        /// For Replace: full ordered list to create. For Merge: brand-new collections to create.
+        /// Records keyed by their final local IDs. Replace supplies the full ordered result,
+        /// including local collections still needed by playlists. Merge supplies only additions.
         var collectionsToCreate: [WallpaperCollection]
         /// For Merge: wallpaper IDs to union into already-existing local collections.
         var collectionsToUpdate: [CollectionMergeUpdate]
-        /// Maps incoming collection ID -> already-matched local collection ID (Merge only).
-        var matchedExistingIDByIncomingID: [String: String]
     }
 
     struct MetadataAction: Equatable, Sendable {

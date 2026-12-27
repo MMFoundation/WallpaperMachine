@@ -104,6 +104,8 @@ extension PanelController {
       collections: collections.collections,
       metadata: metadata.entries,
       playlists: playlists.plans,
+      activeCollectionIDs: Set(playlists.playlists.values.compactMap(\.collectionID))
+        .union(automations.focusRestore.values.compactMap(\.before.playlist.collectionID)),
       presets: presets.items,
       widgets: desktopWidgets.widgets,
       layouts: displayLayouts.layouts,
@@ -185,8 +187,8 @@ extension PanelController {
   ///
   /// Guarantees:
   /// - Unselected categories are never touched.
-  /// - Imported Display Layouts ALWAYS save with `autoApplyOnConnect: false` so an existing local
-  ///   auto-apply layout is never disarmed or replaced silently.
+  /// - Imported layouts have auto-apply off. If no incoming display mapping survives, Replace
+  ///   leaves the corresponding local layouts or widgets intact.
   /// - Missing Workshop wallpapers are NEVER downloaded unless `options.queueMissingDownloadsConfirmed`
   ///   is true AND explicitly confirmed by the user.
   @discardableResult
@@ -255,27 +257,8 @@ extension PanelController {
         favoritesCount = nextFavorites.count
       }
 
-      // 2. Collections (also tracks incoming collectionID -> local collectionID for playlist remapping)
-      var collectionIDMap: [String: String] = [:]
-      var collectionsCreatedCount = 0
-      var collectionsUpdatedCount = 0
-      if let collectionsPlan = plan.collections {
-        collectionIDMap = collectionsPlan.matchedExistingIDByIncomingID
-        if collectionsPlan.replaceAll {
-          for existing in collections.collections {
-            try collections.delete(existing.id)
-          }
-        }
-        for update in collectionsPlan.collectionsToUpdate {
-          try collections.add(update.addedWallpaperIDs, to: update.existingID)
-          collectionsUpdatedCount += 1
-        }
-        for item in collectionsPlan.collectionsToCreate {
-          let created = try collections.create(name: item.name, wallpaperIDs: item.wallpaperIDs)
-          collectionIDMap[item.id] = created.id
-          collectionsCreatedCount += 1
-        }
-      }
+      // 2. Collections
+      let collectionCounts = try applySyncCollections(plan.collections, existing: localState.collections)
 
       // 3. Metadata
       var metadataWrittenCount = 0
@@ -292,31 +275,18 @@ extension PanelController {
       // 4. Saved Playlists (including Smart Playlists)
       var playlistsAppliedCount = 0
       if let playlistsPlan = plan.playlists {
-        if playlistsPlan.replaceAll {
-          for existing in playlists.plans {
-            try playlists.deletePlan(existing.id)
-          }
-        }
-        for item in playlistsPlan.plansToCreate {
-          var playlist = item.playlist
-          playlist.planID = nil
-          if let cid = playlist.collectionID, let mapped = collectionIDMap[cid] {
-            playlist.collectionID = mapped
-          }
-          _ = try playlists.savePlan(name: item.name, playlist: playlist)
-          playlistsAppliedCount += 1
-        }
+        try playlists.importPlans(playlistsPlan.plansToCreate, replacing: playlistsPlan.replaceAll)
+        playlistsAppliedCount = playlistsPlan.plansToCreate.count
       }
 
       // 5. Portable Property Presets
       var presetsAppliedCount = 0
       if let presetsPlan = plan.presets {
         if presetsPlan.replaceAll {
-          for existing in presets.items {
-            try await presets.delete(id: existing.id)
-          }
-        }
-        if !presetsPlan.presetsToImport.isEmpty {
+          let activePaths = store.wallpaperOptionsSnapshot.map(WallpaperPresetStore.resourcePaths) ?? []
+          presetsAppliedCount = try await presets.replacePortablePresets(
+            presetsPlan.presetsToImport, preservingPaths: activePaths)
+        } else if !presetsPlan.presetsToImport.isEmpty {
           let remaining = max(0, WallpaperPresetStore.maximumPresets - presets.items.count)
           let batch = Array(presetsPlan.presetsToImport.prefix(remaining))
           if batch.count < presetsPlan.presetsToImport.count {
@@ -357,33 +327,8 @@ extension PanelController {
         }
       }
 
-      // 7. Portable Display Layouts (ALWAYS saved with autoApplyOnConnect: false!)
-      var layoutsAppliedCount = 0
-      if let layoutsPlan = plan.layouts {
-        if layoutsPlan.replaceAll {
-          for existing in displayLayouts.layouts {
-            try displayLayouts.delete(existing.id)
-          }
-        }
-        var skippedDueToLimit = 0
-        for layout in layoutsPlan.layoutsToSave {
-          if displayLayouts.layouts.count >= WallpaperDisplayLayoutStore.limit {
-            skippedDueToLimit += 1
-            continue
-          }
-          _ = try displayLayouts.save(
-            name: layout.name,
-            assignments: layout.assignments,
-            autoApplyOnConnect: false
-          )
-          layoutsAppliedCount += 1
-        }
-        if skippedDueToLimit > 0 {
-          notes.append(
-            L("Skipped \(skippedDueToLimit) display layout(s) because the limit of 64 saved layouts was reached.")
-          )
-        }
-      }
+      // 7. Portable Display Layouts
+      let layoutsAppliedCount = try applySyncLayouts(plan.layouts, notes: &notes)
 
       // 8. Video Trim Ranges
       var videoTrimsAppliedCount = 0
@@ -410,8 +355,8 @@ extension PanelController {
         strategy: effectiveOptions.conflictStrategy,
         favoritesApplied: favoritesApplied,
         favoritesCount: favoritesCount,
-        collectionsCreatedCount: collectionsCreatedCount,
-        collectionsUpdatedCount: collectionsUpdatedCount,
+        collectionsCreatedCount: collectionCounts.created,
+        collectionsUpdatedCount: collectionCounts.updated,
         metadataWrittenCount: metadataWrittenCount,
         playlistsAppliedCount: playlistsAppliedCount,
         presetsAppliedCount: presetsAppliedCount,
@@ -427,6 +372,48 @@ extension PanelController {
   }
 
   // MARK: - Helpers
+
+  /// The plan has already resolved the IDs that saved and active playlists reference.
+  private func applySyncCollections(
+    _ action: SyncFolderPullPlan.CollectionsAction?, existing: [WallpaperCollection]
+  ) throws -> (created: Int, updated: Int) {
+    guard let action else { return (0, 0) }
+    let previous = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for update in action.collectionsToUpdate {
+      try collections.add(update.addedWallpaperIDs, to: update.existingID)
+    }
+    var created = 0
+    var updated = action.collectionsToUpdate.count
+    for item in action.collectionsToCreate {
+      guard let old = previous[item.id] else {
+        created += 1
+        continue
+      }
+      if old != item { updated += 1 }
+    }
+    try collections.importCollections(action.collectionsToCreate, replacing: action.replaceAll)
+    return (created, updated)
+  }
+
+  private func applySyncLayouts(
+    _ action: SyncFolderPullPlan.LayoutsAction?, notes: inout [String]
+  ) throws -> Int {
+    guard let action else { return 0 }
+    if action.replaceAll {
+      try displayLayouts.replaceFromSync(action.layoutsToSave)
+      return action.layoutsToSave.count
+    }
+    let remaining = max(0, WallpaperDisplayLayoutStore.limit - displayLayouts.layouts.count)
+    let batch = action.layoutsToSave.prefix(remaining)
+    for layout in batch {
+      try displayLayouts.save(name: layout.name, assignments: layout.assignments, autoApplyOnConnect: false)
+    }
+    let skipped = action.layoutsToSave.count - batch.count
+    if skipped > 0 {
+      notes.append(L("Skipped \(skipped) display layout(s) because the limit of 64 saved layouts was reached."))
+    }
+    return batch.count
+  }
 
   private func makeDefaultSyncFolderService() -> SyncFolderService {
     SyncFolderService(

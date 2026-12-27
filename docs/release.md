@@ -44,9 +44,21 @@ To ship an urgent fix without unreleased commits on `main`:
 ### Build (`build.yml`)
 
 Called by `version.yml`, `release.yml`, and `rehearsal.yml` (`workflow_call`). Compiles the app
-icon on `macos-26` (working around Xcode 26 `actool` crashes on macOS 15), builds/signs/notarizes
+icon on `macos-26-intel` (working around Xcode 26 `actool` crashes on macOS 15), builds/signs/notarizes
 the app on the `namespace-profile-wallpapermachine-build` Namespace runner (macOS 15 with
 Xcode 26), then publishes the release and updates the Nix pin on `ubuntu-latest`.
+
+### Release compiler cache
+
+Daily runs keep the renderer and C++ caches warm. The extra Xcode Release build and its
+snapshot restore are off by default. The build summary records the elapsed time under
+`xcodebuild-Release`, including cold builds.
+
+If cold builds slow down releases, set the repository Actions variable
+`WALLPAPER_MACHINE_RELEASE_COMPILER_CACHE` to `true`. Run **Warm caches** on `main` or wait
+for its next scheduled run. Only the macOS 15 job on `main` can save a compiler snapshot.
+A release without a compatible snapshot builds from source. Remove the variable to turn
+off both warming and restoring. Local `scripts/build.py --compiler-cache` is independent.
 
 ## Recovering a failed release
 

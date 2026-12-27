@@ -29,8 +29,14 @@ private final class PolicyProbe {
     /// Displays whose working area other windows cover.
     var covered: Set<UInt32> = []
     var coveredAction: DesktopCoveredAction = .pause
+    /// Displays whose probe says covered while no window covers them; a new probe says so too.
+    var falselyCovered: Set<UInt32> = []
+    /// Displays asked about, in order, when a covered answer is checked against the windows.
+    var staleChecks: [UInt32] = []
     /// Displays whose last Space snapshot is a full-screen app, even if AppKit exposes a preview.
     var nonDesktop: Set<UInt32> = []
+    /// The Spaces of each display, as the app's monitor last read them.
+    var topology: [String: WallpaperDisplaySpaces] = [:]
     /// Displays the user is not using, as the policy is told when it asks about the displays it knows.
     var inactive: Set<UInt32> = []
     /// The displays the policy asked about, each time.
@@ -68,6 +74,7 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
             lockCenter: lockCenter,
             windowCenter: windowCenter,
             surfaces: { probe.surfaces },
+            spaceTopology: { probe.topology },
             sessionState: {
                 probe.lockReads += 1
                 return .init(locked: probe.sessionLocked, onConsole: probe.onConsole)
@@ -75,6 +82,12 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
             displaysAsleepProbe: displaysAsleepProbe,
             desktopCoveredAction: { probe.coveredAction },
             coveredDisplays: { probe.covered },
+            replaceStaleProbe: { display in
+                probe.staleChecks.append(display)
+                guard probe.falselyCovered.remove(display) != nil else { return false }
+                probe.covered.remove(display)
+                return true
+            },
             nonDesktopDisplays: { probe.nonDesktop },
             inactiveDisplays: { known in
                 probe.inactiveQueries.append(known)
@@ -1073,6 +1086,172 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         XCTAssertNil(
             WallpaperCoverageProbes.probeFrame(for: NSRect(x: 0, y: 0, width: 60, height: 900)),
             "A working area narrower than both margins has nothing left to probe")
+    }
+
+    // MARK: - A coverage answer the windows contradict
+
+    /// Long enough for two settles of `makePolicy`.
+    private func waitOutTheSettle() async throws { try await Task.sleep(for: .milliseconds(120)) }
+
+    func testAWallpaperNoWindowCoversKeepsPlayingWhenItsProbeSaysCovered() async throws {
+        let probe = PolicyProbe()
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        windowCenter.post(name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        try await waitOutTheSettle()
+        XCTAssertEqual(probe.displayDecisions(for: 1), [], "A desktop in view must not freeze")
+
+        probe.covered = [1]
+        windowCenter.post(name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        try await waitOutTheSettle()
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true], "The new probe still notices windows that do cover")
+    }
+
+    func testANewProbeThatAlsoSaysCoveredIsBelievedUntilTheSpaceChanges() async throws {
+        let probe = PolicyProbe()
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        policy.evaluate()
+        try await waitOutTheSettle()
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        policy.evaluate()
+        try await waitOutTheSettle()
+        XCTAssertEqual(probe.staleChecks, [1], "One new probe per visit, however often the two disagree")
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        probe.covered = []
+        policy.evaluate()
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        probe.covered = [1]
+        policy.evaluate()
+        try await waitOutTheSettle()
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false], "The next desktop gets a new probe again")
+    }
+
+    func testAWallpaperPausedBehindAFullScreenAppResumesOnADesktopItsOldProbeCallsCovered() async throws {
+        let probe = PolicyProbe()
+        probe.covered = [1]
+        let policy = makePolicy(probe, settle: .zero)
+        policy.start()
+        defer { policy.stop() }
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        probe.falselyCovered = [1]
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
+    }
+
+    /// The app passes no `nonDesktopDisplays`, so that a desktop in a preview can play.
+    func testAProbeOnADisplayWithAFullScreenAppIsKept() async throws {
+        let probe = PolicyProbe()
+        probe.topology = ["1": desktop("a", active: false)]
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+        try await waitOutTheSettle()
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.staleChecks, [])
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true])
+
+        probe.topology = ["1": desktop("a")]
+        windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertEqual(probe.displayDecisions(for: 1), [true, false])
+    }
+
+    func testAFalseCoverageAnswerDoesNotMute() async throws {
+        let probe = PolicyProbe()
+        probe.coveredAction = .mute
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+
+        probe.covered = [1]
+        probe.falselyCovered = [1]
+        policy.evaluate()
+        try await waitOutTheSettle()
+        XCTAssertFalse(policy.isDesktopCoveredForSound)
+
+        probe.covered = [1]
+        policy.evaluate()
+        try await waitOutTheSettle()
+        XCTAssertTrue(policy.isDesktopCoveredForSound)
+    }
+
+    /// The mute of a desktop windows covered outlasts a visit to a full-screen app, during which no
+    /// wallpaper is in view. The desktop the user comes back to is uncovered, but its probe is not.
+    func testAMuteDoesNotOutlastAVisitToAFullScreenAppBecauseOfAnOldProbe() async throws {
+        for visitIsShort in [true, false] {
+            let probe = PolicyProbe()
+            probe.coveredAction = .mute
+            probe.covered = [1]
+            let policy = makePolicy(probe)
+            policy.start()
+            defer { policy.stop() }
+            try await waitOutTheSettle()
+            XCTAssertTrue(policy.isDesktopCoveredForSound)
+
+            probe.nonDesktop = [1]
+            windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+            if !visitIsShort { try await waitOutTheSettle() }
+            XCTAssertEqual(policy.suspendedDisplayIDs, visitIsShort ? [] : [1])
+            probe.nonDesktop = []
+            probe.falselyCovered = [1]
+            windowCenter.post(name: WallpaperSpaceMonitor.didChangeNotification, object: nil)
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertFalse(policy.isDesktopCoveredForSound, "short visit: \(visitIsShort)")
+            XCTAssertEqual(policy.suspendedDisplayIDs, [])
+        }
+    }
+
+    func testADisplayNotInUseStillPausesWhenItsProbeWasWrong() async throws {
+        let probe = twoVisibleDisplays()
+        probe.inactive = [2]
+        probe.covered = [2]
+        probe.falselyCovered = [2]
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+
+        try await waitOutTheSettle()
+        XCTAssertEqual(policy.suspendedDisplayIDs, [2], "Not being in use is a reason of its own")
+        XCTAssertEqual(probe.displayDecisions(for: 1), [])
+    }
+
+    func testWindowsCoverAnAreaOnlyWhenTheyLeaveNoRealPartOfItFree() {
+        let area = CGRect(x: 32, y: 62, width: 2496, height: 1346)
+        func free(_ windows: [CGRect]) -> Bool { WallpaperCoverageProbes.leavesUncovered(area, by: windows) }
+
+        XCTAssertTrue(free([]))
+        XCTAssertTrue(free([CGRect(x: 792, y: 310, width: 1100, height: 780), CGRect(x: 153, y: 489, width: 1240, height: 800)]),
+            "Two overlapping windows with the desktop around them")
+        XCTAssertFalse(free([CGRect(x: 0, y: 30, width: 2560, height: 1410)]), "A zoomed window")
+        XCTAssertFalse(free([CGRect(x: 8, y: 38, width: 1268, height: 1394), CGRect(x: 1284, y: 38, width: 1268, height: 1394)]),
+            "The seam between two tiled windows is not a desktop in view")
+        XCTAssertTrue(free([CGRect(x: 0, y: 30, width: 1280, height: 1410)]), "A window over one half")
+        XCTAssertTrue(free([CGRect(x: 0, y: 0, width: 2560, height: 1300)]), "A strip left at the bottom")
+        XCTAssertTrue(free([CGRect(x: 4000, y: 0, width: 2560, height: 1440)]), "A window on another display")
+        XCTAssertTrue(free([
+            CGRect(x: 0, y: 0, width: 2560, height: 640), CGRect(x: 0, y: 700, width: 2560, height: 740),
+            CGRect(x: 0, y: 0, width: 1200, height: 670), CGRect(x: 1260, y: 670, width: 1300, height: 770),
+        ]), "A 60 pt opening the windows cut into strips of 30 pt")
+        XCTAssertFalse(free([
+            CGRect(x: 0, y: 0, width: 2560, height: 640), CGRect(x: 0, y: 670, width: 2560, height: 770),
+        ]), "A 30 pt gap, however long")
+        XCTAssertFalse(WallpaperCoverageProbes.leavesUncovered(CGRect(x: 0, y: 0, width: 20, height: 900), by: []))
     }
 
     // MARK: - P01: per-display granularity

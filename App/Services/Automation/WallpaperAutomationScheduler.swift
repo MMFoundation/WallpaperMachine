@@ -38,6 +38,7 @@ final class WallpaperAutomationScheduler {
     private let onBattery: @MainActor () -> Bool
     private let appWallpaperSwitch: @MainActor (String) -> AppWallpaperSwitch?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var appearanceObservation: NSKeyValueObservation?
     private var timer: Task<Void, Never>?
     private var armedFor: Date?
     private var tasks: [String: Task<Void, Never>] = [:]
@@ -61,7 +62,7 @@ final class WallpaperAutomationScheduler {
          canRun: @escaping @MainActor (String) -> Bool,
          capture: @escaping @MainActor (String) -> WallpaperAutomationDisplayState,
          queue: @escaping Queue, apply: @escaping Apply, restore: @escaping Restore,
-         dark: @escaping @MainActor () -> Bool = { WallpaperAutomationScheduler.systemIsDark },
+         dark: @escaping @MainActor () -> Bool = { WallpaperSystemAppearance.isDark },
          now: @escaping @MainActor () -> Date = { Date() }, calendar: Calendar = .autoupdatingCurrent,
          center: NotificationCenter = .default,
          appearanceCenter: NotificationCenter = DistributedNotificationCenter.default(),
@@ -81,9 +82,14 @@ final class WallpaperAutomationScheduler {
         self.appWallpaperSwitch = appWallpaperSwitch
     }
 
-    static var systemIsDark: Bool {
-        // AppTheme can override NSApp.appearance; the global preference remains the system's choice.
-        UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String == "Dark"
+    /// The distributed notification can arrive before AppKit adopts the new appearance.
+    /// Recheck the rule on that second edge. Its event key suppresses duplicate activations.
+    func observeEffectiveAppearance<Source: NSObject & NSAppearanceCustomization>(of application: Source) {
+        appearanceObservation?.invalidate()
+        appearanceObservation = application.observe(\.effectiveAppearance) { [weak self] source, _ in
+            guard source.appearance == nil else { return }
+            Task { @MainActor [weak self] in self?.evaluate() }
+        }
     }
 
     func start() {
@@ -98,6 +104,7 @@ final class WallpaperAutomationScheduler {
             (.NSSystemClockDidChange, nil), (.NSSystemTimeZoneDidChange, nil),
         ] { observe(center, name: name, object: object) }
         observe(appearanceCenter, name: .init("AppleInterfaceThemeChangedNotification"), object: nil)
+        if let application = NSApp { observeEffectiveAppearance(of: application) }
         if let spaceMonitor { observe(center, name: WallpaperSpaceMonitor.didChangeNotification, object: spaceMonitor) }
         evaluate()
     }
@@ -106,6 +113,8 @@ final class WallpaperAutomationScheduler {
         started = false
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
         timer?.cancel(); timer = nil; armedFor = nil
         for task in tasks.values { task.cancel() }
     }
@@ -239,7 +248,7 @@ final class WallpaperAutomationScheduler {
     private func desired(on display: String) -> Resolution {
         let time = now()
         let configuration = store.configuration(for: display)
-        let appearance = dark()
+        let appearance = configuration.ruleMode == .appearance && dark()
         let result: WallpaperAutomationPlanner.Result
         if let cached = resolutions[display], cached.revision == configuration.revision,
            cached.solar == store.solar, cached.dark == appearance,

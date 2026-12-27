@@ -585,6 +585,16 @@ leaves the wallpaper animating in the gaps. `WallpaperCoverageProbes` measures t
 with one fully transparent, mouse-transparent window per display just above the
 wallpaper; see [architecture](../architecture.md#desktop-wallpaper-windows-and-private-api-handling).
 
+After a swipe past a full-screen app, macOS can go on reporting such a probe as hidden on a
+desktop that nothing covers, and it posts no change that would correct it. So before a display
+pauses or a covered desktop acts on sound, and once shortly after a Space change while either
+still holds, the frames of the windows on screen are checked against the probe's area. If they
+leave a part of it free that is wider and higher than 32 pt, the probe is replaced, which gets a
+current answer. This happens at most once per display between two Space changes, and a second
+hidden answer is believed. A display that shows a full-screen app is not checked. The window list
+does not say which windows are see-through, so a clear window of another app over the whole
+working area prevents the correction.
+
 **Mute** and **Reduce volume** keep the wallpaper animating in the gaps, as **Keep
 running** does, and change only its sound: **Mute** silences every wallpaper and
 **Reduce volume** plays each at the share of its own volume set by **Reduce volume
@@ -763,8 +773,9 @@ is off by default, carried in backups, reset by **Reset all settings**, and conf
 Nix via `settings.playback.hideWindowsForScreenTime`.
 
 **Stop** on display sleep frees renderer memory. The wallpaper is reloaded when the
-display wakes. **Pause** keeps it loaded. In both modes — and whenever the Mac sleeps,
-the screen locks or another user takes the console — the app also withdraws all desktop
+display wakes. **Pause** keeps it loaded: a scene goes on from the same frame, though after five
+seconds it holds only [what a paused scene keeps](scene-rendering.md#what-a-paused-scene-keeps).
+In both modes — and whenever the Mac sleeps, the screen locks or another user takes the console — the app also withdraws all desktop
 windows, coverage probes, desktop widgets and notch masks for the duration of the
 unattended state and restores them on wake, unlock or return to the console.
 `WallpaperPresentationPolicy` checks `DisplayPowerProbe` on startup, wake, screen-list
@@ -822,8 +833,9 @@ two-second read.
 
 A display with a [different wallpaper for each desktop](spaces.md#keeping-each-desktops-wallpaper)
 keeps the wallpaper of each desktop the person visited loaded and paused, so coming back runs it
-on instead of loading it again. A kept wallpaper draws nothing; its cost is the memory it holds,
-plus whatever timers a kept web page that ignores the pause still runs under WebKit's inactive
+on instead of loading it again. A kept wallpaper draws nothing; its cost is the memory it holds
+(for a scene, [what a paused scene keeps](scene-rendering.md#what-a-paused-scene-keeps)), plus
+whatever timers a kept web page that ignores the pause still runs under WebKit's inactive
 scheduling. Every **Stop (free memory)** choice and the Mac's memory pressure let go of them.
 
 **After the Mac wakes** the app checks that every scene wallpaper is drawing again

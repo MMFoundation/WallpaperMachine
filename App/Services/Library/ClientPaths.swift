@@ -4,11 +4,15 @@ import os
 
 /// WallpaperMachine keeps imports separate from Steam's installation and never edits source wallpapers.
 enum ClientPaths {
+    /// An isolated copy owns its library and journals, but cannot safely own the user's
+    /// shared wallpaper store, WallpaperAgent or lock-screen extension exchange.
+    static func isolatedHome(in environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        guard let path = environment["WALLPAPER_MACHINE_HOME"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
     static var supportURL: URL {
-        if let override = ProcessInfo.processInfo.environment["WALLPAPER_MACHINE_HOME"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
+        isolatedHome() ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/WallpaperMachine", isDirectory: true)
     }
 

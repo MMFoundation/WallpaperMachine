@@ -164,7 +164,7 @@ final class WorkshopListStateTests: MediaPanelTestCase {
 
   func testEveryTabAndEverySortHasItsOwnNameInThePanelsLanguage() {
     let tabs = WorkshopList.allCases.map(\.panelTitle)
-    XCTAssertEqual(tabs, ["Wallpapers", "Collections", "Your subscriptions", "Your favorites"])
+    XCTAssertEqual(tabs, ["Wallpapers", "Collections", "Your subscriptions", "Your favorites", "Following"])
     let sorts = WorkshopSort.allCases.map(\.panelTitle)
     XCTAssertEqual(sorts.count, 9)
     XCTAssertEqual(Set(sorts).count, sorts.count, "no two sorts share a label")

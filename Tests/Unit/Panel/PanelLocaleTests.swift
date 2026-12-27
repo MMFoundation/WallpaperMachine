@@ -172,6 +172,18 @@ final class PanelLocaleTests: XCTestCase {
     XCTAssertNil(bare.region)
   }
 
+  func testDisplayNumbersUseTheSystemRegionEvenWhenTheLanguageTagContainsARegion() {
+    for language in AppLanguage.supported {
+      for (region, number) in [("DE", "1,25"), ("US", "1.25")] {
+        let panel = PanelLocale(language: language, region: region)
+        XCTAssertEqual(panel.tag, language.tag)
+        XCTAssertEqual(panel.locale.region?.identifier, region, language.tag)
+        XCTAssertEqual(DisplaysNumberInput.text(1.25, locale: panel.locale), number, language.tag)
+        XCTAssertEqual(DisplaysNumberInput.parse(number, locale: panel.locale), 1.25, language.tag)
+      }
+    }
+  }
+
   func testBoundStoreDrivesTheLanguageIncludingTheSystemChoice() throws {
     let source = try store(system: ["ko-KR"])
     let locale = PanelLocale(region: nil)

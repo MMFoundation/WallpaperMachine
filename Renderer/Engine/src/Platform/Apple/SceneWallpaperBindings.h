@@ -260,6 +260,12 @@ const char* owe_property_horizontal_flip(void);                 /* bool */
 const char* owe_property_audio_response_enabled(void);          /* bool */
 const char* owe_property_media_integration_enabled(void);       /* bool */
 const char* owe_property_force_shader_refresh(void);            /* bool */
+/*
+ * Off by default: a scene that stays paused lets go of its pictures, render targets and videos,
+ * the layer keeps the last frame, and resuming builds them again and goes on from where the scene
+ * stopped. On keeps them, marked for macOS to take back under memory pressure.
+ */
+const char* owe_property_keep_loaded_while_paused(void);        /* bool */
 const char* owe_property_project_property_override_json(void);  /* string */
 const char* owe_property_project_property_reset(void);          /* bool, true resets */
 

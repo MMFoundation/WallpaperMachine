@@ -96,6 +96,15 @@ final class WallpaperDisplayLayoutStore {
         return value
     }
 
+    /// Validate and publish the complete replacement in one write. A failed import leaves the
+    /// existing layouts and their auto-apply settings intact.
+    func replaceFromSync(_ imported: [WallpaperDisplayLayout]) throws {
+        let replacements = imported.map {
+            WallpaperDisplayLayout(name: $0.name, assignments: $0.assignments, autoApplyOnConnect: false)
+        }
+        try commit(replacements)
+    }
+
     /// Sets whether `id` applies automatically when its normalized display topology connects.
     /// At most one layout per normalized topology stays enabled: enabling `id` clears any sibling
     /// layout sharing the same normalized display set.

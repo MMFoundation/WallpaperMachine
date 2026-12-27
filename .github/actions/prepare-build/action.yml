@@ -1,7 +1,7 @@
 # Everything a macOS job needs before scripts/build.py can run: Xcode 26 with its Metal
 # Toolchain, the Homebrew packages, and the two caches that keep a release from compiling
 # the world. Shared by
-# Build's build job, the Test workflow's jobs, CodeQL's Swift job and Warm caches, so all
+# Build's build job, the Test workflow's jobs, CodeQL Swift and Warm caches, so all
 # of them read the same cache entries.
 #
 # Caches (docs/release.md, "Build (build.yml)"), all scoped to main, which every ref can read.
@@ -12,7 +12,7 @@
 # callers that opt in save: each save is a new entry counted against that limit.
 # - ccache: the C++ scene engine's objects, hashed by content. `save-object-cache`
 #   (default on) saves it; Test's parallel jobs share a run's key, so only the one that
-#   compiles the most (`renderer`) saves it, and CodeQL, which runs on every push, and the
+#   compiles the most (`renderer`) saves it, and CodeQL Swift, which runs on most pushes, and the
 #   release build, which must not spend its time uploading, only restore it.
 # - renderer: cargo's registry and target directory, keyed on the toolchain file, then
 #   the lock file and the vendored revision. It is restored only from entries built by

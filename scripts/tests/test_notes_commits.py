@@ -2,11 +2,13 @@
 """Unit tests for scripts/lib/notes/commits.py."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -15,8 +17,26 @@ from lib.notes import commits  # noqa: E402
 REPOSITORY = "owner/repo"
 
 
+GIT_ENVIRONMENT = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+INHERITED_GIT_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+)
+
+
 def git(*args, cwd):
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in INHERITED_GIT_VARIABLES
+    }
+    env.update(GIT_ENVIRONMENT)
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True)
 
 
 def commit(cwd, message, name="file.txt"):
@@ -115,6 +135,25 @@ class RepositoryRangeTests(TaggedRepository, unittest.TestCase):
         commit(self.root, "chore: bump version to 0.3.0")
         collected = commits.changes("v0.2.0", "HEAD", self.root)
         self.assertEqual([change.subject for change in collected], ["Third feature"])
+
+    def test_fixture_commits_ignore_host_git_hooks_and_signing(self):
+        hooks = self.root / "host-hooks"
+        hooks.mkdir()
+        hook = hooks / "commit-msg"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        host_config = self.root / "host-gitconfig"
+        host_config.write_text(
+            f"[core]\n\thooksPath = {hooks}\n[commit]\n\tgpgsign = true\n",
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(host_config)}):
+            commit(self.root, "fix(notes): ignore host hooks")
+        collected = commits.changes("v0.2.0", "HEAD", self.root)
+        self.assertEqual(
+            [change.subject for change in collected],
+            ["Ignore host hooks", "Third feature"],
+        )
 
 
 if __name__ == "__main__":

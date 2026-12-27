@@ -364,7 +364,6 @@
   "scripts/bump_version.py": 8.2,
   "scripts/check_licenses.py": 6.9,
   "scripts/check_renderer.py": 5.7,
-  "scripts/clean.py": 8.2,
   "scripts/crowdin_sync.py": 7.3,
   "scripts/lib/bundle_contract.py": 5.9,
   "scripts/lib/xcode.py": 8.5,

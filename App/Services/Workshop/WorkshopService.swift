@@ -102,6 +102,9 @@ enum WorkshopSort: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct WorkshopPage: Sendable {
+    /// A local list participates in the usual navigation history but has no Steam tiles.
+    static let following = WorkshopPage(items: [], page: 1, totalPages: 1, totalCount: 0)
+
     var items: [WorkshopItem]
     let page: Int
     let totalPages: Int
@@ -539,6 +542,7 @@ actor WorkshopService {
         collectionIDs: @Sendable (String) async throws -> [String]
     ) async throws -> WorkshopPage {
         switch query.source {
+        case .following: return .following
         case .browse:
             // A pasted link or id is one item, whatever the filters and sort say.
             if let id = query.itemID { return try await itemPage(id: id) }

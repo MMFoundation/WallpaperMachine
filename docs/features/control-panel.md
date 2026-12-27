@@ -331,6 +331,8 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   per hour, once it has one
   ([Per-wallpaper energy rating](performance.md#per-wallpaper-energy-rating)).
 - **Displays** holds each display's settings ([Target display](#target-display)).
+  Enter numbers without thousands separators and use the region’s decimal separator.
+  A mismatched separator leaves the saved value unchanged. Custom rotation takes whole minutes.
   Its sound controls save volume and mute for that wallpaper on that independent
   display; another display showing the same wallpaper keeps its own sound.
 - **Keyboard shortcuts** holds the shortcut rows and the **Shortcuts app and
@@ -707,9 +709,16 @@ no Share: they have no page to share.
 
 The bar along the bottom of the window shows the target display's wallpaper: its
 still, its title, and the display's name beside a small equalizer that moves only
-while playback runs and the window is on screen; while the display has an active
-playlist, the name is followed by what it plays (All wallpapers, Favorites, its list,
-a collection or **Day and night**). When the target display is empty it
+while playback runs and the window is on screen; while a temporary override
+(**Focus**, **App rules** or **Battery**), an active playlist (All wallpapers,
+Favorites, its list, a collection or **Day and night**), or an automatic wallpaper
+rule (**Wallpaper per Desktop**, **Time schedule** or **Follow system appearance**)
+governs the display, the subtitle names the override first, then the playlist, then
+the automatic rule. A desktop with its own choice shows **Wallpaper per Desktop**.
+An unassigned desktop shows the schedule or appearance rule it follows, or
+**Wallpaper per Desktop** when it inherits Desktop 1's choice. If the lock screen
+blocks per-desktop choices or no desktop is available, the bar hides the entire
+per-desktop rule stack. When the target display is empty it
 says **Nothing on this display** and the playback state; while no display shows a wallpaper,
 the line under it says how to apply one instead (double-click a wallpaper or choose **Apply
 wallpaper**); VoiceOver reads the
@@ -717,7 +726,8 @@ global playback state (**Playback running** or **Playback paused**) as the bar's
 value. The wallpaper's part of the bar lights on hover and, clicked, opens its details
 above it: the still at 16:9, a *Now Playing* caption, the title (selectable), its kind,
 the display's full name, the playback state (while no display shows a wallpaper, how to
-apply one, beside Apply's symbol rather than a playback one) and **Show in library**, which
+apply one, beside Apply's symbol rather than a playback one), any active override or
+automatic wallpaper rule with a link to **Settings → Displays**, and **Show in library**, which
 shows the wallpaper selected on Installed. Its controls:
 
 - **Previous wallpaper**, play/pause, **Next wallpaper**, **Random wallpaper**, **Playlist** and

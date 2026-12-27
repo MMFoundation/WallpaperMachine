@@ -5,6 +5,14 @@ import XCTest
 /// held wallpaper when the stamp changes, so an update, or a rebuild that only bumps the
 /// build number, has to produce a different one.
 final class ClientPathsTests: XCTestCase {
+    func testOnlyANonemptyHomeOverrideIsolatesTheCopyFromSystemWallpaper() {
+        XCTAssertNil(ClientPaths.isolatedHome(in: [:]))
+        XCTAssertNil(ClientPaths.isolatedHome(in: ["WALLPAPER_MACHINE_HOME": ""]))
+        XCTAssertNil(ClientPaths.isolatedHome(in: [ClientPreferences.suiteEnvironmentKey: "example"]))
+        let url = URL(fileURLWithPath: "/tmp/WM Test", isDirectory: true)
+        XCTAssertEqual(ClientPaths.isolatedHome(in: ["WALLPAPER_MACHINE_HOME": url.path]), url)
+    }
+
     private var root: URL!
 
     override func setUpWithError() throws {

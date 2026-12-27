@@ -9,21 +9,21 @@ import Foundation
 
 enum DisplaysNumberInput {
   /// The number a field holds, read the way `locale` writes numbers: digits, an optional sign and at
-  /// most one decimal separator, in either character width. Empty text, anything else in the text
-  /// (so "1.2.3" and "12px" are nothing, not 1.2 and 12), a figure that is not finite, and for
-  /// `integer` a number with a fraction are nil.
+  /// most one decimal separator, in either character width. Refuses empty text, extra characters
+  /// (such as "1.2.3" or "12px") and nonfinite values. Integer fields also require an exact `Int`
+  /// conversion before the caller checks the field's range.
   static func parse(_ text: String, integer: Bool = false, locale: Locale = .current) -> Double? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     var normalized = trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed
     guard !normalized.isEmpty else { return nil }
     let decimal = locale.decimalSeparator ?? "."
-    let grouping = locale.groupingSeparator ?? ","
-    if grouping != decimal { normalized = normalized.replacingOccurrences(of: grouping, with: "") }
+    // Fields never write grouping. A foreign decimal point must not become a grouping mark.
+    guard decimal == "." || !normalized.contains(".") else { return nil }
     normalized = normalized.replacingOccurrences(of: decimal, with: ".")
     guard normalized.range(of: #"^[+-]?(\d+\.?\d*|\.\d+)$"#, options: .regularExpression) != nil,
       let value = Double(normalized), value.isFinite
     else { return nil }
-    if integer, value != value.rounded() { return nil }
+    if integer, Int(exactly: value) == nil { return nil }
     return value
   }
 

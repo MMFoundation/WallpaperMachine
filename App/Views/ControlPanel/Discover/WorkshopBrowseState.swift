@@ -1,9 +1,9 @@
 import Foundation
 
-/// The four lists Discover's tabs open. An author or a collection is opened from a tile, so the
+/// The lists Discover's tabs open. An author or a collection is opened from a tile or Following, so the
 /// type that says which list to open cannot name one.
 enum WorkshopList: CaseIterable, Equatable {
-  case browse, collections, subscriptions, favorites
+  case browse, collections, subscriptions, favorites, following
 
   var source: WorkshopSource {
     switch self {
@@ -11,6 +11,7 @@ enum WorkshopList: CaseIterable, Equatable {
     case .collections: .collections
     case .subscriptions: .subscriptions
     case .favorites: .favorites
+    case .following: .following
     }
   }
 }
@@ -30,6 +31,7 @@ struct WorkshopSourceState: Equatable {
     case .collections: .collections
     case .subscriptions: .subscriptions
     case .favorites: .favorites
+    case .following: .following
     case .collection, .creator: nil
     }
   }

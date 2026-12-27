@@ -25,6 +25,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -81,9 +82,16 @@ def test_host_environment(environ):
     return env
 
 
+def execution_allowance(environ):
+    """Per-test execution budget in seconds for the selected test layer."""
+    if environ.get("WALLPAPER_MACHINE_WEB_REFERENCE"):
+        return "3600"
+    return "660" if environ.get("WALLPAPER_MACHINE_NETWORK_TESTS") == "1" else "90"
+
+
 def xcodebuild_command(scheme, target, result, only=None, parallel=True):
     command = [
-        "xcodebuild", "-project", XCODEPROJ.name,
+        "xcodebuild", "-project", str(XCODEPROJ),
         "-scheme", scheme, "-configuration", "Debug", "-derivedDataPath", str(BUILD),
         "-destination", "platform=macOS,arch=arm64", "-resultBundlePath", str(result),
     ]
@@ -94,13 +102,7 @@ def xcodebuild_command(scheme, target, result, only=None, parallel=True):
     # staging tree. Most of the wall clock is spent waiting on debounce intervals and
     # child-process reaping, which overlaps well.
     command += ["-parallel-testing-enabled", "YES" if parallel else "NO"]
-    # A real CDN install includes downloads and system security assessments. Keep the
-    # routine gate bounded tightly; only the explicitly opted-in layer gets more time.
-    allowance = "660" if os.environ.get("WALLPAPER_MACHINE_NETWORK_TESTS") == "1" else "90"
-    # The web reference renderer waits for each page as long as Wallpaper Engine was
-    # shot after opening it (tens of seconds), one wallpaper after another.
-    if os.environ.get("WALLPAPER_MACHINE_WEB_REFERENCE"):
-        allowance = "3600"
+    allowance = execution_allowance(os.environ)
     command += ["-maximum-test-execution-time-allowance", allowance, "-test-timeouts-enabled", "YES", "test"]
     return command
 
@@ -115,15 +117,23 @@ def prune_result_bundles(keep=KEPT_RESULT_BUNDLES, directory=TEST_ARTIFACTS):
     return bundles[keep:]
 
 
+def script_test_environment(environ):
+    """Keep Git fixtures independent of hooks, signing and inherited repository paths."""
+    env = {name: value for name, value in environ.items() if not name.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return env
+
+
 def run_script_tests(modules=SCRIPT_TESTS, verbose=False):
     """Run the Python script tests side by side; the first failing module's exit status, or 0."""
     # Every module isolates itself in temporary directories, so they run side by
     # side; the gate waits for the slowest one instead of their sum. unittest
     # reports on stderr; the scripts under test chatter on stdout. Keep both
     # unless something failed, and print one line per module in a fixed order.
+    env = script_test_environment(os.environ)
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
         runs = list(pool.map(lambda module: subprocess.run(
-            [sys.executable, str(module)], cwd=ROOT, capture_output=True, text=True, errors="replace"),
+            [sys.executable, str(module)], cwd=ROOT, env=env, capture_output=True, text=True, errors="replace"),
             modules))
     failed_modules = []
     for module, script_tests in zip(modules, runs):
@@ -139,7 +149,59 @@ def run_script_tests(modules=SCRIPT_TESTS, verbose=False):
     return failed_modules[0] if failed_modules else 0
 
 
-def main():
+def existing_ancestor(path):
+    """Nearest existing path at or above `path`."""
+    candidate = Path(path)
+    while not candidate.exists() and candidate != candidate.parent:
+        candidate = candidate.parent
+    return candidate
+
+
+def same_volume(first, second):
+    """Whether two paths (or their nearest existing parents) reside on the same filesystem."""
+    try:
+        return os.stat(existing_ancestor(first)).st_dev == os.stat(existing_ancestor(second)).st_dev
+    except OSError:
+        return True
+
+
+def prepare_live_result(result, relocated):
+    """Return the path `xcodebuild` writes its `.xcresult` bundle to during the run."""
+    if not relocated:
+        return result
+    staged = BUILD / "TestResults" / result.name
+    staged.parent.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(staged):
+        raise FileExistsError(staged)
+    return staged
+
+
+def publish_live_result(live_result, result, relocated):
+    """Move a relocated `.xcresult` bundle back into `artifacts/tests/`."""
+    if relocated and live_result.exists():
+        if os.path.lexists(result):
+            raise FileExistsError(result)
+        shutil.move(str(live_result), str(result))
+
+
+def run_native_tests(scheme, target, result, only, parallel, verbose):
+    """Run `xcodebuild test`, staging host-visible paths on `BUILD`'s volume when relocated."""
+    BUILD.mkdir(parents=True, exist_ok=True)
+    relocated = not same_volume(ROOT, BUILD)
+    live_result = prepare_live_result(result, relocated)
+    command = xcodebuild_command(scheme, target, live_result, only, parallel=parallel)
+    env = test_host_environment(os.environ)
+    xcode_cwd = BUILD if relocated else ROOT
+    if relocated:
+        env["PWD"] = str(xcode_cwd)
+    try:
+        return run_quiet(command, result.with_suffix(".log"), cwd=xcode_cwd, env=env, verbose=verbose)
+    finally:
+        publish_live_result(live_result, result, relocated)
+
+
+def build_parser():
+    """CLI argument parser for `scripts/test.py`."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ui", action="store_true", help="Run desktop UI tests instead (takes over the desktop).")
     parser.add_argument(
@@ -158,31 +220,19 @@ def main():
         "--verbose", action="store_true",
         help="Echo the whole xcodebuild stream instead of only failures; the log gets it either way.",
     )
-    args = parser.parse_args()
-    if args.python_only:
-        if args.ui or args.only:
-            parser.error("--python-only runs no native tests; drop --ui and --only")
-        return run_script_tests(verbose=args.verbose)
-    scheme = "WallpaperMachineUI" if args.ui else "WallpaperMachine"
-    target = UI_TARGET if args.ui else NATIVE_TARGET
+    return parser
+
+
+def print_native_notices(args):
+    """Print pre-flight warnings for `--ui` or `--only` runs."""
     if args.ui:
         print(f"{MARK.warn} Desktop automation explicitly enabled: do not use the mouse or keyboard during this run.", flush=True)
     if args.only:
         print(f"{MARK.warn} Targeted run ({', '.join(args.only)}): not a substitute for the full gate.", flush=True)
-    else:
-        failed = run_script_tests(verbose=args.verbose)
-        if failed:
-            return failed
-    # `--use-cache` leaves the project untouched when project.yml has not changed,
-    # so Xcode's incremental build state survives between runs.
-    subprocess.run(["xcodegen", "generate", "--use-cache", "--quiet"], cwd=ROOT, check=True)
-    TEST_ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    prefix = "UI-" if args.ui else "Tests-"
-    result = TEST_ARTIFACTS / (prefix + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".xcresult")
-    # UI tests drive one desktop and cannot share it with a second worker.
-    command = xcodebuild_command(scheme, target, result, args.only, parallel=not (args.serial or args.ui))
-    env = test_host_environment(os.environ)
-    completed, log = run_quiet(command, result.with_suffix(".log"), cwd=ROOT, env=env, verbose=args.verbose)
+
+
+def report_native_outcome(result, completed, log):
+    """Print parsed `.xcresult` summary lines and the test evidence path."""
     failed = None
     if (result / "Info.plist").exists():
         lines, failed = test_summary(result, cwd=ROOT)
@@ -190,8 +240,32 @@ def main():
             print(line, flush=True)
     status = MARK.ok if completed.returncode == 0 and not failed else MARK.missing
     print(f"{status} Test evidence: {result} (log: {log.name})", flush=True)
+    return completed.returncode or int(bool(failed))
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.python_only:
+        if args.ui or args.only:
+            parser.error("--python-only runs no native tests; drop --ui and --only")
+        return run_script_tests(verbose=args.verbose)
+    print_native_notices(args)
+    if not args.only:
+        failed = run_script_tests(verbose=args.verbose)
+        if failed:
+            return failed
+    subprocess.run(["xcodegen", "generate", "--use-cache", "--quiet"], cwd=ROOT, check=True)
+    TEST_ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    scheme = "WallpaperMachineUI" if args.ui else "WallpaperMachine"
+    target = UI_TARGET if args.ui else NATIVE_TARGET
+    prefix = "UI-" if args.ui else "Tests-"
+    result = TEST_ARTIFACTS / (prefix + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".xcresult")
+    completed, log = run_native_tests(
+        scheme, target, result, args.only, parallel=not (args.serial or args.ui), verbose=args.verbose)
+    status = report_native_outcome(result, completed, log)
     prune_result_bundles()
-    return completed.returncode
+    return status
 
 
 if __name__ == "__main__":
