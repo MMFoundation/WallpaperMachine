@@ -242,7 +242,7 @@ private struct PlaylistEditor: View {
       let plays = controller.isPlaying(plan.id, on: display.id)
       let key = PanelActionCoordinator.key("playlistPlay", id: display.id)
       let name = display.shortLabel(among: all)
-      PlaylistRow(title: name, note: plays ? nil : playing(on: display.id)) {
+      PlaylistRow(title: name, note: plays ? nil : playing(on: display)) {
         Toggle(
           noLabel,
           isOn: Binding(
@@ -267,8 +267,8 @@ private struct PlaylistEditor: View {
   }
 
   /// What the display plays instead, which turning this playlist on replaces.
-  private func playing(on display: String) -> String? {
-    let state = controller.playlistState(for: display)
+  private func playing(on display: TargetDisplayOption) -> String? {
+    let state = controller.playlistState(for: display.id)
     guard state.playlist.mode != .off else { return nil }
     if let other = controller.playlistPlanRows.first(where: { $0.id == state.playlist.planID }) { return other.name }
     return state.playlist.mode == .dayNight ? L("Day and night") : state.sourceTitle(collections: controller.collectionRows)
@@ -316,7 +316,9 @@ private struct PlaylistEditor: View {
       .accessibilityLabel(Text("Order"))
     }
     if playlist.order == .shuffle {
-      toggle(L("Prefer higher-rated wallpapers"), playlist.preferHigherRated, "rated") { .preferHigherRated($0) }
+      toggle(
+        L("Prefer higher-rated wallpapers"),
+        isOn: choice(playlist.preferHigherRated, "rated") { .preferHigherRated($0) })
     }
     if source == .list { chosen(playlist) }
   }
@@ -377,8 +379,7 @@ private struct PlaylistEditor: View {
       toggle(
         L("Play videos to the end"),
         note: L("If a video is playing when it’s time to change, the wallpaper changes when the video ends, or after an hour at most."),
-        playlist.waitsForClipEnd, "clipEnd"
-      ) { .waitsForClipEnd($0) }
+        isOn: choice(playlist.waitsForClipEnd, "clipEnd") { .waitsForClipEnd($0) })
     }
     PlaylistRow(
       title: L("Skip recently shown"),
@@ -403,11 +404,9 @@ private struct PlaylistEditor: View {
     }
   }
 
-  private func toggle(
-    _ title: String, note: String? = nil, _ isOn: Bool, _ detail: String, edit: @escaping (Bool) -> PlaylistEdit
-  ) -> some View {
+  private func toggle(_ title: String, note: String? = nil, isOn: Binding<Bool>) -> some View {
     PlaylistRow(title: title, note: note) {
-      Toggle(noLabel, isOn: choice(isOn, detail, edit: edit))
+      Toggle(noLabel, isOn: isOn)
         .toggleStyle(.switch).labelsHidden().accessibilityLabel(Text(verbatim: title))
     }
   }
@@ -420,7 +419,7 @@ private struct PlaylistEditor: View {
 
   private func send(_ edit: PlaylistEdit, _ detail: String) {
     let target = target
-    controller.launch(PanelActionCoordinator.key("playlistSetting", id: plan.id, detail: detail)) {
+    controller.launch(PanelActionCoordinator.key("playlistSetting", id: plan.id, detail: detail), policy: .latestWins) {
       try await target.edit(edit)
     }
   }
@@ -450,9 +449,9 @@ private struct PlaylistAddButton: View {
   }
 
   private func add(_ ids: [String]) {
-    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id)) {
-      try await controller.addToPlaylist(plan.id, wallpapers: ids)
-      controller.library.announceMembership(count: ids.count, added: true, name: plan.name)
+    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id), policy: .latestWins) {
+      let count = try await controller.addToPlaylist(plan.id, wallpapers: ids)
+      controller.library.announceMembership(count: count, added: true, name: plan.name)
     }
   }
 }
@@ -505,8 +504,8 @@ private struct PlaylistWallpapers: View {
     .onKeyPress(.upArrow) { select(by: -1) }
     .onKeyPress(.downArrow) { select(by: 1) }
     .onKeyPress(keys: [.delete, .deleteForward]) { _ in
-      guard let selectedID, rows.contains(where: { $0.id == selectedID }) else { return .ignored }
-      remove(selectedID)
+      guard let selected = rows.first(where: { $0.id == selectedID }) else { return .ignored }
+      remove(selected)
       return .handled
     }
     .onChange(of: selectedID) { removingID = nil }
@@ -528,8 +527,8 @@ private struct PlaylistWallpapers: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityActions {
           if isOrdered {
-            Button("Move up") { step(row.id, by: -1) }
-            Button("Move down") { step(row.id, by: 1) }
+            Button("Move up") { step(row, by: -1) }
+            Button("Move down") { step(row, by: 1) }
           }
         }
         .accessibilityIdentifier("playlist-wallpaper-\(row.id)")
@@ -545,8 +544,8 @@ private struct PlaylistWallpapers: View {
     }
     .contextMenu {
       if isOrdered {
-        Button("Move up") { step(row.id, by: -1) }.disabled(stepped(row.id, by: -1) == nil)
-        Button("Move down") { step(row.id, by: 1) }.disabled(stepped(row.id, by: 1) == nil)
+        Button("Move up") { step(row, by: -1) }.disabled(stepped(row, by: -1) == nil)
+        Button("Move down") { step(row, by: 1) }.disabled(stepped(row, by: 1) == nil)
       }
     }
     .accessibilityElement(children: .contain)
@@ -558,7 +557,7 @@ private struct PlaylistWallpapers: View {
       ask: { removingID = row.id }, cancel: { removingID = nil },
       confirm: {
         removingID = nil
-        remove(row.id)
+        remove(row)
       })
   }
 
@@ -579,27 +578,29 @@ private struct PlaylistWallpapers: View {
     return .handled
   }
 
-  private func remove(_ id: String) {
-    if let index = rows.firstIndex(where: { $0.id == id }), selectedID == id {
+  private func remove(_ row: LibraryRow) {
+    if let index = rows.firstIndex(where: { $0.id == row.id }), selectedID == row.id {
       selectedID = (rows.dropFirst(index + 1).first ?? rows.prefix(index).last)?.id
     }
-    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id, detail: id)) {
-      try await controller.removeFromPlaylist(plan.id, wallpapers: [id])
+    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id, detail: row.id)) {
+      try await controller.removeFromPlaylist(plan.id, wallpapers: [row.id])
     }
   }
 
-  private func stepped(_ id: String, by step: Int) -> [String]? {
-    PlaylistOrdering.moved(id, by: step, in: plan.playlist.wallpaperIDs, installed: Set(rows.map(\.id)))
+  private func stepped(_ row: LibraryRow, by step: Int) -> [String]? {
+    PlaylistOrdering.moved(row.id, by: step, in: plan.playlist.wallpaperIDs, installed: Set(rows.map(\.id)))
   }
 
-  private func step(_ id: String, by step: Int) {
-    if let order = stepped(id, by: step) { reorder(to: order, expected: plan.playlist.wallpaperIDs) }
+  private func step(_ row: LibraryRow, by step: Int) {
+    if let order = stepped(row, by: step) { reorder(to: order, expected: plan.playlist.wallpaperIDs) }
   }
 
   private func move(_ drop: PlaylistDrag, to gap: Int) {
-    guard drop.plan == plan.id else { return }
-    reorder(
-      to: PlaylistOrdering.dropped(drop.id, inGap: gap, of: rows.map(\.id), in: drop.expected), expected: drop.expected)
+    guard drop.plan == plan.id, let last = rows.last else { return }
+    let isLast = gap >= rows.count
+    let order = PlaylistOrdering.reordered(
+      drop.expected, moving: drop.id, relativeTo: isLast ? last.id : rows[gap].id, after: isLast)
+    reorder(to: order, expected: drop.expected)
   }
 
   private func reorder(to order: [String], expected: [String]) {

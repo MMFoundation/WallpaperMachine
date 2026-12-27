@@ -104,7 +104,9 @@ struct WallpaperBackupJournal: Codable, Sendable {
 /// what their values have to be is the table in `WallpaperBackupPreferenceCatalog`.
 struct WallpaperBackupPreferences: Sendable {
     /// Local transaction recovery may restore these, but backup packages may never supply them.
-    static let localRecoveryKeys: Set<String> = [WallpaperAutomationStore.handledKey, WallpaperAutomationStore.focusRestoreKey, WallpaperSpaceMonitor.visitsKey]
+    static let localRecoveryKeys: Set<String> = [WallpaperAutomationStore.handledKey, WallpaperAutomationStore.focusRestoreKey, WallpaperSpaceMonitor.visitsKey,
+        // An older backup brings lists that displays kept for themselves, so they are adopted again.
+        PlaylistStore.adoptedKey]
     /// Every key the catalog has a row for.
     static let allowedKeys = WallpaperBackupPreferenceCatalog.allowedKeys
     var values: [String: Data]

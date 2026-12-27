@@ -273,13 +273,7 @@ extension PanelController {
       }
 
       // 4. Saved Playlists (including Smart Playlists)
-      var playlistsAppliedCount = 0
-      if let playlistsPlan = plan.playlists {
-        try playlists.importPlans(playlistsPlan.plansToCreate, replacing: playlistsPlan.replaceAll)
-        playlistsAppliedCount = playlistsPlan.plansToCreate.count
-        // A display plays the playlist it is linked to, so what a Focus puts back follows the pull too.
-        for plan in playlistsPlan.plansToCreate { try automations.updatePlan(plan.id, to: plan.playlist) }
-      }
+      let playlistsAppliedCount = try applySyncPlaylists(plan.playlists)
 
       // 5. Portable Property Presets
       var presetsAppliedCount = 0
@@ -395,6 +389,16 @@ extension PanelController {
     }
     try collections.importCollections(action.collectionsToCreate, replacing: action.replaceAll)
     return (created, updated)
+  }
+
+  private func applySyncPlaylists(_ action: SyncFolderPullPlan.PlaylistsAction?) throws -> Int {
+    guard let action else { return 0 }
+    let before = Set(playlists.plans.map(\.id))
+    try playlists.importPlans(action.plansToCreate, replacing: action.replaceAll)
+    try automations.detachPlans(before.subtracting(playlists.plans.map(\.id)))
+    // A display plays the playlist it is linked to, so what a Focus puts back follows the pull too.
+    for plan in action.plansToCreate { try automations.updatePlan(plan.id, to: plan.playlist) }
+    return action.plansToCreate.count
   }
 
   private func applySyncLayouts(

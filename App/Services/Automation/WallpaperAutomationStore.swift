@@ -291,6 +291,15 @@ final class WallpaperAutomationStore {
         statusChanged()
     }
 
+    /// A temporary change is in place and left the display with `playlist`. It starts from the saved
+    /// record, which a playlist edited or deleted while the change was made has updated.
+    func finishFocusChange(on display: String, expecting playlist: DisplayPlaylist) throws {
+        guard var record = focusRestore[display] else { return }
+        record.expectedPlaylist = playlist
+        record.pending = false
+        try rememberFocus(record, on: display)
+    }
+
     func forgetFocus(on display: String) throws {
         guard focusRestore[display] != nil else { return }
         var updated = focusRestore
@@ -350,6 +359,19 @@ final class WallpaperAutomationStore {
         try updateFocusRestore {
             if $0.before.playlist.planID == id { $0.before.playlist = DisplayPlaylist() }
             if $0.expectedPlaylist.planID == id { $0.expectedPlaylist = DisplayPlaylist() }
+        }
+    }
+
+    /// A sync that removes a saved plan leaves its displays playing their own copies, and so does the Focus.
+    func detachPlans(_ ids: Set<String>) throws {
+        func detached(_ playlist: DisplayPlaylist) -> DisplayPlaylist {
+            var playlist = playlist
+            if let id = playlist.planID, ids.contains(id) { playlist.planID = nil }
+            return playlist
+        }
+        try updateFocusRestore {
+            $0.before.playlist = detached($0.before.playlist)
+            $0.expectedPlaylist = detached($0.expectedPlaylist)
         }
     }
 

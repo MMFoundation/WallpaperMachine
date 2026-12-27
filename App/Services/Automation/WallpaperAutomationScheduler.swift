@@ -377,16 +377,23 @@ final class WallpaperAutomationScheduler {
         try store.rememberFocus(record, on: display)
         do {
             try await apply(event.target, display)
-            record.expectedPlaylist = capture(display).playlist
-            record.pending = false
-            try store.rememberFocus(record, on: display)
+            try store.finishFocusChange(on: display, expecting: capture(display).playlist)
         } catch {
-            if capture(display) == current {
-                if let previous { try store.rememberFocus(previous, on: display) }
-                else { try store.forgetFocus(on: display) }
-            }
+            if capture(display) == current { try takeBack(record, to: previous, on: display) }
             throw error
         }
+    }
+
+    /// The change failed and left the display as it was, so the record from before it counts again,
+    /// with what was edited or deleted in its playlists meanwhile.
+    private func takeBack(_ record: FocusWallpaperRestore, to previous: FocusWallpaperRestore?,
+                          on display: String) throws {
+        guard var previous else { return try store.forgetFocus(on: display) }
+        if record.before.playlist == previous.before.playlist, let latest = store.focusRestore[display] {
+            previous.before.playlist = latest.before.playlist
+            previous.expectedPlaylist = latest.expectedPlaylist
+        }
+        try store.rememberFocus(previous, on: display)
     }
 
     private func finishOverride(_ display: String, record: FocusWallpaperRestore,

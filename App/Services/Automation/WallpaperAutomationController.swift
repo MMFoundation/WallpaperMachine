@@ -33,7 +33,8 @@ final class WallpaperAutomationController {
                         try await bridge.ejectWallpaperFromDisplayAsync(displayId: display, wallpaperId: current)
                     }
                 }
-                var restored = state.playlist
+                // The playlist can be edited or deleted while the wallpaper starts.
+                var restored = rules.focusRestore[display]?.before.playlist ?? state.playlist
                 let installed = Set(bridge.librarySnapshot.wallpapers.filter(\.supported).map(\.id))
                 restored.wallpaperIDs.removeAll { !installed.contains($0) }
                 if let id = restored.dayWallpaperID, !installed.contains(id) { restored.dayWallpaperID = nil }

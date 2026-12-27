@@ -265,6 +265,27 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.plans.count, 4, "only once")
     }
 
+    /// Before a saved playlist and its displays were kept alike, a sync could change the saved one alone.
+    func testADisplayThatDiffersFromItsSavedPlaylistKeepsItsOwn() throws {
+        let store = PlaylistStore(defaults: defaults)
+        var plan = try store.savePlan(name: "Evening", playlist: playlist { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a"] })
+        try store.applyPlan(plan.id, to: "list")
+        try store.applyPlan(plan.id, to: "stopped")
+        store.stop("stopped")
+        plan.playlist.interval = 60
+        defaults.set(try JSONEncoder().encode([plan]), forKey: PlaylistStore.plansKey)
+
+        let synced = PlaylistStore(defaults: defaults)
+        synced.adoptDisplayPlaylists { "\($0) playlist" }
+        for display in ["list", "stopped"] {
+            let own = try XCTUnwrap(synced.playlist(for: display).planID.flatMap(synced.plan(id:)))
+            XCTAssertEqual(own.name, "\(display) playlist")
+            XCTAssertEqual(own.playlist.interval, 30)
+        }
+        XCTAssertEqual(synced.plan(id: plan.id)?.playlist.interval, 60)
+        XCTAssertEqual(synced.playlist(for: "stopped").mode, .off)
+    }
+
     private func playlist(_ change: (inout DisplayPlaylist) -> Void) -> DisplayPlaylist {
         var playlist = DisplayPlaylist()
         change(&playlist)

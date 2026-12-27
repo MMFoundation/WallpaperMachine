@@ -221,6 +221,43 @@ final class SyncFolderTests: PanelTestCase {
     }
   }
 
+  func testAPullUpdatesAndRemovesPlaylistsOfDisplaysInAFocus() async throws {
+    try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      func list(_ ids: [String]) -> DisplayPlaylist {
+        var playlist = DisplayPlaylist()
+        playlist.mode = .rotate
+        playlist.source = .list
+        playlist.wallpaperIDs = ids
+        return playlist
+      }
+      let changed = try panel.playlists.savePlan(name: "Evening", playlist: list(["100"]))
+      let removed = try panel.playlists.savePlan(name: "Gone", playlist: list(["300"]))
+      for (display, plan) in ["primary": changed, "secondary": removed] {
+        try panel.playlists.applyPlan(plan.id, to: display)
+        let before = panel.playlists.playlist(for: display)
+        panel.playlists.stop(display)  // A Focus shows a wallpaper of its own.
+        try panel.automations.rememberFocus(
+          .init(
+            key: "focus", before: .init(playlist: before, wallpaperID: "100"),
+            expectedPlaylist: panel.playlists.playlist(for: display)), on: display)
+      }
+      let remote = PlaylistPlan(id: "remote", name: "evening", playlist: list(["200"]))
+      let pull = try preview(.init(playlists: [remote]), in: panel, service: service)
+      try await panel.controller.applySyncFolderPull(
+        pull, options: .init(selectedCategories: [.playlists], conflictStrategy: .replace), service: service)
+
+      var expected = ["primary": list(["200"]), "secondary": list(["300"])]
+      expected["primary"]?.planID = changed.id
+      for (display, playlist) in expected {
+        let record = try XCTUnwrap(panel.automations.focusRestore[display])
+        XCTAssertEqual(record.before.playlist, playlist, "what comes back after the Focus")
+        XCTAssertEqual(
+          record.expectedPlaylist, panel.playlists.playlist(for: display), "the pull is no manual choice")
+      }
+    }
+  }
+
   func testMissingCollectionSkipsMergeEntryAndProtectsReplacementUntilBothCategoriesArePulled() async throws {
     try await withRecordingPanel { panel, _ in
       let service = SyncFolderService(supportRoot: panel.root)

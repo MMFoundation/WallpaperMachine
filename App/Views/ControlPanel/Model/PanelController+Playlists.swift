@@ -94,30 +94,33 @@ extension PanelController {
   ///
   /// Waits its turn in the command queue, with no slot: automatic wallpaper choices can change
   /// playlists too, and an edit made while one is in flight must not be overwritten by it, nor may
-  /// two edits made in a row coalesce. Counts as a manual choice for the automatic selection.
+  /// two edits made in a row coalesce. Counts as a manual choice for the automatic selection. It changes
+  /// the saved playlist the display played when it was made, not one the display has switched to since.
   func editPlaylist(_ edit: PlaylistEdit, display: String? = nil) async throws {
     if case .mode(.off) = edit {
       try await controlPlaylist(.stop, display: display)
       return
     }
     try validate(edit)
+    let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
-      guard let id = current.planID, playlists.plan(id: id) != nil else {
+      guard let id = plan, playlists.plan(id: id) != nil else {
         let changed = try edited(current, by: edit)
         playlists.update(display) { $0 = changed }
         return
       }
       try changePlan(id) { $0 = try edited($0, by: edit) }
       // Choosing what a stopped display does starts it again.
-      if case .mode = edit, current.mode == .off { try playlists.applyPlan(id, to: display) }
+      if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
     }
   }
 
   /// `playlistRemove`: the wallpaper leaves the list the display plays. It need not be installed.
   func removeFromPlaylist(_ id: String, display: String? = nil) async throws {
+    let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
-      if let plan = linkedPlan(of: display) {
+      if let plan {
         try changePlan(plan) { $0.wallpaperIDs.removeAll { $0 == id } }
       } else {
         playlists.remove(id, from: display)
@@ -131,8 +134,9 @@ extension PanelController {
   /// overwritten. Wallpapers that left the library stay in both arrays.
   func reorderPlaylist(_ ids: [String], expected: [String], display: String? = nil) async throws {
     guard ids.count <= 10_000, expected.count <= 10_000 else { throw InvalidControlValue() }
+    let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
-      if let plan = linkedPlan(of: display) {
+      if let plan {
         try changePlan(plan) { try Self.reorder(&$0, to: ids, expected: expected) }
       } else {
         try playlists.reorder(ids, on: display, expected: expected)
@@ -180,13 +184,16 @@ extension PanelController {
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
       // Starting what a stopped display last played starts that playlist, not a copy of it.
-      if let plan = linkedPlan(of: display), order == nil || order == current.order,
+      if let plan = linkedPlan(of: display), playlists.plan(id: plan)?.playlist.mode == .rotate,
+        order == nil || order == current.order,
         source == .current(for: current, collectionExists: { collections.collection(id: $0) != nil })
       {
         guard hasPlayableWallpaper(try rotation(through: source, from: current)) else {
           throw WallpaperActionError(message: L("None of these wallpapers can play on this Mac."))
         }
         try playlists.applyPlan(plan, to: display)
+        // A rotation that waits for the unlock or the end of a video has nothing due yet.
+        if playlists.nextChange[display] == nil { _ = playlists.skipHandler?(display) }
         return
       }
       var playlist = try rotation(through: source, from: current)
@@ -198,6 +205,16 @@ extension PanelController {
       // Already showing the only wallpaper it has is not a failure: the rotation is set either way.
       _ = playlists.skipHandler?(display)
       playlists.setHold(nil, on: display)
+    }
+  }
+
+  /// Now Playing's Play: a day and night playlist the display last played, which has no source to rotate
+  /// through, or else `playPlaylist`.
+  func startPlaylist(_ source: PlaylistSourceChoice, order: PlaylistOrder, display: String) async throws {
+    if let plan = linkedPlan(of: display), playlists.plan(id: plan)?.playlist.mode == .dayNight {
+      try await applyPlaylistPlan(plan, display: display)
+    } else {
+      try await playPlaylist(source, order: order, display: display)
     }
   }
 
@@ -251,13 +268,18 @@ extension PanelController {
     try await run(.immediateQueued) { try changePlan(id) { $0 = try edited($0, by: edit) } }
   }
 
-  func addToPlaylist(_ id: String, wallpapers: [String]) async throws {
+  /// Answers how many of them the playlist did not hold yet.
+  @discardableResult
+  func addToPlaylist(_ id: String, wallpapers: [String]) async throws -> Int {
+    var added: [String] = []
     try await run(.immediateQueued) {
       let ids = try installedWallpaperIDs(wallpapers)
       try changePlan(id) { playlist in
-        playlist.wallpaperIDs += ids.filter { !playlist.wallpaperIDs.contains($0) }
+        added = ids.filter { !playlist.wallpaperIDs.contains($0) }
+        playlist.wallpaperIDs += added
       }
     }
+    return added.count
   }
 
   func removeFromPlaylist(_ id: String, wallpapers: [String]) async throws {

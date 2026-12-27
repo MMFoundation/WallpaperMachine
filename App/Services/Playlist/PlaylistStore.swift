@@ -399,34 +399,53 @@ final class PlaylistStore {
     /// library, the favorites or a collection needs no playlist and stays as it is.
     func adoptDisplayPlaylists(name: (_ display: String) -> String) {
         guard !defaults.bool(forKey: Self.adoptedKey) else { return }
-        var adopted = false
-        for display in playlists.keys.sorted() {
-            let playlist = playlists[display]!
-            if let id = playlist.planID, plan(id: id) != nil { continue }
-            func adopt(linking: Bool, _ change: (inout DisplayPlaylist) -> Void) {
-                var copy = playlist
-                copy.planID = nil
-                change(&copy)
-                let name = (try? WallpaperCollectionStore.validatedName(name(display))) ?? "Playlist"
-                let plan = PlaylistPlan(id: UUID().uuidString, name: name, playlist: copy)
-                plans.append(plan)
-                if linking { playlists[display]?.planID = plan.id }
-                adopted = true
-            }
-            let playsList = playlist.mode == .rotate && playlist.source == .list
-            let playsOwnSettings = playlist.mode == .dayNight || (playlist.mode == .rotate && playlist.source == .smart)
-            if playsOwnSettings { adopt(linking: true) { _ in } }
-            if !playlist.wallpaperIDs.isEmpty {
-                // A list that is not playing is kept too. An off display remembers it as its own.
-                adopt(linking: playsList || playlist.mode == .off) {
-                    $0.mode = .rotate
-                    $0.source = .list
-                }
-                if playlist.mode == .off { playlists[display]?.source = .list }
-            }
+        let before = (playlists, plans)
+        for display in playlists.keys.sorted() where !playsSavedPlan(on: display) {
+            playlists[display]?.planID = nil
+            adoptSettings(of: display, name: name)
+            adoptList(of: display, name: name)
         }
-        if adopted { persist(plansChanged: true) }
+        if before != (playlists, plans) { persist(plansChanged: true) }
         defaults.set(true, forKey: Self.adoptedKey)
+    }
+
+    /// Whether the display plays its saved playlist as it is saved. A sync could change the saved one
+    /// alone before the two were kept alike, and the display must not lose its own then.
+    private func playsSavedPlan(on display: String) -> Bool {
+        var own = playlist(for: display)
+        guard let saved = own.planID.flatMap(plan(id:))?.playlist else { return false }
+        own.planID = nil
+        if own.mode == .off { own.mode = saved.mode }
+        return own == saved
+    }
+
+    /// Smart rules and a day and night choice the display plays.
+    private func adoptSettings(of display: String, name: (_ display: String) -> String) {
+        let playlist = playlist(for: display)
+        guard playlist.mode == .dayNight || (playlist.mode == .rotate && playlist.source == .smart) else { return }
+        playlists[display]?.planID = adopt(playlist, name: name(display))
+    }
+
+    /// A list that is not playing is kept too. An off display remembers it as its own.
+    private func adoptList(of display: String, name: (_ display: String) -> String) {
+        var list = playlist(for: display)
+        guard !list.wallpaperIDs.isEmpty else { return }
+        let isOff = list.mode == .off
+        let links = isOff || (list.mode == .rotate && list.source == .list)
+        list.mode = .rotate
+        list.source = .list
+        let id = adopt(list, name: name(display))
+        if links { playlists[display]?.planID = id }
+        if isOff { playlists[display]?.source = .list }
+    }
+
+    private func adopt(_ playlist: DisplayPlaylist, name: String) -> String {
+        var copy = playlist
+        copy.planID = nil
+        let name = (try? WallpaperCollectionStore.validatedName(name)) ?? "Playlist"
+        let plan = PlaylistPlan(id: UUID().uuidString, name: name, playlist: copy)
+        plans.append(plan)
+        return plan.id
     }
 
     /// A sync replacement retains matched plan IDs, including references held by displays and

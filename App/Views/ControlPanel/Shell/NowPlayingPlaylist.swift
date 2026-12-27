@@ -166,7 +166,7 @@ struct NowPlayingPlaylistDetails: View {
         if state.playlist.mode == .off {
           Button {
             controller.launch(PanelActionCoordinator.key("playlistPlay")) { [controller] in
-              try await controller.playPlaylist(
+              try await controller.startPlaylist(
                 startSource, order: state.playlist.order, display: display)
             }
           } label: {

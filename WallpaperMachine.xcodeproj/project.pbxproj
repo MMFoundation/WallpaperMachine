@@ -29,6 +29,7 @@
 		04897786A3EBED132A72E0DE /* DiagnosticsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6681491A71C3D2B8106515 /* DiagnosticsBundle.swift */; };
 		04B4C553154FE7A0F3971E39 /* PanelController+Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58E9BBB875B75579395EB5E /* PanelController+Settings.swift */; };
 		04BCF0FFA16BB855489EA9CC /* SteamCMDDownloadRegionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D2A2FD2D837347B6401AFD /* SteamCMDDownloadRegionTests.swift */; };
+		04C01BB8277E5E58C186913E /* ApplyOfferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB925D3005BEE3D483342DDB /* ApplyOfferTests.swift */; };
 		04DFC25E927296854BE9ED11 /* PixivSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 216CBC4F0357929618A844D1 /* PixivSessionStore.swift */; };
 		052910D03ABD070BDFA009C2 /* PanelController+Downloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C79F4C2F6D23FFBD47E7739 /* PanelController+Downloads.swift */; };
 		057CEB073789F6B55228FF34 /* LockScreenSceneLayerHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99D7E5509F3ED1A963D4D882 /* LockScreenSceneLayerHandoff.swift */; };
@@ -186,6 +187,7 @@
 		1ED3D914605A68F49E478022 /* WebWallpaperWindowComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0988EDF389A47B52AA2E3620 /* WebWallpaperWindowComposition.swift */; };
 		1EED9F4CB0B840EBF93ABB96 /* PanelController+Metadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878D4943B8FCD578BF4037BA /* PanelController+Metadata.swift */; };
 		1F0A57175B4C08866869B13C /* WebSignInCookies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A37AF44750CDB836A288420 /* WebSignInCookies.swift */; };
+		1F2CC9C47F4DFE98C9691496 /* PlaylistDropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEB492A56B3780C13FF68BAA /* PlaylistDropTests.swift */; };
 		1F7F0340CCCCF2F4D1B07D58 /* SettingsEntryControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF2FAA9ADA990EA627755082 /* SettingsEntryControls.swift */; };
 		1F9AEBDF94FC8AAD54B208DD /* StorageSettingsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A8B7FD7C97A32558F677F05 /* StorageSettingsModelTests.swift */; };
 		1F9C5014AE91A81B9392BB81 /* PixivTranslationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77CE8464A604CCA64878214E /* PixivTranslationBar.swift */; };
@@ -2398,6 +2400,7 @@
 		AB212CCF8DE290A9623BF76E /* PixivTileFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivTileFacts.swift; sourceTree = "<group>"; };
 		AB58DD90EE8F093960DF29ED /* SteamCMDOutputReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCMDOutputReadingTests.swift; sourceTree = "<group>"; };
 		AB5F78335B7E8E2E900C7575 /* PanelFont.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelFont.swift; sourceTree = "<group>"; };
+		AB925D3005BEE3D483342DDB /* ApplyOfferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplyOfferTests.swift; sourceTree = "<group>"; };
 		ABAC7D062F41106E8F40BB6A /* PortableSetupSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableSetupSupportTests.swift; sourceTree = "<group>"; };
 		ABB9BC6A398551508CA20F4D /* WebWallpaperPreviewSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebWallpaperPreviewSurface.swift; sourceTree = "<group>"; };
 		AC0FE5947765938064579C85 /* AdapterSystemMediaProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdapterSystemMediaProvider.swift; sourceTree = "<group>"; };
@@ -2689,6 +2692,7 @@
 		DE278CC455DE02B2D8722625 /* PixivBrowseState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixivBrowseState.swift; sourceTree = "<group>"; };
 		DE336CD385C6F948887271E7 /* DesktopSettledPosterStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopSettledPosterStoreTests.swift; sourceTree = "<group>"; };
 		DE3C0D175EA9979383652025 /* FirstRunDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstRunDraftTests.swift; sourceTree = "<group>"; };
+		DEB492A56B3780C13FF68BAA /* PlaylistDropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistDropTests.swift; sourceTree = "<group>"; };
 		DF028D30E26239AF4CBB7488 /* WallpaperRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperRuntime.swift; sourceTree = "<group>"; };
 		DF143D6AE34A713BF8082BDC /* StillImagePageUpgrade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StillImagePageUpgrade.swift; sourceTree = "<group>"; };
 		DF26AE316A36E698C719AD53 /* DisplaysPlaylistRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplaysPlaylistRows.swift; sourceTree = "<group>"; };
@@ -3966,6 +3970,7 @@
 				3772DFB0EF2655112442E47D /* AnimatedPreviewTests.swift */,
 				3A51F442ADABAB4DFCA7A7E7 /* AppearanceSettingsTests.swift */,
 				354193D117455E43238D58F6 /* AppIconCacheTests.swift */,
+				AB925D3005BEE3D483342DDB /* ApplyOfferTests.swift */,
 				15CD6809694A8E00FB7B2739 /* AudioResponseSettingsTests.swift */,
 				86C48F7A3D296A75F1221CC7 /* CollectionEditorModelTests.swift */,
 				DA4264DD5277CE169A3141C6 /* ConditionOverrideTests.swift */,
@@ -4088,6 +4093,7 @@
 				08B8E498DCBC5715104AEB81 /* PixivPanelStateTests.swift */,
 				9BBEF641DCA2820639983B19 /* PlacementDraftsTests.swift */,
 				18B5645B1A32FD261DEAA546 /* PlacementGeometryTests.swift */,
+				DEB492A56B3780C13FF68BAA /* PlaylistDropTests.swift */,
 				5327E2D3DA183A37D78D9E8E /* PlaylistEditTests.swift */,
 				A4EAF5792F31756B234CD8D0 /* PresetsBarStateTests.swift */,
 				5A4792ADEB6301059DA9D092 /* ProgressBarRenderTests.swift */,
@@ -5303,6 +5309,7 @@
 				53A38F898530E57FA71B76EB /* AppRuleMonitorTests.swift in Sources */,
 				3456630A11358729E9D89AB4 /* AppThemeTests.swift in Sources */,
 				74536EDB9F16AF655AF54671 /* AppearanceSettingsTests.swift in Sources */,
+				04C01BB8277E5E58C186913E /* ApplyOfferTests.swift in Sources */,
 				EE9AD881B3A22F0FA8D90F52 /* AsyncAssertions.swift in Sources */,
 				E057DA6FA40E88C894A54755 /* AudioResponseSettingsTests.swift in Sources */,
 				8FFF93B6ACB774B0E6FD9C22 /* AutomationCommandTests.swift in Sources */,
@@ -5582,6 +5589,7 @@
 				AD3965440540A9A320B8989F /* PlaybackPolicyCompositionTests.swift in Sources */,
 				5326040C39F238FBB911B7DE /* PlaybackPreferencesTests.swift in Sources */,
 				E2F19A11E3C8B799A72B6835 /* PlaylistChangeReasonTests.swift in Sources */,
+				1F2CC9C47F4DFE98C9691496 /* PlaylistDropTests.swift in Sources */,
 				B62999CF2BB4A1165DBABE5B /* PlaylistEditTests.swift in Sources */,
 				1D3657F1AB7DE36CC9F120DA /* PlaylistPlannerTests.swift in Sources */,
 				3DA34BF04E6764040643DBD8 /* PlaylistRotationStepTests.swift in Sources */,

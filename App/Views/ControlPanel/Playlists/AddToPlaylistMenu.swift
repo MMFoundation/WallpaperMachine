@@ -16,12 +16,13 @@ struct AddToPlaylistItems: View {
           get: { Set(wallpapers).isSubset(of: plan.playlist.wallpaperIDs) },
           set: { adds in
             controller.launch(key) {
+              var count = wallpapers.count
               if adds {
-                try await controller.addToPlaylist(plan.id, wallpapers: wallpapers)
+                count = try await controller.addToPlaylist(plan.id, wallpapers: wallpapers)
               } else {
                 try await controller.removeFromPlaylist(plan.id, wallpapers: wallpapers)
               }
-              controller.library.announceMembership(count: wallpapers.count, added: adds, name: plan.name)
+              controller.library.announceMembership(count: count, added: adds, name: plan.name)
             }
           })
       ) {

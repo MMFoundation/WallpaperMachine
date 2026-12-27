@@ -207,7 +207,8 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     try await controller.applyPlaylistPlan(id, display: "primary")
     XCTAssertTrue(controller.isPlaying(id, on: "primary"))
 
-    try await controller.addToPlaylist(id, wallpapers: ["a", "b", "a"])
+    let added = try await controller.addToPlaylist(id, wallpapers: ["a", "b", "a"])
+    XCTAssertEqual(added, 1, "only what it did not hold")
     XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["b", "a"], "once each, where it plays")
     try await controller.reorderPlaylist(id, to: ["a", "b"], expected: ["b", "a"])
     XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
@@ -438,6 +439,67 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .rotate)
     XCTAssertEqual(panel.playlists.playlist(for: "primary").interval, 60)
     XCTAssertEqual(manual, ["primary", "primary"], "each edit is a manual choice")
+  }
+
+  func testAnEditQueuedBehindASwitchChangesThePlaylistItWasMadeFor() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let first = try await controller.createPlaylist(with: ["a", "b"])
+    let second = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.applyPlaylistPlan(first, display: "primary")
+    let gate = QueueGate()
+    let running = Task { @MainActor in
+      await panel.store.commands.run {
+        await gate.wait()
+        try? panel.playlists.applyPlan(second, to: "primary")
+      }
+    }
+    try await panel.waitUntil { panel.store.commands.isBusy }
+    let edit = Task { try await controller.editPlaylist(.interval(.preset(60)), display: "primary") }
+    let order = Task { try await controller.reorderPlaylist(["b", "a"], expected: ["a", "b"], display: "primary") }
+    try await panel.waitUntil { panel.store.commands.waiting.count == 2 }
+    gate.open()
+    _ = await running.value
+    try await edit.value
+    try await order.value
+    XCTAssertEqual(panel.playlists.plan(id: first)?.playlist.interval, 60)
+    XCTAssertEqual(panel.playlists.plan(id: first)?.playlist.wallpaperIDs, ["b", "a"])
+    XCTAssertEqual(panel.playlists.plan(id: second)?.playlist.interval, 30)
+    XCTAssertEqual(panel.playlists.plan(id: second)?.playlist.wallpaperIDs, ["a", "b"])
+    XCTAssertTrue(controller.isPlaying(second, on: "primary"))
+  }
+
+  func testPlayStartsADayAndNightPlaylistOnlyWhenItIsTheOneAskedFor() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let id = try await controller.createPlaylist()
+    try await controller.editPlaylist(id, by: .mode(.dayNight))
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    try await controller.startPlaylist(.all, order: .sequential, display: "primary")
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"), "Now Playing starts what was stopped")
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .dayNight)
+
+    try await controller.editPlaylist(id, by: .source(.all))
+    try await controller.playPlaylist(.all, display: "primary")
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .rotate, "the Library asks for a rotation")
+    XCTAssertFalse(controller.isPlaying(id, on: "primary"))
+  }
+
+  func testPlayChangesTheWallpaperOfAPlaylistThatWaitsForTheUnlock() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    var skips = 0
+    panel.playlists.skipHandler = { _ in skips += 1; return true }
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.editPlaylist(id, by: .interval(.unlock))
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.playPlaylist(.list, display: "primary")
+    XCTAssertEqual(skips, 1)
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"))
   }
 
   func testAnEditQueuedBehindASwitchStopsAtADisplayThatNoLongerHasAPlaylist() async throws {
