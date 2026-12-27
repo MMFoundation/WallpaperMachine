@@ -1088,7 +1088,7 @@ struct WidgetLayerRows: View {
   var body: some View {
     let order = widgets.map(\.id)
     ReorderableRows(items: widgets, order: order) { id, order, expected in
-      controller.launch(PanelActionCoordinator.key("moveDesktopWidget")) {
+      controller.launch(PanelActionCoordinator.key("moveDesktopWidget"), policy: .latestWins) {
         try await controller.moveDesktopWidget(id, to: order.firstIndex(of: id) ?? 0, expected: expected)
       }
     } row: { widget in

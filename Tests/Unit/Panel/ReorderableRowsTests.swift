@@ -42,4 +42,26 @@ final class ReorderableRowsTests: XCTestCase {
     XCTAssertEqual(up.order, ["c", "a", "gone", "b"])
     XCTAssertEqual(["a", "b", "c"].map { up.offset(of: $0, listTop: 0) }, [40, 40, -130])
   }
+
+  /// A search leaves out rows: the dropped one lands beside the row it was let go at.
+  func testADropAmongSomeOfTheRowsKeepsTheOthersInTheStoredOrder() {
+    var drag = ReorderDrag(
+      rows: ["b", "c"], heights: [40, 40], index: 1, expected: ["a", "gone", "b", "c"], grab: 0, pointer: 0)
+    drag.target = 0
+    XCTAssertEqual(drag.order, ["a", "gone", "c", "b"])
+  }
+
+  /// Every pointer move asks for the landing place and each row's offset, so neither may grow with
+  /// the square of the list.
+  func testALongListAnswersAPointerMoveQuickly() {
+    let rows = (0..<10_000).map(String.init)
+    var drag = ReorderDrag(
+      rows: rows, heights: Array(repeating: 36, count: rows.count), index: 0, expected: rows, grab: 0, pointer: 180_000)
+    let time = ContinuousClock().measure {
+      drag.target = drag.landing(listTop: 0)
+      XCTAssertEqual(rows.reduce(0) { $0 + drag.offset(of: $1, listTop: 0) }, 0)
+    }
+    XCTAssertEqual(drag.target, 5_000)
+    XCTAssertLessThan(time, .seconds(1))
+  }
 }

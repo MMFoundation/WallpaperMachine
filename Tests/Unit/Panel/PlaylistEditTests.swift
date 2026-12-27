@@ -133,19 +133,6 @@ final class PlaylistEditTests: XCTestCase {
     XCTAssertEqual(PlaylistOrdering.reordered(list, moving: "a", relativeTo: "nowhere", after: true), list)
   }
 
-  func testADroppedWallpaperLandsInTheGapAmongTheOnesOnShow() {
-    let list = ["a", "gone", "b", "c"]
-    let rows = ["a", "b", "c"]
-    XCTAssertEqual(PlaylistOrdering.dropped("a", inGap: 2, of: rows, in: list), ["gone", "b", "a", "c"])
-    XCTAssertEqual(PlaylistOrdering.dropped("a", inGap: 3, of: rows, in: list), ["gone", "b", "c", "a"])
-    XCTAssertEqual(PlaylistOrdering.dropped("c", inGap: 0, of: rows, in: list), ["c", "a", "gone", "b"])
-    XCTAssertEqual(PlaylistOrdering.dropped("b", inGap: 1, of: rows, in: list), list, "the gap above itself")
-    XCTAssertEqual(PlaylistOrdering.dropped("b", inGap: 2, of: rows, in: list), list, "the gap below itself")
-    XCTAssertEqual(PlaylistOrdering.dropped("elsewhere", inGap: 0, of: rows, in: list), list)
-    // A search leaves out rows: the wallpaper lands beside the row it was dropped at.
-    XCTAssertEqual(PlaylistOrdering.dropped("c", inGap: 0, of: ["b", "c"], in: list), ["a", "gone", "c", "b"])
-  }
-
   func testAMoveStepsOverTheNeighbourThatIsInstalledAndStopsAtTheEnds() {
     let list = ["a", "gone", "b", "c"]
     let installed: Set<String> = ["a", "b", "c"]

@@ -245,15 +245,6 @@ enum PlaylistOrdering {
     return moved
   }
 
-  /// The order after `id` is dropped in the gap above row `gap` of `rows`, the wallpapers of `ids` on
-  /// show; the gap after the last row is `rows.count`.
-  static func dropped(_ id: String, inGap gap: Int, of rows: [String], in ids: [String]) -> [String] {
-    guard ids.contains(id), let last = rows.last else { return ids }
-    return gap < rows.count
-      ? reordered(ids, moving: id, relativeTo: rows[max(0, gap)], after: false)
-      : reordered(ids, moving: id, relativeTo: last, after: true)
-  }
-
   /// The order after `id` moves one place up (`direction` -1) or down (+1) among the installed
   /// wallpapers of `ids`; nil when it is not installed, is already at that end or `direction` is
   /// neither.

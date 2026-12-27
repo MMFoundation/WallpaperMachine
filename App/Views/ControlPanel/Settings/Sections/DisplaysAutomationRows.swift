@@ -280,7 +280,7 @@ private struct DisplaysScheduleRows: View {
           items: state.rules, order: order, isEnabled: !locked,
           canMove: { $0.id != editing?.id && $0.id != removalArmed }
         ) { id, order, expected in
-          controller.launch(PanelActionCoordinator.key("automationRuleReorder", id: display.id)) {
+          controller.launch(PanelActionCoordinator.key("automationRuleReorder", id: display.id), policy: .latestWins) {
             try await model.dropRule(id, to: order, expected: expected, display: display.id)
           }
         } row: { rule in

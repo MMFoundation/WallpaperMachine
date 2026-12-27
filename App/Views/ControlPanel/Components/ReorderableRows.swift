@@ -18,6 +18,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   /// Saves the order after a drop. `expected` is the order the drag started from, so a list that
   /// changed meanwhile refuses it.
   let move: @MainActor (_ id: String, _ order: [String], _ expected: [String]) -> Task<Void, Never>
+  /// `items` made again for an order that is being saved, for rows that say their place in it.
+  var placed: (([String]) -> [Item])?
   @ViewBuilder let row: (Item) -> Row
 
   @Environment(\.panelTheme) private var theme
@@ -34,10 +36,16 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   @GestureState private var isPressed = false
   @State private var scroller = ReorderScroller()
 
+  private var shown: [Item] {
+    let rows = Self.arranged(items, by: pending)
+    guard let pending, let placed = placed?(pending), placed.map(\.id) == rows.map(\.id) else { return rows }
+    return placed
+  }
+
   private var animation: Animation? { reduceMotion ? nil : .snappy(duration: 0.25) }
 
   var body: some View {
-    let shown = Self.arranged(items, by: pending)
+    let shown = shown
     VStack(spacing: 0) {
       ForEach(shown) { item in
         let isDragged = drag?.id == item.id
@@ -75,10 +83,11 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
 
   /// The lines belong to the places in the list, not to the rows, so they stay while rows move.
   private func dividers(between slots: [CGFloat]) -> some View {
-    ZStack(alignment: .top) {
+    let edges = ReorderDrag.edges(of: slots)
+    return ZStack(alignment: .top) {
       ForEach(Array(slots.indices.dropFirst()), id: \.self) { index in
         Rectangle().fill(theme.surface.divider.color).frame(height: 0.5).padding(.leading, 12)
-          .offset(y: slots.prefix(index).reduce(0, +))
+          .offset(y: edges[index])
       }
     }
   }
@@ -152,6 +161,10 @@ struct ReorderDrag {
   var pointer: CGFloat
   /// The place the row would take now.
   var target: Int
+  /// The rows' top edges and the last one's bottom, and each row's place: looked up on every pointer
+  /// move, so they are worked out once.
+  private let edges: [CGFloat]
+  private let places: [String: Int]
 
   init(rows: [String], heights: [CGFloat], index: Int, expected: [String], grab: CGFloat, pointer: CGFloat) {
     self.rows = rows
@@ -161,12 +174,20 @@ struct ReorderDrag {
     self.grab = grab
     self.pointer = pointer
     target = index
+    edges = Self.edges(of: heights)
+    places = Dictionary(zip(rows, rows.indices), uniquingKeysWith: { first, _ in first })
+  }
+
+  static func edges(of heights: [CGFloat]) -> [CGFloat] {
+    heights.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1) }
   }
 
   var id: String { rows[index] }
   /// The whole stored order if the row were let go now.
   var order: [String] {
-    PlaylistOrdering.dropped(id, inGap: target > index ? target + 1 : target, of: rows, in: expected)
+    target == index
+      ? expected
+      : PlaylistOrdering.reordered(expected, moving: id, relativeTo: rows[target], after: target > index)
   }
 
   /// The heights of the places as the rows would lie if the dragged one were let go now.
@@ -176,26 +197,24 @@ struct ReorderDrag {
     return slots
   }
 
-  private func start(of index: Int) -> CGFloat { heights.prefix(index).reduce(0, +) }
-
   /// The dragged row's top in the list, which it does not leave.
   private func position(listTop: CGFloat) -> CGFloat {
-    min(max(0, pointer - listTop - grab), start(of: rows.count) - heights[index])
+    min(max(0, pointer - listTop - grab), edges[rows.count] - heights[index])
   }
 
   /// The place of the dragged row: past each row whose middle its edge has crossed.
   func landing(listTop: CGFloat) -> Int {
     let top = position(listTop: listTop)
     let bottom = top + heights[index]
-    let middle = { (row: Int) in start(of: row) + heights[row] / 2 }
+    let middle = { (row: Int) in edges[row] + heights[row] / 2 }
     return index - (0..<index).count { top < middle($0) }
       + (index + 1..<rows.count).count { bottom > middle($0) }
   }
 
   /// How far a row is drawn from its place.
   func offset(of id: String, listTop: CGFloat) -> CGFloat {
-    guard let row = rows.firstIndex(of: id) else { return 0 }
-    if row == index { return position(listTop: listTop) - start(of: index) }
+    guard let row = places[id] else { return 0 }
+    if row == index { return position(listTop: listTop) - edges[index] }
     if row < index, row >= target { return heights[index] }
     if row > index, row <= target { return -heights[index] }
     return 0

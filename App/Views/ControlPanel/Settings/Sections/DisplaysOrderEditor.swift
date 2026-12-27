@@ -25,6 +25,7 @@ struct DisplaysOrderEditor: View {
           ($0.id, $0.title)
         }, uniquingKeysWith: { first, _ in first })
       let rows = DisplaysPlaylistList.rows(of: stored, titles: titles)
+      let onShow = { (rows: [DisplaysListRow]) in rows.filter { whole || card.listMatches.contains($0.id) } }
       Group {
         if rows.isEmpty {
           DisplaysNote(
@@ -34,12 +35,14 @@ struct DisplaysOrderEditor: View {
         } else {
           if whole { DisplaysItemNote(item: item, forced: true) }
           ReorderableRows(
-            items: rows.filter { whole || card.listMatches.contains($0.id) }, order: stored,
-            isEnabled: !off
+            items: onShow(rows), order: stored, isEnabled: !off
           ) { id, order, expected in
-            controller.launch(PanelActionCoordinator.key("playlistReorder", id: display.id)) {
+            // Behind a move that still runs: the store then refuses the drop and says so.
+            controller.launch(PanelActionCoordinator.key("playlistReorder", id: display.id), policy: .latestWins) {
               try await model.dropListWallpaper(id, to: order, expected: expected, display: display.id)
             }
+          } placed: { order in
+            onShow(DisplaysPlaylistList.rows(of: order, titles: titles))
           } row: { row in
             DisplaysOrderRow(display: display.id, row: row, off: off, focus: $focus)
           }
