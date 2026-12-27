@@ -572,7 +572,7 @@ final class ShellRenderTests: PanelTestCase {
       let rotating = try await render()
       let expected: Set = [
         "playlist-\(evening)", "playlist-\(day)", "playlist-new", "playlist-title", "playlist-more", "playlist-type",
-        "playlist-display-primary", "playlist-wallpaper-\(ids[0])",
+        "playlist-display-primary", "playlist-wallpaper-\(ids[0])", "playlist-add",
       ]
       XCTAssertEqual(expected.subtracting(rotating), [])
       controller.playlistsPage.beginRename(evening)
@@ -581,6 +581,45 @@ final class ShellRenderTests: PanelTestCase {
       controller.playlistsPage.show(day)
       let dayNight = try await render()
       XCTAssertTrue(dayNight.contains("playlist-display-primary"))
+    }
+  }
+
+  func testTheChooserAddsTheTickedWallpapersInTheOrderTheyWereTicked() async throws {
+    try await withPanel { panel in
+      try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
+      let controller = panel.controller
+      let choices = Array(controller.automationTargets.wallpapers.prefix(3))
+      var added: [[String]] = []
+      var dismissals = 0
+      let hosting = NSHostingView(
+        rootView: WallpaperThumbnailChooser(
+          title: "Add to playlist", wallpapers: choices, selected: nil, onAdd: { added.append($0) },
+          onDismiss: { dismissals += 1 }
+        )
+        .environment(controller)
+        .environment(\.panelImages, controller.images)
+        .panelTheme(theme: controller.theme, locale: PanelLocale.shared))
+      let size = NSRect(x: 0, y: 0, width: 560, height: 460)
+      hosting.frame = size
+      let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = hosting
+      defer {
+        window.contentView = nil
+        window.close()
+      }
+      @MainActor func press(_ matches: (AccessibilityElement) -> Bool) async throws {
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        let button = try XCTUnwrap(
+          AccessibilityElement.everything(in: hosting).first { $0.role == "AXButton" && matches($0) })
+        _ = button.object.perform(#selector(NSAccessibilityButton.accessibilityPerformPress))
+      }
+      for index in [2, 0, 1, 0] { try await press { $0.label == choices[index].title } }
+      XCTAssertEqual(dismissals, 0, "ticking keeps the chooser open")
+      try await press { $0.identifier == "wallpaper-chooser-add" && $0.label == "Add 2 wallpapers" }
+      XCTAssertEqual(added, [[choices[2].target.id, choices[1].target.id]])
+      XCTAssertEqual(dismissals, 1)
     }
   }
 

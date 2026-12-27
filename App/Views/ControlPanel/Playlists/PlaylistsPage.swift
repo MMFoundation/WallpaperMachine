@@ -302,15 +302,14 @@ private struct PlaylistEditor: View {
   @ViewBuilder private func chosen(_ playlist: DisplayPlaylist) -> some View {
     let ids = playlist.wallpaperIDs
     let rows = ids.compactMap { controller.libraryRow(id: $0) }
-    if rows.isEmpty {
-      PlaylistRow(
-        title: L("No wallpapers yet"),
-        note: L("In Library, right-click a wallpaper or select several, then choose Add to playlist.")
-      ) {
+    if !rows.isEmpty { PlaylistWallpapers(plan: plan, rows: rows) }
+    PlaylistRow(title: rows.isEmpty ? L("No wallpapers yet") : "") {
+      if controller.libraryRows.isEmpty {
         Button("Open Library") { controller.shell.open(.wallpaper) }.buttonStyle(.panelSecondary(size: .small))
+      } else {
+        PlaylistAddButton(plan: plan)
       }
     }
-    if !rows.isEmpty { PlaylistWallpapers(plan: plan, rows: rows) }
   }
 
   // MARK: Timing
@@ -381,6 +380,37 @@ private struct PlaylistEditor: View {
     let target = target
     controller.launch(PanelActionCoordinator.key("playlistSetting", id: plan.id, detail: detail)) {
       try await target.edit(edit)
+    }
+  }
+}
+
+/// Opens the covers of the wallpapers the playlist does not hold yet, to tick and add at its end.
+private struct PlaylistAddButton: View {
+  let plan: PlaylistPlanRow
+
+  @Environment(PanelController.self) private var controller
+  @State private var showsChooser = false
+
+  var body: some View {
+    let held = Set(plan.playlist.wallpaperIDs)
+    let choices = controller.automationTargets.wallpapers.filter { !held.contains($0.target.id) }
+    Button("Add wallpapers…") { showsChooser = true }
+      .buttonStyle(.panelSecondary(size: .small))
+      .disabled(choices.isEmpty)
+      .accessibilityIdentifier("playlist-add")
+      .popover(isPresented: $showsChooser, arrowEdge: .bottom) {
+        WallpaperThumbnailChooser(
+          title: L("Add to playlist"), wallpapers: choices, selected: nil, onAdd: add,
+          onDismiss: { showsChooser = false }
+        )
+        .panelPresentationLocale()
+      }
+  }
+
+  private func add(_ ids: [String]) {
+    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id)) {
+      try await controller.addToPlaylist(plan.id, wallpapers: ids)
+      controller.library.announceMembership(count: ids.count, added: true, name: plan.name)
     }
   }
 }

@@ -17,6 +17,9 @@ screen and remembers the playlist, so **Play** in Now Playing starts it again.
 chosen wallpapers. A tick marks the ones that already hold them; choosing a ticked one takes them out.
 **New playlist…** makes one from them and opens it, ready to be named. Making one starts nothing.
 
+**Add wallpapers…** under the chosen wallpapers opens the covers of those the playlist does not hold
+yet. Clicking ticks them, and **Add** puts them at the end in the order they were ticked.
+
 **Rename…** and **Delete…** are in the **…** menu beside the title and in a playlist's right-click menu.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
 Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one

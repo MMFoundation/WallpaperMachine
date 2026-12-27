@@ -242,7 +242,7 @@ private struct DiscButtonStyle: ButtonStyle {
 
 /// The check that ticks a tile for a batch action. While a hold on the tile is arming it fills with
 /// the accent over the hold, so the tile is seen to be about to be ticked.
-private struct TileCheck: View {
+struct TileCheck: View {
   let isOn: Bool
   let isArming: Bool
   let title: String

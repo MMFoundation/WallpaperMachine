@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A reusable searchable popover that chooses a wallpaper (as cover thumbnails) or, optionally, a
 /// saved playlist. Used by desktop Space tiles, automatic wallpaper rules, day/night playlists and
-/// native lock-screen / screen-saver wallpaper pickers.
+/// native lock-screen / screen-saver wallpaper pickers. With `onAdd`, a click ticks a wallpaper
+/// instead, and a button adds all the ticked ones at once.
 struct WallpaperThumbnailChooser: View {
   /// Optional action in the footer that clears or resets the selection (such as "Leave as it is",
   /// "Same as desktop", or "Same as Desktop 1").
@@ -22,15 +23,18 @@ struct WallpaperThumbnailChooser: View {
   var unavailableNote: String? = nil
   var clearOption: ClearOption? = nil
   var isActionDisabled = false
-  let onSelect: (WallpaperAutomationTarget) -> Void
+  var onSelect: (WallpaperAutomationTarget) -> Void = { _ in }
+  /// Takes the ids of the ticked wallpapers, in the order they were ticked.
+  var onAdd: (([String]) -> Void)? = nil
   let onDismiss: () -> Void
 
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
   @State private var query = ""
+  @State private var ticked: [String] = []
   @FocusState private var searchFocused: Bool
 
-  private static let columns = [GridItem(.adaptive(minimum: 124, maximum: 160), spacing: 10)]
+  private static let columns = [GridItem(.adaptive(minimum: 124, maximum: 160), spacing: 14)]
 
   var body: some View {
     let filteredWallpapers = Self.filter(wallpapers, query: query)
@@ -56,7 +60,7 @@ struct WallpaperThumbnailChooser: View {
               .frame(maxWidth: .infinity, minHeight: 80)
           }
           if !filteredWallpapers.isEmpty {
-            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 14) {
               ForEach(filteredWallpapers) { choice in
                 wallpaperButton(choice)
               }
@@ -71,7 +75,8 @@ struct WallpaperThumbnailChooser: View {
             }
           }
         }
-        .padding(.vertical, 2)
+        // Room for the ring around a chosen tile, which the scroll view would cut off.
+        .padding(6)
       }
       HStack {
         if let clearOption {
@@ -91,6 +96,18 @@ struct WallpaperThumbnailChooser: View {
         Button("Cancel", role: .cancel, action: onDismiss)
           .buttonStyle(.panelSecondary)
           .keyboardShortcut(.cancelAction)
+        if let onAdd {
+          Button {
+            onAdd(ticked)
+            onDismiss()
+          } label: {
+            Text(verbatim: Self.addTitle(count: ticked.count))
+          }
+          .buttonStyle(.panelPrimary)
+          .keyboardShortcut(.defaultAction)
+          .disabled(isActionDisabled || ticked.isEmpty)
+          .accessibilityIdentifier("wallpaper-chooser-add")
+        }
       }
     }
     .padding(14)
@@ -100,16 +117,32 @@ struct WallpaperThumbnailChooser: View {
 
   private func wallpaperButton(_ choice: AutomationTargets.Choice) -> some View {
     let row = controller.libraryRow(id: choice.target.id)
-    let isChosen = selected == choice.target
+    let isTicked = ticked.contains(choice.target.id)
+    let isChosen = isTicked || selected == choice.target
     return Button {
-      onSelect(choice.target)
-      onDismiss()
+      if onAdd == nil {
+        onSelect(choice.target)
+        onDismiss()
+      } else if isTicked {
+        ticked.removeAll { $0 == choice.target.id }
+      } else {
+        ticked.append(choice.target.id)
+      }
     } label: {
       WallpaperTile(
         title: choice.title, subtitle: row?.kind.label, kind: row?.kind.label ?? "",
         isSelected: isChosen
       ) {
         PanelImage(source: row?.coverSource, pointSize: 160)
+      }
+      .emphasis(isTicked ? .checked : isChosen ? .selected : .none)
+      .topLeadingBadge {
+        if onAdd != nil {
+          // Only the mark: the whole tile is the button.
+          TileCheck(isOn: isTicked, isArming: false, title: choice.title) {}
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
       }
     }
     .buttonStyle(.plain)
@@ -142,6 +175,14 @@ struct WallpaperThumbnailChooser: View {
     .disabled(isActionDisabled)
     .accessibilityLabel(Text(verbatim: choice.title))
     .accessibilityAddTraits(isChosen ? .isSelected : [])
+  }
+
+  static func addTitle(count: Int) -> String {
+    switch count {
+    case 0: L("Add")
+    case 1: L("Add 1 wallpaper")
+    default: L("Add \(count) wallpapers")
+    }
   }
 
   /// Filters choices so every whitespace-separated word of `query` matches `choice.title`.
