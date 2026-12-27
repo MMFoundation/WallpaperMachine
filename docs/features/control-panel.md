@@ -654,10 +654,13 @@ page's own title and the menu bar panel's small capitals are other roles and kee
 The Installed, Steam Workshop and pixiv inspectors share one set of plain buttons and links. A
 plain button (**Revert**, a preset's **Apply**, **Cancel**, **Choose…**, pixiv's **Pause
 download**) sets the same type at the
-same size as the accent button beside it, on a translucent fill with a hairline that reads on a
+same size as the accent button beside it, on a translucent fill that reads on a
 card in either appearance; a link is in the accent colour and underlines under the pointer. An
 action that removes something (**Move to Trash**, a preset's **Delete…** and **Delete**,
-**Remove from display**) is drawn in red. Across the panel, a control that cannot be used is
+**Remove from display**) is drawn in red. Like the system's push buttons, buttons with words use
+regular-weight type, stay still under the pointer, gain an outline with macOS **Increase
+Contrast**, and have fully rounded ends at their largest size (28 points), as full-width segmented
+controls and the inspector's favorite and **More actions** buttons do. Across the panel, a control that cannot be used is
 faded by the same amount. A link on its own in an inspector card (**Center**, **Check again**,
 **Delete…**) is set in the card's label type and answers clicks over at least 20 points of
 height; the links under an inspector's notes (**Show in downloads**, **View on Steam Workshop**, **View on pixiv**, **Not

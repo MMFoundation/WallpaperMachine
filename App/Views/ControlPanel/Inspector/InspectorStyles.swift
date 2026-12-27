@@ -4,7 +4,8 @@ import SwiftUI
 // (`.panelPrimary`, `.panelSecondary`, `.panelLink`): icon buttons, notices and the collapsible
 // section. All follow `\.panelTheme`, dim when disabled, and show a hover and a pressed state.
 
-/// A square glyph button beside the main action: favorite, the more menu, Restore default.
+/// A glyph button: favorite and the more menu, round beside the round-ended main action, and the
+/// smaller Restore default of a row.
 struct InspectorIconButtonStyle: ButtonStyle {
   /// The glyph's colour when it is switched on (a favorite's heart).
   var activeTint: Color?
@@ -25,13 +26,14 @@ struct InspectorIconButtonStyle: ButtonStyle {
     @State private var isHovering = false
 
     var body: some View {
+      let shape = RoundedRectangle(cornerRadius: side < 28 ? 7 : side / 2, style: .continuous)
       configuration.label
         .font(.panel(.proportional(to: side, ratio: 0.5, weight: .medium)))
         .foregroundStyle(isActive ? (activeTint ?? theme.accent.accent.color) : theme.surface.text.color)
         .frame(width: side, height: side)
-        .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(fill, in: shape)
         .panelDisabledOpacity(isEnabled)
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(shape)
         .onHover { isHovering = $0 }
     }
 
@@ -47,8 +49,8 @@ struct InspectorIconButtonStyle: ButtonStyle {
 ///
 /// Both looks come from the one body the panel's buttons share (`PanelButtonBody`), so the look
 /// flips under the same view. Two buttons, or two style bodies chosen by an if/else, would give
-/// the button a new identity the moment an edit is staged or applied, and its keyboard focus,
-/// VoiceOver focus and hover would reset under the person using it.
+/// the button a new identity the moment an edit is staged or applied, and its keyboard and
+/// VoiceOver focus would reset under the person using it.
 struct InspectorActionButtonStyle: ButtonStyle {
   var isPrimary: Bool
   var size: PrimaryButtonStyle.Size = .regular

@@ -50,6 +50,22 @@ final class PanelButtonStyleTests: XCTestCase {
     XCTAssertEqual(plain.height, accent.height, accuracy: 0.5)
   }
 
+  /// With Increase Contrast a button is told from what is around it by its outline, which therefore
+  /// has at least the 3:1 a control's edge needs on every surface a button sits on.
+  func testTheIncreaseContrastOutlineReadsOnEverySurface() {
+    for appearance in [PanelAppearance.light, .dark] {
+      for tone in [AppThemePreferences.Tone.neutral, .warm, .cool] {
+        var preferences = AppThemePreferences()
+        preferences.tone = tone
+        let theme = PanelTheme(preferences: preferences, appearance: appearance)
+        for surface in [theme.surface.background, theme.surface.surface, theme.surface.card] {
+          XCTAssertGreaterThanOrEqual(
+            PanelButtonBody.outline(in: theme).contrast(with: surface), 3, "\(tone) \(appearance)")
+        }
+      }
+    }
+  }
+
   /// A link on its own in an inspector card (Center, Delete…) is set in the card's label type,
   /// whatever type is around it, and answers clicks over the card link's height however short its
   /// words; a link in a notice or a column of links keeps the line it is set on.

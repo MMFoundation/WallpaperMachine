@@ -64,11 +64,11 @@ struct PanelFont: Equatable, Sendable {
   static let headline = PanelFont(15, .semibold)
   /// The heading of a group of rows: a Settings group, the Workshop comments.
   static let sectionHeader = PanelFont(13, .semibold)
-  /// Running text and row labels.
+  /// Running text, row labels and the words of a regular or compact button.
   static let body = PanelFont(13)
-  /// The words of a regular or compact button.
+  /// A tab's name, the title over the filters.
   static let control = PanelFont(13, .medium)
-  /// The words of a small button and of a chip.
+  /// The words of a chip and other small controls.
   static let controlSmall = PanelFont(11, .medium)
   /// A capsule in a toolbar, a link-style action, the title of a check.
   static let label = PanelFont(12.5, .medium)
@@ -78,7 +78,7 @@ struct PanelFont: Equatable, Sendable {
   static let calloutStrong = PanelFont(12, .semibold)
   /// A muted explanation under a control (`InspectorNote`).
   static let footnote = PanelFont(11.5)
-  /// The smallest running text: a tile's kind, a date.
+  /// The smallest running text: a tile's kind, a date; the words of a small button.
   static let caption = PanelFont(11)
   /// The words in a capsule badge.
   static let badge = PanelFont(11, .semibold)

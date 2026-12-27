@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// `.borderedProminent` always draws a white label, which cannot be read on a yellow, white or
 /// grey accent. This style paints `AccentPalette.primary` and the label colour that was fitted to
-/// it, and uses the palette's hover and pressed fills.
+/// it, and uses the palette's pressed fill.
 struct PrimaryButtonStyle: ButtonStyle {
   enum Size {
     case regular
@@ -21,9 +21,16 @@ struct PrimaryButtonStyle: ButtonStyle {
       }
     }
 
-    var font: PanelFont { self == .small ? .controlSmall : .control }
+    var font: PanelFont { self == .small ? .caption : .body }
     var horizontalPadding: CGFloat { self == .small ? 9 : 14 }
-    var cornerRadius: CGFloat { self == .small ? 5 : 7 }
+    /// Fully rounded at the regular size, as macOS draws its large buttons.
+    var cornerRadius: CGFloat {
+      switch self {
+      case .regular: height / 2
+      case .compact: 7
+      case .small: 5
+      }
+    }
   }
 
   var size: Size = .regular
@@ -35,20 +42,21 @@ struct PrimaryButtonStyle: ButtonStyle {
   }
 }
 
-/// What a panel button is drawn as: the accent fill of the main action, or the quiet fill and
-/// hairline of the button beside it.
+/// What a panel button is drawn as: the accent fill of the main action, or the quiet fill of the
+/// button beside it.
 enum PanelButtonLook: Equatable {
   /// The accent fill: `.panelPrimary`.
   case accent
-  /// The translucent neutral fill and hairline: `.panelSecondary`.
+  /// The translucent neutral fill: `.panelSecondary`.
   case quiet
 }
 
 /// The body every panel button with words is drawn by: `PrimaryButtonStyle`,
 /// `DiscoverSecondaryButtonStyle` and the inspector's `InspectorActionButtonStyle`, so the main
 /// action and the button beside it share their type, padding, corners and height
-/// (`PrimaryButtonStyle.Size`), and a button whose look changes keeps the same view and its
-/// hover. A `.destructive` role draws a secondary button's words in the danger colour.
+/// (`PrimaryButtonStyle.Size`), and a button whose look changes keeps the same view. Like the
+/// system's push buttons it does not change under the pointer, and has an outline only with
+/// Increase Contrast. A `.destructive` role draws a secondary button's words in the danger colour.
 struct PanelButtonBody: View {
   let configuration: ButtonStyleConfiguration
   let look: PanelButtonLook
@@ -57,10 +65,11 @@ struct PanelButtonBody: View {
 
   @Environment(\.panelTheme) private var theme
   @Environment(\.isEnabled) private var isEnabled
-  @State private var isHovering = false
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+    // Circular: at half the height a continuous corner leaves stray lines at the ends of an outline.
+    let shape = RoundedRectangle(cornerRadius: size.cornerRadius, style: .circular)
     configuration.label
       .font(.panel(size.font))
       .foregroundStyle(foreground)
@@ -68,11 +77,15 @@ struct PanelButtonBody: View {
       .padding(.horizontal, size.horizontalPadding)
       .frame(maxWidth: expands ? .infinity : nil, minHeight: size.height)
       .background(fill, in: shape)
-      .overlay { shape.strokeBorder(stroke, lineWidth: 0.5) }
+      .overlay {
+        if contrast == .increased { shape.strokeBorder(Self.outline(in: theme).color, lineWidth: 1) }
+      }
       .panelDisabledOpacity(isEnabled)
       .contentShape(shape)
-      .onHover { isHovering = $0 }
   }
+
+  /// The outline Increase Contrast adds, in the text colour so it reads on every surface.
+  static func outline(in theme: PanelTheme) -> PanelColor { theme.surface.text }
 
   private var foreground: Color {
     Self.foreground(look: look, role: configuration.role, in: theme).color
@@ -89,22 +102,16 @@ struct PanelButtonBody: View {
     }
   }
 
-  /// The accent and its hover and pressed fills, or the translucent neutral ones, which read on a
-  /// card, a bar and the window alike.
+  /// The accent and its pressed fill, or the translucent neutral ones, which read on a card, a bar
+  /// and the window alike.
   private var fill: Color {
-    let hovered = isHovering && isEnabled
     switch look {
     case .accent:
-      let accent = theme.accent
-      if configuration.isPressed { return accent.primaryActive.color }
-      return hovered ? accent.primaryHover.color : accent.primary.color
+      (configuration.isPressed ? theme.accent.primaryActive : theme.accent.primary).color
     case .quiet:
-      if configuration.isPressed { return theme.surface.pressed.color }
-      return hovered ? theme.surface.selected.color : theme.surface.hover.color
+      (configuration.isPressed ? theme.surface.pressed : theme.surface.hover).color
     }
   }
-
-  private var stroke: Color { look == .quiet ? theme.surface.line.color : .clear }
 }
 
 /// A quiet capsule button for the bars above a page: Filter, Sort, Select, and the pills that

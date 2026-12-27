@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The quiet counterpart of `PrimaryButtonStyle`: a translucent neutral fill with a hairline, for
+/// The quiet counterpart of `PrimaryButtonStyle`: a translucent neutral fill, for
 /// the button beside the main one (Cancel, Revert, Pause, View on Steam Workshop).
 ///
 /// `.bordered` draws a near-white button that disappears on a white surface; this one takes the
-/// panel's own hover, selected and pressed fills, so it reads on a card, a bar and the window in
+/// panel's own translucent fills, so it reads on a card, a bar and the window in
 /// every tone and appearance. It is drawn by the primary button's body (`PanelButtonBody`), so it
 /// sets the same type at the same size as the main button beside it, and may expand to the width
 /// it is offered, as the inspector's buttons do. A button whose role is `.destructive` (Move to

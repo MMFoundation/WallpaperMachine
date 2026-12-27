@@ -7,6 +7,9 @@ import SwiftUI
 /// as the current state yet never be pressable (Quality's Custom), and so its colours follow the
 /// panel's palettes. `selection` may be nil or a value with no segment, which selects nothing.
 ///
+/// At full width its ends are fully rounded, as macOS draws a large segmented control; beside a
+/// row's title it keeps the small corners of the controls around it.
+///
 /// Every segment uses the same type size, whatever room it has: a label that does not fit is cut
 /// short rather than drawn smaller than its neighbours.
 struct SettingsSegmentedControl<Value: Hashable>: View {
@@ -48,7 +51,7 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
     }
     .fixedSize(horizontal: !fillsWidth, vertical: false)
     .padding(2)
-    .background(theme.surface.hover.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    .background(theme.surface.hover.color, in: RoundedRectangle(cornerRadius: fillsWidth ? 14 : 8, style: .continuous))
     .panelDisabledOpacity(isEnabled)
     .accessibilityElement(children: .contain)
   }
@@ -91,7 +94,7 @@ private struct SegmentButton: View {
   }
 
   private var label: some View {
-    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: fillsWidth ? 12 : 6, style: .continuous)
     // Sized by the title's semibold form, which the selected segment uses, so choosing a segment
     // never moves its neighbours.
     return Text(verbatim: title)
