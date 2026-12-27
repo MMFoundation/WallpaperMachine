@@ -207,11 +207,17 @@ extension PanelController {
   /// Now Playing's Play: a day and night playlist the display last played, which has no source to rotate
   /// through, or else `playPlaylist`.
   func startPlaylist(_ source: PlaylistSourceChoice, order: PlaylistOrder, display: String) async throws {
-    if let plan = linkedPlan(of: display), playlists.plan(id: plan)?.playlist.mode == .dayNight {
+    if let plan = linkedDayNightPlan(of: display) {
       try await applyPlaylistPlan(plan, display: display)
     } else {
       try await playPlaylist(source, order: order, display: display)
     }
+  }
+
+  /// Whether `startPlaylist` has something to start. A day and night playlist needs no wallpaper to rotate through.
+  func canStartPlaylist(_ source: PlaylistSourceChoice, display: String) -> Bool {
+    _ = revisions.playlists
+    return linkedDayNightPlan(of: display) != nil || canPlay(source)
   }
 
   /// Whether Installed's `source` (All wallpapers, Favorites or a collection; a display's own list
@@ -301,6 +307,10 @@ extension PanelController {
   /// The saved playlist `display` plays, or last played when it is stopped.
   private func linkedPlan(of display: String) -> String? {
     playlists.playlist(for: display).planID.flatMap { playlists.plan(id: $0)?.id }
+  }
+
+  private func linkedDayNightPlan(of display: String) -> String? {
+    linkedPlan(of: display).flatMap { playlists.plan(id: $0)?.playlist.mode == .dayNight ? $0 : nil }
   }
 
   private func changePlan(_ id: String, _ change: (inout DisplayPlaylist) throws -> Void) throws {

@@ -488,6 +488,22 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertFalse(controller.isPlaying(id, on: "primary"))
   }
 
+  func testADayAndNightPlaylistCanStartWithNothingToRotateThrough() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let id = try await controller.createPlaylist()
+    try await controller.editPlaylist(id, by: .mode(.dayNight))
+    try await controller.editPlaylist(id, by: .dayWallpaper("a"))
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    for wallpaper in ["a", "b"] { panel.metadata.setExcludedFromRotation(true, for: wallpaper) }
+    XCTAssertFalse(controller.canPlay(.all))
+    XCTAssertTrue(controller.canStartPlaylist(.all, display: "primary"))
+    try await controller.editPlaylist(id, by: .mode(.rotate))
+    XCTAssertFalse(controller.canStartPlaylist(.all, display: "primary"))
+  }
+
   func testPlayChangesTheWallpaperOfAPlaylistThatWaitsForTheUnlock() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

@@ -140,7 +140,7 @@ struct NowPlayingPlaylistDetails: View {
     let startSource = Self.startSource(for: state, controller: controller)
     let canStart =
       !isDisabled && !controller.isBusy(PanelActionCoordinator.key("playlistPlay"))
-      && controller.canPlay(startSource)
+      && controller.canStartPlaylist(startSource, display: display)
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
         Text("Playlist")

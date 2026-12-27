@@ -477,7 +477,7 @@ private struct PlaylistWallpapers: View {
   private var isOrdered: Bool { plan.playlist.order == .sequential }
 
   var body: some View {
-    VStack(spacing: 0) {
+    LazyVStack(spacing: 0) {
       ForEach(rows) { row in
         if isOrdered {
           wallpaper(row).draggable(
