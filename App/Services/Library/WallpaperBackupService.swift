@@ -315,6 +315,8 @@ struct WallpaperBackupService: Sendable {
                 try beforePublish?("Preferences")
                 for (key, data) in nextPreferences.values { defaults.set(try WallpaperBackupPreferences.decode(data), forKey: key) }
                 for key in removedKeys { defaults.removeObject(forKey: key) }
+                // An older backup brings lists that displays kept for themselves.
+                defaults.removeObject(forKey: PlaylistStore.adoptedKey)
                 guard defaults.synchronize() else {
                     throw WallpaperBackupFailure(message: String(localized: "Restored preferences could not be saved. The previous state has been retained."))
                 }

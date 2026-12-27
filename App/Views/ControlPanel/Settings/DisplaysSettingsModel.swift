@@ -369,7 +369,7 @@ final class DisplaysSettingsModel {
     planDeleteArmed = nil
   }
 
-  // MARK: How often
+  // MARK: Change wallpaper
 
   /// The Custom interval's draft, by display.
   private(set) var intervalDrafts: [String: DisplaysIntervalDraft] = [:]
@@ -392,7 +392,7 @@ final class DisplaysSettingsModel {
     intervalDrafts[display] = draft
   }
 
-  /// Chooses an entry of the How often menu. Custom sends nothing: it shows the minutes field.
+  /// Chooses an entry of the Change wallpaper menu. Custom sends nothing: it shows the minutes field.
   func chooseInterval(_ option: DisplaysIntervalOption, display: String) async throws {
     switch option {
     case .custom:

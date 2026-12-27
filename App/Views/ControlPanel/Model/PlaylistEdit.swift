@@ -25,7 +25,7 @@ enum PlaylistEdit: Equatable, Sendable {
   case nightStart(ClockMinute)
 }
 
-/// What the How often menu can choose: a time, a number of minutes, the unlock or the end of a video.
+/// What the Change wallpaper menu can choose: a time, a number of minutes, the unlock or the end of a video.
 enum IntervalChoice: Hashable, Sendable {
   /// One of `presets`, the times the menu lists.
   case preset(Int)
@@ -161,7 +161,7 @@ enum PlaylistSourceChoice: Hashable, Sendable {
   }
 }
 
-/// Formatting and offered values for the "Skip recently used" menu.
+/// Formatting and offered values for the "Skip recently shown" menu.
 enum SkipRecentChoice {
   static let presets = DisplayPlaylist.skipRecentDayChoices
 
@@ -243,6 +243,15 @@ enum PlaylistOrdering {
     guard let index = moved.firstIndex(of: target) else { return ids }
     moved.insert(id, at: index + (after ? 1 : 0))
     return moved
+  }
+
+  /// The order after `id` is dropped in the gap above row `gap` of `rows`, the wallpapers of `ids` on
+  /// show; the gap after the last row is `rows.count`.
+  static func dropped(_ id: String, inGap gap: Int, of rows: [String], in ids: [String]) -> [String] {
+    guard ids.contains(id), let last = rows.last else { return ids }
+    return gap < rows.count
+      ? reordered(ids, moving: id, relativeTo: rows[max(0, gap)], after: false)
+      : reordered(ids, moving: id, relativeTo: last, after: true)
   }
 
   /// The order after `id` moves one place up (`direction` -1) or down (+1) among the installed

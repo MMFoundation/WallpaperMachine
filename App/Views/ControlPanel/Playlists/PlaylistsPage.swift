@@ -1,0 +1,594 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Playlists page: every playlist along the leading edge, and beside it the one on show with the
+/// displays it plays on, its wallpapers and when it changes. A change here reaches every display that
+/// plays it. Automatic rules stay in Settings › Displays.
+struct PlaylistsPage: View {
+  @Environment(PanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+
+  var body: some View {
+    let shown = controller.playlistsPage.shown
+    // Like Settings, the page asks for no width of its own (`SettingsDetail`).
+    GeometryReader { proxy in
+      HStack(spacing: 0) {
+        PlaylistsList(shownID: shown?.id)
+        Rectangle().fill(theme.surface.line.color).frame(width: 0.5)
+        Group {
+          if let shown {
+            PlaylistEditor(plan: shown).id(shown.id)
+          } else {
+            PanelEmptyState(
+              "No playlists yet", systemImage: "list.bullet",
+              description: "Make a playlist to change wallpapers on their own, on any display.")
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .frame(width: proxy.size.width, height: proxy.size.height)
+    }
+    .background(theme.surface.background.color)
+  }
+}
+
+/// The playlists, each with the displays it plays on.
+private struct PlaylistsList: View {
+  let shownID: String?
+
+  @Environment(PanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+
+  var body: some View {
+    let model = controller.playlistsPage
+    let displays = controller.targetDisplays
+    VStack(alignment: .leading, spacing: 0) {
+      List(selection: Binding(get: { shownID }, set: { if let id = $0 { model.show(id) } })) {
+        ForEach(controller.playlistPlanRows) { plan in
+          let playing = displays.filter { controller.isPlaying(plan.id, on: $0.id) }
+            .map { $0.shortLabel(among: displays) }.formatted(.list(type: .and).locale(PanelLocale.shared.locale))
+          VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: plan.name).lineLimit(1)
+            if !playing.isEmpty {
+              Label { Text(verbatim: playing) } icon: { Image(systemName: "display") }
+                .font(.panel(.caption))
+                .foregroundStyle(theme.surface.muted.color)
+                .lineLimit(1)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+          .contextMenu { PlaylistCommands(id: plan.id) }
+          // The same commands for VoiceOver, which does not open a context menu.
+          .accessibilityElement(children: .combine)
+          .accessibilityAction(named: Text("Rename…")) { model.beginRename(plan.id) }
+          .accessibilityAction(named: Text("Delete…")) { model.requestDelete(plan.id) }
+          .accessibilityIdentifier("playlist-\(plan.id)")
+          .tag(plan.id)
+        }
+      }
+      .listStyle(.sidebar)
+      .scrollContentBackground(.hidden)
+      .accessibilityLabel(Text("Playlists"))
+      Button {
+        model.create()
+      } label: {
+        Label("New playlist…", systemImage: "plus")
+      }
+      .buttonStyle(.panelSecondary)
+      .disabled(controller.isBusy(PanelActionCoordinator.key("playlistCreate")))
+      .padding(12)
+      .accessibilityIdentifier("playlist-new")
+    }
+    .frame(width: SettingsSectionList.width)
+  }
+}
+
+/// What can be done to a playlist, in its right-click menu and beside its title.
+private struct PlaylistCommands: View {
+  let id: String
+
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    Button("Rename…") { controller.playlistsPage.beginRename(id) }
+    Button("Delete…", role: .destructive) { controller.playlistsPage.requestDelete(id) }
+  }
+}
+
+private struct PlaylistEditor: View {
+  let plan: PlaylistPlanRow
+
+  @Environment(PanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+  @FocusState private var nameFocused: Bool
+
+  var body: some View {
+    let playlist = plan.playlist
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        header
+        PanelCard { type(playlist) }
+        section("Displays") { displays }
+        if playlist.mode == .dayNight {
+          PanelCard {
+            PlaylistDayNightRows(target: target, playlist: playlist, off: false, forced: true)
+          }
+        } else {
+          section("Wallpapers") { contents(playlist) }
+          section("Schedule") { timing(playlist) }
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: 720, alignment: .leading)
+      .frame(maxWidth: .infinity)
+      // A click beside the controls ends the renaming, which saves the name.
+      .background { Color.clear.contentShape(Rectangle()).onTapGesture { nameFocused = false } }
+    }
+    .onDisappear { controller.playlistsPage.commitName(of: plan.id) }
+  }
+
+  private var target: PlaylistEditTarget {
+    PlaylistEditTarget(id: plan.id, title: plan.name) { [controller, id = plan.id] edit in
+      try await controller.editPlaylist(id, by: edit)
+    }
+  }
+
+  // MARK: Name
+
+  private var header: some View {
+    let model = controller.playlistsPage
+    return HStack(spacing: 8) {
+      if model.renamingID == plan.id {
+        TextField(L("Playlist name"), text: Binding(get: { model.nameDraft }, set: { model.nameDraft = $0 }))
+          .textFieldStyle(.roundedBorder)
+          .font(.panel(.pageTitle))
+          .focused($nameFocused)
+          .onAppear { nameFocused = true }
+          .onSubmit { model.commitName(of: plan.id) }
+          .onChange(of: nameFocused) { _, focused in if !focused { model.commitName(of: plan.id) } }
+          .onExitCommand { model.cancelRename() }
+          .accessibilityIdentifier("playlist-name")
+      } else {
+        Text(verbatim: plan.name)
+          .font(.panel(.pageTitle))
+          .lineLimit(1)
+          .accessibilityAddTraits(.isHeader)
+          .accessibilityIdentifier("playlist-title")
+        Spacer(minLength: 8)
+        Menu {
+          PlaylistCommands(id: plan.id)
+        } label: {
+          Image(systemName: "ellipsis")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(InspectorIconButtonStyle())
+        .fixedSize()
+        .help(L("More actions"))
+        .accessibilityLabel(L("More actions"))
+        .accessibilityIdentifier("playlist-more")
+      }
+    }
+  }
+
+  // MARK: Type
+
+  private func type(_ playlist: DisplayPlaylist) -> some View {
+    let rotates = playlist.mode != .dayNight
+    return PlaylistRow(
+      title: L("Type"),
+      note: rotates ? L("Moves through a set of wallpapers.") : L("Shows one wallpaper by day and another by night.")
+    ) {
+      DisplaysTitleMenu(
+        selection: choice(playlist.mode, "mode") { .mode($0) },
+        title: rotates ? L("Wallpaper rotation") : L("Day and night")
+      ) {
+        Text("Wallpaper rotation").tag(PlaylistMode.rotate)
+        Text("Day and night").tag(PlaylistMode.dayNight)
+      }
+      .accessibilityLabel(Text("Type"))
+      .accessibilityIdentifier("playlist-type")
+    }
+  }
+
+  // MARK: Displays
+
+  @ViewBuilder private var displays: some View {
+    let all = controller.targetDisplays
+    ForEach(all) { display in
+      let plays = controller.isPlaying(plan.id, on: display.id)
+      let key = PanelActionCoordinator.key("playlistPlay", id: display.id)
+      let name = display.shortLabel(among: all)
+      PlaylistRow(title: name, note: plays ? nil : playing(on: display.id)) {
+        Toggle(
+          noLabel,
+          isOn: Binding(
+            get: { plays },
+            set: { play in
+              controller.launch(key) {
+                if play {
+                  try await controller.applyPlaylistPlan(plan.id, display: display.id)
+                } else {
+                  try await controller.editPlaylist(.mode(.off), display: display.id)
+                }
+              }
+            })
+        )
+        .toggleStyle(.switch)
+        .labelsHidden()
+        .disabled(!display.isSelectable || controller.isStoreBusy || controller.isBusy(key))
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityIdentifier("playlist-display-\(display.id)")
+      }
+    }
+  }
+
+  /// What the display plays instead, which turning this playlist on replaces.
+  private func playing(on display: String) -> String? {
+    let state = controller.playlistState(for: display)
+    guard state.playlist.mode != .off else { return nil }
+    if let other = controller.playlistPlanRows.first(where: { $0.id == state.playlist.planID }) { return other.name }
+    return state.playlist.mode == .dayNight ? L("Day and night") : state.sourceTitle(collections: controller.collectionRows)
+  }
+
+  // MARK: Contents
+
+  @ViewBuilder private func contents(_ playlist: DisplayPlaylist) -> some View {
+    let collections = controller.collectionRows
+    let source = PlaylistSourceChoice.current(for: playlist) { id in collections.contains { $0.id == id } }
+    PlaylistRow(title: L("Source")) {
+      DisplaysTitleMenu(
+        selection: Binding(
+          get: { source },
+          set: { if let edit = $0.edit { send(edit, "source") } }),
+        title: title(of: source, in: collections)
+      ) {
+        Text("Chosen wallpapers").tag(PlaylistSourceChoice.list)
+        Text("All wallpapers").tag(PlaylistSourceChoice.all)
+        Text("Favorites").tag(PlaylistSourceChoice.favorites)
+        Text("Smart playlist").tag(PlaylistSourceChoice.smart)
+        if !collections.isEmpty {
+          Section("Collections") {
+            ForEach(collections) { Text(verbatim: $0.name).tag(PlaylistSourceChoice.collection(id: $0.id)) }
+          }
+        }
+        if source == .missingCollection {
+          Text("A collection that no longer exists").tag(PlaylistSourceChoice.missingCollection)
+        }
+      }
+      .accessibilityLabel(Text("Source"))
+    }
+    if source == .smart {
+      PlaylistSmartRows(target: target, query: playlist.effectiveSmartQuery, off: false, forced: true)
+      PlaylistRow(title: matches(playlist)) { EmptyView() }
+    }
+    PlaylistRow(title: L("Order")) {
+      DisplaysTitleMenu(
+        selection: choice(playlist.order, "order") { .order($0) },
+        title: playlist.order == .shuffle ? L("Shuffle") : L("In order"), width: 140
+      ) {
+        Text("In order").tag(PlaylistOrder.sequential)
+        Text("Shuffle").tag(PlaylistOrder.shuffle)
+      }
+      .accessibilityLabel(Text("Order"))
+    }
+    if playlist.order == .shuffle {
+      toggle(L("Prefer higher-rated wallpapers"), playlist.preferHigherRated, "rated") { .preferHigherRated($0) }
+    }
+    if source == .list { chosen(playlist) }
+  }
+
+  private func title(of source: PlaylistSourceChoice, in collections: [CollectionRow]) -> String {
+    switch source {
+    case .list: L("Chosen wallpapers")
+    case .all: L("All wallpapers")
+    case .favorites: L("Favorites")
+    case .smart: L("Smart playlist")
+    case .collection(let id): collections.first { $0.id == id }?.name ?? L("A collection that no longer exists")
+    case .missingCollection: L("A collection that no longer exists")
+    }
+  }
+
+  private func matches(_ playlist: DisplayPlaylist) -> String {
+    switch controller.smartCandidateCount(for: playlist) {
+    case 0: L("No installed wallpapers match these rules.")
+    case 1: L("Matches 1 wallpaper.")
+    case let count: L("Matches \(count) wallpapers.")
+    }
+  }
+
+  /// The chosen wallpapers the library still has, in playing order.
+  @ViewBuilder private func chosen(_ playlist: DisplayPlaylist) -> some View {
+    let ids = playlist.wallpaperIDs
+    let rows = ids.compactMap { controller.libraryRow(id: $0) }
+    if rows.isEmpty {
+      PlaylistRow(
+        title: L("No wallpapers yet"),
+        note: L("In Library, right-click a wallpaper or select several, then choose Add to playlist.")
+      ) {
+        Button("Open Library") { controller.shell.open(.wallpaper) }.buttonStyle(.panelSecondary(size: .small))
+      }
+    }
+    if !rows.isEmpty { PlaylistWallpapers(plan: plan, rows: rows) }
+  }
+
+  // MARK: Timing
+
+  @ViewBuilder private func timing(_ playlist: DisplayPlaylist) -> some View {
+    let interval = IntervalChoice.current(for: playlist)
+    PlaylistRow(title: L("Change wallpaper")) {
+      // shortcut: a custom number of minutes is shown but typed in Settings › Displays; add the field
+      // here when the playlist rows leave Settings.
+      DisplaysTitleMenu(
+        selection: choice(interval, "interval") { .interval($0) }, title: interval.title, width: 220
+      ) {
+        ForEach(IntervalChoice.presets, id: \.self) {
+          Text(verbatim: IntervalChoice.title(minutes: $0)).tag(IntervalChoice.preset($0))
+        }
+        Text("Each time a video finishes").tag(IntervalChoice.clipEnd)
+        Text("Each time the Mac is unlocked").tag(IntervalChoice.unlock)
+        if case .custom = interval { Text(verbatim: interval.title).tag(interval) }
+      }
+      .accessibilityLabel(Text("Change wallpaper"))
+    }
+    if playlist.trigger == .interval {
+      toggle(
+        L("Play videos to the end"),
+        note: L("If a video is playing when it’s time to change, the wallpaper changes when the video ends, or after an hour at most."),
+        playlist.waitsForClipEnd, "clipEnd"
+      ) { .waitsForClipEnd($0) }
+    }
+    PlaylistRow(
+      title: L("Skip recently shown"),
+      note: L("Leaves out wallpapers shown within this period. If all of them were shown recently, any can play.")
+    ) {
+      DisplaysTitleMenu(
+        selection: choice(playlist.skipRecentDays, "skipRecent") { .skipRecentDays($0) },
+        title: SkipRecentChoice.title(days: playlist.skipRecentDays), width: 140
+      ) {
+        ForEach(SkipRecentChoice.presets, id: \.self) { Text(verbatim: SkipRecentChoice.title(days: $0)).tag($0) }
+      }
+      .accessibilityLabel(Text("Skip recently shown"))
+    }
+  }
+
+  // MARK: Parts
+
+  private func section(_ title: LocalizedStringKey, @ViewBuilder rows: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title).font(.panel(.sectionHeader)).accessibilityAddTraits(.isHeader)
+      PanelCard(content: rows)
+    }
+  }
+
+  private func toggle(
+    _ title: String, note: String? = nil, _ isOn: Bool, _ detail: String, edit: @escaping (Bool) -> PlaylistEdit
+  ) -> some View {
+    PlaylistRow(title: title, note: note) {
+      Toggle(noLabel, isOn: choice(isOn, detail, edit: edit))
+        .toggleStyle(.switch).labelsHidden().accessibilityLabel(Text(verbatim: title))
+    }
+  }
+
+  private func choice<Value: Equatable>(
+    _ current: Value, _ detail: String, edit: @escaping (Value) -> PlaylistEdit
+  ) -> Binding<Value> {
+    Binding(get: { current }, set: { if $0 != current { send(edit($0), detail) } })
+  }
+
+  private func send(_ edit: PlaylistEdit, _ detail: String) {
+    let target = target
+    controller.launch(PanelActionCoordinator.key("playlistSetting", id: plan.id, detail: detail)) {
+      try await target.edit(edit)
+    }
+  }
+}
+
+/// The chosen wallpapers the library still has. In order, a row is dragged to another place, by its
+/// handle or anywhere else on it; the right-click menu moves it by a place. Shuffled, the order says
+/// nothing, so there is no handle. Delete takes the selected one out.
+private struct PlaylistWallpapers: View {
+  static let rowHeight: CGFloat = 44
+
+  let plan: PlaylistPlanRow
+  let rows: [LibraryRow]
+
+  @Environment(PanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+  @FocusState private var isFocused: Bool
+  @State private var selectedID: String?
+  /// Where a dragged row would land: above the row of this number, or after the last one.
+  @State private var gap: Int?
+
+  private var isOrdered: Bool { plan.playlist.order == .sequential }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(rows) { row in
+        if isOrdered {
+          wallpaper(row).draggable(
+            PlaylistDrag(plan: plan.id, id: row.id, expected: plan.playlist.wallpaperIDs)
+          ) {
+            face(row).padding(.horizontal, 12).frame(width: 260, height: Self.rowHeight, alignment: .leading)
+          }
+        } else {
+          wallpaper(row)
+        }
+      }
+    }
+    .overlay(alignment: .top) {
+      if let gap {
+        Capsule().fill(theme.accent.accent.color).frame(height: 2).padding(.horizontal, 8)
+          .offset(y: CGFloat(gap) * Self.rowHeight - 1)
+          .allowsHitTesting(false)
+      }
+    }
+    .onDrop(of: isOrdered ? [.data] : [], delegate: PlaylistDrop(count: rows.count, gap: $gap, move: move))
+    .focusable()
+    .focused($isFocused)
+    .focusEffectDisabled()
+    .onKeyPress(.upArrow) { select(by: -1) }
+    .onKeyPress(.downArrow) { select(by: 1) }
+    .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+      guard let selectedID, rows.contains(where: { $0.id == selectedID }) else { return .ignored }
+      remove(selectedID)
+      return .handled
+    }
+    .accessibilityElement(children: .contain)
+  }
+
+  private func wallpaper(_ row: LibraryRow) -> some View {
+    let isSelected = isFocused && selectedID == row.id
+    return HStack(spacing: 10) {
+      if isOrdered {
+        Image(systemName: "line.3.horizontal")
+          .font(.panel(.caption))
+          .foregroundStyle(theme.surface.faint.color)
+          .help(L("Drag to reorder"))
+          .accessibilityHidden(true)
+      }
+      face(row).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 12)
+    .frame(height: Self.rowHeight)
+    .background(isSelected ? theme.surface.selected.color : .clear)
+    .contentShape(Rectangle())
+    .onTapGesture {
+      selectedID = row.id
+      isFocused = true
+    }
+    .contextMenu {
+      if isOrdered {
+        Button("Move up") { step(row.id, by: -1) }.disabled(stepped(row.id, by: -1) == nil)
+        Button("Move down") { step(row.id, by: 1) }.disabled(stepped(row.id, by: 1) == nil)
+        Divider()
+      }
+      Button("Remove") { remove(row.id) }
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityActions {
+      if isOrdered {
+        Button("Move up") { step(row.id, by: -1) }
+        Button("Move down") { step(row.id, by: 1) }
+      }
+      Button("Remove") { remove(row.id) }
+    }
+    .accessibilityIdentifier("playlist-wallpaper-\(row.id)")
+  }
+
+  private func face(_ row: LibraryRow) -> some View {
+    HStack(spacing: 10) {
+      PanelImage(source: row.coverSource, pointSize: 56)
+        .frame(width: 56, height: 32)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .accessibilityHidden(true)
+      Text(verbatim: row.title).font(.panel(.body)).lineLimit(1)
+    }
+  }
+
+  private func select(by step: Int) -> KeyPress.Result {
+    let index = rows.firstIndex { $0.id == selectedID }.map { $0 + step } ?? 0
+    guard rows.indices.contains(index) else { return .ignored }
+    selectedID = rows[index].id
+    return .handled
+  }
+
+  private func remove(_ id: String) {
+    if let index = rows.firstIndex(where: { $0.id == id }), selectedID == id {
+      selectedID = (rows.dropFirst(index + 1).first ?? rows.prefix(index).last)?.id
+    }
+    controller.launch(PanelActionCoordinator.key("playlistMember", id: plan.id, detail: id)) {
+      try await controller.removeFromPlaylist(plan.id, wallpapers: [id])
+    }
+  }
+
+  private func stepped(_ id: String, by step: Int) -> [String]? {
+    PlaylistOrdering.moved(id, by: step, in: plan.playlist.wallpaperIDs, installed: Set(rows.map(\.id)))
+  }
+
+  private func step(_ id: String, by step: Int) {
+    if let order = stepped(id, by: step) { reorder(to: order, expected: plan.playlist.wallpaperIDs) }
+  }
+
+  private func move(_ drop: PlaylistDrag, to gap: Int) {
+    guard drop.plan == plan.id else { return }
+    reorder(
+      to: PlaylistOrdering.dropped(drop.id, inGap: gap, of: rows.map(\.id), in: drop.expected), expected: drop.expected)
+  }
+
+  private func reorder(to order: [String], expected: [String]) {
+    guard order != expected else { return }
+    controller.launch(PanelActionCoordinator.key("playlistReorder", id: plan.id)) {
+      try await controller.reorderPlaylist(plan.id, to: order, expected: expected)
+    }
+  }
+}
+
+/// What a dragged row carries. `expected` is the order it was picked up from, so a playlist that
+/// changed meanwhile refuses the drop.
+private struct PlaylistDrag: Codable, Transferable {
+  let plan: String
+  let id: String
+  let expected: [String]
+
+  static var transferRepresentation: some TransferRepresentation {
+    CodableRepresentation(contentType: .data, encoder: JSONEncoder(), decoder: JSONDecoder())
+  }
+}
+
+/// Follows a dragged row over the list and reports the gap it was let go in.
+private struct PlaylistDrop: DropDelegate {
+  let count: Int
+  @Binding var gap: Int?
+  let move: @MainActor (PlaylistDrag, Int) -> Void
+
+  private func gap(at info: DropInfo) -> Int {
+    min(count, max(0, Int((info.location.y / PlaylistWallpapers.rowHeight).rounded())))
+  }
+
+  func dropUpdated(info: DropInfo) -> DropProposal? {
+    gap = gap(at: info)
+    return DropProposal(operation: .move)
+  }
+
+  func dropExited(info: DropInfo) { gap = nil }
+
+  func performDrop(info: DropInfo) -> Bool {
+    let target = gap(at: info)
+    gap = nil
+    guard let provider = info.itemProviders(for: [.data]).first else { return false }
+    _ = provider.loadTransferable(type: PlaylistDrag.self) { [move] result in
+      guard case .success(let drop) = result else { return }
+      Task { @MainActor in move(drop, target) }
+    }
+    return true
+  }
+}
+
+/// A row of the editor: a title, a quiet line under it, and a control.
+private struct PlaylistRow<Control: View>: View {
+  let title: String
+  var note: String?
+  @ViewBuilder var control: Control
+
+  @Environment(\.panelTheme) private var theme
+
+  var body: some View {
+    HStack(spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: title).font(.panel(.body))
+        if let note {
+          Text(verbatim: note).font(.panel(.caption)).foregroundStyle(theme.surface.muted.color)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+      control
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .frame(minHeight: 36)
+  }
+}

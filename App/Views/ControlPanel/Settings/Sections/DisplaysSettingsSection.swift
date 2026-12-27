@@ -107,11 +107,11 @@ struct DisplaysSettingsSection: View {
     note: "Pick 4- and 5-star wallpapers more often when shuffling.")
   static let playlistSkipRecent = SettingsItem(
     id: "displays.playlist-skip-recent", section: .displays, inside: playlist,
-    title: "Skip recently used",
-    note: "Avoid wallpapers shown within this period. If all candidates were used recently, the full pool is used.",
+    title: "Skip recently shown",
+    note: "Leaves out wallpapers shown within this period. If all of them were shown recently, any can play.",
     keywords: ["Off", "1 day", "\(3) days", "\(7) days", "\(30) days"])
   static let playlistInterval = SettingsItem(
-    id: "displays.playlist-interval", section: .displays, inside: playlist, title: "How often",
+    id: "displays.playlist-interval", section: .displays, inside: playlist, title: "Change wallpaper",
     keywords: [
       "Every \(5) minutes", "Every \(10) minutes", "Every \(15) minutes", "Every \(30) minutes",
       "Every hour", "Every \(2) hours", "Every \(3) hours", "Every \(6) hours",
@@ -123,9 +123,9 @@ struct DisplaysSettingsSection: View {
     keywords: ["min"])
   static let playlistClipEnd = SettingsItem(
     id: "displays.playlist-clip-end", section: .displays, inside: playlist,
-    title: "Wait for the video to finish",
+    title: "Play videos to the end",
     note:
-      "A change that falls due while a video wallpaper plays waits until the video reaches its end, for up to an hour. Other wallpapers change on time.")
+      "If a video is playing when it’s time to change, the wallpaper changes when the video ends, or after an hour at most.")
   static let playlistNext = SettingsItem(
     id: "displays.playlist-next", section: .displays, inside: playlist, title: "Next change",
     keywords: [
@@ -166,8 +166,8 @@ struct DisplaysSettingsSection: View {
     keywords: [
       "Choose a saved playlist…", "No saved playlists yet", "Save as…", "Playlist name",
       "Turn the playlist on to save it, or apply a saved one.",
-      "Applying a saved playlist copies its settings to this display. Save as… keeps the settings above under a name.",
-      "Using “\("Name")”. Changing a setting above keeps this display’s copy and detaches it from the saved playlist.",
+      "Choose a saved playlist to play it here. Save as… keeps the settings above under a name.",
+      "Playing “\("Name")”. A change here applies on every display that plays it.",
     ])
 
   // Copy or swap

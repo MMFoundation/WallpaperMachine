@@ -252,6 +252,7 @@ final class PanelController {
 
   @ObservationIgnored lazy var shell = ShellModel(controller: self)
   @ObservationIgnored lazy var library = InstalledBrowserModel(controller: self)
+  @ObservationIgnored lazy var playlistsPage = PlaylistsModel(controller: self)
   @ObservationIgnored lazy var inspector = InspectorModel(controller: self)
   @ObservationIgnored lazy var workshopBrowser = WorkshopBrowserModel(controller: self)
   @ObservationIgnored lazy var downloads = DownloadsModel(controller: self)

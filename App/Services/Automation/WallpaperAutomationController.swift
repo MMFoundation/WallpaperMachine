@@ -73,7 +73,7 @@ final class WallpaperAutomationController {
                 throw AutomationError(message: String(localized: "The wallpaper chosen by this rule is no longer available."))
             }
             try await bridge.activateWallpaperAsync(id: target.id, displayId: display, origin: .automation)
-            playlists.update(display) { $0.mode = .off }
+            playlists.stop(display)
         case .playlist:
             try applyPlaylist(target.id, to: display, playlists: playlists, collections: collections)
         }

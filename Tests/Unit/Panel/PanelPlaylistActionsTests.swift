@@ -196,31 +196,42 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.playlist(for: "mirrored"), DisplayPlaylist())
   }
 
-  func testTheListGrowsFromTheLibraryAndShrinksOnRequest() async throws {
+  func testAPlaylistMadeFromWallpapersPlaysAndChangesOnItsDisplays() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }
     let controller = panel.controller
-    try await controller.addToPlaylist(["b", "a", "b"])
-    XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["b", "a"], "the target display, once each")
+    let id = try await controller.createPlaylist(with: ["b"])
+    let second = try await controller.createPlaylist()
+    XCTAssertEqual(controller.playlistPlanRows.map(\.name), [L("New playlist"), "\(L("New playlist")) 2"])
+    XCTAssertFalse(controller.isPlaying(id, on: "primary"), "making one starts nothing")
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"))
+
+    try await controller.addToPlaylist(id, wallpapers: ["a", "b", "a"])
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["b", "a"], "once each, where it plays")
+    try await controller.reorderPlaylist(id, to: ["a", "b"], expected: ["b", "a"])
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
     do {
-      try await controller.addToPlaylist(["missing"])
-      XCTFail("a wallpaper that is not installed cannot join a list")
-    } catch {
-      XCTAssertEqual(
-        error.localizedDescription, L("Some selected wallpapers are no longer installed. Refresh your library."))
-    }
+      try await controller.reorderPlaylist(id, to: ["b", "a"], expected: ["b", "a"])
+      XCTFail("an order read before another change")
+    } catch { XCTAssertTrue(error is PlaylistStore.OrderError) }
     do {
-      try await controller.addToPlaylist([])
-      XCTFail("an empty selection is not a request a control makes")
-    } catch { XCTAssertTrue(error is InvalidControlValue) }
-    do {
-      try await controller.addToPlaylist(["a"], display: "mirrored")
-      XCTFail("a mirror has no list of its own")
-    } catch { XCTAssertTrue(error is InvalidControlValue) }
-    try await controller.removeFromPlaylist("b")
+      try await controller.addToPlaylist(id, wallpapers: ["missing"])
+      XCTFail("a wallpaper that is not installed cannot join")
+    } catch {}
+    try await controller.editPlaylist(.interval(.preset(60)), display: "primary")
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist.interval, 60, "Settings edits the same playlist")
+    try await controller.removeFromPlaylist(id, wallpapers: ["b"])
     XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a"])
-    try await controller.removeFromPlaylist("never-there")
-    XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a"], "a wallpaper that left can be taken out")
+    XCTAssertEqual(panel.playlists.plan(id: second)?.playlist.wallpaperIDs, [])
+
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    XCTAssertFalse(controller.isPlaying(id, on: "primary"))
+    try await controller.playPlaylist(.list, display: "primary")
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"), "Play starts the playlist it was, not a copy")
+    try await controller.playPlaylist(.all, display: "primary")
+    XCTAssertFalse(controller.isPlaying(id, on: "primary"), "playing a view leaves the playlist")
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist.source, .list)
   }
 
   func testChangeNowNeedsARotatingDisplayAndSaysWhy() async throws {
@@ -289,6 +300,18 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     panel.playlists.setHold(.removedWallpaper, on: "primary")
     XCTAssertTrue(controller.playlistState(for: "primary").isHeld)
     XCTAssertFalse(controller.playlistState(for: "primary").showsResume, "a playlist that is off waits for nothing")
+  }
+
+  func testPauseHoldsAnActivePlaylistOnly() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    try await controller.pausePlaylist()
+    XCTAssertNil(panel.playlists.holds["primary"], "a playlist that is off has nothing to pause")
+    panel.playlists.update("primary") { $0.mode = .rotate }
+    try await controller.pausePlaylist()
+    XCTAssertEqual(panel.playlists.holds["primary"], .userPaused)
+    XCTAssertTrue(controller.playlistState(for: "primary").showsResume)
   }
 
   func testReorderingUsesExactMembershipAndAnEligibleDisplay() async throws {

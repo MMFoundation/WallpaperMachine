@@ -68,13 +68,6 @@ final class InstalledBrowserModel {
   /// The last result worth saying (a batch, a refresh), shown in the bar under the grid for five
   /// seconds.
   var notice: String?
-  /// Where a notice can take the user, when what it says is something to act on.
-  enum NoticeLink: Equatable {
-    /// Settings › Displays, where the target display's playlist is turned on and told what to play.
-    case playlistSettings
-  }
-  /// The link offered beside `notice`; it goes when the notice does.
-  var noticeLink: NoticeLink?
   /// How a sentence reaches VoiceOver. A seam: tests record it.
   @ObservationIgnored var announce: @MainActor (String) -> Void = {
     AccessibilityNotification.Announcement($0).post()

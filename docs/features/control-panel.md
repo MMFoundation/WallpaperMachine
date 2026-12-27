@@ -757,9 +757,10 @@ shows the wallpaper selected on Installed. Its controls:
   symbol (repeat or shuffle) when rotating, or a sunrise for **Day and night** — and is
   unavailable for a mirror or a disabled display. It opens the target display's playlist
   above the bar (restoring the window's light or dark appearance over a dark seasonal
-  bar): what it plays, inline **In order** / **Shuffle** and **How often** rotation
+  bar): what it plays, inline **In order** / **Shuffle** and **Change wallpaper** rotation
   controls (for rotating playlists and when starting rotation), when it changes next (or
-  **Playlist paused**), **Change now** (or **Resume playlist**), **Stop**, which turns
+  **Playlist paused**), **Change now** and **Pause** (or
+  **Resume playlist**), **Stop**, which turns
   the playlist off and leaves the wallpaper on screen, and **Settings…**, which opens
   Settings → Displays. When the target display's playlist is off, the popover lets you
   choose order and interval and press **Play** to start rotating right away without leaving
@@ -1033,10 +1034,8 @@ and reinstalling the wallpaper brings the assignment back.
   ticks every tile the current search and filters show. Outside selection mode the
   check appears on hover and `Command`-click (or `Control`-click) toggles it. The
   footer shows the count with **Select all**, **Clear**, **Add to playlist**, the
-  favorite tool, **Move N to Trash** and **Add to collection…**. **Add to playlist** says
-  how many wallpapers it added to the target display's list, and when that display's
-  playlist is off or plays something other than its list, says that too and links to
-  **Playlist settings** (Settings › Displays). The favorite tool reads **Add to
+  favorite tool, **Move N to Trash** and **Add to collection…**. **Add to playlist** is
+  a menu of [playlists](playlists.md#the-playlists-tab). The favorite tool reads **Add to
   favorites** and makes every ticked wallpaper a favorite, or **Remove from favorites**
   when they all are. A batch takes at most 4,096 wallpapers and says so when more are
   ticked. `Delete` acts on the selection from

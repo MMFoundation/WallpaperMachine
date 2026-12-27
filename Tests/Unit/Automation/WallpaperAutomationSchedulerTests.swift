@@ -347,14 +347,24 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         XCTAssertTrue(rules.focusRestore.isEmpty)
     }
 
-    func testDeletingTheFocusSavedPlanKeepsItsCopiedPlaylistAndStillRestores() async throws {
+    func testDeletingTheFocusSavedPlanStopsItAndStillRestores() async throws {
         let original = states["primary"]
         focus.set(nil, selection: .init(target: target("temporary", .playlist), displayID: "primary"))
         let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
-        states["primary"]?.playlist.planID = nil
+        states["primary"]?.playlist = DisplayPlaylist()
         try rules.forgetPlan("temporary")
         focus.set(nil); await settle()
         XCTAssertEqual(states["primary"], original)
+        XCTAssertEqual(restores, 1)
+    }
+
+    func testAPlanDeletedDuringAFocusDoesNotComeBackAfterIt() async throws {
+        states["primary"]?.playlist.planID = "deleted"
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        try rules.forgetPlan("deleted")
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.playlist, DisplayPlaylist())
         XCTAssertEqual(restores, 1)
     }
 

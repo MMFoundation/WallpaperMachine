@@ -82,11 +82,11 @@ final class DisplaysSettingsSearchTests: SettingsBTestCase {
     XCTAssertFalse(card("Mirror source", rows: dayNight).showsCard)
   }
 
-  /// Only a rotation on a timer draws Wait for the video to finish: one that changes on unlock does
+  /// Only a rotation on a timer draws Play videos to the end: one that changes on unlock does
   /// not wait for anything. (Next change, which every rotation draws, also says "finishes" while a
   /// change waits for a video, so the query names the option.)
   func testTheVideoOptionIsFoundOnlyWhereARotationRunsOnATimer() {
-    let query = "Wait for the video"
+    let query = "Play videos to the end"
     let timed = card(query, rows: DisplaysCardSearch.Rows(playlistMode: .rotate, rotatesOnTimer: true))
     XCTAssertTrue(timed.showsCard)
     XCTAssertTrue(timed.opens(S.playlist))
@@ -112,10 +112,10 @@ final class DisplaysSettingsSearchTests: SettingsBTestCase {
     XCTAssertFalse(card("Prefer higher-rated", rows: DisplaysCardSearch.Rows(playlistMode: .rotate)).showsCard)
     XCTAssertFalse(card("Prefer higher-rated", rows: dayNight).showsCard)
 
-    let skipRecent = card("Skip recently used", rows: DisplaysCardSearch.Rows(playlistMode: .rotate))
+    let skipRecent = card("Skip recently shown", rows: DisplaysCardSearch.Rows(playlistMode: .rotate))
     XCTAssertTrue(skipRecent.showsCard)
-    XCTAssertFalse(card("Skip recently used", rows: dayNight).showsCard)
-    XCTAssertFalse(card("Skip recently used", rows: mirror).showsCard)
+    XCTAssertFalse(card("Skip recently shown", rows: dayNight).showsCard)
+    XCTAssertFalse(card("Skip recently shown", rows: mirror).showsCard)
   }
 
   func testBatteryOverrideAndAppSwitchSettingsAreDiscoverableBySearch() {

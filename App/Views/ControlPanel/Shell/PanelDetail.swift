@@ -69,6 +69,7 @@ struct PanelDetail: View {
   private func page(for selection: SidebarSelection) -> some View {
     switch selection {
     case .settings: SettingsDetail()
+    case .playlists: PlaylistsPage()
     case .workshop: WorkshopBrowserPage()
     case .pixiv: PixivBrowserPage()
     case .wallpaper: InstalledPage()
@@ -78,7 +79,7 @@ struct PanelDetail: View {
   @ViewBuilder
   private func inspector(for selection: SidebarSelection) -> some View {
     switch selection {
-    case .settings: EmptyView()
+    case .settings, .playlists: EmptyView()
     case .workshop: WorkshopInspector()
     case .pixiv: PixivInspector()
     case .wallpaper: InstalledInspector()

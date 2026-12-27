@@ -34,8 +34,6 @@ struct WallpaperActionItems: View {
     let offersDisplayMenu = InspectorPolicy.offersApplyToDisplay(row, displayCount: displays.count)
     let everywhere = InspectorPolicy.appliesEverywhereAlready(
       row.id, sharedDisplayWallpapers: shared.map(\.wallpaperID))
-    let playlist = InspectorPolicy.playlistToggle(
-      row, target: target, listedIDs: target.map { controller.playlistState(for: $0.id).playlist.wallpaperIDs } ?? [])
     let canReinstall = controller.canReinstall(row.id)
     let issue = placement == .inspector ? controller.inspectorIssueReportURL(for: row) : nil
     if placement == .tile {
@@ -107,26 +105,12 @@ struct WallpaperActionItems: View {
       .disabled(everywhere)
     }
     collectionsMenu(collections: collections)
-    switch playlist {
-    case .hidden: EmptyView()
-    case .enabled(let isListed), .disabled(let isListed):
-      let enabled = playlist == .enabled(isListed: isListed)
-      Button {
-        controller.launch(PanelActionCoordinator.key("playlist", id: row.id)) {
-          if isListed {
-            try await controller.removeFromPlaylist(row.id)
-          } else {
-            try await controller.addToPlaylist([row.id])
-          }
-        }
+    if row.isSupported {
+      Menu {
+        AddToPlaylistItems(wallpapers: [row.id])
       } label: {
-        if isListed {
-          Label("Remove from this display’s playlist", systemImage: "text.badge.minus")
-        } else {
-          Label("Add to this display’s playlist", systemImage: "text.badge.plus")
-        }
+        Label("Add to playlist", systemImage: "text.badge.plus")
       }
-      .disabled(!enabled)
     }
     if canReinstall {
       Button {

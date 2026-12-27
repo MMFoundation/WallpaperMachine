@@ -150,7 +150,8 @@ drive), without background directory watchers, real-time merge races or CloudKit
   items) or **Replace** (replace only the checked categories, leaving unchecked categories untouched).
   A playlist can use an existing collection on this Mac even when you pull only **Saved playlists**.
   Matching collections and playlists keep their local IDs, with an exact ID taking precedence
-  over a case-insensitive name match. **Replace** keeps local collections that saved or active
+  over a case-insensitive name match. A display that plays a matching playlist
+  takes its changes and keeps playing. **Replace** keeps local collections that saved or active
   playlists still use. When a required collection is missing, **Merge** skips the affected
   playlists and **Replace** leaves saved playlists unchanged. The result includes a note.
   Display layouts and display-pinned widgets offer interactive display remapping with an explicit

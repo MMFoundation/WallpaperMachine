@@ -43,7 +43,9 @@ struct DisplaysPlaylistDisclosure: View {
       }
       switch state.playlist.mode {
       case .rotate: DisplaysRotateRows(display: display, state: state, off: off, card: card)
-      case .dayNight: DisplaysDayNightRows(display: display, state: state, off: off, forced: forced)
+      case .dayNight: PlaylistDayNightRows(
+        target: display.playlistTarget(controller), playlist: state.playlist,
+        nextChange: state.nextChangeText(locale: PanelLocale.shared.locale), off: off, forced: forced)
       case .off: EmptyView()
       }
       DisplaysPlanRow(display: display, state: state, off: off, forced: forced)
@@ -146,7 +148,8 @@ private struct DisplaysRotateRows: View {
     }
 
     if playlist.source == .smart {
-      DisplaysSmartPlaylistRows(display: display, state: state, off: off, forced: forced)
+      PlaylistSmartRows(
+        target: display.playlistTarget(controller), query: playlist.effectiveSmartQuery, off: off, forced: forced)
     }
 
     DisplaysRow(
@@ -405,9 +408,16 @@ private struct DisplaysSkippedDisclosure: View {
 
 // MARK: - Day and night
 
-private struct DisplaysDayNightRows: View {
-  let display: DisplayRow
-  let state: PlaylistState
+private extension DisplayRow {
+  @MainActor func playlistTarget(_ controller: PanelController) -> PlaylistEditTarget {
+    PlaylistEditTarget(id: id, title: title) { [id] in try await controller.editPlaylist($0, display: id) }
+  }
+}
+
+struct PlaylistDayNightRows: View {
+  let target: PlaylistEditTarget
+  let playlist: DisplayPlaylist
+  var nextChange: String?
   let off: Bool
   let forced: Bool
 
@@ -415,65 +425,64 @@ private struct DisplaysDayNightRows: View {
 
   var body: some View {
     let model = controller.displaysSettings
-    let playlist = state.playlist
     let choices = controller.automationTargets.wallpapers.sorted {
       $0.title.localizedStandardCompare($1.title) == .orderedAscending
     }
     let name = { (title: LocalizedStringResource) in
-      L("\(controller.settings.text(title)) for \(display.title)")
+      L("\(controller.settings.text(title)) for \(target.title)")
     }
 
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistDay, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistDay, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistDay.title)
     ) {
       wallpaperPicker(
         key: "dayWallpaper", popoverTitle: L("Day wallpaper"), current: playlist.dayWallpaperID ?? "",
         choices: choices
-      ) { try await controller.editPlaylist(.dayWallpaper($0), display: display.id) }
+      ) { try await target.edit(.dayWallpaper($0)) }
     }
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistDayStart, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistDayStart, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistDayStart.title)
     ) {
       DisplaysClockField(
         binding: model.binding(
-          PanelActionCoordinator.key("playlistSetting", id: display.id, detail: "dayStart"),
+          PanelActionCoordinator.key("playlistSetting", id: target.id, detail: "dayStart"),
           current: playlist.dayStart
         ) { minutes in
           guard let start = ClockMinute(minutes: minutes) else { return }
-          try await controller.editPlaylist(.dayStart(start), display: display.id)
+          try await target.edit(.dayStart(start))
         }
       )
       .disabled(off)
     }
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistNight, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistNight, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistNight.title)
     ) {
       wallpaperPicker(
         key: "nightWallpaper", popoverTitle: L("Night wallpaper"), current: playlist.nightWallpaperID ?? "",
         choices: choices
-      ) { try await controller.editPlaylist(.nightWallpaper($0), display: display.id) }
+      ) { try await target.edit(.nightWallpaper($0)) }
     }
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistNightStart, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistNightStart, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistNightStart.title)
     ) {
       DisplaysClockField(
         binding: model.binding(
-          PanelActionCoordinator.key("playlistSetting", id: display.id, detail: "nightStart"),
+          PanelActionCoordinator.key("playlistSetting", id: target.id, detail: "nightStart"),
           current: playlist.nightStart
         ) { minutes in
           guard let start = ClockMinute(minutes: minutes) else { return }
-          try await controller.editPlaylist(.nightStart(start), display: display.id)
+          try await target.edit(.nightStart(start))
         }
       )
       .disabled(off)
     }
-    if let time = state.nextChangeText(locale: PanelLocale.shared.locale) {
+    if let time = nextChange {
       DisplaysRow(
-        item: DisplaysSettingsSection.playlistSwitch, forced: forced, identity: display.id,
+        item: DisplaysSettingsSection.playlistSwitch, forced: forced, identity: target.id,
         labelsControl: false
       ) {
         Text(verbatim: L("Around \(time)."))
@@ -490,7 +499,7 @@ private struct DisplaysDayNightRows: View {
     key: String, popoverTitle: String, current: String, choices: [AutomationTargets.Choice],
     commit: @escaping @MainActor (String?) async throws -> Void
   ) -> some View {
-    let actionKey = PanelActionCoordinator.key("playlistSetting", id: display.id, detail: key)
+    let actionKey = PanelActionCoordinator.key("playlistSetting", id: target.id, detail: key)
     let activeID = controller.displaysSettings.drafts[actionKey] as? String ?? current
     let matched = activeID.isEmpty ? nil : choices.first { $0.target.id == activeID }
     let isUnavailable = !activeID.isEmpty && matched == nil
@@ -502,7 +511,7 @@ private struct DisplaysDayNightRows: View {
       clearOption: .init(
         title: L("Leave as it is"), isSelected: activeID.isEmpty, isDisabled: activeID.isEmpty,
         action: { sendWallpaper(nil, key: actionKey, commit: commit) }),
-      onSelect: { target in sendWallpaper(target.id, key: actionKey, commit: commit) }
+      onSelect: { choice in sendWallpaper(choice.id, key: actionKey, commit: commit) }
     )
     .disabled(off)
   }
@@ -561,7 +570,7 @@ private struct DisplaysPlanRow: View {
   var body: some View {
     let model = controller.displaysSettings
     let plans = controller.playlistPlanRows
-    let inUse = plans.first { $0.id == state.playlist.planID }
+    let inUse = state.playlist.mode == .off ? nil : plans.first { $0.id == state.playlist.planID }
     if model.planEditor == .save(display: display.id) {
       DisplaysNameFormRow(
         form: Binding(get: { model.planName }, set: { model.planName = $0 }),
@@ -612,14 +621,14 @@ private struct DisplaysPlanRow: View {
   private func note(_ inUse: PlaylistPlanRow?) -> String {
     if let inUse {
       return L(
-        "Using “\(inUse.name)”. Changing a setting above keeps this display’s copy and detaches it from the saved playlist."
+        "Playing “\(inUse.name)”. A change here applies on every display that plays it."
       )
     }
     if state.playlist.mode == .off {
       return L("Turn the playlist on to save it, or apply a saved one.")
     }
     return L(
-      "Applying a saved playlist copies its settings to this display. Save as… keeps the settings above under a name."
+      "Choose a saved playlist to play it here. Save as… keeps the settings above under a name."
     )
   }
 }

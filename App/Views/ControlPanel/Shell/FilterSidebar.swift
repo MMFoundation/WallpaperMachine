@@ -34,7 +34,7 @@ struct FilterSidebar: View {
     case .wallpaper: InstalledFilters()
     case .workshop: WorkshopFilters()
     case .pixiv: PixivFilters()
-    case .settings: EmptyView()
+    case .settings, .playlists: EmptyView()
     }
   }
 }

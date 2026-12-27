@@ -28,7 +28,7 @@ struct PlaylistState: Equatable, Sendable {
     let retryAfter: Date
   }
 
-  /// The How often menu's selection.
+  /// The Change wallpaper menu's selection.
   var interval: IntervalChoice { .current(for: playlist) }
 
   /// A held playlist is shown as paused only while it has something to resume; a playlist that is

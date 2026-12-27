@@ -205,20 +205,117 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.nextChange["primary"], .distantPast)
     }
 
-    func testPlanDeletionRetainsActiveCopyAndItsSchedule() throws {
+    func testEditingAPlanChangesItOnEveryDisplayThatPlaysIt() throws {
+        let store = PlaylistStore(defaults: defaults)
+        let plan = try store.savePlan(name: "Evening", playlist: playlist { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a"] })
+        for display in ["primary", "second", "stopped"] { try store.applyPlan(plan.id, to: display) }
+        store.update("other") { $0.mode = .rotate }
+        store.stop("stopped")
+        XCTAssertEqual(store.playlist(for: "stopped").planID, plan.id, "a stopped display remembers its playlist")
+        let due = Date(timeIntervalSince1970: 2_000)
+        store.schedule("primary", at: due)
+        store.setHold(.userPaused, on: "second")
+
+        try store.updatePlan(plan.id) { $0.wallpaperIDs.append("b") }
+        for display in ["primary", "second", "stopped"] {
+            XCTAssertEqual(store.playlist(for: display).wallpaperIDs, ["a", "b"], display)
+            XCTAssertEqual(store.playlist(for: display).planID, plan.id, display)
+        }
+        XCTAssertEqual(store.playlist(for: "stopped").mode, .off)
+        XCTAssertEqual(store.playlist(for: "other").wallpaperIDs, [])
+        XCTAssertEqual(store.nextChange["primary"], due, "adding a wallpaper keeps the next change")
+        XCTAssertEqual(store.holds["second"], .userPaused)
+
+        try store.updatePlan(plan.id) { $0.interval = 60 }
+        XCTAssertNil(store.nextChange["primary"], "a new interval starts a fresh wait")
+        XCTAssertEqual(PlaylistStore(defaults: defaults).plan(id: plan.id)?.playlist.interval, 60)
+        XCTAssertThrowsError(try store.updatePlan("gone") { $0.interval = 5 })
+    }
+
+    func testDisplaysOwnPlaylistsBecomeSavedOnesOnceAndKeepPlaying() throws {
+        let store = PlaylistStore(defaults: defaults)
+        store.update("list") { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a", "b"]; $0.order = .shuffle }
+        store.update("off") { $0.wallpaperIDs = ["c"] }
+        store.update("day") { $0.mode = .dayNight; $0.dayWallpaperID = "d"; $0.wallpaperIDs = ["e"] }
+        store.update("favorites") { $0.mode = .rotate; $0.source = .favorites }
+        let due = Date(timeIntervalSince1970: 2_000)
+        store.schedule("list", at: due)
+        store.recordPick("a", on: "list", candidates: ["a", "b"])
+        let revision = store.revisions["list"]
+
+        store.adoptDisplayPlaylists { "\($0) playlist" }
+        func linked(_ display: String) -> PlaylistPlan? { store.playlist(for: display).planID.flatMap(store.plan(id:)) }
+        XCTAssertEqual(linked("list")?.name, "list playlist")
+        XCTAssertEqual(linked("list")?.playlist.wallpaperIDs, ["a", "b"])
+        XCTAssertEqual(store.nextChange["list"], due)
+        XCTAssertEqual(store.recent["list"], ["a"])
+        XCTAssertEqual(store.revisions["list"], revision, "the scheduler sees no change")
+        XCTAssertEqual(linked("off")?.playlist.wallpaperIDs, ["c"])
+        XCTAssertEqual(linked("off")?.playlist.mode, .rotate)
+        XCTAssertEqual(store.playlist(for: "off").mode, .off, "nothing starts playing by itself")
+        XCTAssertEqual(linked("day")?.playlist.dayWallpaperID, "d")
+        XCTAssertTrue(store.plans.contains { $0.playlist.source == .list && $0.playlist.wallpaperIDs == ["e"] }, "an unused list is kept")
+        XCTAssertNil(linked("favorites"), "playing a view needs no playlist")
+        XCTAssertEqual(store.plans.count, 4)
+
+        let reloaded = PlaylistStore(defaults: defaults)
+        XCTAssertEqual(reloaded.plans, store.plans)
+        reloaded.update("list") { $0.wallpaperIDs = ["z"] }
+        reloaded.adoptDisplayPlaylists { $0 }
+        XCTAssertEqual(reloaded.plans.count, 4, "only once")
+    }
+
+    private func playlist(_ change: (inout DisplayPlaylist) -> Void) -> DisplayPlaylist {
+        var playlist = DisplayPlaylist()
+        change(&playlist)
+        return playlist
+    }
+
+    func testDeletingAPlanStopsItWhereItPlaysAndForgetsItWhereItWasStopped() throws {
         let store = PlaylistStore(defaults: defaults)
         store.update("primary") { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a", "b"] }
         let plan = try store.savePlan(from: "primary", name: "Rotation")
         try store.applyPlan(plan.id, to: "second")
         let due = Date(timeIntervalSince1970: 1_800_000_000)
         store.schedule("second", at: due)
+        try store.applyPlan(plan.id, to: "third")
+        store.stop("third")
         try store.deletePlan(plan.id)
         let reloaded = PlaylistStore(defaults: defaults)
         XCTAssertNil(reloaded.plan(id: plan.id))
-        XCTAssertEqual(reloaded.playlist(for: "second").wallpaperIDs, ["a", "b"])
-        XCTAssertNil(reloaded.playlist(for: "second").planID)
-        XCTAssertEqual(reloaded.nextChange["second"], due)
+        XCTAssertEqual(reloaded.playlist(for: "second"), DisplayPlaylist())
+        XCTAssertEqual(reloaded.playlist(for: "third"), DisplayPlaylist(), "Play cannot bring it back")
+        XCTAssertNil(reloaded.nextChange["second"])
+        XCTAssertEqual(reloaded.playlist(for: "primary").wallpaperIDs, ["a", "b"], "a display that never played it keeps its own")
         XCTAssertThrowsError(try store.applyPlan(plan.id, to: "primary"))
+    }
+
+    /// The sync folder replaces the saved playlists without stopping what plays.
+    func testImportedPlansReachTheirDisplaysAndARemovedPlanLeavesItsDisplayPlaying() throws {
+        let store = PlaylistStore(defaults: defaults)
+        store.update("source") { $0.mode = .rotate; $0.source = .list; $0.wallpaperIDs = ["a", "b"] }
+        let plan = try store.savePlan(from: "source", name: "Rotation")
+        try store.applyPlan(plan.id, to: "second")
+        let due = Date(timeIntervalSince1970: 1_800_000_000)
+        store.schedule("second", at: due)
+        try store.applyPlan(plan.id, to: "stopped")
+        store.stop("stopped")
+
+        var changed = plan
+        changed.playlist.wallpaperIDs = ["b", "c"]
+        try store.importPlans([changed], replacing: true)
+        for display in ["second", "stopped"] {
+            XCTAssertEqual(store.playlist(for: display).planID, plan.id)
+            XCTAssertEqual(store.playlist(for: display).wallpaperIDs, ["b", "c"])
+        }
+        XCTAssertEqual(store.playlist(for: "stopped").mode, .off)
+        XCTAssertEqual(store.nextChange["second"], due)
+
+        try store.importPlans([], replacing: true)
+        XCTAssertEqual(store.playlist(for: "second").wallpaperIDs, ["b", "c"])
+        XCTAssertEqual(store.playlist(for: "second").mode, .rotate)
+        XCTAssertNil(store.playlist(for: "second").planID)
+        XCTAssertEqual(store.nextChange["second"], due)
     }
 
     func testDeletingWallpapersCleansInactivePlansAsWellAsActiveDisplays() throws {

@@ -328,13 +328,36 @@ final class WallpaperAutomationStore {
         }
     }
 
-    /// Deleting a saved plan detaches its active copy; that metadata-only change is not
-    /// a manual replacement of the temporary Focus playlist.
+    /// Editing a saved plan edits its active copies. That is neither a manual replacement of the
+    /// temporary Focus playlist nor a reason to bring the old settings back after the Focus.
+    func updatePlan(_ id: String, to playlist: DisplayPlaylist) throws {
+        func edited(_ old: DisplayPlaylist) -> DisplayPlaylist {
+            guard old.planID == id else { return old }
+            var new = playlist
+            new.planID = id
+            if old.mode == .off { new.mode = .off }
+            return new
+        }
+        try updateFocusRestore {
+            $0.before.playlist = edited($0.before.playlist)
+            $0.expectedPlaylist = edited($0.expectedPlaylist)
+        }
+    }
+
+    /// Deleting a saved plan turns it off where it plays (`PlaylistStore.deletePlan`). That is not a
+    /// manual replacement of the temporary Focus playlist, and the Focus must not bring the plan back.
     func forgetPlan(_ id: String) throws {
-        var updated = focusRestore
-        for display in updated.keys {
-            if updated[display]?.before.playlist.planID == id { updated[display]?.before.playlist.planID = nil }
-            if updated[display]?.expectedPlaylist.planID == id { updated[display]?.expectedPlaylist.planID = nil }
+        try updateFocusRestore {
+            if $0.before.playlist.planID == id { $0.before.playlist = DisplayPlaylist() }
+            if $0.expectedPlaylist.planID == id { $0.expectedPlaylist = DisplayPlaylist() }
+        }
+    }
+
+    private func updateFocusRestore(_ change: (inout FocusWallpaperRestore) -> Void) throws {
+        let updated = focusRestore.mapValues { record in
+            var record = record
+            change(&record)
+            return record
         }
         guard updated != focusRestore else { return }
         let data = try PreservedJSON.writeObject(updated, keeping: unreadFocusRestore)

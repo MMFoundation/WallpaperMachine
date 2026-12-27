@@ -46,25 +46,6 @@ enum InspectorPolicy {
     previewAvailable && canRun(kind)
   }
 
-  // MARK: Playlist
-
-  enum PlaylistToggle: Equatable {
-    case hidden
-    /// The wallpaper can be listed, but the target display has no playlist of its own to edit.
-    case disabled(isListed: Bool)
-    case enabled(isListed: Bool)
-  }
-
-  /// The list button adds the wallpaper to or removes it from the target display's own list, for a
-  /// wallpaper the Mac can render; a mirror or a disabled target has no list to change.
-  static func playlistToggle(_ row: LibraryRow, target: TargetDisplayOption?, listedIDs: [String])
-    -> PlaylistToggle
-  {
-    guard row.isSupported else { return .hidden }
-    let listed = listedIDs.contains(row.id)
-    return target?.isSelectable == true ? .enabled(isListed: listed) : .disabled(isListed: listed)
-  }
-
   // MARK: Reinstall
 
   /// An installed Workshop wallpaper (its id is the Workshop's number) that can run on macOS can be

@@ -140,7 +140,7 @@ final class PanelPlanActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.playlist(for: "secondary"), DisplayPlaylist())
   }
 
-  func testEditingADisplaysCopyDetachesItAndDeletingThePlanLeavesTheCopiesRunning() async throws {
+  func testEditingOnADisplayChangesThePlanEverywhereAndDeletingItLeavesTheCopiesRunning() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }
     let controller = panel.controller
@@ -151,13 +151,41 @@ final class PanelPlanActionsTests: PanelTestCase {
     XCTAssertEqual(controller.playlistPlanRows.first?.displayCount, 2)
 
     try await controller.editPlaylist(.order(.shuffle), display: "secondary")
-    XCTAssertNil(panel.playlists.playlist(for: "secondary").planID, "any real edit detaches the copy")
-    XCTAssertEqual(controller.playlistPlanRows.first?.displayCount, 1)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").order, .shuffle, "the other display plays the same playlist")
+    XCTAssertEqual(panel.playlists.plan(id: plan.id)?.playlist.order, .shuffle)
+    XCTAssertEqual(controller.playlistPlanRows.first?.displayCount, 2)
 
     try await controller.deletePlaylistPlan(plan.id)
     XCTAssertTrue(controller.playlistPlanRows.isEmpty)
-    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .rotate, "the display keeps its playlist")
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .off, "the display stops")
     XCTAssertNil(panel.playlists.playlist(for: "primary").planID)
+  }
+
+  func testANameBeingTypedIsSavedWhenAnotherPlaylistOpensAndDeletingAsksFirst() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let page = controller.playlistsPage
+    let first = try await controller.createPlaylist()
+    let second = try await controller.createPlaylist()
+    page.beginRename(first)
+    page.nameDraft = "Evening"
+    page.show(second)
+    XCTAssertNil(page.renamingID)
+    try await panel.waitUntil { controller.playlistPlanRows.first?.name == "Evening" }
+
+    page.beginRename(second)
+    XCTAssertNil(page.commitName(of: first), "the page of another playlist going away leaves the field open")
+    XCTAssertEqual(page.renamingID, second)
+    page.nameDraft = "  "
+    XCTAssertNil(page.commitName(of: second), "an empty name puts the saved one back")
+
+    panel.dialogs.confirmAnswer = false
+    await page.requestDelete(second)?.value
+    XCTAssertEqual(controller.playlistPlanRows.count, 2)
+    panel.dialogs.confirmAnswer = true
+    await page.requestDelete(second)?.value
+    XCTAssertEqual(controller.playlistPlanRows.map(\.id), [first])
   }
 
   func testARuleThatTargetedADeletedPlanStaysAndReadsAsUnavailable() async throws {

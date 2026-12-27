@@ -15,6 +15,8 @@ final class PlaylistStore {
     nonisolated static let playlistsKey = "WallpaperMachine.playlists"
     nonisolated static let nextChangeKey = "WallpaperMachine.playlistNextChange"
     nonisolated static let plansKey = "WallpaperMachine.playlistPlans"
+    /// Set once the lists displays kept for themselves became playlists (`adoptDisplayPlaylists`).
+    nonisolated static let adoptedKey = "WallpaperMachine.playlistsAdopted"
     private static let holdsKey = "WallpaperMachine.playlistHolds"
     private static let roundsKey = "WallpaperMachine.playlistRounds"
     private static let settledKey = "WallpaperMachine.playlistSettledPeriods"
@@ -113,20 +115,36 @@ final class PlaylistStore {
     }
 
     /// Changes one display's playlist. A new mode, trigger, interval or day and night times
-    /// start a fresh wait, which the scheduler dates.
+    /// start a fresh wait, which the scheduler dates. The display no longer plays a saved playlist
+    /// afterwards; `updatePlan` changes one everywhere it plays.
     func update(_ display: String, _ change: (inout DisplayPlaylist) -> Void) {
+        update(display, keepingPlan: false, change)
+    }
+
+    /// Turns the display's playlist off. It remembers which one it was, so it can be started again.
+    func stop(_ display: String) {
+        update(display, keepingPlan: true) { $0.mode = .off }
+    }
+
+    private func update(_ display: String, keepingPlan: Bool, _ change: (inout DisplayPlaylist) -> Void) {
         let before = playlist(for: display)
         var after = before
         change(&after)
         guard after != before else { return }
-        after.planID = nil
+        after.planID = keepingPlan ? before.planID : nil
+        replace(on: display, with: after)
+        persist()
+    }
+
+    /// Puts `after` in place of the display's playlist, restarting only what the difference restarts.
+    private func replace(on display: String, with after: DisplayPlaylist) {
+        let before = playlist(for: display)
         revisions[display, default: 0] &+= 1
         playlists[display] = after
         // Turning the playlist off leaves nothing to wait for.
         if after.mode == .off { holds[display] = nil }
         if after.restartsDeadline(from: before) { nextChange[display] = nil }
         if after.restartsRound(from: before) { recent[display] = nil }
-        persist()
     }
 
     /// Appends the wallpapers not already on the display's list, in the order given.
@@ -354,8 +372,66 @@ final class PlaylistStore {
         return plan
     }
 
-    /// A sync replacement retains matched plan IDs, including references held by active
-    /// display copies and automatic wallpaper rules. Only genuinely removed plans detach.
+    /// Changes a saved playlist, on every display that plays it too. A display it was stopped on
+    /// takes the change and stays off.
+    func updatePlan(_ id: String, _ change: (inout DisplayPlaylist) throws -> Void) throws {
+        guard let index = plans.firstIndex(where: { $0.id == id }) else { throw LibraryOrganizationError.missingPlan }
+        var after = plans[index].playlist
+        try change(&after)
+        after.planID = nil
+        guard after != plans[index].playlist else { return }
+        plans[index].playlist = after
+        updateDisplays(playing: id, to: after)
+        persist(plansChanged: true)
+    }
+
+    private func updateDisplays(playing id: String, to playlist: DisplayPlaylist) {
+        for (display, current) in playlists where current.planID == id {
+            var linked = playlist
+            linked.planID = id
+            if current.mode == .off { linked.mode = .off }
+            if linked != current { replace(on: display, with: linked) }
+        }
+    }
+
+    /// Once, gives every list, rule set and day and night choice a display kept for itself a place
+    /// among the saved playlists, linked to the display so nothing on screen changes. Playing the
+    /// library, the favorites or a collection needs no playlist and stays as it is.
+    func adoptDisplayPlaylists(name: (_ display: String) -> String) {
+        guard !defaults.bool(forKey: Self.adoptedKey) else { return }
+        var adopted = false
+        for display in playlists.keys.sorted() {
+            let playlist = playlists[display]!
+            if let id = playlist.planID, plan(id: id) != nil { continue }
+            func adopt(linking: Bool, _ change: (inout DisplayPlaylist) -> Void) {
+                var copy = playlist
+                copy.planID = nil
+                change(&copy)
+                let name = (try? WallpaperCollectionStore.validatedName(name(display))) ?? "Playlist"
+                let plan = PlaylistPlan(id: UUID().uuidString, name: name, playlist: copy)
+                plans.append(plan)
+                if linking { playlists[display]?.planID = plan.id }
+                adopted = true
+            }
+            let playsList = playlist.mode == .rotate && playlist.source == .list
+            let playsOwnSettings = playlist.mode == .dayNight || (playlist.mode == .rotate && playlist.source == .smart)
+            if playsOwnSettings { adopt(linking: true) { _ in } }
+            if !playlist.wallpaperIDs.isEmpty {
+                // A list that is not playing is kept too. An off display remembers it as its own.
+                adopt(linking: playsList || playlist.mode == .off) {
+                    $0.mode = .rotate
+                    $0.source = .list
+                }
+                if playlist.mode == .off { playlists[display]?.source = .list }
+            }
+        }
+        if adopted { persist(plansChanged: true) }
+        defaults.set(true, forKey: Self.adoptedKey)
+    }
+
+    /// A sync replacement retains matched plan IDs, including references held by displays and
+    /// automatic wallpaper rules, and a display takes the changes to the plan it plays. Only
+    /// genuinely removed plans detach; their displays go on with their own copy.
     func importPlans(_ records: [PlaylistPlan], replacing: Bool) throws {
         let updated = replacing ? records : plans + records
         guard updated != plans else { return }
@@ -368,6 +444,7 @@ final class PlaylistStore {
                 playlists[display]?.planID = nil
             }
         }
+        for plan in records { updateDisplays(playing: plan.id, to: plan.playlist) }
         persist()
     }
 
@@ -383,15 +460,16 @@ final class PlaylistStore {
         persist()
     }
 
-    /// Deleting a plan never stops its active display copies; they become independent.
+    /// Deletes a saved playlist. The displays that play it, or last played it, stop and forget it, with
+    /// their wallpaper still on screen.
     func deletePlan(_ id: String) throws {
         guard plan(id: id) != nil else { throw LibraryOrganizationError.missingPlan }
         let updated = plans.filter { $0.id != id }
         let data = try PreservedJSON.writeArray(updated, keeping: unreadPlans)
         plans = updated
         defaults.set(data, forKey: Self.plansKey)
-        for display in playlists.keys where playlists[display]?.planID == id {
-            playlists[display]?.planID = nil
+        for (display, playlist) in playlists where playlist.planID == id {
+            replace(on: display, with: DisplayPlaylist())
         }
         persist()
     }

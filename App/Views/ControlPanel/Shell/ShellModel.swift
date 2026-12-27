@@ -21,9 +21,9 @@ enum ShellPopover: Hashable, Sendable {
 /// the inspector and a filters panel at once, so the inspector starts closed (the toolbar button
 /// still opens it).
 enum ShellLayout {
-  /// The width under which the inspector starts closed: the width the rail layout of the web panel
-  /// began at.
-  static let compactWidth: CGFloat = 960
+  /// The width under which the inspector starts closed and the tabs show symbols alone: what five
+  /// named tabs and the toolbar's tools need side by side.
+  static let compactWidth: CGFloat = 1060
 
   /// Where a window of `width` stands. A width under the window's own floor is a view that has not
   /// been laid out in its window yet, and says nothing.
@@ -119,7 +119,7 @@ final class ShellModel {
   /// Following lists local sources, so a wallpaper inspector and tile filters have
   /// nothing to act on. Keep the column choices for the next wallpaper list.
   private var showsWallpaperList: Bool {
-    selection != .settings && !(selection == .workshop && controller.workshop.source == .following)
+    selection.isGrid && !(selection == .workshop && controller.workshop.source == .following)
   }
 
   var hasInspector: Bool { showsWallpaperList }

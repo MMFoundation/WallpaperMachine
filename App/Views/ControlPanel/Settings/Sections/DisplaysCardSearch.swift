@@ -17,9 +17,9 @@ struct DisplaysCardSearch {
     var playlistMode = PlaylistMode.off
     /// The playlist waits after its wallpaper was removed, so Resume playlist shows.
     var showsResume = false
-    /// How often reads Custom, so the minutes field shows.
+    /// Change wallpaper reads Custom, so the minutes field shows.
     var showsCustomInterval = false
-    /// A rotation changes on a timer, so Wait for the video to finish shows.
+    /// A rotation changes on a timer, so Play videos to the end shows.
     var rotatesOnTimer = false
     /// A rotation draws from the display's own list, so the list shows.
     var listsOwnWallpapers = false

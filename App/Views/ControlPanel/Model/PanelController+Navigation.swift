@@ -20,7 +20,7 @@ extension PanelController {
         workshop.loadIfNeeded()
       case .pixiv:
         pixiv.loadIfNeeded()
-      case .wallpaper, .settings:
+      case .wallpaper, .playlists, .settings:
         break
       }
     }

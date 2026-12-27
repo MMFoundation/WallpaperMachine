@@ -605,7 +605,6 @@ final class PanelLibraryActionsTests: PanelTestCase {
     serve(["b", "c"])
     await model.refreshLibrary().value
     XCTAssertEqual(model.notice, L("Library refreshed: \(2) added, \(1) removed."))
-    XCTAssertNil(model.noticeLink)
 
     // The read fails with wallpapers on show: they stay, and the banner says why.
     panel.bridge.bundleProvider = nil

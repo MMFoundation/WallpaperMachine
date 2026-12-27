@@ -55,7 +55,7 @@ struct PageSearchBar: View {
         prompt: WorkshopSearchTrigger.invitesLink(for: source) ? L("Search Workshop or paste a link") : prompt,
         name: source.isAuthor ? prompt : L("Search Steam Workshop"),
         submit: { model.search() })
-    case .settings:
+    case .settings, .playlists:
       return nil
     }
   }

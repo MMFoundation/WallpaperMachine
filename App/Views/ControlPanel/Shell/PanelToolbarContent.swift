@@ -24,7 +24,7 @@ struct PanelToolbarContent: ToolbarContent {
     if PixivActivityPill.isActive(in: controller) {
       ToolbarItem(placement: .primaryAction) { PixivActivityPill() }
     }
-    if controller.shell.selection != .settings {
+    if controller.shell.selection.isGrid {
       ToolbarItem(placement: .primaryAction) { TargetDisplayPicker() }
     }
     if WorkshopUpdatesToolbarButton.isActive(in: controller) {

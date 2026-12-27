@@ -5,7 +5,10 @@ import SwiftUI
 /// What the panel shows. The native menu commands, the status item and `wallpapermachine://open`
 /// links write it through `ControlPanelNavigation`, and the tabs write it back.
 enum SidebarSelection: String {
-  case wallpaper, workshop, pixiv, settings
+  case wallpaper, playlists, workshop, pixiv, settings
+
+  /// Whether the page is a grid of wallpapers, with filters, an inspector and a target display.
+  var isGrid: Bool { self != .settings && self != .playlists }
 }
 
 /// The Settings sections, in the order of Settings' section list.

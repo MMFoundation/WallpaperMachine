@@ -190,36 +190,9 @@ extension InstalledBrowserModel {
 
   // MARK: Batch actions
 
-  /// Add to playlist needs a target display that has a playlist of its own: enabled, and not a
-  /// mirror.
-  var canAddSelectionToPlaylist: Bool {
-    controller.targetDisplay?.isSelectable == true
-      && !controller.isBusy(PanelActionCoordinator.key("playlistAdd"))
-  }
-
-  /// Appends the ticked wallpapers to the target display's list and says what that did: how many
-  /// were added, and, when the display's playlist does not play its list, that it does not, with
-  /// the way to its settings. The selection stays.
-  @discardableResult
-  func addSelectionToPlaylist() -> Task<Void, Never>? {
-    let ids = selectedIDs
-    guard !ids.isEmpty, canAddSelectionToPlaylist else { return nil }
-    return controller.launch(PanelActionCoordinator.key("playlistAdd")) { [controller] in
-      let addition = try await controller.addToPlaylist(ids)
-      self.say(Self.playlistNotice(addition), link: addition.isPlayed ? nil : .playlistSettings)
-    }
-  }
-
-  private static func playlistNotice(_ addition: PlaylistAddition) -> String {
-    switch (addition.added, addition.isPlayed) {
-    case (0, true): L("Already on this display’s list.")
-    case (0, false): L("Already on this display’s list. Its playlist is not playing the list.")
-    case (1, true): L("Added 1 wallpaper to this display’s list.")
-    case (1, false): L("Added 1 wallpaper to this display’s list. Its playlist is not playing the list.")
-    case (let count, true): L("Added \(count) wallpapers to this display’s list.")
-    case (let count, false):
-      L("Added \(count) wallpapers to this display’s list. Its playlist is not playing the list.")
-    }
+  /// Tells VoiceOver what a playlist menu did; the menu's own tick shows it.
+  func announceMembership(count: Int, added: Bool, name: String) {
+    announce(added ? Self.addedNotice(count: count, name: name) : Self.removedNotice(count: count, name: name))
   }
 
   /// Whether every ticked wallpaper is a favorite already, which makes the favorite tool the one
@@ -402,18 +375,15 @@ extension InstalledBrowserModel {
       : L("Removed \(count) wallpapers from “\(name)”.")
   }
 
-  /// Shows `text` in the bar under the grid for five seconds, with the `link` that goes with it,
-  /// and has VoiceOver read it.
-  func say(_ text: String, link: NoticeLink? = nil) {
+  /// Shows `text` in the bar under the grid for five seconds, and has VoiceOver read it.
+  func say(_ text: String) {
     notice = text
-    noticeLink = link
     announce(text)
     noticeTask?.cancel()
     noticeTask = Task { [weak self] in
       guard let sleep = self?.sleep else { return }
       do { try await sleep(.seconds(5)) } catch { return }
       self?.notice = nil
-      self?.noticeLink = nil
     }
   }
 }

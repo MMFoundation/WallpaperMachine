@@ -30,6 +30,8 @@ struct PanelTitle: Equatable {
       return library(scope: scope, counts: counts, locale: locale)
     case .workshop:
       return PanelTitle(title: locale.string("Steam Workshop"), subtitle: workshopSubtitle)
+    case .playlists:
+      return PanelTitle(title: locale.string("Playlists"), subtitle: nil)
     case .pixiv:
       return PanelTitle(title: "pixiv", subtitle: nil)
     case .settings:

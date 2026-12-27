@@ -120,9 +120,7 @@ private struct IdleBar: View {
   }
 }
 
-/// What the last action did (`InstalledBrowserModel.say`), and the link that goes with it: a
-/// playlist that does not play the list the wallpapers were just added to is one click from the
-/// settings that make it.
+/// What the last action did (`InstalledBrowserModel.say`).
 private struct FooterNotice: View {
   @Environment(PanelController.self) private var controller
 
@@ -131,14 +129,6 @@ private struct FooterNotice: View {
     if let notice = model.notice {
       Text(verbatim: notice)
         .accessibilityAddTraits(.updatesFrequently)
-      if model.noticeLink == .playlistSettings {
-        Button("Playlist settings") {
-          controller.launch(PanelActionCoordinator.key("openSettings")) {
-            try await controller.openSettings(.displays)
-          }
-        }
-        .modifier(FooterLink())
-      }
     }
   }
 }
@@ -168,8 +158,8 @@ private struct SelectionBar: View {
           .disabled(model.selection.containsAll(of: model.visibleIDs))
         Button("Clear") { model.clearSelection() }
           .modifier(FooterLink())
-        Button {
-          model.addSelectionToPlaylist()
+        Menu {
+          AddToPlaylistItems(wallpapers: model.selectedIDs)
         } label: {
           Label {
             if count == 1 { Text("Add to playlist") } else { Text("Add \(count) to playlist") }
@@ -178,9 +168,13 @@ private struct SelectionBar: View {
           }
         }
         .modifier(ToolLabel(isCompact: isCompact))
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
         .buttonStyle(.panelCapsule)
-        .disabled(!model.canAddSelectionToPlaylist)
-        .help(L("Adds them to the list of the target display’s playlist"))
+        .fixedSize()
+        .help(L("Add to playlist"))
+        .accessibilityLabel(Text("Add to playlist"))
+        .accessibilityIdentifier("installed-add-to-playlist")
         let unfavorites = model.selectionIsAllFavorites
         Button {
           model.favoriteSelection()

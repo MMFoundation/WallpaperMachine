@@ -2959,6 +2959,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 lastError = nil
                 playbackSnapshotCurrent = true
                 AppLog.info("startup: bootstrapAsync completed successfully")
+                // A Focus playlist is on loan until the Focus ends: the next launch looks again.
+                if WallpaperAutomationStore.shared.focusRestore.isEmpty {
+                    let titles = Dictionary(
+                        store.settingsSnapshot.displays.map { ($0.displayId, TargetDisplayOption.name(of: $0.title)) },
+                        uniquingKeysWith: { first, _ in first })
+                    PlaylistStore.shared.adoptDisplayPlaylists { display in
+                        titles[display].map { String(localized: "\($0) playlist") } ?? String(localized: "Playlist")
+                    }
+                }
                 displayTopologyAutoApplier?.seedTopology()
                 publishAutomationStatus()
                 checkWorkshopUpdatesIfDue()

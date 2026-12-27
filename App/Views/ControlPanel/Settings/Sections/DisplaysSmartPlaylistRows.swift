@@ -1,11 +1,18 @@
 import SwiftUI
 
-/// Filter rows for a display's Smart Dynamic Playlist (`PlaylistSource.smart`).
-/// Every change updates the display's `SmartPlaylistQuery` through `PanelController.editPlaylist`,
+/// What the playlist rows edit: a display's playlist in Settings, or a saved one on the Playlists page.
+struct PlaylistEditTarget {
+  let id: String
+  let title: String
+  let edit: @MainActor (PlaylistEdit) async throws -> Void
+}
+
+/// Filter rows for a Smart Dynamic Playlist (`PlaylistSource.smart`).
+/// Every change updates the playlist's `SmartPlaylistQuery` through `target`,
 /// with live candidate counts evaluated strictly in memory.
-struct DisplaysSmartPlaylistRows: View {
-  let display: DisplayRow
-  let state: PlaylistState
+struct PlaylistSmartRows: View {
+  let target: PlaylistEditTarget
+  let query: SmartPlaylistQuery
   let off: Bool
   let forced: Bool
 
@@ -14,16 +21,14 @@ struct DisplaysSmartPlaylistRows: View {
   @State private var requiredTagInput = ""
   @State private var excludedTagInput = ""
 
-  private var query: SmartPlaylistQuery { state.playlist.effectiveSmartQuery }
-
   var body: some View {
     let name = { (title: LocalizedStringResource) in
-      L("\(controller.settings.text(title)) for \(display.title)")
+      L("\(controller.settings.text(title)) for \(target.title)")
     }
 
     // Wallpaper types
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartTypes, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartTypes, forced: forced, identity: target.id,
       labelsControl: false, stacked: true
     ) {
       TagFlow(spacing: 6) {
@@ -58,7 +63,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Required tags
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartRequiredTags, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartRequiredTags, forced: forced, identity: target.id,
       labelsControl: false, stacked: true
     ) {
       tagEditor(
@@ -76,7 +81,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Excluded tags
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartExcludedTags, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartExcludedTags, forced: forced, identity: target.id,
       labelsControl: false, stacked: true
     ) {
       tagEditor(
@@ -94,7 +99,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Minimum star rating
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartRating, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartRating, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistSmartRating.title)
     ) {
       let selection = Binding<Int>(
@@ -118,7 +123,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Maximum energy level
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartEnergy, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartEnergy, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistSmartEnergy.title)
     ) {
       let selection = Binding<String>(
@@ -141,7 +146,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Favorites only
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartFavorites, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartFavorites, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistSmartFavorites.title)
     ) {
       Toggle(
@@ -157,7 +162,7 @@ struct DisplaysSmartPlaylistRows: View {
 
     // Exclude mature
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistSmartExcludeMature, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.playlistSmartExcludeMature, forced: forced, identity: target.id,
       controlLabel: name(DisplaysSettingsSection.playlistSmartExcludeMature.title)
     ) {
       Toggle(
@@ -247,10 +252,10 @@ struct DisplaysSmartPlaylistRows: View {
       favoritesOnly: updated.favoritesOnly,
       excludeMature: updated.excludeMature)
     controller.launch(
-      PanelActionCoordinator.key("playlistSetting", id: display.id, detail: detail),
+      PanelActionCoordinator.key("playlistSetting", id: target.id, detail: detail),
       policy: .latestWins
-    ) { [controller, displayID = display.id] in
-      try await controller.editPlaylist(.smartQuery(normalized), display: displayID)
+    ) { [target] in
+      try await target.edit(.smartQuery(normalized))
     }
   }
 }

@@ -1,22 +1,15 @@
 import Foundation
 
-/// A saved playlist in the list of them, with how many displays currently run a copy of it.
+/// A saved playlist in the list of them, with how many displays play it now.
 struct PlaylistPlanRow: Identifiable, Equatable, Sendable {
   let id: String
   let name: String
   let playlist: DisplayPlaylist
-  /// The displays whose playlist is a copy of this plan that has not been edited since.
+  /// The displays that play it now.
   let displayCount: Int
-}
 
-/// What adding wallpapers to a display's list did.
-struct PlaylistAddition: Equatable, Sendable {
-  /// How many of them were not on the list before.
-  var added: Int
-  /// Whether the display's playlist rotates through its list now, so what was added will be shown.
-  /// A playlist that is off, follows day and night, or plays the library, the favorites or a
-  /// collection keeps the list without playing it.
-  var isPlayed: Bool
+  /// Whether wallpapers are put in it one by one, instead of coming from a view, rules or the time of day.
+  var holdsChosenWallpapers: Bool { playlist.mode != .dayNight && playlist.source == .list }
 }
 
 extension PanelController {
@@ -89,7 +82,7 @@ extension PanelController {
   /// The saved playlists, in the order they were saved.
   var playlistPlanRows: [PlaylistPlanRow] {
     _ = revisions.playlists
-    let inUse = Dictionary(grouping: playlists.playlists.values.compactMap(\.planID), by: { $0 })
+    let inUse = Dictionary(grouping: playlists.playlists.values.filter { $0.mode != .off }.compactMap(\.planID), by: { $0 })
     return playlists.plans.map {
       PlaylistPlanRow(id: $0.id, name: $0.name, playlist: $0.playlist, displayCount: inUse[$0.id]?.count ?? 0)
     }
@@ -108,30 +101,28 @@ extension PanelController {
       return
     }
     try validate(edit)
-    try await changePlaylist(display) { display in try apply(edit, to: display) }
-  }
-
-  /// `playlistAdd`: the installed wallpapers of `ids`, each once, appended to the display's list.
-  /// Answers what that did, for the notice that follows: the list is only one of the things a
-  /// playlist can play, and a display's playlist is off until it is turned on.
-  @discardableResult
-  func addToPlaylist(_ ids: [String], display: String? = nil) async throws -> PlaylistAddition {
-    var addition = PlaylistAddition(added: 0, isPlayed: false)
     try await changePlaylist(display) { display in
-      let ids = try installedWallpaperIDs(ids)
-      let listed = Set(playlists.playlist(for: display).wallpaperIDs)
-      playlists.add(ids, to: display)
-      let playlist = playlists.playlist(for: display)
-      addition = PlaylistAddition(
-        added: ids.filter { !listed.contains($0) }.count,
-        isPlayed: playlist.mode == .rotate && playlist.source == .list)
+      let current = playlists.playlist(for: display)
+      guard let id = current.planID, playlists.plan(id: id) != nil else {
+        let changed = try edited(current, by: edit)
+        playlists.update(display) { $0 = changed }
+        return
+      }
+      try changePlan(id) { $0 = try edited($0, by: edit) }
+      // Choosing what a stopped display does starts it again.
+      if case .mode = edit, current.mode == .off { try playlists.applyPlan(id, to: display) }
     }
-    return addition
   }
 
-  /// `playlistRemove`: the wallpaper leaves the display's list. It need not be installed.
+  /// `playlistRemove`: the wallpaper leaves the list the display plays. It need not be installed.
   func removeFromPlaylist(_ id: String, display: String? = nil) async throws {
-    try await changePlaylist(display) { display in playlists.remove(id, from: display) }
+    try await changePlaylist(display) { display in
+      if let plan = linkedPlan(of: display) {
+        try changePlan(plan) { $0.wallpaperIDs.removeAll { $0 == id } }
+      } else {
+        playlists.remove(id, from: display)
+      }
+    }
   }
 
   /// `playlistReorder`: puts the display's list in the order of `ids`. `expected` is the order the
@@ -141,7 +132,11 @@ extension PanelController {
   func reorderPlaylist(_ ids: [String], expected: [String], display: String? = nil) async throws {
     guard ids.count <= 10_000, expected.count <= 10_000 else { throw InvalidControlValue() }
     try await changePlaylist(display) { display in
-      try playlists.reorder(ids, on: display, expected: expected)
+      if let plan = linkedPlan(of: display) {
+        try changePlan(plan) { try Self.reorder(&$0, to: ids, expected: expected) }
+      } else {
+        try playlists.reorder(ids, on: display, expected: expected)
+      }
     }
   }
 
@@ -169,6 +164,11 @@ extension PanelController {
     try await controlPlaylist(.resume, display: display)
   }
 
+  /// The display's playlist waits, with its wallpaper still playing, until it is resumed.
+  func pausePlaylist(display: String? = nil) async throws {
+    try await controlPlaylist(.pause, display: display)
+  }
+
   /// `playlistPlay`: Installed's Play button and a collection's Play and Shuffle. The display
   /// rotates through `source` (`order`, or the order it already had), changes to its first
   /// wallpaper at once, and keeps its interval or unlock trigger. A display the user emptied is
@@ -178,7 +178,18 @@ extension PanelController {
     async throws
   {
     try await changePlaylist(display) { display in
-      var playlist = try rotation(through: source, from: playlists.playlist(for: display))
+      let current = playlists.playlist(for: display)
+      // Starting what a stopped display last played starts that playlist, not a copy of it.
+      if let plan = linkedPlan(of: display), order == nil || order == current.order,
+        source == .current(for: current, collectionExists: { collections.collection(id: $0) != nil })
+      {
+        guard hasPlayableWallpaper(try rotation(through: source, from: current)) else {
+          throw WallpaperActionError(message: L("None of these wallpapers can play on this Mac."))
+        }
+        try playlists.applyPlan(plan, to: display)
+        return
+      }
+      var playlist = try rotation(through: source, from: current)
       if let order { playlist.order = order }
       guard hasPlayableWallpaper(playlist) else {
         throw WallpaperActionError(message: L("None of these wallpapers can play on this Mac."))
@@ -208,6 +219,77 @@ extension PanelController {
     try await run(.immediate) { store.history.clear(on: try standaloneDisplayID(display)) }
   }
 
+  // MARK: Playlists of the Playlists page
+
+  /// Whether `display` plays the playlist now.
+  func isPlaying(_ id: String, on display: String) -> Bool {
+    _ = revisions.playlists
+    let playlist = playlists.playlist(for: display)
+    return playlist.planID == id && playlist.mode != .off
+  }
+
+  /// A new playlist of `wallpapers`, named "New playlist" with a number when that is taken.
+  func createPlaylist(with wallpapers: [String] = []) async throws -> String {
+    var created: PlaylistPlan?
+    try await run(.immediateQueued) {
+      var playlist = DisplayPlaylist()
+      playlist.mode = .rotate
+      playlist.source = .list
+      playlist.wallpaperIDs = wallpapers.isEmpty ? [] : try installedWallpaperIDs(wallpapers)
+      let base = L("New playlist")
+      let taken = Set(playlists.plans.map(\.name))
+      let name = taken.contains(base) ? (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }! : base
+      created = try playlists.savePlan(name: name, playlist: playlist)
+    }
+    guard let created else { throw CancellationError() }
+    return created.id
+  }
+
+  /// One change to a playlist, on every display that plays it.
+  func editPlaylist(_ id: String, by edit: PlaylistEdit) async throws {
+    try validate(edit)
+    try await run(.immediateQueued) { try changePlan(id) { $0 = try edited($0, by: edit) } }
+  }
+
+  func addToPlaylist(_ id: String, wallpapers: [String]) async throws {
+    try await run(.immediateQueued) {
+      let ids = try installedWallpaperIDs(wallpapers)
+      try changePlan(id) { playlist in
+        playlist.wallpaperIDs += ids.filter { !playlist.wallpaperIDs.contains($0) }
+      }
+    }
+  }
+
+  func removeFromPlaylist(_ id: String, wallpapers: [String]) async throws {
+    try await run(.immediateQueued) {
+      try changePlan(id) { $0.wallpaperIDs.removeAll(where: Set(wallpapers).contains) }
+    }
+  }
+
+  /// Refused when the playlist changed since `expected` was read.
+  func reorderPlaylist(_ id: String, to ids: [String], expected: [String]) async throws {
+    try await run(.immediateQueued) {
+      try changePlan(id) { try Self.reorder(&$0, to: ids, expected: expected) }
+    }
+  }
+
+  private static func reorder(_ playlist: inout DisplayPlaylist, to ids: [String], expected: [String]) throws {
+    guard playlist.wallpaperIDs == expected, ids.count == expected.count, Set(ids) == Set(expected) else {
+      throw PlaylistStore.OrderError.changed
+    }
+    playlist.wallpaperIDs = ids
+  }
+
+  /// The saved playlist `display` plays, or last played when it is stopped.
+  private func linkedPlan(of display: String) -> String? {
+    playlists.playlist(for: display).planID.flatMap { playlists.plan(id: $0)?.id }
+  }
+
+  private func changePlan(_ id: String, _ change: (inout DisplayPlaylist) throws -> Void) throws {
+    try playlists.updatePlan(id, change)
+    if let plan = playlists.plan(id: id) { try automations.updatePlan(id, to: plan.playlist) }
+  }
+
   // MARK: Saved playlists
 
   /// `playlistPlanSave`: a named copy of `display`'s playlist. Names follow the collections' rule.
@@ -226,7 +308,7 @@ extension PanelController {
     try await run(.immediate) { try playlists.renamePlan(id, name: name) }
   }
 
-  /// `playlistPlanDelete`. Displays that run a copy keep their playlist; only the link is gone. An
+  /// `playlistPlanDelete`. The displays that play it stop, with their wallpaper still on screen. An
   /// automatic rule that targeted the plan stays and reads as unavailable.
   func deletePlaylistPlan(_ id: String) async throws {
     try await run(.immediate) {
@@ -287,25 +369,23 @@ extension PanelController {
 
   /// The edit itself, inside the queue turn: the refusals that depend on the library and on the
   /// collections as they are when the turn comes.
-  private func apply(_ edit: PlaylistEdit, to display: String) throws {
+  private func edited(_ playlist: DisplayPlaylist, by edit: PlaylistEdit) throws -> DisplayPlaylist {
+    var playlist = playlist
     switch edit {
-    case .mode(let mode):
-      playlists.update(display) { $0.mode = mode }
+    case .mode(let mode): playlist.mode = mode
     case .source(let source):
       if source == .collection {
-        guard let id = playlists.playlist(for: display).collectionID, collections.collection(id: id) != nil else {
+        guard let id = playlist.collectionID, collections.collection(id: id) != nil else {
           throw LibraryOrganizationError.missingCollection
         }
       }
-      playlists.update(display) { $0.source = source }
+      playlist.source = source
     case .collection(let id):
       guard collections.collection(id: id) != nil else { throw LibraryOrganizationError.missingCollection }
-      playlists.update(display) {
-        $0.collectionID = id
-        $0.source = .collection
-      }
+      playlist.collectionID = id
+      playlist.source = .collection
     case .smartQuery(let query):
-      let normalized = SmartPlaylistQuery(
+      playlist.smartQuery = SmartPlaylistQuery(
         requiredTags: query.requiredTags,
         excludedTags: query.excludedTags,
         types: query.types,
@@ -313,35 +393,24 @@ extension PanelController {
         maximumEnergy: query.maximumEnergy,
         favoritesOnly: query.favoritesOnly,
         excludeMature: query.excludeMature)
-      playlists.update(display) {
-        $0.smartQuery = normalized
-        $0.source = .smart
-      }
-    case .order(let order):
-      playlists.update(display) { $0.order = order }
-    case .interval(let choice):
-      playlists.update(display) { choice.apply(to: &$0) }
-    case .waitsForClipEnd(let waits):
-      playlists.update(display) { $0.waitsForClipEnd = waits }
-    case .skipRecentDays(let days):
-      playlists.update(display) { $0.skipRecentDays = days }
-    case .preferHigherRated(let prefer):
-      playlists.update(display) { $0.preferHigherRated = prefer }
-    case .dayWallpaper(let id):
-      let id = try playableWallpaperID(id)
-      playlists.update(display) { $0.dayWallpaperID = id }
-    case .nightWallpaper(let id):
-      let id = try playableWallpaperID(id)
-      playlists.update(display) { $0.nightWallpaperID = id }
+      playlist.source = .smart
+    case .order(let order): playlist.order = order
+    case .interval(let choice): choice.apply(to: &playlist)
+    case .waitsForClipEnd(let waits): playlist.waitsForClipEnd = waits
+    case .skipRecentDays(let days): playlist.skipRecentDays = days
+    case .preferHigherRated(let prefer): playlist.preferHigherRated = prefer
+    case .dayWallpaper(let id): playlist.dayWallpaperID = try playableWallpaperID(id)
+    case .nightWallpaper(let id): playlist.nightWallpaperID = try playableWallpaperID(id)
     // A day that starts when the night does has no length: the planner would call every minute
     // night and put the night wallpaper back each day.
     case .dayStart(let start):
-      guard start.minutes != playlists.playlist(for: display).nightStart else { throw Self.sameStartTimes() }
-      playlists.update(display) { $0.dayStart = start.minutes }
+      guard start.minutes != playlist.nightStart else { throw Self.sameStartTimes() }
+      playlist.dayStart = start.minutes
     case .nightStart(let start):
-      guard start.minutes != playlists.playlist(for: display).dayStart else { throw Self.sameStartTimes() }
-      playlists.update(display) { $0.nightStart = start.minutes }
+      guard start.minutes != playlist.dayStart else { throw Self.sameStartTimes() }
+      playlist.nightStart = start.minutes
     }
+    return playlist
   }
 
   private static func sameStartTimes() -> WallpaperActionError {

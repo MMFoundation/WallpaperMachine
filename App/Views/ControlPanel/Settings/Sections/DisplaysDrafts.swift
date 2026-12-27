@@ -59,9 +59,9 @@ enum DisplaysNumberCommit: Equatable {
   }
 }
 
-// MARK: - How often
+// MARK: - Change wallpaper
 
-/// What the How often menu shows: one of the times, the unlock, or Custom.
+/// What the Change wallpaper menu shows: one of the times, the unlock, or Custom.
 enum DisplaysIntervalOption: Hashable {
   case preset(Int)
   case unlock

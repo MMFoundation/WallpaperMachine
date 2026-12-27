@@ -277,6 +277,8 @@ extension PanelController {
       if let playlistsPlan = plan.playlists {
         try playlists.importPlans(playlistsPlan.plansToCreate, replacing: playlistsPlan.replaceAll)
         playlistsAppliedCount = playlistsPlan.plansToCreate.count
+        // A display plays the playlist it is linked to, so what a Focus puts back follows the pull too.
+        for plan in playlistsPlan.plansToCreate { try automations.updatePlan(plan.id, to: plan.playlist) }
       }
 
       // 5. Portable Property Presets

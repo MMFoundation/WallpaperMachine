@@ -213,7 +213,7 @@ final class ShellRenderTests: PanelTestCase {
 
       let host = ShellFixtureHost(panel: panel)
       defer { host.close() }
-      for size in [NSSize(width: 760, height: 560), NSSize(width: 960, height: 640)] {
+      for size in [NSSize(width: 760, height: 560), NSSize(width: 960, height: 640), NSSize(width: ShellLayout.compactWidth, height: 640)] {
         host.layout(at: size)
         try await host.settle(600)
         let note = "\(Int(size.width))"
@@ -537,6 +537,53 @@ final class ShellRenderTests: PanelTestCase {
     }
   }
 
+  func testPlaylistsPageShowsThePlaylistItsDisplaysAndItsWallpapers() async throws {
+    try await withPanel { panel in
+      try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
+      let controller = panel.controller
+      let ids = controller.libraryRows.prefix(3).map(\.id)
+      let evening = try await controller.createPlaylist(with: ids)
+      try await controller.renamePlaylistPlan(evening, to: "Evening shuffle")
+      let day = try await controller.createPlaylist()
+      try await controller.editPlaylist(day, by: .mode(.dayNight))
+      try await controller.applyPlaylistPlan(evening, display: "primary")
+
+      @MainActor func render() async throws -> Set<String> {
+        let size = NSRect(x: 0, y: 0, width: 760, height: 900)
+        let hosting = NSHostingView(
+          rootView: PlaylistsPage()
+            .environment(controller)
+            .environment(\.panelImages, controller.images)
+            .panelTheme(theme: controller.theme, locale: PanelLocale.shared))
+        hosting.frame = size
+        let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer {
+          window.contentView = nil
+          window.close()
+        }
+        hosting.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        hosting.layoutSubtreeIfNeeded()
+        return Set(AccessibilityElement.everything(in: hosting).map(\.identifier))
+      }
+      controller.playlistsPage.show(evening)
+      let rotating = try await render()
+      let expected: Set = [
+        "playlist-\(evening)", "playlist-\(day)", "playlist-new", "playlist-title", "playlist-more", "playlist-type",
+        "playlist-display-primary", "playlist-wallpaper-\(ids[0])",
+      ]
+      XCTAssertEqual(expected.subtracting(rotating), [])
+      controller.playlistsPage.beginRename(evening)
+      let renaming = try await render()
+      XCTAssertTrue(renaming.contains("playlist-name"))
+      controller.playlistsPage.show(day)
+      let dayNight = try await render()
+      XCTAssertTrue(dayNight.contains("playlist-display-primary"))
+    }
+  }
+
   func testNowPlayingPlaylistDetailsExposesInlineStartOrderIntervalAndStopControls() async throws {
     try await withPanel { panel in
       try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
@@ -596,6 +643,12 @@ final class ShellRenderTests: PanelTestCase {
       XCTAssertTrue(rotatingRender.ids.contains("now-playing-playlist-order"))
       XCTAssertTrue(rotatingRender.ids.contains("now-playing-playlist-interval"))
       XCTAssertFalse(rotatingRender.ids.contains("now-playing-playlist-start"))
+      XCTAssertTrue(rotatingRender.ids.contains("now-playing-playlist-pause"))
+
+      panel.playlists.setHold(.userPaused, on: "primary")
+      let pausedRender = try await renderIdentifiers()
+      XCTAssertTrue(pausedRender.ids.contains("now-playing-playlist-resume"))
+      XCTAssertFalse(pausedRender.ids.contains("now-playing-playlist-pause"))
     }
   }
 }

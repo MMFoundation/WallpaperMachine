@@ -122,27 +122,6 @@ final class InspectorPolicyTests: InspectorTestCase {
     XCTAssertFalse(InspectorPolicy.offersPreview(kind: .unknown, previewAvailable: true))
   }
 
-  func testThePlaylistButtonEditsTheTargetsOwnListOfAWallpaperThatCanRender() {
-    let wallpaper = row("a")
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(wallpaper, target: target(), listedIDs: ["b"]),
-      .enabled(isListed: false))
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(wallpaper, target: target(), listedIDs: ["a", "b"]),
-      .enabled(isListed: true))
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(wallpaper, target: target(mirror: true), listedIDs: ["a"]),
-      .disabled(isListed: true), "a mirror has no list of its own to change")
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(wallpaper, target: target(enabled: false), listedIDs: []),
-      .disabled(isListed: false))
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(wallpaper, target: nil, listedIDs: []), .disabled(isListed: false))
-    XCTAssertEqual(
-      InspectorPolicy.playlistToggle(row("a", supported: false), target: target(), listedIDs: []),
-      .hidden)
-  }
-
   /// Port of `ControlPanelLibraryTests.testReinstallIsOfferedOnlyForAnInstalledWorkshopWallpaper...`
   /// (the page's `canReinstall`): a Workshop id of a wallpaper that can run on macOS, nothing
   /// downloading and nothing waiting for setup.

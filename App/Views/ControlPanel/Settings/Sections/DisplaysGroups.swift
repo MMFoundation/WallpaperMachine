@@ -334,7 +334,7 @@ private struct DisplaysPlanRowView: View {
         DisplaysRowLayout {
           Group {
             if plan.displayCount > 0 {
-              Text("Delete “\(plan.name)”? Displays using it keep their current playlist.")
+              Text("Delete “\(plan.name)”? It stops on the displays playing it, and their wallpaper stays.")
             } else {
               Text("Delete “\(plan.name)”?")
             }

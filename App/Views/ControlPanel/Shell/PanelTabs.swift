@@ -18,7 +18,7 @@ struct PanelTabs: View {
   @Namespace private var tabFrames
 
   /// The tabs in order.
-  static let pages: [SidebarSelection] = [.wallpaper, .workshop, .pixiv, .settings]
+  static let pages: [SidebarSelection] = [.wallpaper, .playlists, .workshop, .pixiv, .settings]
 
   var body: some View {
     let shell = controller.shell
@@ -83,6 +83,7 @@ struct PanelTabs: View {
   static func name(of page: SidebarSelection) -> String {
     switch page {
     case .wallpaper: L("Library")
+    case .playlists: L("Playlists")
     case .workshop: L("Steam Workshop")
     // A proper noun: never translated.
     case .pixiv: "pixiv"
@@ -93,6 +94,7 @@ struct PanelTabs: View {
   static func symbol(of page: SidebarSelection) -> String {
     switch page {
     case .wallpaper: "square.grid.2x2"
+    case .playlists: "list.bullet"
     case .workshop: "storefront"
     case .pixiv: "paintpalette"
     case .settings: "gearshape"
@@ -102,6 +104,7 @@ struct PanelTabs: View {
   static func identifier(of page: SidebarSelection) -> String {
     switch page {
     case .wallpaper: "library"
+    case .playlists: "playlists"
     case .workshop: "workshop"
     case .pixiv: "pixiv"
     case .settings: "settings"

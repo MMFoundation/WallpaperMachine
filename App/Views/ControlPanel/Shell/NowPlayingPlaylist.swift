@@ -110,8 +110,8 @@ struct NowPlayingAutomation: Equatable {
 }
 
 /// The playlist above the bar: what the target display rotates through (or Day and night), inline
-/// order and interval controls for rotation, when it changes next, and Play / Change now, Stop and
-/// Settings….
+/// order and interval controls for rotation, when it changes next, and Play / Change now, Pause, Stop
+/// and Settings….
 struct NowPlayingPlaylistDetails: View {
   static let width: CGFloat = 300
 
@@ -161,7 +161,8 @@ struct NowPlayingPlaylistDetails: View {
         .fixedSize(horizontal: false, vertical: true)
       Divider()
       sleepTimerRow(isDisabled: isDisabled)
-      HStack(spacing: 8) {
+      // Wraps: four buttons are wider than the popover in some languages.
+      TagFlow(spacing: 8) {
         if state.playlist.mode == .off {
           Button {
             controller.launch(PanelActionCoordinator.key("playlistPlay")) { [controller] in
@@ -194,6 +195,16 @@ struct NowPlayingPlaylistDetails: View {
           .disabled(isDisabled)
           .accessibilityIdentifier("now-playing-playlist-skip")
         }
+        if state.playlist.mode != .off && !state.showsResume {
+          Button("Pause") {
+            controller.launch(PanelActionCoordinator.key("playlistPause", id: display)) {
+              try await controller.pausePlaylist(display: display)
+            }
+          }
+          .buttonStyle(.panelSecondary)
+          .disabled(isDisabled)
+          .accessibilityIdentifier("now-playing-playlist-pause")
+        }
         if state.playlist.mode != .off {
           Button("Stop") {
             controller.launch(PanelActionCoordinator.key("playlistStop", id: display)) {
@@ -205,7 +216,6 @@ struct NowPlayingPlaylistDetails: View {
           .help(L("The wallpaper on screen stays until you change it."))
           .accessibilityIdentifier("now-playing-playlist-stop")
         }
-        Spacer(minLength: 0)
         Button("Settings…") {
           controller.shell.popover(.playlist).wrappedValue = false
           controller.launch(PanelActionCoordinator.key("openSettings")) {
@@ -304,7 +314,7 @@ struct NowPlayingPlaylistDetails: View {
     }
   }
 
-  /// Inline Order (In order / Shuffle) and How often interval controls for rotation.
+  /// Inline Order (In order / Shuffle) and Change wallpaper interval controls for rotation.
   private func rotationControls(
     display: String, state: PlaylistState, isDisabled: Bool
   ) -> some View {
@@ -329,7 +339,7 @@ struct NowPlayingPlaylistDetails: View {
       .accessibilityIdentifier("now-playing-playlist-order")
 
       HStack(spacing: 8) {
-        Text("How often")
+        Text("Change wallpaper")
           .font(.panel(.callout))
           .foregroundStyle(theme.surface.muted.color)
           .lineLimit(1)
@@ -370,7 +380,7 @@ struct NowPlayingPlaylistDetails: View {
         .buttonStyle(.panelCapsule)
         .disabled(isDisabled || controller.isBusy(intervalKey))
         .help(state.interval.title)
-        .accessibilityLabel(Text("How often"))
+        .accessibilityLabel(Text("Change wallpaper"))
         .accessibilityValue(Text(verbatim: state.interval.title))
         .accessibilityIdentifier("now-playing-playlist-interval")
       }

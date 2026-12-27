@@ -5,6 +5,32 @@ wallpapers every so often or each time the Mac is unlocked, or one wallpaper by 
 and another by night. Nothing
 changes until the user turns it on; an unconfigured display is **Off**.
 
+## The Playlists tab
+
+The **Playlists** tab lists every playlist and shows the chosen one: its **Type** (Rotation, or Day and
+night), the **Displays** it plays on, its **Wallpapers** and its **Schedule**. One playlist can play on several displays,
+each at its own pace. A change reaches every display that plays it, whether it is made here or in
+Settings, and keeps the next change unless the time or the mode changed. Turning a display off leaves its wallpaper on
+screen and remembers the playlist, so **Play** in Now Playing starts it again.
+
+**Add to playlist** in a wallpaper's menu, or for a selection in Installed, lists the playlists made of
+chosen wallpapers. A tick marks the ones that already hold them; choosing a ticked one takes them out.
+**New playlist…** makes one from them and opens it, ready to be named. Making one starts nothing.
+
+**Rename…** and **Delete…** are in the **…** menu beside the title and in a playlist's right-click menu.
+A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
+Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one
+lands. **Move up**, **Move down** and **Remove** are in a wallpaper's right-click menu, and `Delete` removes
+the selected one. Shuffled playlists have no handles, because their order says nothing.
+
+Playing All wallpapers, Favorites or a collection from Installed needs no playlist.
+
+The first launch after the update turns each display's own list, smart rules and day and night choice into
+a playlist named after the display and links it, so what is on screen, the next change and a pause stay as
+they were. A list that was not playing is kept as a playlist too. It runs once
+(`WallpaperMachine.playlistsAdopted`), again after a backup is restored, and waits while a Focus has
+its own wallpaper on screen.
+
 ## Where it lives
 
 **Settings → Displays → a display → Playlist** holds the display's playlist.
@@ -14,7 +40,7 @@ the mode:
 | Mode | Rows | What happens |
 | --- | --- | --- |
 | **Off** | — | The wallpaper changes only when the user changes it. |
-| **Rotate wallpapers** | **Wallpapers** (All wallpapers, Favorites, This display's list, **Smart playlist**, or a local collection), **Order** (In order, Shuffle, with optional **Prefer higher-rated wallpapers**), **Skip recently used** (Off, 1, 3, 7 or 30 days), **How often** (every 5, 10, 15 or 30 minutes, every hour, every 2, 3, 6 or 12 hours, every day, **Each time a video finishes**, **Each time the Mac is unlocked**, or **Custom**: any whole number of minutes from 1 to 10,080, one week), and for a time, **Wait for the video to finish** | After each interval, each time a video finishes, or each time the Mac is unlocked, the display moves to the next wallpaper. |
+| **Rotate wallpapers** | **Wallpapers** (All wallpapers, Favorites, This display's list, **Smart playlist**, or a local collection), **Order** (In order, Shuffle, with optional **Prefer higher-rated wallpapers**), **Skip recently shown** (Off, 1, 3, 7 or 30 days), **Change wallpaper** (every 5, 10, 15 or 30 minutes, every hour, every 2, 3, 6 or 12 hours, every day, **Each time a video finishes**, **Each time the Mac is unlocked**, or **Custom**: any whole number of minutes from 1 to 10,080, one week), and for a time, **Play videos to the end** | After each interval, each time a video finishes, or each time the Mac is unlocked, the display moves to the next wallpaper. |
 | **Day and night** | **Day wallpaper**, **Day starts at**, **Night wallpaper**, **Night starts at** | The day wallpaper takes over at the day time and the night wallpaper at the night time. |
 
 A new rotation defaults to every 30 minutes, in order, and does not wait for videos; day
@@ -55,13 +81,10 @@ Now Playing button and a link, keyboard shortcut or Shortcuts action asking for 
 wallpaper say so
 instead of succeeding without a change.
 
-This display's list is edited from Installed: the list button in a wallpaper's
-details adds it to, or removes it from, the list of the target display, and a
-selection's **Add to playlist** adds every selected wallpaper. In Settings, drag a
+In Settings, drag a
 wallpaper above or below another to reorder the list, or use its **Move up** and
 **Move down** buttons with the keyboard. **Remove** changes membership. Reordering
-is saved immediately, keeps the next-change deadline and detaches an applied saved
-plan, like other manual edits. A stale reorder is refused if membership or order
+is saved immediately and keeps the next-change deadline. A stale reorder is refused if membership or order
 changed while it was being dragged; it never overwrites a concurrent edit.
 Wallpapers moved to Trash leave every list and every day or night choice.
 
@@ -79,7 +102,7 @@ wallpaper stays. A source with no wallpaper that can play is refused and nothing
 changes. The buttons are unavailable while the view is empty or the target display
 is a mirror or disabled. While the target display rotates, Now Playing names the
 source and its **Playlist** button shows the order, interval and next change, with
-**Change now**, **Stop** and **Settings…** ([Now Playing](control-panel.md#now-playing)).
+**Change now**, **Pause**, **Stop** and **Settings…** ([Now Playing](control-panel.md#now-playing)).
 
 ### Collections and saved playlists
 
@@ -122,7 +145,7 @@ Rotating playlists also support:
 - **Prefer higher-rated wallpapers** (when **Order** is **Shuffle**): draws with star-rating
   weights (4- and 5-star wallpapers weighted higher than unrated or low-rated ones) rather than
   a uniform full-round cycle, while never repeating the wallpaper currently on screen.
-- **Skip recently used** (Off, 1 day, 3 days, 7 days or 30 days): filters out wallpapers used
+- **Skip recently shown** (Off, 1 day, 3 days, 7 days or 30 days): filters out wallpapers used
   within that window via `WallpaperHistoryStore.lastUsedDates()`, automatically falling back to
   the full candidate pool when every alternative candidate was used recently.
 
@@ -134,15 +157,13 @@ with zero background polling; when it expires, it clears the deadline and pauses
 playback. You can cancel it at any time from the popover, and manually pausing playback clears
 it automatically.
 
-Each display's Playlist disclosure has **Saved playlist** and **Save as…**.
-Saving keeps a named copy of the mode, source, order, trigger, interval and day/night
-choices; choosing it applies a copy to an enabled independent display. A rotating
-copy on a timer becomes due immediately, also on a display that is only out of sight,
-but waits while that display is paused; one
-that changes when the Mac is unlocked waits for the next unlock. Manual
-edits detach the display's copy from the saved plan. Renaming a plan preserves its
-identity; deleting it leaves active copies and their deadlines intact. Deleting a
-collection turns playlists using it into empty explicit lists, never All wallpapers.
+Each display's Playlist disclosure has **Saved playlist** and **Save as…**. Choosing one plays it on
+an enabled independent display. A rotation on a timer becomes due immediately, also on a display that is
+only out of sight, but waits while that display is paused; one that changes when the Mac is unlocked
+waits for the next unlock. Renaming a playlist preserves its identity. Deleting one stops it
+on the displays that play it, with their wallpaper still on screen, and it does not come back when a Focus
+ends. A sync folder that replaces every saved playlist leaves the displays playing. Deleting a collection turns playlists using it into empty
+explicit lists, never All wallpapers.
 
 Collections and plans have stable UUIDs; duplicate names do not merge them.
 They live in the `WallpaperMachine.collections` and
@@ -229,7 +250,7 @@ later visual defect in a wallpaper that was accepted successfully.
 
 ### Waiting for a video to finish
 
-**Wait for the video to finish** (a rotation on a timer; `DisplayPlaylist.waitsForClipEnd`,
+**Play videos to the end** (a rotation on a timer; `DisplayPlaylist.waitsForClipEnd`,
 off by default) keeps a timed change from cutting a clip. When a change falls due while a
 video wallpaper plays on the display, the change waits until that clip reaches the end of
 the pass it is in, then happens through the display's command slot as usual,
@@ -262,7 +283,7 @@ state that is never saved; it posts `PlaylistStore.clipWaitsDidChangeNotificatio
 the panel follows, so noting a wait never runs the scheduler's evaluation again from inside
 itself.
 
-The menu bar panel's playlist menu can pause an individual rotation or Day and night schedule.
+The menu bar panel's playlist menu and Now Playing's **Playlist** popover can pause an individual rotation or Day and night schedule.
 Its wallpaper stays on screen and continues playing. The pause survives relaunch and appears in
 Settings → Displays and Now Playing, where **Resume playlist** also works. Choosing a saved
 playlist starts it on the selected display. **Stop** turns that display's playlist off.
@@ -311,10 +332,10 @@ wallpapers during the delete command.
 
 ### Each time a video finishes
 
-**How often → Each time a video finishes** plays every video once and then moves on
+**Change wallpaper → Each time a video finishes** plays every video once and then moves on
 (`DisplayPlaylist.trigger` is `clipEnd`). `PlaylistScheduler` watches the clip on screen from
 the start, through the same `WatchClipEnd` as
-[Wait for the video to finish](#waiting-for-a-video-to-finish), and changes when the clip reaches
+[Play videos to the end](#waiting-for-a-video-to-finish), and changes when the clip reaches
 its end. There is no deadline and no limit, so a long video is never cut.
 
 The next video follows without a gap. While one plays, the scheduler chooses the one after it (a
@@ -348,7 +369,7 @@ on the interval.
 
 ### Each time the Mac is unlocked
 
-**How often → Each time the Mac is unlocked** makes a rotation change when the Mac is
+**Change wallpaper → Each time the Mac is unlocked** makes a rotation change when the Mac is
 unlocked instead of on a timer (`DisplayPlaylist.trigger` is `unlock`; a time is
 `interval`, and so is a stored trigger this build does not know). Such a display has no next-change date and no timer, its
 row's note reads "Changes when you unlock the Mac, while wallpapers are playing.", and
@@ -409,7 +430,7 @@ Now Playing bar's **Random wallpaper** is unavailable.
 
 `PlaylistStore` keeps every display's playlist in the `WallpaperMachine.playlists`
 default (JSON; missing fields decode with defaults, so a playlist saved before the
-trigger existed rotates on its interval, one saved before **Wait for the video to finish**
+trigger existed rotates on its interval, one saved before **Play videos to the end**
 existed does not wait, older playlists decode with `skipRecentDays = 0`,
 `preferHigherRated = false` and no `smartQuery`, and an interval outside 1–10,080 minutes falls back to 30) and each display's next change in
 `WallpaperMachine.playlistNextChange`, so a relaunch neither restarts a long interval
@@ -521,7 +542,7 @@ that only the user's removal reports
 one, not a delete or a reload, and that the menu bar's removal clears only the named
 display, waits behind a switch asked for first and refuses a mirrored or disabled display.
 `DisplaysSettingsModelTests` drives the reorder buttons and drag and drop, including a stale
-drag refused without overwriting the newer list, the Resume row, and the How often menu's
+drag refused without overwriting the newer list, the Resume row, and the Change wallpaper menu's
 Custom field and unlock choice; `PlaylistEditTests` covers the menus' rules and
 `SettingsBRenderTests` draws every row in every language. Real switching on a desktop, and the order of the
 operating system's unlock events against a display waking, are not covered by these tests.

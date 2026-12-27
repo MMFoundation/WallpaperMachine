@@ -24,7 +24,7 @@ enum PlaylistPlaybackAction: Equatable, Sendable {
             playlists.resumeHandler?(display)
         case .stop:
             try await queue(on: display, bridge: bridge, automations: automations) {
-                playlists.update(display) { $0.mode = .off }
+                playlists.stop(display)
             }
         }
     }
