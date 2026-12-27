@@ -571,11 +571,19 @@ final class ShellRenderTests: PanelTestCase {
       controller.playlistsPage.show(evening)
       let rotating = try await render()
       let expected: Set = [
-        "playlist-\(evening)", "playlist-\(day)", "playlist-new", "playlist-title", "playlist-more", "playlist-type",
+        "playlist-\(evening)", "playlist-\(day)", "playlist-new", "playlist-title", "playlist-rename", "playlist-type",
+        "playlist-remove-\(evening)",
         "playlist-display-primary", "playlist-wallpaper-\(ids[0])", "playlist-add",
       ]
       XCTAssertEqual(expected.subtracting(rotating), [])
+      controller.playlistsPage.askToDelete(evening)
+      let deleting = try await render()
+      XCTAssertTrue(
+        deleting.isSuperset(of: [
+          "playlist-remove-cancel-\(evening)", "playlist-remove-confirm-\(evening)", "playlist-delete-note",
+        ]))
       controller.playlistsPage.beginRename(evening)
+      XCTAssertNil(controller.playlistsPage.deletingID)
       let renaming = try await render()
       XCTAssertTrue(renaming.contains("playlist-name"))
       controller.playlistsPage.show(day)

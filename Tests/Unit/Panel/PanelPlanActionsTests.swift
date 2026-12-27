@@ -180,11 +180,15 @@ final class PanelPlanActionsTests: PanelTestCase {
     page.nameDraft = "  "
     XCTAssertNil(page.commitName(of: second), "an empty name puts the saved one back")
 
-    panel.dialogs.confirmAnswer = false
-    await page.requestDelete(second)?.value
+    XCTAssertNil(page.confirmDelete(second), "nothing asked yet")
+    page.askToDelete(second)
+    page.cancelDelete()
+    page.askToDelete(second)
+    page.show(first)
+    XCTAssertNil(page.confirmDelete(second), "opening another playlist takes the question back")
     XCTAssertEqual(controller.playlistPlanRows.count, 2)
-    panel.dialogs.confirmAnswer = true
-    await page.requestDelete(second)?.value
+    page.askToDelete(second)
+    await page.confirmDelete(second)?.value
     XCTAssertEqual(controller.playlistPlanRows.map(\.id), [first])
   }
 

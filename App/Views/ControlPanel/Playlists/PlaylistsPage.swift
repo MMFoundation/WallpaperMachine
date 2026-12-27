@@ -58,11 +58,11 @@ private struct PlaylistsList: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           .contentShape(Rectangle())
-          .contextMenu { PlaylistCommands(id: plan.id) }
-          // The same commands for VoiceOver, which does not open a context menu.
+          .contextMenu { Button("Rename…") { model.beginRename(plan.id) } }
+          // For VoiceOver, which does not open a context menu.
           .accessibilityElement(children: .combine)
           .accessibilityAction(named: Text("Rename…")) { model.beginRename(plan.id) }
-          .accessibilityAction(named: Text("Delete…")) { model.requestDelete(plan.id) }
+          .accessibilityAction(named: Text("Delete…")) { model.askToDelete(plan.id) }
           .accessibilityIdentifier("playlist-\(plan.id)")
           .tag(plan.id)
         }
@@ -84,15 +84,52 @@ private struct PlaylistsList: View {
   }
 }
 
-/// What can be done to a playlist, in its right-click menu and beside its title.
-private struct PlaylistCommands: View {
+/// The trash button of a playlist or of a wallpaper in it. Once pressed it asks in its own place, as a
+/// widget's row does: Cancel keeps it, the other button takes it away.
+private struct PlaylistTrashButton: View {
   let id: String
-
-  @Environment(PanelController.self) private var controller
+  /// "Remove" or "Delete", and the same with what it takes away, for VoiceOver.
+  let verb: String
+  let label: String
+  let isAsking: Bool
+  let ask: () -> Void
+  let cancel: () -> Void
+  let confirm: () -> Void
 
   var body: some View {
-    Button("Rename…") { controller.playlistsPage.beginRename(id) }
-    Button("Delete…", role: .destructive) { controller.playlistsPage.requestDelete(id) }
+    if isAsking {
+      HStack(spacing: 6) {
+        Button("Cancel", action: cancel)
+          .accessibilityIdentifier("playlist-remove-cancel-\(id)")
+        Button(role: .destructive, action: confirm) { Text(verbatim: verb) }
+          .accessibilityLabel(Text(verbatim: label))
+          .accessibilityIdentifier("playlist-remove-confirm-\(id)")
+      }
+      .buttonStyle(.panelSecondary(size: .small))
+      .fixedSize()
+    } else {
+      PlaylistIconButton(symbol: "trash", help: verb, label: label, action: ask)
+        .accessibilityIdentifier("playlist-remove-\(id)")
+    }
+  }
+}
+
+private struct PlaylistIconButton: View {
+  let symbol: String
+  let help: String
+  let label: String
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: symbol)
+        .font(.panel(.proportional(to: 26, ratio: 12 / 26, weight: .medium)))
+        .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(DisplaysIconButtonStyle())
+    .help(help)
+    .accessibilityLabel(Text(verbatim: label))
   }
 }
 
@@ -107,7 +144,16 @@ private struct PlaylistEditor: View {
     let playlist = plan.playlist
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        header
+        VStack(alignment: .leading, spacing: 4) {
+          header
+          if controller.playlistsPage.deletingID == plan.id, plan.displayCount > 0 {
+            Text("Delete “\(plan.name)”? It stops on the displays playing it, and their wallpaper stays.")
+              .font(.panel(.caption))
+              .foregroundStyle(theme.surface.muted.color)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("playlist-delete-note")
+          }
+        }
         PanelCard { type(playlist) }
         section("Displays") { displays }
         if playlist.mode == .dayNight {
@@ -156,18 +202,14 @@ private struct PlaylistEditor: View {
           .accessibilityAddTraits(.isHeader)
           .accessibilityIdentifier("playlist-title")
         Spacer(minLength: 8)
-        Menu {
-          PlaylistCommands(id: plan.id)
-        } label: {
-          Image(systemName: "ellipsis")
+        if model.deletingID != plan.id {
+          PlaylistIconButton(symbol: "pencil", help: L("Rename…"), label: L("Rename…")) { model.beginRename(plan.id) }
+            .accessibilityIdentifier("playlist-rename")
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(InspectorIconButtonStyle())
-        .fixedSize()
-        .help(L("More actions"))
-        .accessibilityLabel(L("More actions"))
-        .accessibilityIdentifier("playlist-more")
+        PlaylistTrashButton(
+          id: plan.id, verb: L("Delete"), label: L("Delete “\(plan.name)”?"), isAsking: model.deletingID == plan.id,
+          ask: { model.askToDelete(plan.id) }, cancel: { model.cancelDelete() },
+          confirm: { model.confirmDelete(plan.id) })
       }
     }
   }
@@ -510,37 +552,14 @@ private struct PlaylistWallpapers: View {
     .accessibilityElement(children: .contain)
   }
 
-  /// The trash button, and once pressed Cancel and Remove in its place.
-  @ViewBuilder
   private func removal(_ row: LibraryRow) -> some View {
-    let label = L("Remove \(row.title) from playlist")
-    if removingID == row.id {
-      HStack(spacing: 6) {
-        Button("Cancel") { removingID = nil }
-          .accessibilityIdentifier("playlist-remove-cancel-\(row.id)")
-        Button("Remove", role: .destructive) {
-          removingID = nil
-          remove(row.id)
-        }
-        .accessibilityLabel(Text(verbatim: label))
-        .accessibilityIdentifier("playlist-remove-confirm-\(row.id)")
-      }
-      .buttonStyle(.panelSecondary(size: .small))
-      .fixedSize()
-    } else {
-      Button {
-        removingID = row.id
-      } label: {
-        Image(systemName: "trash")
-          .font(.panel(.proportional(to: 26, ratio: 12 / 26, weight: .medium)))
-          .frame(width: 26, height: 26)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(DisplaysIconButtonStyle())
-      .help(L("Remove"))
-      .accessibilityLabel(Text(verbatim: label))
-      .accessibilityIdentifier("playlist-remove-\(row.id)")
-    }
+    PlaylistTrashButton(
+      id: row.id, verb: L("Remove"), label: L("Remove \(row.title) from playlist"), isAsking: removingID == row.id,
+      ask: { removingID = row.id }, cancel: { removingID = nil },
+      confirm: {
+        removingID = nil
+        remove(row.id)
+      })
   }
 
   private func face(_ row: LibraryRow) -> some View {

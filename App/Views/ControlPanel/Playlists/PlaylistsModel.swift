@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the Playlists page remembers: the playlist on show and the one being renamed.
+/// What the Playlists page remembers: the playlist on show, and the one being renamed or deleted.
 @MainActor
 @Observable
 final class PlaylistsModel {
@@ -10,6 +10,8 @@ final class PlaylistsModel {
   /// The playlist whose title is a text field, and what the field holds.
   private(set) var renamingID: String?
   var nameDraft = ""
+  /// The playlist whose trash button was pressed and asks once more.
+  private(set) var deletingID: String?
 
   init(controller: PanelController) { self.controller = controller }
 
@@ -21,6 +23,7 @@ final class PlaylistsModel {
   /// Opens a playlist. A name still being typed for another one is saved.
   func show(_ id: String) {
     if let renamingID, renamingID != id { commitName(of: renamingID) }
+    deletingID = nil
     selectedID = id
   }
 
@@ -59,16 +62,21 @@ final class PlaylistsModel {
     }
   }
 
-  /// Delete…: asks first.
+  /// The trash button: opens the playlist and asks once more beside its title.
+  func askToDelete(_ id: String) {
+    show(id)
+    commitName(of: id)
+    deletingID = id
+  }
+
+  func cancelDelete() { deletingID = nil }
+
+  /// Deletes the playlist its trash button asked about.
   @discardableResult
-  func requestDelete(_ id: String) -> Task<Void, Never>? {
-    guard let plan = controller.playlistPlanRows.first(where: { $0.id == id }) else { return nil }
+  func confirmDelete(_ id: String) -> Task<Void, Never>? {
+    guard deletingID == id else { return nil }
+    deletingID = nil
     return controller.launch(PanelActionCoordinator.key("playlistPlanDelete", id: id)) { [controller] in
-      let question = plan.displayCount > 0
-        ? L("Delete “\(plan.name)”? It stops on the displays playing it, and their wallpaper stays.")
-        : L("Delete “\(plan.name)”?")
-      guard await controller.dialogs.confirm(question, detail: "", button: L("Delete")) else { return }
-      if self.renamingID == id { self.cancelRename() }
       try await controller.deletePlaylistPlan(id)
     }
   }

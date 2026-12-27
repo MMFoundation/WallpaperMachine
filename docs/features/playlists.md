@@ -20,7 +20,8 @@ chosen wallpapers. A tick marks the ones that already hold them; choosing a tick
 **Add wallpapers…** under the chosen wallpapers opens the covers of those the playlist does not hold
 yet. Clicking ticks them, and **Add** puts them at the end in the order they were ticked.
 
-**Rename…** and **Delete…** are in the **…** menu beside the title and in a playlist's right-click menu.
+The pencil and trash buttons beside the title rename and delete the playlist. The trash button asks once more
+in place, and says so when the playlist stops on a display. **Rename…** is in a playlist's right-click menu too.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
 Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one
 lands. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button asks once more in
