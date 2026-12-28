@@ -140,6 +140,17 @@ struct NowPlayingPlaylistDetails: View {
     return last?.playlist.mode == .dayNight || controller.canPlay(source)
   }
 
+  /// Says that the order and interval here reach other displays too; nil when they do not. A stopped
+  /// display only remembers its playlist, and a change there can leave that one as it is.
+  @MainActor
+  static func sharedNote(for state: PlaylistState, controller: PanelController) -> String? {
+    guard state.playlist.mode == .rotate,
+      let shared = controller.playlistPlanRows.first(where: { $0.id == state.playlist.planID }),
+      shared.displayCount > 1
+    else { return nil }
+    return L("Playing “\(shared.name)”. A change here applies on every display that plays it.")
+  }
+
   var body: some View {
     let display = controller.targetDisplayID
     let state = controller.playlistState(for: display)
@@ -321,7 +332,8 @@ struct NowPlayingPlaylistDetails: View {
     }
   }
 
-  /// Inline Order (In order / Shuffle) and Change wallpaper interval controls for rotation.
+  /// Inline Order (In order / Shuffle) and Change wallpaper interval controls for rotation, with a note
+  /// when they change a playlist other displays play too.
   private func rotationControls(
     display: String, state: PlaylistState, isDisabled: Bool
   ) -> some View {
@@ -390,6 +402,13 @@ struct NowPlayingPlaylistDetails: View {
         .accessibilityLabel(Text("Change wallpaper"))
         .accessibilityValue(Text(verbatim: state.interval.title))
         .accessibilityIdentifier("now-playing-playlist-interval")
+      }
+      if let sharedNote = Self.sharedNote(for: state, controller: controller) {
+        Text(verbatim: sharedNote)
+          .font(.panel(.caption))
+          .foregroundStyle(theme.surface.muted.color)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("now-playing-playlist-shared")
       }
     }
   }

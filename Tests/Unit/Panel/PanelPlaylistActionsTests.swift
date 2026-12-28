@@ -507,6 +507,32 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.plan(id: id)?.playlist.mode, .dayNight)
   }
 
+  func testNowPlayingSaysAChangeReachesOtherDisplaysOnlyWhereItDoes() async throws {
+    let panel = try makePanel()
+    for id in ["secondary", "third"] { panel.store.settingsSnapshot.displays.append(OrganizationFixtures.display(id)) }
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    func note() -> String? {
+      NowPlayingPlaylistDetails.sharedNote(for: controller.playlistState(for: "primary"), controller: controller)
+    }
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    XCTAssertNil(note(), "no other display plays it")
+
+    try await controller.applyPlaylistPlan(id, display: "secondary")
+    let name = try XCTUnwrap(panel.playlists.plan(id: id)?.name)
+    XCTAssertEqual(note(), L("Playing “\(name)”. A change here applies on every display that plays it."))
+
+    try await controller.applyPlaylistPlan(id, display: "third")
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    XCTAssertEqual(controller.playlistPlanRows.first?.displayCount, 2)
+    XCTAssertNil(note(), "a stopped display gets settings of its own")
+
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.editPlaylist(id, by: .mode(.dayNight))
+    XCTAssertNil(note(), "Day and night has no order or interval here")
+  }
+
   func testPlayStartsADayAndNightPlaylistOnlyWhenItIsTheOneAskedFor() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

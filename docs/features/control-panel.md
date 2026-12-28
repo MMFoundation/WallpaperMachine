@@ -761,7 +761,8 @@ shows the wallpaper selected on Installed. Its controls:
   unavailable for a mirror or a disabled display. It opens the target display's playlist
   above the bar (restoring the window's light or dark appearance over a dark seasonal
   bar): what it plays, inline **In order** / **Shuffle** and **Change wallpaper** rotation
-  controls (for rotating playlists and when starting rotation), when it changes next (or
+  controls (for rotating playlists and when starting rotation), a note that a change there reaches
+  every display playing the playlist (only while more than one does), when it changes next (or
   **Playlist paused**), **Change now** and **Pause** (or
   **Resume playlist**), **Stop**, which turns
   the playlist off and leaves the wallpaper on screen, and **Settings…**, which opens
