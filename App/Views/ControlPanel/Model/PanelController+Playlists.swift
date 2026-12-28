@@ -95,7 +95,8 @@ extension PanelController {
   /// Waits its turn in the command queue, with no slot: automatic wallpaper choices can change
   /// playlists too, and an edit made while one is in flight must not be overwritten by it, nor may
   /// two edits made in a row coalesce. Counts as a manual choice for the automatic selection. It changes
-  /// the saved playlist the display played when it was made, not one the display has switched to since.
+  /// the saved playlist the display played when it was made, not one the display has switched to since,
+  /// and is refused when that one was deleted meanwhile.
   func editPlaylist(_ edit: PlaylistEdit, display: String? = nil) async throws {
     if case .mode(.off) = edit {
       try await controlPlaylist(.stop, display: display)
@@ -105,17 +106,18 @@ extension PanelController {
     let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
-      guard let id = plan, let saved = playlists.plan(id: id)?.playlist,
-        try !detaches(edit, from: id, saved: saved, on: current)
-      else {
-        var changed = current
-        try apply(edit, to: &changed)
-        playlists.update(display) { $0 = changed }
-        return
+      if let id = plan {
+        guard let saved = playlists.plan(id: id)?.playlist else { throw LibraryOrganizationError.missingPlan }
+        if try !detaches(edit, from: id, saved: saved, on: current) {
+          try changePlan(id) { try apply(edit, to: &$0) }
+          // Choosing what a stopped display does starts it again.
+          if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
+          return
+        }
       }
-      try changePlan(id) { try apply(edit, to: &$0) }
-      // Choosing what a stopped display does starts it again.
-      if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
+      var changed = current
+      try apply(edit, to: &changed)
+      playlists.update(display) { $0 = changed }
     }
   }
 
@@ -386,15 +388,8 @@ extension PanelController {
       throw InvalidControlValue()
     case .skipRecentDays(let days) where !DisplayPlaylist.skipRecentDayChoices.contains(days):
       throw InvalidControlValue()
-    case .smartQuery(let query):
-      if let min = query.minimumRating, !WallpaperMetadata.ratingRange.contains(min) {
-        throw InvalidControlValue()
-      }
-      if query.requiredTags.count > SmartPlaylistQuery.maximumTags
-        || query.excludedTags.count > SmartPlaylistQuery.maximumTags
-      {
-        throw InvalidControlValue()
-      }
+    case .smartFilter(.minimumRating(let rating?)) where !WallpaperMetadata.ratingRange.contains(rating):
+      throw InvalidControlValue()
     default:
       break
     }
@@ -416,15 +411,10 @@ extension PanelController {
       guard collections.collection(id: id) != nil else { throw LibraryOrganizationError.missingCollection }
       playlist.collectionID = id
       playlist.source = .collection
-    case .smartQuery(let query):
-      playlist.smartQuery = SmartPlaylistQuery(
-        requiredTags: query.requiredTags,
-        excludedTags: query.excludedTags,
-        types: query.types,
-        minimumRating: query.minimumRating,
-        maximumEnergy: query.maximumEnergy,
-        favoritesOnly: query.favoritesOnly,
-        excludeMature: query.excludeMature)
+    case .smartFilter(let filter):
+      var query = playlist.effectiveSmartQuery
+      filter.apply(to: &query)
+      playlist.smartQuery = query
       playlist.source = .smart
     case .order(let order): playlist.order = order
     case .interval(let choice): choice.apply(to: &playlist)

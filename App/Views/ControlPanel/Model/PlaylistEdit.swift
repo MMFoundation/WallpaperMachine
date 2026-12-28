@@ -8,8 +8,8 @@ enum PlaylistEdit: Equatable, Sendable {
   case source(PlaylistSource)
   /// Picks a collection: sets the collection and the source together. It must exist.
   case collection(id: String)
-  /// Updates the Smart Dynamic Playlist filter query.
-  case smartQuery(SmartPlaylistQuery)
+  /// Changes one Smart Dynamic Playlist filter and picks the smart source.
+  case smartFilter(SmartFilterEdit)
   case order(PlaylistOrder)
   case interval(IntervalChoice)
   /// Whether a timed change waits for the video on screen to finish.
@@ -23,6 +23,39 @@ enum PlaylistEdit: Equatable, Sendable {
   case nightWallpaper(String?)
   case dayStart(ClockMinute)
   case nightStart(ClockMinute)
+}
+
+/// One change to the filters of a smart playlist. It names only what its control changed, never the
+/// whole query, so a change that waited for the queue keeps the ones made before it.
+enum SmartFilterEdit: Equatable, Sendable {
+  case type(SmartWallpaperType, included: Bool)
+  case requiredTag(String, included: Bool)
+  case excludedTag(String, included: Bool)
+  case minimumRating(Int?)
+  case maximumEnergy(EnergyLevel?)
+  case favoritesOnly(Bool)
+  case excludeMature(Bool)
+
+  func apply(to query: inout SmartPlaylistQuery) {
+    switch self {
+    case .type(let type, let included):
+      query.types = SmartPlaylistQuery.normalizedTypes(query.types.filter { $0 != type } + (included ? [type] : []))
+    case .requiredTag(let tag, let included): Self.set(tag, included, in: &query.requiredTags)
+    case .excludedTag(let tag, let included): Self.set(tag, included, in: &query.excludedTags)
+    case .minimumRating(let rating): query.minimumRating = rating
+    case .maximumEnergy(let level): query.maximumEnergy = level
+    case .favoritesOnly(let only): query.favoritesOnly = only
+    case .excludeMature(let exclude): query.excludeMature = exclude
+    }
+  }
+
+  private static func set(_ tag: String, _ included: Bool, in tags: inout [String]) {
+    if included {
+      tags = SmartPlaylistQuery.normalizedTags(tags + [tag])
+    } else {
+      tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+  }
 }
 
 /// What the Change wallpaper menu can choose: a time, a number of minutes, the unlock or the end of a video.

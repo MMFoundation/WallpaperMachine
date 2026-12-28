@@ -174,7 +174,7 @@ final class PanelPlaylistActionsTests: PanelTestCase {
       (.interval(.custom(0)), "primary"), (.interval(.custom(7 * 24 * 60 + 1)), "primary"),
       (.interval(.preset(7)), "primary"), (.interval(.custom(-5)), "primary"),
       (.nightWallpaper("app"), "primary"), (.dayWallpaper("missing"), "primary"),
-      (.dayWallpaper(""), "primary"),
+      (.dayWallpaper(""), "primary"), (.smartFilter(.minimumRating(6)), "primary"),
       (.mode(.rotate), "mirrored"), (.interval(.unlock), "mirrored"), (.mode(.rotate), "gone"),
     ]
     for (edit, display) in refused {
@@ -468,6 +468,87 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.plan(id: second)?.playlist.interval, 30)
     XCTAssertEqual(panel.playlists.plan(id: second)?.playlist.wallpaperIDs, ["a", "b"])
     XCTAssertTrue(controller.isPlaying(second, on: "primary"))
+  }
+
+  /// The Playlists page names the playlist, Settings the display.
+  func testSmartFiltersChangedWhileTheQueueIsBusyAllReachThePlaylist() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let id = try await controller.createPlaylist()
+    try await controller.editPlaylist(id, by: .smartFilter(.excludeMature(true)))
+    try await controller.editPlaylist(id, by: .smartFilter(.type(.video, included: true)))
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    let paths: [@MainActor (PlaylistEdit) async throws -> Void] = [
+      { try await controller.editPlaylist(id, by: $0) },
+      { try await controller.editPlaylist($0, display: "primary") },
+    ]
+    let changes: [[SmartFilterEdit]] = [
+      [.type(.scene, included: true), .favoritesOnly(true), .requiredTag("Night", included: true),
+       .requiredTag("Calm", included: true)],
+      [.type(.video, included: false), .minimumRating(4), .maximumEnergy(.low), .requiredTag("night", included: false),
+       .excludedTag("Loud", included: true)],
+    ]
+    for (edit, filters) in zip(paths, changes) {
+      let gate = QueueGate()
+      let running = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+      try await panel.waitUntil { panel.store.commands.isBusy }
+      let edits = filters.map { filter in Task { @MainActor in try await edit(.smartFilter(filter)) } }
+      try await panel.waitUntil { panel.store.commands.waiting.count == filters.count }
+      gate.open()
+      _ = await running.value
+      for edit in edits { try await edit.value }
+    }
+    let expected = SmartPlaylistQuery(
+      requiredTags: ["Calm"], excludedTags: ["Loud"], types: [.scene], minimumRating: 4, maximumEnergy: .low,
+      favoritesOnly: true, excludeMature: true)
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist.smartQuery, expected)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").smartQuery, expected)
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"))
+  }
+
+  func testAnEditWhosePlaylistWasDeletedWhileItWaitedChangesNothing() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let other = try await controller.createPlaylist(with: ["a", "b"])
+    // The display stops with the deletion, or has switched to another playlist by then.
+    for switches in [false, true] {
+      let deleted = try await controller.createPlaylist(with: ["a", "b"])
+      try await controller.applyPlaylistPlan(deleted, display: "primary")
+      let gate = QueueGate()
+      let running = Task { @MainActor in
+        await panel.store.commands.run {
+          await gate.wait()
+          if switches { try? panel.playlists.applyPlan(other, to: "primary") }
+        }
+      }
+      try await panel.waitUntil { panel.store.commands.isBusy }
+      var manual: [String] = []
+      panel.automations.manualChoice = { manual.append($0) }
+      let edits: [@MainActor () async throws -> Void] = [
+        { try await controller.editPlaylist(.mode(.dayNight), display: "primary") },
+        { try await controller.removeFromPlaylist("a", display: "primary") },
+        { try await controller.reorderPlaylist(["b", "a"], expected: ["a", "b"], display: "primary") },
+      ]
+      let waiting = edits.map { edit in Task { @MainActor in try await edit() } }
+      try await panel.waitUntil { panel.store.commands.waiting.count == edits.count }
+      try await controller.deletePlaylistPlan(deleted)
+      gate.open()
+      _ = await running.value
+      for edit in waiting {
+        do {
+          try await edit.value
+          XCTFail("the playlist the edit was made for is gone")
+        } catch { XCTAssertEqual(error as? LibraryOrganizationError, .missingPlan) }
+      }
+      XCTAssertTrue(manual.isEmpty, "a refused edit is no manual choice")
+      XCTAssertEqual(controller.isPlaying(other, on: "primary"), switches)
+      if !switches { XCTAssertEqual(panel.playlists.playlist(for: "primary"), DisplayPlaylist()) }
+      let saved = panel.playlists.plan(id: other)?.playlist
+      XCTAssertEqual(saved?.mode, .rotate)
+      XCTAssertEqual(saved?.wallpaperIDs, ["a", "b"])
+    }
   }
 
   /// A stopped display does not show which playlist it remembers.
@@ -766,8 +847,8 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     try await controller.setWallpaperNote("Calm scene", for: "a")
     XCTAssertEqual(controller.wallpaperMetadata(for: "a"), WallpaperMetadata(customTags: ["Night"], rating: 5, note: "Calm scene"))
 
-    let query = SmartPlaylistQuery(requiredTags: ["Night"], minimumRating: 4)
-    try await controller.editPlaylist(.smartQuery(query), display: "primary")
+    try await controller.editPlaylist(.smartFilter(.requiredTag("Night", included: true)), display: "primary")
+    try await controller.editPlaylist(.smartFilter(.minimumRating(4)), display: "primary")
     XCTAssertEqual(panel.playlists.playlist(for: "primary").source, .smart)
     XCTAssertEqual(controller.playlistState(for: "primary").smartCandidateCount, 1)
     XCTAssertTrue(controller.canPlay(.smart))
