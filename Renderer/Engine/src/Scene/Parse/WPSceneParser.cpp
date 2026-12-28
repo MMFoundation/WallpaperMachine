@@ -4020,6 +4020,13 @@ struct ImageKind {
     bool children { false };
 };
 
+/// `copybackground` is about the pass that copies the screen, which only a passthrough or
+/// composition layer has. The own pass of any other layer draws its picture, the chain's input.
+bool LeavesOutScreenCopy(const ImageKind& kind, bool copybackground) {
+    if (copybackground) return false;
+    return kind.passthrough || kind.compose_model;
+}
+
 std::vector<ParseContext::ParticleLinkTarget::Box> ModelCollisionBoxes(const WPMdl& mdl);
 
 /// A linked image's CPU emission source. Images without an emitterimage consumer
@@ -4663,9 +4670,7 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         camera->AttatchImgEffect(chain);
         scene.cameras[camera_name] = camera;
         node->SetCamera(camera_name);
-        // `copybackground` is about the pass that copies the screen, which only a passthrough or
-        // composition layer has. The own pass of any other layer draws its picture, the chain's input.
-        if (! image.copybackground && (kind.passthrough || kind.compose_model)) node->SetSkipRenderPass(true);
+        if (LeavesOutScreenCopy(kind, image.copybackground)) node->SetSkipRenderPass(true);
         // The own pass fills its buffer untransformed; the final card carries the placement.
         node->SetRenderTransformOverride(Matrix4d::Identity());
         layer.effects = chain;
