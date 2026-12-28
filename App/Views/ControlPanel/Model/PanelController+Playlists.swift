@@ -105,7 +105,9 @@ extension PanelController {
     let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
       let current = playlists.playlist(for: display)
-      guard let id = plan, playlists.plan(id: id) != nil else {
+      guard let id = plan, let saved = playlists.plan(id: id)?.playlist,
+        try !detaches(edit, from: id, saved: saved, on: current)
+      else {
         var changed = current
         try apply(edit, to: &changed)
         playlists.update(display) { $0 = changed }
@@ -115,6 +117,19 @@ extension PanelController {
       // Choosing what a stopped display does starts it again.
       if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
     }
+  }
+
+  /// Whether `edit` gives a stopped display settings of its own. It only remembers the playlist it last
+  /// played, and says so nowhere, so what is chosen on it must not change that one where it still plays.
+  private func detaches(
+    _ edit: PlaylistEdit, from id: String, saved: DisplayPlaylist, on current: DisplayPlaylist
+  ) throws -> Bool {
+    guard current.mode == .off, current.planID == id,
+      playlists.playlists.values.contains(where: { $0.planID == id && $0.mode != .off })
+    else { return false }
+    var edited = saved
+    try apply(edit, to: &edited)
+    return edited != saved
   }
 
   /// `playlistRemove`: the wallpaper leaves the list the display plays. It need not be installed.

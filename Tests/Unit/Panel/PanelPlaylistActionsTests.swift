@@ -470,6 +470,43 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertTrue(controller.isPlaying(second, on: "primary"))
   }
 
+  /// A stopped display does not show which playlist it remembers.
+  func testChoicesOnAStoppedDisplayLeaveItsPlaylistAloneWhereItStillPlays() async throws {
+    let panel = try makePanel()
+    panel.store.settingsSnapshot.displays.append(OrganizationFixtures.display("secondary"))
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.applyPlaylistPlan(id, display: "secondary")
+    let saved = panel.playlists.plan(id: id)?.playlist
+
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    try await controller.editPlaylist(.mode(.rotate), display: "primary")
+    XCTAssertTrue(controller.isPlaying(id, on: "primary"), "the mode the playlist has starts it again")
+
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    try await controller.editPlaylist(.mode(.dayNight), display: "primary")
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .dayNight)
+    XCTAssertNil(panel.playlists.playlist(for: "primary").planID)
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist, saved)
+    XCTAssertTrue(controller.isPlaying(id, on: "secondary"))
+    XCTAssertEqual(panel.playlists.playlist(for: "secondary").mode, .rotate)
+
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.editPlaylist(.mode(.off), display: "primary")
+    try await controller.editPlaylist(.order(.shuffle), display: "primary")
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").order, .shuffle)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .off, "choosing an order starts nothing")
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist, saved)
+
+    // With nothing else playing it, the display goes on with the playlist it remembers.
+    try await controller.editPlaylist(.mode(.off), display: "secondary")
+    try await controller.editPlaylist(.mode(.dayNight), display: "secondary")
+    XCTAssertTrue(controller.isPlaying(id, on: "secondary"))
+    XCTAssertEqual(panel.playlists.plan(id: id)?.playlist.mode, .dayNight)
+  }
+
   func testPlayStartsADayAndNightPlaylistOnlyWhenItIsTheOneAskedFor() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

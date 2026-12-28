@@ -218,7 +218,7 @@ struct DisplayPlaylist: Codable, Equatable, Sendable {
     var smartQuery: SmartPlaylistQuery?
     var wallpaperIDs: [String] = []
     var collectionID: String?
-    /// Saved plan identity; an actual manual edit detaches the display's copy.
+    /// The saved playlist the display plays, or last played while it is off (`PlaylistStore.updatePlan`).
     var planID: String?
     var dayWallpaperID: String?
     var nightWallpaperID: String?
