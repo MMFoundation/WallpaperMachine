@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import XCTest
 
@@ -5,7 +6,7 @@ import XCTest
 
 @MainActor
 final class ReorderableRowsTests: XCTestCase {
-  private struct Item: Identifiable {
+  fileprivate struct Item: Identifiable {
     let id: String
   }
 
@@ -63,5 +64,91 @@ final class ReorderableRowsTests: XCTestCase {
     }
     XCTAssertEqual(drag.target, 5_000)
     XCTAssertLessThan(time, .seconds(1))
+  }
+
+  @Observable
+  fileprivate final class List {
+    var items = ["a", "b", "c"].map(Item.init)
+    var drops: [[String]] = []
+  }
+
+  private struct ListView: View {
+    let list: List
+
+    var body: some View {
+      ReorderableRows(items: list.items, order: list.items.map(\.id)) { _, order, _ in
+        list.drops.append(order)
+        return Task {}
+      } row: { _ in
+        Color.clear.frame(height: 40).contentShape(Rectangle())
+      }
+      .frame(width: 200)
+      .frame(maxHeight: .infinity, alignment: .top)
+    }
+  }
+
+  private final class Host: NSHostingView<ListView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  }
+
+  /// The row under the pointer can leave the list, such as a widget another Mac removed: the drag ends
+  /// without a drop, and the next one works. SwiftUI takes mouse events only in a window that is
+  /// ordered in, so this one is transparent and below the desktop.
+  func testADragWhoseRowLeavesTheListEndsAndTheNextOneWorks() async throws {
+    let list = List()
+    let size = NSSize(width: 200, height: 200)
+    let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+    let scale = max(1, screen.backingScaleFactor)
+    let window = WebStillWindow.make(
+      pixels: CGSize(width: size.width * scale, height: size.height * scale), on: screen)
+    let host = Host(rootView: ListView(list: list))
+    window.contentView = host
+    window.orderFrontRegardless()
+    defer {
+      window.orderOut(nil)
+      window.contentView = nil
+      window.close()
+    }
+    @MainActor func settle(_ time: Duration = .milliseconds(100)) async throws {
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: time)
+    }
+    @MainActor func send(
+      _ type: NSEvent.EventType, y: CGFloat, settling time: Duration = .milliseconds(100)
+    ) async throws {
+      let event = try XCTUnwrap(
+        NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: 100, y: size.height - y), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+      window.sendEvent(event)
+      try await settle(time)
+    }
+    @MainActor func drag(from start: CGFloat, to end: CGFloat) async throws {
+      // A press right after a drop is not picked up.
+      try await Task.sleep(for: .milliseconds(200))
+      try await send(.leftMouseDown, y: start)
+      try await send(.leftMouseDragged, y: start + (end > start ? 10 : -10))
+      try await send(.leftMouseDragged, y: end)
+    }
+    try await settle()
+
+    try await drag(from: 20, to: 110)
+    try await send(.leftMouseUp, y: 110)
+    XCTAssertEqual(list.drops, [["b", "c", "a"]], "the events reach the rows")
+
+    try await drag(from: 20, to: 70)
+    list.items.removeFirst()
+    try await settle(.milliseconds(10))
+    // The removed row is still fading out and still takes these.
+    try await send(.leftMouseDragged, y: 90, settling: .milliseconds(10))
+    try await send(.leftMouseDragged, y: 70, settling: .milliseconds(10))
+    try await send(.leftMouseUp, y: 70)
+    XCTAssertEqual(list.drops.count, 1, "a row that is gone is not dropped")
+
+    try await drag(from: 20, to: 70)
+    try await send(.leftMouseUp, y: 70)
+    XCTAssertEqual(list.drops.last, ["c", "b"], "the next drag is its own")
+    XCTAssertEqual(list.drops.count, 2)
   }
 }

@@ -28,6 +28,9 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   /// The top of the list in the window; it moves when the page scrolls under a drag.
   @State private var top: CGFloat = 0
   @State private var drag: ReorderDrag?
+  /// The rows the list has now. One that was removed keeps its gesture, and the `items` it was made
+  /// with, while it fades out.
+  @State private var present: Set<String> = []
   /// The row dragged last, which stays above the others while it settles.
   @State private var raised: String?
   /// The order of a drop that is being saved.
@@ -77,6 +80,10 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
       retarget()
     }
     .animation(animation, value: shown.map(\.id))
+    .onChange(of: items.map(\.id), initial: true) { _, ids in
+      present = Set(ids)
+      if let drag, !present.contains(drag.id) { finish(drops: false) }
+    }
     .onChange(of: isPressed) { _, pressed in if !pressed { finish(drops: false) } }
     .onDisappear { scroller.stop() }
   }
@@ -97,6 +104,7 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
       .updating($isPressed) { _, pressed, _ in pressed = true }
       .onChanged { value in
         if drag == nil {
+          guard present.contains(item.id) else { return }
           let ids = shown.map(\.id)
           guard let index = ids.firstIndex(of: item.id) else { return }
           let sizes = ids.map { heights[$0] ?? 0 }
