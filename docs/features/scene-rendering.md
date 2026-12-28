@@ -745,8 +745,10 @@ not change measurably: 16 interleaved runs of each build gave a median of 0.35 m
 both, the runs spreading over 0.19-0.45 ms, where one pass of the frame takes about
 0.02-0.04 ms to encode. GPU time was not isolated. A scene without fog, and a layer that
 draws without effects, are unchanged. The pass is added whenever the layer's own
-material takes fog, whether or not the layer's own pass is drawn, so a layer an effect
-generates (`copybackground` off) is fogged too, where only an effect pass of its own
+material takes fog, whether or not the layer's own pass is drawn. Only a passthrough or
+composition layer leaves that pass out when `copybackground` is off, because there it
+copies the screen; any other layer always draws its picture for its effects to read. So a
+layer an effect generates (such a layer with `copybackground` off) is fogged too, where only an effect pass of its own
 with a `FOG` combo fogged it before. That is read from Wallpaper Engine's setup of the
 composite, which does not look at `copybackground`, and not seen in a frame: the one
 local fogged scene has no such layer. Compose, fullscreen and puppet layers, a layer

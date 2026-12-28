@@ -7021,9 +7021,9 @@ std::filesystem::path WriteFoggedLayerFixture(const std::filesystem::path& root,
 constexpr const char* kFoggedCopyEffect = R"([{"file":"effects/copy/effect.json","id":2,"visible":true}])";
 
 /// The effect that paints red where its input is empty and black where the
-/// layer drew. With the layer's `copybackground` off its own pass is not drawn,
-/// the input is empty and this effect makes the card: a red one. With it on, the
-/// card the effect makes is black.
+/// layer drew. A passthrough layer with `copybackground` off does not draw its own
+/// pass, the input is empty and this effect makes the card: a red one. Over a layer
+/// that draws its own pass the card the effect makes is black.
 constexpr const char* kFoggedUnseenEffect = R"([{"file":"effects/unseen/effect.json","id":2,"visible":true}])";
 
 /// The copy effect again, which a script switches on half a second into the scene.
@@ -7235,8 +7235,8 @@ TEST_F(MetalSceneDraw, AnEffectLayerWhoseEffectsAScriptSwitchesIsFoggedWhereItSi
 
 TEST_F(MetalSceneDraw, AnEffectLayerThatMakesItsOwnPictureIsFoggedWhereItSits)
 {
-    // A layer with `copybackground` off does not draw its own pass: its effect is
-    // given an empty picture and makes the card itself. The layer's material still
+    // A passthrough layer with `copybackground` off does not draw its own pass: its
+    // effect is given an empty picture and makes the card itself. The layer's material still
     // takes the scene's fog, and the pass that fogs the layer where it sits is
     // added for it all the same. The effect paints red where its input is empty
     // and black where the layer drew, so the red card it makes here is the proof
@@ -7250,7 +7250,7 @@ TEST_F(MetalSceneDraw, AnEffectLayerThatMakesItsOwnPictureIsFoggedWhereItSits)
             ASSERT_TRUE(plain.error.empty()) << plain.error;
             const auto generated = DrawFoggedLayer(root_, "generated-effect" + suffix, fog.json,
                                                    kFoggedUnseenEffect, true,
-                                                   R"("copybackground":false,)");
+                                                   R"("copybackground":false,"config":{"passthrough":true},)");
             ASSERT_TRUE(generated.error.empty()) << generated.error;
             // The same effect over a layer that draws its own pass: black.
             const auto drawn = DrawFoggedLayer(root_, "generated-drawn" + suffix, fog.json,
@@ -7273,6 +7273,24 @@ TEST_F(MetalSceneDraw, AnEffectLayerThatMakesItsOwnPictureIsFoggedWhereItSits)
                     << y;
             }
         }
+    }
+}
+
+TEST_F(MetalSceneDraw, APictureLayerWithoutCopyBackgroundStillFeedsItsEffects)
+{
+    // `copybackground` tells a layer that copies the screen not to. A picture layer
+    // has no such copy: its own pass draws the picture its effects read, whatever
+    // the flag says, so a copying effect must leave the layer as it is without one.
+    for (const char* flag : { "true", "false" }) {
+        SCOPED_TRACE(flag);
+        const std::string keys = std::string(R"("copybackground":)") + flag + ",";
+        const auto plain = DrawFoggedLayer(root_, std::string("picture-plain-") + flag,
+                                           kFoggedScenes[0].json, "[]", false, keys);
+        ASSERT_TRUE(plain.error.empty()) << plain.error;
+        const auto effect = DrawFoggedLayer(root_, std::string("picture-effect-") + flag,
+                                            kFoggedScenes[0].json, kFoggedCopyEffect, false, keys);
+        ASSERT_TRUE(effect.error.empty()) << effect.error;
+        ExpectFoggedLikeThePlainLayer(plain, effect);
     }
 }
 

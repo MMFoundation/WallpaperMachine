@@ -4663,7 +4663,9 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         camera->AttatchImgEffect(chain);
         scene.cameras[camera_name] = camera;
         node->SetCamera(camera_name);
-        if (! image.copybackground) node->SetSkipRenderPass(true);
+        // `copybackground` is about the pass that copies the screen, which only a passthrough or
+        // composition layer has. The own pass of any other layer draws its picture, the chain's input.
+        if (! image.copybackground && (kind.passthrough || kind.compose_model)) node->SetSkipRenderPass(true);
         // The own pass fills its buffer untransformed; the final card carries the placement.
         node->SetRenderTransformOverride(Matrix4d::Identity());
         layer.effects = chain;
