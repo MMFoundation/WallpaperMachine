@@ -26,8 +26,8 @@ The pencil and trash buttons beside the title rename and delete the playlist. Th
 in place, and says so when the playlist stops on a display. **Rename…** is in a playlist's right-click menu too.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
 Chosen wallpapers are dragged into order, by the handle or anywhere on the row: the row follows the pointer
-while the others make room, and holding it past the edge scrolls. A drop on a playlist that changed since is
-refused. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button asks once more in
+while the others make room, and holding it past the edge scrolls. Escape puts it back. A drop on a playlist
+that changed since is refused. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button asks once more in
 place before removing it, and `Delete` removes the selected one. Shuffled playlists have no handles, because their order says nothing.
 
 Playing All wallpapers, Favorites or a collection from Installed needs no playlist.

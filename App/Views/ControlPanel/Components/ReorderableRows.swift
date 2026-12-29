@@ -176,7 +176,7 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
               rows: ids, heights: sizes, index: index, expected: order, grab: value.startLocation.y - rowTop,
               pointer: value.startLocation.y)
           }
-          scroller.start()
+          scroller.start { finish(drops: false) }
         }
         scroller.event = NSApp.currentEvent
         drag?.pointer = value.location.y
@@ -304,7 +304,8 @@ struct ReorderDrag {
   }
 }
 
-/// Scrolls the page while a drag is held past its edge, as AppKit does for a dragged selection.
+/// Scrolls the page while a drag is held past its edge, as AppKit does for a dragged selection, and
+/// ends the drag on Escape.
 @MainActor
 final class ReorderScroller {
   weak var view: NSView?
@@ -313,11 +314,15 @@ final class ReorderScroller {
   /// The pointer's last event, repeated while it rests.
   var event: NSEvent?
   private var task: Task<Void, Never>?
+  /// AppKit hands out no key events while the mouse button is held, so the key itself is read. Tests
+  /// replace this.
+  static var isEscapeDown: () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: 53) }
 
-  func start() {
+  func start(cancel: @escaping @MainActor () -> Void) {
     task?.cancel()
     task = Task { [weak self] in
       while !Task.isCancelled {
+        if Self.isEscapeDown() { return cancel() }
         if let self, let event, event.type == .leftMouseDragged { view?.autoscroll(with: event) }
         try? await Task.sleep(for: .milliseconds(16))
       }

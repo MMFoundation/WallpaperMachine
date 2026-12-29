@@ -82,6 +82,7 @@ final class ReorderableRowsTests: XCTestCase {
   fileprivate final class List {
     var items: [Item]
     var drops: [[String]] = []
+    var isEnabled = true
 
     init(_ ids: [String] = ["a", "b", "c"]) { items = ids.map(Item.init) }
   }
@@ -92,7 +93,9 @@ final class ReorderableRowsTests: XCTestCase {
 
     var body: some View {
       ScrollView {
-        ReorderableRows(items: list.items, order: list.items.map(\.id), rowHeight: rowHeight) { _, order, _ in
+        ReorderableRows(
+          items: list.items, order: list.items.map(\.id), isEnabled: list.isEnabled, rowHeight: rowHeight
+        ) { _, order, _ in
           list.drops.append(order)
           return Task {}
         } row: { _ in
@@ -152,6 +155,38 @@ final class ReorderableRowsTests: XCTestCase {
       try await window.drag(from: 20, to: 70)
       try await window.send(.leftMouseUp, y: 70)
       XCTAssertEqual(list.drops, [["new", "a", "b", "c"]], "the next drag is its own, \(kind)")
+    }
+  }
+
+  /// Escape takes the drag back, as it does for a dragged file, and so does turning the dragging off,
+  /// such as by choosing Shuffle with the keyboard.
+  func testEscapeOrTurningDraggingOffEndsADragWithoutADropAndTheNextOneWorks() async throws {
+    let readsKey = ReorderScroller.isEscapeDown
+    defer { ReorderScroller.isEscapeDown = readsKey }
+    ReorderScroller.isEscapeDown = { false }
+    for rowHeight in [nil, 40] as [CGFloat?] {
+      for escapes in [true, false] {
+        let kind = "\(rowHeight == nil ? "eager" : "lazy"), \(escapes ? "Escape" : "turned off")"
+        let list = List()
+        let window = try RowDragWindow(
+          ListView(list: list, rowHeight: rowHeight), size: NSSize(width: 200, height: 200))
+        defer { window.close() }
+        try await window.settle()
+
+        try await window.drag(from: 20, to: 70)
+        if escapes { ReorderScroller.isEscapeDown = { true } } else { list.isEnabled = false }
+        try await window.settle()
+        ReorderScroller.isEscapeDown = { false }
+        try await window.send(.leftMouseDragged, y: 110)
+        try await window.send(.leftMouseUp, y: 110)
+        XCTAssertEqual(list.drops, [], kind)
+
+        list.isEnabled = true
+        try await window.settle()
+        try await window.drag(from: 20, to: 70)
+        try await window.send(.leftMouseUp, y: 70)
+        XCTAssertEqual(list.drops, [["b", "a", "c"]], "the next drag is its own, \(kind)")
+      }
     }
   }
 
