@@ -133,6 +133,28 @@ final class ReorderableRowsTests: XCTestCase {
     }
   }
 
+  /// A wallpaper that comes back to the library adds a row, and the places the drag counts in are gone.
+  func testADragEndsWithoutADropWhenARowIsAddedAndTheNextOneWorks() async throws {
+    for rowHeight in [nil, 40] as [CGFloat?] {
+      let kind = rowHeight == nil ? "eager" : "lazy"
+      let list = List()
+      let window = try RowDragWindow(ListView(list: list, rowHeight: rowHeight), size: NSSize(width: 200, height: 200))
+      defer { window.close() }
+      try await window.settle()
+
+      try await window.drag(from: 20, to: 70)
+      list.items.insert(Item(id: "new"), at: 1)
+      try await window.settle()
+      try await window.send(.leftMouseDragged, y: 110)
+      try await window.send(.leftMouseUp, y: 110)
+      XCTAssertEqual(list.drops, [], "let go in a list with other places, \(kind)")
+
+      try await window.drag(from: 20, to: 70)
+      try await window.send(.leftMouseUp, y: 70)
+      XCTAssertEqual(list.drops, [["new", "a", "b", "c"]], "the next drag is its own, \(kind)")
+    }
+  }
+
   /// The page scrolls so far under a drag that a lazy list discards the row's first place.
   func testADragGoesOnWhenALazyListScrollsFarAway() async throws {
     let list = List((0..<500).map(String.init))

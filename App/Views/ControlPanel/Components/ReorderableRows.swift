@@ -41,8 +41,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   @State private var pending: [String]?
   /// Turns false when a drag ends in any way, also one the system cancels without a drop.
   @GestureState private var isPressed = false
-  /// Whether this press has dragged a row. In a lazy list it cannot go on with another one when that
-  /// row leaves the list.
+  /// Whether this press has dragged a row. It does not pick one up again when the rows change and end
+  /// the drag.
   @State private var isSpent = false
   @State private var scroller = ReorderScroller()
 
@@ -69,7 +69,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     .animation(animation, value: shown.map(\.id))
     .onChange(of: items.map(\.id), initial: true) { _, ids in
       present = Set(ids)
-      if let drag, !present.contains(drag.id) { finish(drops: false) }
+      // Its places are those of the rows it began with.
+      if let drag, drag.rows != ids { finish(drops: false) }
     }
     .onChange(of: isPressed) { _, pressed in
       guard !pressed else { return }
@@ -131,7 +132,7 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     .highPriorityGesture(
       gesture(among: shown) { start in
         let place = Int(((start.y - scroller.top) / height).rounded(.down))
-        guard !isSpent, shown.indices.contains(place), canMove(shown[place]) else { return nil }
+        guard shown.indices.contains(place), canMove(shown[place]) else { return nil }
         return shown[place]
       },
       including: isEnabled && pending == nil && shown.count > 1 ? .all : .subviews)
@@ -162,7 +163,7 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
       .updating($isPressed) { _, pressed, _ in pressed = true }
       .onChanged { value in
         if drag == nil {
-          guard let item = picked(value.startLocation), present.contains(item.id) else { return }
+          guard !isSpent, let item = picked(value.startLocation), present.contains(item.id) else { return }
           let ids = shown.map(\.id)
           guard let index = ids.firstIndex(of: item.id) else { return }
           let sizes = ids.map { rowHeight ?? heights[$0] ?? 0 }
