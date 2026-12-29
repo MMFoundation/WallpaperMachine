@@ -27,7 +27,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   @Environment(\.panelTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var heights: [String: CGFloat] = [:]
-  /// The top of the list in the window; it moves when the page scrolls under a drag.
+  /// The top of the list in the window, kept up only during a drag: once a drag has read it, each
+  /// change makes the list again, which a page that scrolls cannot afford.
   @State private var top: CGFloat = 0
   @State private var drag: ReorderDrag?
   /// The rows the list has now. One that was removed keeps its gesture, and the `items` it was made
@@ -60,6 +61,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     }
     .background { ReorderScrollAnchor(scroller: scroller) }
     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+      scroller.top = $0
+      guard drag != nil else { return }
       top = $0
       retarget()
     }
@@ -127,7 +130,7 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     }
     .highPriorityGesture(
       gesture(among: shown) { start in
-        let place = Int(((start.y - top) / height).rounded(.down))
+        let place = Int(((start.y - scroller.top) / height).rounded(.down))
         guard !isSpent, shown.indices.contains(place), canMove(shown[place]) else { return nil }
         return shown[place]
       },
@@ -163,7 +166,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
           let ids = shown.map(\.id)
           guard let index = ids.firstIndex(of: item.id) else { return }
           let sizes = ids.map { rowHeight ?? heights[$0] ?? 0 }
-          let rowTop = top + sizes.prefix(index).reduce(0, +)
+          top = scroller.top
+          let rowTop = scroller.top + sizes.prefix(index).reduce(0, +)
           raised = item.id
           isSpent = true
           withAnimation(animation) {
@@ -303,6 +307,8 @@ struct ReorderDrag {
 @MainActor
 final class ReorderScroller {
   weak var view: NSView?
+  /// The top of the list in the window, also while nothing is dragged.
+  var top: CGFloat = 0
   /// The pointer's last event, repeated while it rests.
   var event: NSEvent?
   private var task: Task<Void, Never>?
