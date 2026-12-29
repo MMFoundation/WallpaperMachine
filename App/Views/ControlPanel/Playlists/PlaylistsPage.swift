@@ -503,7 +503,7 @@ private struct PlaylistWallpapers: View {
     .focusEffectDisabled()
     .onKeyPress(.upArrow) { select(by: -1) }
     .onKeyPress(.downArrow) { select(by: 1) }
-    .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+    .onKeyPress(keys: KeyEquivalent.deleteKeys) { _ in
       guard let selected = rows.first(where: { $0.id == selectedID }) else { return .ignored }
       remove(selected)
       return .handled

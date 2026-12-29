@@ -1052,6 +1052,10 @@ final class WidgetsSettingsTests: PanelTestCase {
         DesktopWidgetPreview.deletableWidgetID(
           for: .deleteForward, modifiers: [], limit: nil, firstResponder: plainView, selectedOnScreen: widget),
         widget.id)
+      XCTAssertEqual(
+        DesktopWidgetPreview.deletableWidgetID(
+          for: "\u{7F}", modifiers: [], limit: nil, firstResponder: plainView, selectedOnScreen: widget),
+        widget.id, "what a Mac keyboard's Delete key sends")
       XCTAssertNil(
         DesktopWidgetPreview.deletableWidgetID(
           for: .delete, modifiers: [], limit: DesktopWidgetPreview.rowLimit, firstResponder: plainView,
