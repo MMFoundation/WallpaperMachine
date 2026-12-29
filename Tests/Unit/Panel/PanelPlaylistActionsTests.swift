@@ -551,6 +551,27 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     }
   }
 
+  /// A second change of one control waits for the first before it is sent.
+  func testAChangeInSettingsIsForThePlaylistThatWasOnShow() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    let display = try XCTUnwrap(controller.displayRows.first { $0.id == "primary" })
+    let linked = display.playlistTarget(controller)
+    try await controller.deletePlaylistPlan(id)
+    let stopped = panel.playlists.playlist(for: "primary")
+    do {
+      try await linked.edit(.smartFilter(.favoritesOnly(true)))
+      XCTFail("the playlist the change was made for is gone")
+    } catch { XCTAssertEqual(error as? LibraryOrganizationError, .missingPlan) }
+    XCTAssertEqual(panel.playlists.playlist(for: "primary"), stopped)
+
+    try await display.playlistTarget(controller).edit(.smartFilter(.favoritesOnly(true)))
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").smartQuery?.favoritesOnly, true, "it has none now")
+  }
+
   /// A stopped display does not show which playlist it remembers.
   func testChoicesOnAStoppedDisplayLeaveItsPlaylistAloneWhereItStillPlays() async throws {
     let panel = try makePanel()

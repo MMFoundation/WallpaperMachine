@@ -61,7 +61,8 @@ an automatic saved-plan choice replaces it. Manual playlist edits share the
 wallpaper command queue, so an activation already running cannot overwrite a
 newer edit. Distinct field edits are retained rather than coalesced, and so are the
 filters of a smart playlist. An edit whose saved playlist is deleted while it waits is
-refused; the display keeps what it has by then.
+refused; the display keeps what it has by then. Turning a display's playlist off is never
+refused: it stops whatever the display plays by then.
 
 All wallpapers and Favorites follow the library order; a list keeps the order its
 wallpapers were added in. Only wallpapers that can play count, so a wallpaper that

@@ -408,9 +408,12 @@ private struct DisplaysSkippedDisclosure: View {
 
 // MARK: - Day and night
 
-private extension DisplayRow {
+extension DisplayRow {
+  /// For the playlist on show: a change that waits for the one before it does not go to another.
   @MainActor func playlistTarget(_ controller: PanelController) -> PlaylistEditTarget {
-    PlaylistEditTarget(id: id, title: title) { [id] in try await controller.editPlaylist($0, display: id) }
+    PlaylistEditTarget(id: id, title: title) { [id, plan = controller.linkedPlan(of: id)] in
+      try await controller.editPlaylist($0, display: id, from: plan)
+    }
   }
 }
 

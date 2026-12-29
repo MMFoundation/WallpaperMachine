@@ -98,27 +98,33 @@ extension PanelController {
   /// the saved playlist the display played when it was made, not one the display has switched to since,
   /// and is refused when that one was deleted meanwhile.
   func editPlaylist(_ edit: PlaylistEdit, display: String? = nil) async throws {
+    try await editPlaylist(edit, display: display, from: linkedPlan(of: display ?? navigation.targetDisplayID))
+  }
+
+  /// The same for a control that waits before it sends: `plan` is what `linkedPlan` gave as it was used.
+  func editPlaylist(_ edit: PlaylistEdit, display: String?, from plan: String?) async throws {
     if case .mode(.off) = edit {
       try await controlPlaylist(.stop, display: display)
       return
     }
     try validate(edit)
-    let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
     try await changePlaylist(display) { display in
-      let current = playlists.playlist(for: display)
-      if let id = plan {
-        guard let saved = playlists.plan(id: id)?.playlist else { throw LibraryOrganizationError.missingPlan }
-        if try !detaches(edit, from: id, saved: saved, on: current) {
-          try changePlan(id) { try apply(edit, to: &$0) }
-          // Choosing what a stopped display does starts it again.
-          if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
-          return
-        }
-      }
-      var changed = current
+      if let plan, try changedPlan(plan, by: edit, on: display) { return }
+      var changed = playlists.playlist(for: display)
       try apply(edit, to: &changed)
       playlists.update(display) { $0 = changed }
     }
+  }
+
+  /// Makes `edit` on the saved playlist `id`; false when it is for `display` alone (`detaches`).
+  private func changedPlan(_ id: String, by edit: PlaylistEdit, on display: String) throws -> Bool {
+    guard let saved = playlists.plan(id: id)?.playlist else { throw LibraryOrganizationError.missingPlan }
+    let current = playlists.playlist(for: display)
+    guard try !detaches(edit, from: id, saved: saved, on: current) else { return false }
+    try changePlan(id) { try apply(edit, to: &$0) }
+    // Choosing what a stopped display does starts it again.
+    if case .mode = edit, current.mode == .off, current.planID == id { try playlists.applyPlan(id, to: display) }
+    return true
   }
 
   /// Whether `edit` gives a stopped display settings of its own. It only remembers the playlist it last
@@ -316,7 +322,7 @@ extension PanelController {
   }
 
   /// The saved playlist `display` plays, or last played when it is stopped.
-  private func linkedPlan(of display: String) -> String? {
+  func linkedPlan(of display: String) -> String? {
     playlists.playlist(for: display).planID.flatMap { playlists.plan(id: $0)?.id }
   }
 
