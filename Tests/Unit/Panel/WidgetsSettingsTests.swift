@@ -974,6 +974,15 @@ final class WidgetsSettingsTests: PanelTestCase {
     }
   }
 
+  /// A Mac keyboard's Delete key sends U+007F, which `.delete` does not stand for.
+  func testTheDeleteKeyOfAMacKeyboardRemovesTheSelectedWidget() {
+    let widget = DesktopWidget(kind: .time)
+    XCTAssertEqual(
+      DesktopWidgetPreview.deletableWidgetID(
+        for: "\u{7F}", modifiers: [], limit: nil, firstResponder: NSView(), selectedOnScreen: widget),
+      widget.id)
+  }
+
   /// Workspace shortcuts (`⌘Z`, `⇧⌘Z`, `⌘D`) and canvas `Delete` stay strictly scoped to the
   /// active Desktop Widgets workspace (`limit == nil`), never leak to Library/search, never hijack
   /// text editors or `Tab`, and canvas `Delete` is immediately reversible with Undo.
@@ -1052,10 +1061,6 @@ final class WidgetsSettingsTests: PanelTestCase {
         DesktopWidgetPreview.deletableWidgetID(
           for: .deleteForward, modifiers: [], limit: nil, firstResponder: plainView, selectedOnScreen: widget),
         widget.id)
-      XCTAssertEqual(
-        DesktopWidgetPreview.deletableWidgetID(
-          for: "\u{7F}", modifiers: [], limit: nil, firstResponder: plainView, selectedOnScreen: widget),
-        widget.id, "what a Mac keyboard's Delete key sends")
       XCTAssertNil(
         DesktopWidgetPreview.deletableWidgetID(
           for: .delete, modifiers: [], limit: DesktopWidgetPreview.rowLimit, firstResponder: plainView,
