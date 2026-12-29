@@ -171,7 +171,7 @@ struct NowPlayingPlaylistDetails: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if state.playlist.mode != .dayNight {
-        rotationControls(display: display, state: state, isDisabled: isDisabled)
+        rotation(display: display, state: state, isDisabled: isDisabled)
       }
       Text(verbatim: note(state))
         .font(.system(size: 12))
@@ -332,8 +332,21 @@ struct NowPlayingPlaylistDetails: View {
     }
   }
 
-  /// Inline Order (In order / Shuffle) and Change wallpaper interval controls for rotation, with a note
-  /// when they change a playlist other displays play too.
+  /// The rotation's controls, with a note when they change a playlist other displays play too.
+  private func rotation(display: String, state: PlaylistState, isDisabled: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      rotationControls(display: display, state: state, isDisabled: isDisabled)
+      if let sharedNote = Self.sharedNote(for: state, controller: controller) {
+        Text(verbatim: sharedNote)
+          .font(.panel(.caption))
+          .foregroundStyle(theme.surface.muted.color)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("now-playing-playlist-shared")
+      }
+    }
+  }
+
+  /// Inline Order (In order / Shuffle) and Change wallpaper interval controls for rotation.
   private func rotationControls(
     display: String, state: PlaylistState, isDisabled: Bool
   ) -> some View {
@@ -402,13 +415,6 @@ struct NowPlayingPlaylistDetails: View {
         .accessibilityLabel(Text("Change wallpaper"))
         .accessibilityValue(Text(verbatim: state.interval.title))
         .accessibilityIdentifier("now-playing-playlist-interval")
-      }
-      if let sharedNote = Self.sharedNote(for: state, controller: controller) {
-        Text(verbatim: sharedNote)
-          .font(.panel(.caption))
-          .foregroundStyle(theme.surface.muted.color)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("now-playing-playlist-shared")
       }
     }
   }
