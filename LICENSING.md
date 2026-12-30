@@ -151,8 +151,8 @@ proc-macros run inside the compiler and are not linked.
   endorsed by Wallpaper Engine, its developers or Valve. Steam and Valve are trademarks
   of Valve Corporation.
 - **Logos of linked websites.** The Discord, GitHub, Open Collective, pixiv and Steam logos
-  only mark links to those websites. They are trademarks of their owners, none of whom made
-  or endorses WallpaperMachine.
+  only mark links to those websites and the pages that browse them. They are trademarks of
+  their owners, none of whom made or endorses WallpaperMachine.
 
 ## Signing and notarization
 
