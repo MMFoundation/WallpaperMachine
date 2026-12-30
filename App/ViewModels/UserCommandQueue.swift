@@ -56,6 +56,14 @@ final class UserCommandQueue {
     }
 
     private(set) var isBusy = false
+    /// These commands leave the editor in place. Do not disable a focused
+    /// field just because the desktop advances under it.
+    var isAutomaticPlayback: Bool {
+        switch running?.origin {
+        case .playlist, .automation, .updateReload: true
+        case .user, .layout, nil: false
+        }
+    }
     private var waiters: [Waiter] = []
     /// The command that holds `isBusy`: set when a command is handed the queue, not when its
     /// task gets to run, so there is no moment a running choice goes unseen.
@@ -89,7 +97,9 @@ final class UserCommandQueue {
 
     /// Whether a command for `slot` runs now or waits its turn: the menu bar panel says a display
     /// is changing wallpaper while one does.
-    func isActive(slot: String) -> Bool { running?.covers(slot) == true || hasWaiting(slot: slot) }
+    func isActive(slot: String) -> Bool {
+        running?.covers(slot) == true || waiters.contains { $0.claim.covers(slot) }
+    }
 
     /// Runs `operation` once every earlier command has finished. Returns false without
     /// running it when a newer command in the same `slot` replaced it while it waited, or,
@@ -147,7 +157,7 @@ final class UserCommandQueue {
     }
 
     /// Whether the user has a choice in `slot`, waiting for its turn or running.
-    private func holdsUserChoice(in slot: String) -> Bool {
+    func holdsUserChoice(in slot: String) -> Bool {
         if let running, running.isChoice(for: slot) { return true }
         return waiters.contains { $0.claim.isChoice(for: slot) }
     }

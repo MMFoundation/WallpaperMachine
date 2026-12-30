@@ -33,6 +33,32 @@ struct DisplaysCardSearch {
     /// There is another display to copy to or swap with.
     var hasPeers = false
     var automationMode = DisplayWallpaperAutomation.Mode.off
+    var hasAutomationFailure = false
+
+    /// This projection is used by both the search index and individual cards. Keep it
+    /// independent of the query and of Library row construction, even for Smart Playlists.
+    @MainActor static func current(
+      _ display: String, mirror: Bool, controller: PanelController
+    ) -> Self {
+      let playlist = controller.playlists.playlist(for: display)
+      let date = controller.playlists.nextChange[display]
+      let assigned = controller.store.monitorInformationSnapshot.rows.contains {
+        $0.displayId == display && !$0.wallpaperId.isEmpty
+      }
+      let hasPeers = !mirror && assigned && controller.store.settingsSnapshot.displays.contains {
+        $0.displayId != display && $0.isIndependent
+      }
+      return .init(
+        isMirror: mirror, playlistMode: playlist.mode,
+        showsResume: playlist.mode != .off && controller.playlists.holds[display] != nil,
+        showsCustomInterval: controller.displaysSettings.intervalDraft(of: display).selection(for: playlist) == .custom,
+        rotatesOnTimer: playlist.trigger == .interval, listsOwnWallpapers: playlist.source == .list,
+        isSmart: playlist.source == .smart, isShuffle: playlist.order == .shuffle,
+        hasSkipped: controller.playlists.skipped[display]?.isEmpty == false,
+        showsNextSwitch: date != nil && date != .distantPast, hasPeers: hasPeers,
+        automationMode: controller.automations.configuration(for: display).mode,
+        hasAutomationFailure: controller.automations.retryKey(for: display) != nil)
+    }
   }
 
   let search: SettingsSearch
@@ -97,6 +123,10 @@ struct DisplaysCardSearch {
   /// The items the display draws directly in `disclosure`, or in the card itself for nil, in the
   /// card's order. Each follows the view's own condition for drawing the row.
   func children(of disclosure: SettingsItem?) -> [SettingsItem] {
+    Self.children(of: disclosure, rows: rows)
+  }
+
+  private static func children(of disclosure: SettingsItem?, rows: Rows) -> [SettingsItem] {
     typealias S = DisplaysSettingsSection
     switch disclosure?.id {
     case nil:
@@ -104,7 +134,7 @@ struct DisplaysCardSearch {
         + (rows.isMirror ? [] : [S.playlist]) + (rows.hasPeers ? [S.transfer] : [])
         + [S.automation, S.playback]
     case S.playlist.id:
-      var items = [S.playlistMode]
+      var items = [S.playlistPlan, S.playlistMode]
       if rows.showsResume { items.append(S.playlistHeld) }
       switch rows.playlistMode {
       case .rotate:
@@ -130,7 +160,7 @@ struct DisplaysCardSearch {
       case .off:
         break
       }
-      return items + [S.playlistPlan]
+      return items
     case S.transfer.id:
       return [S.transferPeer]
     case S.automation.id:
@@ -141,6 +171,7 @@ struct DisplaysCardSearch {
       case .schedule: body = [S.automationSchedule]
       }
       return [S.automationMode] + body + [S.automationBattery, S.automationFooter]
+        + (rows.hasAutomationFailure ? [S.automationRetry] : [])
     case S.playback.id:
       return [S.scaling, S.scale, S.frameRate, S.mute, S.volume]
     default:
@@ -155,6 +186,39 @@ struct DisplaysCardSearch {
   ]
 
   private static func isDisclosure(_ item: SettingsItem) -> Bool { disclosures.contains(item.id) }
+
+  /// An item repeated on several displays counts once when at least one card offers it.
+  /// A query for an absent row should never return a bare Displays heading.
+  @MainActor static func unofferedItems(_ controller: PanelController) -> Set<String> {
+    typealias S = DisplaysSettingsSection
+    var hidden = Set(S.items.compactMap { item in
+      item.group?.id == S.card.id || item.disclosure != nil ? item.id : nil
+    })
+    let displays = controller.store.settingsSnapshot.displays
+    for display in displays {
+      let rows = Rows.current(display.displayId, mirror: display.mode == .mirror, controller: controller)
+      for item in children(of: nil, rows: rows) {
+        hidden.remove(item.id)
+        if isDisclosure(item) {
+          for child in children(of: item, rows: rows) { hidden.remove(child.id) }
+        }
+      }
+    }
+    if displays.count < 2 { hidden.insert(S.spanEnabled.id) }
+    switch controller.automations.solar.source {
+    case .coordinates:
+      hidden.formUnion([S.solarSunrise.id, S.solarSunset.id, S.solarLocate.id, S.solarSettings.id])
+      if controller.automations.solar.location == nil { hidden.insert(S.solarClear.id) }
+    case .automatic:
+      hidden.formUnion([S.solarIntro.id, S.solarLongitude.id, S.solarSunrise.id, S.solarSunset.id,
+                        S.solarActions.id, S.solarClear.id])
+      hidden.insert(controller.displaysSettings.solarLocationDenied ? S.solarLocate.id : S.solarSettings.id)
+    case .fixed:
+      hidden.formUnion([S.solarIntro.id, S.solarLongitude.id, S.solarActions.id, S.solarClear.id,
+                        S.solarLocate.id, S.solarSettings.id])
+    }
+    return hidden
+  }
 
   /// What a display's card heading says, which a search finds the card by: its name, and "Primary
   /// display" beside the primary display's.
@@ -173,22 +237,11 @@ extension DisplaysCardSearch {
     guard search.isActive else {
       return DisplaysCardSearch(search: search, title: display.title, rows: Rows())
     }
-    let playlist = controller.playlistState(for: display.id)
-    let rows = Rows(
-      isMirror: display.isMirror, playlistMode: playlist.playlist.mode, showsResume: playlist.showsResume,
-      showsCustomInterval:
-        controller.displaysSettings.intervalDraft(of: display.id).selection(for: playlist.playlist) == .custom,
-      rotatesOnTimer: playlist.playlist.trigger == .interval,
-      listsOwnWallpapers: playlist.playlist.source == .list,
-      isSmart: playlist.playlist.source == .smart,
-      isShuffle: playlist.playlist.order == .shuffle,
-      hasSkipped: !playlist.skipped.isEmpty,
-      showsNextSwitch: playlist.nextChangeText(locale: PanelLocale.shared.locale) != nil,
-      hasPeers: !controller.transferPeers(of: display.id).isEmpty,
-      automationMode: controller.automationState(for: display.id).mode)
+    let rows = Rows.current(display.id, mirror: display.isMirror, controller: controller)
     return DisplaysCardSearch(
       search: search, title: titleText(of: display), rows: rows,
-      listTitles: rows.listsOwnWallpapers ? DisplaysSearchUnits.listTitles(playlist.playlist, controller: controller) : [],
+      listTitles: rows.listsOwnWallpapers
+        ? DisplaysSearchUnits.listTitles(controller.playlists.playlist(for: display.id), controller: controller) : [],
       sectionMatched: search.matches(controller.settings.text(SettingsSection.displays.title)))
   }
 }
@@ -238,7 +291,7 @@ enum DisplaysSearchUnits {
   @MainActor
   static func text(of layout: DisplayLayoutsState.Layout) -> String {
     ([layout.name] + (layout.autoApplyOnConnect ? [L("Auto-apply")] : [])
-      + [L("Apply automatically when connected")]
+      + [L("Apply automatically when connected"), layout.triggerDescription]
       + layout.assignments.map { L("\($0.displayTitle): \($0.wallpaperTitle)") }
       + [layout.unavailableReason].compactMap { $0 }).joined(separator: "\n")
   }
@@ -252,6 +305,7 @@ enum DisplaysSearchUnits {
     let library: UInt64
     let playlists: UInt64
     let layouts: UInt64
+    let refreshingAssignments: Bool
     let language: String
 
     @MainActor
@@ -260,6 +314,7 @@ enum DisplaysSearchUnits {
       library = controller.store.libraryPresentationRevision
       playlists = controller.revisions.playlists
       layouts = controller.revisions.displayLayouts
+      refreshingAssignments = controller.store.activationNeedsRefresh
       language = controller.settings.locale.tag
     }
   }

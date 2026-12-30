@@ -234,7 +234,8 @@ final class PanelController {
   /// tile and download row asks whether its wallpaper is installed on each progress tick, and a
   /// library of 10,000 must not be walked for each of them.
   @ObservationIgnored var mediaLibraryIndex: (revision: UInt64, ids: Set<String>)?
-  @ObservationIgnored var installedUpdatesCache: (library: UInt64, updates: UInt64, items: [WorkshopItem])?
+  @ObservationIgnored var nextPlaylistCheck: (key: NextPlaylistInputs, result: Bool)?
+  @ObservationIgnored var installedUpdatesCache: (library: UInt64, updates: UInt64, origins: UInt64, items: [WorkshopItem])?
   /// The saved pages of pixiv works in the library, cached the same way.
   @ObservationIgnored var pixivInstalledIndex: (revision: UInt64, pages: [String: [Int]])?
   /// The Steam Community sign-in that is running. The sign-in action returns at once, so a second
@@ -422,6 +423,11 @@ final class PanelController {
     self.libraryCovers.onChange = { [weak self] in self?.revisions.bump(.libraryCovers) }
     self.energyUsage.onChange = { [weak self] in self?.revisions.bump(.energy) }
     self.store.onRenderingSettingAppliedElsewhere = { [weak self] in self?.energyUsage.settingChanged() }
+    // A closing panel never unsets the next panel's handler. Only explicit, successful
+    // applies can authorize a binding, using the saved values from that exact reply.
+    self.store.editorState.onWallpaperOptionsApplied = { [weak self] options in
+      self?.commitPendingUserShortcutEdits(applied: options)
+    }
     // What the engine routed to the native player: the report Settings shows as In use now.
     self.energyUsage.nativeVideoPlaying = { [weak self] in
       self?.store.settingsSnapshot.videoBackends.contains { $0.backend == "native" } ?? false

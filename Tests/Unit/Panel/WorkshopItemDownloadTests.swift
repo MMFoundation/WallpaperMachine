@@ -201,6 +201,7 @@ final class WorkshopUpdateNoticeTests: MediaPanelTestCase {
       ],
       scanStatus: BridgeLibraryScanStatus(scanning: false, done: 0, total: 0), sceneCount: 0,
       videoCount: 1, webpageCount: 0, unknownCount: 0)
+    panel.store.workshopOrigins.setVerifiedForTesting(["123"])
     updates.check(installed: ["123"], library: panel.root.appendingPathComponent("Library"))
     try await waitFor { !updates.isChecking }
     XCTAssertEqual(controller.workshopUpdate(for: "123")?.title, "Changed")

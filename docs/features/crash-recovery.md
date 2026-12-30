@@ -41,8 +41,9 @@ names the build (`ClientPaths.buildStamp`).
   playlist rotation, an automatic rule or a Space or Focus rule that comes round to the
   wallpaper leaves the hold and the strike count alone, so the rotation cannot reopen the
   wallpaper that crashed the app each time it reaches it: that display stays empty and the
-  banner says why. **Random Wallpaper** is a user's choice, so it never picks a held
-  wallpaper, or chance would release the hold. Apply is as careful as Try again: if the engine refuses, the wallpaper
+  banner says why. **Random Wallpaper**, **Next** and **Previous** skip held wallpapers,
+  even after switching away hides the warning. A failed Apply to all displays also
+  preserves holds when restoring earlier assignments. If the engine refuses Apply, the wallpaper
   stays held, and if the app dies while it loads, the next launch holds it again.
 - A hold on a wallpaper that no display is assigned to is kept but not shown; the banner
   returns if the wallpaper is assigned again.
@@ -126,9 +127,12 @@ A hold is applied in `ActivationInputs`: `slots()` skips held wallpaper ids, so 
 web and native-video plans, the backend report and the lock-screen export all agree.
 `Bootstrap` reads the held set after the library scan, drops strikes for wallpapers that
 are no longer installed (`prune`, only after a successful scan) and keeps the set in
-`BridgeActorState::held_wallpapers`. `BridgeAppSnapshot.held_wallpaper_ids` is that set
-restricted to wallpapers a display is assigned to, sorted; it is state for the panel to
-word, not an entry in `errors`.
+`BridgeActorState::held_wallpapers`. `BridgeAppSnapshot.held_wallpaper_ids` lists
+only assigned wallpapers for the panel's warnings. `all_held_wallpaper_ids` keeps
+every block visible to the app's selection logic. After you replace the last
+copy of a blocked wallpaper on screen, its warning disappears. Random still
+excludes it from the library, favorites and collections. If nothing else is
+eligible, your current wallpaper, history and shuffle round stay unchanged.
 
 There are two ways back. `ApplyWallpaperOptions` takes the id out of the held set when it
 carries `user_initiated` (`BridgeStore` passes its `userInitiated` flag through

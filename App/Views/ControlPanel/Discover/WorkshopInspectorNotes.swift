@@ -30,6 +30,9 @@ struct WorkshopDownloadNotes: View {
       if let hint = download.stageHint {
         Text(verbatim: hint).noteStyle(theme)
       }
+      if !isInstalled, let mode = download.request?.resumeMode ?? download.job?.resumeMode {
+        Text(verbatim: mode.hint).noteStyle(theme)
+      }
       if download.appliesOnArrival {
         Text("Will apply when the download finishes.").noteStyle(theme)
       }

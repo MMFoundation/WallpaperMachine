@@ -256,7 +256,7 @@ final class PanelDisplayActionsTests: PanelTestCase {
     try await withSettingsPanel { panel, bridge in
       let controller = panel.controller
       try await controller.setDisplay("primary", .volume(0.4))
-      XCTAssertEqual(bridge.calls, ["setDisplayVolume a primary 0.4", "applyWallpaperOptions a false"])
+      XCTAssertEqual(bridge.calls, ["setDisplayVolume a primary 0.4"])
       XCTAssertEqual(controller.displayRows[0].volume, 0.4)
 
       try await controller.setDisplay("primary", .muted(true))
@@ -264,12 +264,11 @@ final class PanelDisplayActionsTests: PanelTestCase {
       try await controller.setDisplay("primary", .scalingFactor(1.5))
       try await controller.setDisplay("primary", .fps(24))
       XCTAssertEqual(
-        Array(bridge.calls.filter { !$0.hasPrefix("applyWallpaperOptions") }.dropFirst()),
+        Array(bridge.calls.dropFirst()),
         [
-          "setDisplayMuted a primary true", "setScalingMode a primary match", "editScalingFactor a primary 1.5",
+          "setDisplayMuted a primary true", "setScalingMode a primary match", "saveDisplayScalingFactor a primary 1.5",
           "setTargetFps a primary 24",
         ])
-      XCTAssertEqual(bridge.calls.filter { $0 == "applyWallpaperOptions a false" }.count, 5, "every edit is applied")
       let row = controller.displayRows[0]
       XCTAssertTrue(row.muted)
       XCTAssertEqual(row.scalingMode, .match)
@@ -300,8 +299,7 @@ final class PanelDisplayActionsTests: PanelTestCase {
     try await withSettingsPanel { panel, bridge in
       let controller = panel.controller
       try await controller.setDisplay("primary", .scalingMode(.matchBlurred))
-      XCTAssertEqual(
-        bridge.calls.filter { !$0.hasPrefix("applyWallpaperOptions") }, ["setScalingMode a primary matchBlurred"])
+      XCTAssertEqual(bridge.calls, ["setScalingMode a primary matchBlurred"])
       XCTAssertEqual(controller.displayRows[0].scalingMode, .matchBlurred)
       XCTAssertEqual(controller.displayRows[1].scalingMode, .fill, "the other display keeps its own")
 
@@ -324,18 +322,123 @@ final class PanelDisplayActionsTests: PanelTestCase {
     }
   }
 
-  func testApplyingADisplaySettingAlsoCommitsTheWallpapersOtherPendingEdits() async throws {
+  func testSavingOneDisplaySettingLeavesTheWallpapersOtherPendingEditsAlone() async throws {
     try await withSettingsPanel { panel, bridge in
       let controller = panel.controller
-      // The inspector holds a scale factor for the other display that it has not sent yet.
-      panel.store.editorState.setScalingText(
-        "1.75", key: .init(wallpaperID: "a", fieldID: "secondary"), locale: Locale(identifier: "en_US"))
+      let scale = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "secondary")
+      let note = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "note")
+      bridge.options["a"]?.properties = PanelPropertyContext.properties
+      bridge.options["a"]?.dirty = true
+      panel.store.wallpaperOptionsSnapshot = bridge.options["a"]
+      panel.store.editorState.setScalingText("1.75", key: scale, locale: Locale(identifier: "en_US"))
+      panel.store.editorState.setPropertyText("unsent", key: note)
       try await controller.setDisplay("primary", .muted(true))
-      XCTAssertEqual(
-        bridge.calls,
-        ["setDisplayMuted a primary true", "editScalingFactor a secondary 1.75", "applyWallpaperOptions a false"],
-        "the pending draft is sent before the apply")
-      XCTAssertFalse(panel.store.editorState.hasPendingEdits(wallpaperID: "a"))
+      try await controller.setDisplay("primary", .scalingFactor(0.8))
+      try await controller.setDisplay("primary", .fps(24))
+      try await controller.setDisplay("primary", .scalingMode(.match))
+      try await controller.setDisplay("secondary", .volume(0.3))
+      XCTAssertEqual(bridge.calls, [
+        "setDisplayMuted a primary true", "saveDisplayScalingFactor a primary 0.8",
+        "setTargetFps a primary 24", "setScalingMode a primary match", "setDisplayVolume b secondary 0.3",
+      ])
+      XCTAssertEqual(panel.store.editorState.scalingDrafts[scale]?.text, "1.75")
+      XCTAssertEqual(panel.store.editorState.propertyTextDrafts[note], "unsent")
+      XCTAssertEqual(panel.store.wallpaperOptionsSnapshot?.wallpaperId, "a")
+      XCTAssertEqual(panel.store.wallpaperOptionsSnapshot?.dirty, true)
+      XCTAssertEqual(bridge.options["a"]?.displayConfigurations[1].scalingFactor, 1)
+    }
+  }
+
+  func testQuickScaleRefusesLocalAndEngineEditsOfThatSameField() async throws {
+    try await withSettingsPanel { panel, bridge in
+      let key = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "primary")
+      panel.store.editorState.setScalingText("1.75", key: key, locale: Locale(identifier: "en_US"))
+      let message = L("Apply or revert the pending scale for this display first.")
+      do {
+        try await panel.controller.setDisplay("primary", .scalingFactor(0.8))
+        XCTFail("Do not overwrite an inspector field that has not reached the engine")
+      } catch { XCTAssertEqual(error.localizedDescription, message) }
+      XCTAssertEqual(panel.store.editorState.scalingDrafts[key]?.text, "1.75")
+      XCTAssertTrue(bridge.calls.isEmpty)
+      panel.store.editorState.clearScaling(key)
+      bridge.scaleConflict = true
+      do {
+        try await panel.controller.setDisplay("primary", .scalingFactor(0.8))
+        XCTFail("A staged edit in the engine also takes precedence")
+      } catch { XCTAssertEqual(error.localizedDescription, message) }
+      XCTAssertEqual(bridge.calls, ["saveDisplayScalingFactor a primary 0.8"])
+      XCTAssertEqual(bridge.options["a"]?.displayConfigurations[0].scalingFactor, 1)
+    }
+  }
+
+  func testRenderedPlaybackControlsKeepTheirTargetAcrossTheActionCoordinatorWait() async throws {
+    try await withSettingsPanel { panel, bridge in
+      let controller = panel.controller
+      bridge.displays[0].title = "Main (1 - Primary)"
+      bridge.displays[1] = OrganizationFixtures.display(
+        "secondary", mode: .mirror, mirrorTargets: ["primary"], selectedMirrorTarget: "primary")
+      bridge.monitorRows[1] = OrganizationFixtures.monitor("secondary", wallpaper: "a", mirroring: "primary")
+      try await panel.store.refreshAllAsync()
+      let rows = controller.displayRows
+      try await controller.setDisplay(rows[0], .volume(0.5))
+      try await controller.setDisplay(rows[1], .volume(0.4))
+      XCTAssertEqual(rows.map(\.playbackTarget), controller.displayRows.map(\.playbackTarget))
+
+      // A handover can move both a control and the mirror's source even
+      // when the assignment, role and logical display ID all stay the same.
+      bridge.displays[0].title = "New main (22 - Primary)"
+      try await panel.store.refreshAllAsync()
+      for row in rows {
+        do {
+          try await controller.setDisplay(row, .volume(0.2))
+          XCTFail("The displayed row has been replaced")
+        } catch {}
+      }
+      XCTAssertEqual(bridge.calls, ["setDisplayVolume a primary 0.5", "setMirrorVolume secondary 0.4"])
+    }
+  }
+
+  func testAMirrorCanChooseANewSourceAfterItsSelectedSourceIsDisabled() async throws {
+    try await withSettingsPanel { panel, bridge in
+      bridge.displays.append(OrganizationFixtures.display("30", enabled: false))
+      bridge.displays[1] = OrganizationFixtures.display(
+        "secondary", mode: .mirror, mirrorTargets: ["primary"], selectedMirrorTarget: "30")
+      bridge.monitorRows.removeLast()
+      try await panel.store.refreshAllAsync()
+      let row = panel.controller.displayRows[1]
+      try await panel.controller.setDisplay(row, .mirrorTarget("primary"))
+      XCTAssertEqual(bridge.calls, ["setMirrorTarget secondary primary"])
+    }
+  }
+
+  func testQueuedPlaybackSettingsRefuseRotationPrimaryHandoverAndChangedMode() async throws {
+    try await withSettingsPanel { panel, bridge in
+      let store = panel.store
+      bridge.displays[0].title = "Main (1 - Primary)"
+      try await store.refreshAllAsync()
+      for setting: DisplaySetting in [.volume(0.4), .muted(true), .scalingFactor(0.8)] {
+        let gate = QueueGate()
+        defer { gate.open() }
+        let running = Task { @MainActor in await store.commands.run { await gate.wait() } }
+        try await panel.waitUntil { store.commands.isBusy }
+        let pending = Task { try await panel.controller.setDisplay("primary", setting) }
+        try await panel.waitUntil { store.commands.waiting.count == 1 }
+        switch setting {
+        case .volume: bridge.monitorRows[0].wallpaperId = "b"
+        case .muted: bridge.displays[0].title = "New main (22 - Primary)"
+        default: bridge.displays[0].mode = .mirror
+        }
+        try await store.refreshAllAsync()
+        gate.open()
+        _ = await running.value
+        do {
+          try await pending.value
+          XCTFail("The setting was made for a different display or wallpaper")
+        } catch {
+          XCTAssertEqual(error.localizedDescription, L("The display or its wallpaper changed. Check the display and try again."))
+        }
+        XCTAssertTrue(bridge.calls.isEmpty)
+      }
     }
   }
 
@@ -399,7 +502,7 @@ final class PanelDisplayActionsTests: PanelTestCase {
       } catch { XCTAssertTrue(error is InvalidControlValue) }
       XCTAssertTrue(bridge.calls.isEmpty)
       try await controller.setDisplay("primary", .fps(30))
-      XCTAssertEqual(bridge.calls, ["setTargetFps a primary 30", "applyWallpaperOptions a false"])
+      XCTAssertEqual(bridge.calls, ["setTargetFps a primary 30"])
     }
   }
 
@@ -421,6 +524,23 @@ final class PanelDisplayActionsTests: PanelTestCase {
       try await refresh.value
       try await enable.value
       XCTAssertEqual(bridge.calls, ["refreshDisplays", "setDisplayEnabled secondary false"], "in the order they were asked")
+    }
+  }
+
+  func testEjectCanRemoveAMissingAssignmentAndRefusesAStaleChoice() async throws {
+    try await withSettingsPanel { panel, bridge in
+      bridge.monitorRows[1].wallpaperId = "gone"
+      try await panel.store.refreshAllAsync()
+      XCTAssertEqual(panel.controller.displayPlayback(for: "secondary").phase, .missing)
+      try await panel.controller.eject("gone", from: "secondary")
+      XCTAssertEqual(bridge.calls, ["eject secondary gone"])
+      XCTAssertNil(panel.store.shownWallpaperID(on: "secondary"))
+      do {
+        try await panel.controller.eject("b", from: "primary")
+        XCTFail("an old assignment cannot eject the current wallpaper")
+      } catch {}
+      XCTAssertEqual(bridge.calls, ["eject secondary gone"])
+      XCTAssertEqual(panel.store.shownWallpaperID(on: "primary"), "a")
     }
   }
 

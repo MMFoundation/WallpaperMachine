@@ -12,6 +12,12 @@ struct InstalledFilters: View {
     FilterPanel(count: model.filterCount, onClear: { model.clearFilters() }) {
       CollectionsFilterGroup(isExpanded: expansion("collections"))
       FilterGroup(
+        "Rating & tags", count: model.filter.personalCount, isExpanded: expansion("personal")
+      ) {
+        LibraryPersonalFilters(stacked: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      FilterGroup(
         "Show only",
         count: model.filter.requiredTags.filter { !LibraryFilterCatalog.chipTags.contains($0) }.count,
         isExpanded: expansion("show-only")

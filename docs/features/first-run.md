@@ -109,10 +109,9 @@ Settings → Library & Steam can sign in before that. The guide's pages:
    only when a wallpaper is applied, so someone sent here by **Skip setup** learns why
    at once. When the saved/unsaved state changes, the header's selectable text is
    replaced so its AppKit accessibility value does not retain the previous lead.
-   **Browse the Workshop** ends the guide and opens **Steam Workshop**. It wears that
-   tab's symbol, and its note says that after the guide Steam's wallpapers are always
-   in the **Steam Workshop** tab at the top of the window (the guide hides the tabs
-   while it is open). **Import wallpapers** ends the guide, shows Installed and opens
+   **Browse the Workshop** ends the guide and opens **Steam Workshop**. Its symbol
+   matches the sidebar button and the toolbar shortcut in compact windows.
+   **Import wallpapers** ends the guide, shows Installed and opens
    the import picker, and **Start using the app** simply closes it. A note says the
    guide can be opened again from Settings → General.
 
@@ -189,8 +188,10 @@ that window.
   or anyone who signed in at a download, since the guide asks for no Steam account. A
   Steam Community sign-in from anywhere (**Your subscriptions** included), or the import
   card of an earlier guide that had one, counts as having met it. Choosing it
-  spends the offer, closes the sheet and goes on: Steam's sign-in window, then the
-  downloads, whose failure, or finding nothing missing, reaches the banner.
+  spends the offer and closes the sheet. After sign-in you can
+  [review missing subscriptions](workshop-downloads.md#reviewing-missing-wallpapers)
+  with your saved Workshop filters. Both download scopes keep your age filters.
+  Only **Queue** adds downloads. Cancel or Escape leaves the queue unchanged.
 - **Like WallpaperMachine?** asks once for a GitHub star from someone who did not
   choose **Star on GitHub** in the support prompt or in Settings → About. It waits
   until 14 days after the first day the panel was on screen with a build that counts

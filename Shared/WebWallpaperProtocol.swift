@@ -661,6 +661,7 @@ enum WebWallpaperProtocol {
       const mediaListeners = {};
       const mediaValue = {};
       const mediaEncoded = {};
+      let mediaDisabled = false;
       const mediaCount = () => MEDIA_SLOTS.reduce((total, slot) => total + (mediaListeners[slot] ? 1 : 0), 0);
       const fireMedia = (slot, event) => {
         const target = mediaListeners[slot];
@@ -823,6 +824,16 @@ enum WebWallpaperProtocol {
         // from a dictionary, whose key order is not part of the contract.
         deliverMedia(slot, event) {
           if (!MEDIA_SLOTS.includes(slot)) return;
+          if (slot === "status") {
+            mediaDisabled = event.enabled === false;
+            // Remove the previous track before the status handler can register
+            // another listener. Re-enabling may replay even the very same track.
+            if (mediaDisabled) for (const name of MEDIA_SLOTS) {
+              if (name === "status") continue;
+              mediaValue[name] = null;
+              mediaEncoded[name] = null;
+            }
+          } else if (mediaDisabled) return;
           const encoded = JSON.stringify(Object.keys(event).sort().map(key => [key, event[key]]));
           if (mediaEncoded[slot] === encoded) return;
           mediaEncoded[slot] = encoded;

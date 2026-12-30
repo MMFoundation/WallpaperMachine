@@ -17,6 +17,7 @@ extension InstalledBrowserModel {
 
   /// The animation the tile draws over its cover, nil while it shows the cover alone.
   func playingAnimation(for id: String) -> Data? {
+    guard viewMode == .gallery else { return nil }
     if playsPreviewsOnHover {
       guard let livePreview, livePreview.id == id else { return nil }
       return livePreview.data
@@ -47,7 +48,7 @@ extension InstalledBrowserModel {
   func tileVisibilityChanged(_ id: String, isOnScreen: Bool) {
     guard isOnScreen != tilesOnScreen.contains(id) else { return }
     if isOnScreen { tilesOnScreen.insert(id) } else { tilesOnScreen.remove(id) }
-    refreshGridPreviews()
+    refreshVisiblePreviews()
   }
 
   /// A native collection reports the visible set together, so a row crossing the viewport
@@ -55,7 +56,19 @@ extension InstalledBrowserModel {
   func tilesVisibilityChanged(_ ids: Set<String>) {
     guard ids != tilesOnScreen else { return }
     tilesOnScreen = ids
-    refreshGridPreviews()
+    refreshVisiblePreviews()
+  }
+
+  private func refreshVisiblePreviews() {
+    if playsPreviewsOnHover {
+      // Keyboard focus survives scrolling. Its animation should leave with its cell
+      // and come back only after the cell is visible again.
+      if let id = liveTarget.id, tilesOnScreen.contains(id) != (id == liveCandidate) {
+        retargetLivePreview()
+      }
+    } else {
+      refreshGridPreviews()
+    }
   }
 
   /// The window hid or showed. A hidden window releases every animation and keeps the books, so
@@ -63,6 +76,17 @@ extension InstalledBrowserModel {
   func setGridHidden(_ hidden: Bool) {
     guard hidden != isGridHidden else { return }
     isGridHidden = hidden
+    if hidden { releaseLivePreview() }
+    refreshGridPreviews()
+  }
+
+  func setReducedMotion(_ reduced: Bool) {
+    guard reduced != reducesPreviewMotion else { return }
+    reducesPreviewMotion = reduced
+    if reduced {
+      releaseGridPreviews(keepingTilesOnScreen: true)
+    }
+    retargetLivePreview()
     refreshGridPreviews()
   }
 
@@ -71,34 +95,56 @@ extension InstalledBrowserModel {
   func releaseGridPreviews(keepingTilesOnScreen: Bool = false) {
     for task in gridPreviewTasks.values { task.cancel() }
     gridPreviewTasks = [:]
+    gridSources = [:]
+    failedGridSources = [:]
     gridAnimations.removeAll()
     gridPreviews.releaseAll()
     if !keepingTilesOnScreen { tilesOnScreen = [] }
   }
 
+  /// Called on library changes only. Removed or replaced files no longer need a failure entry.
+  func pruneFailedPreviews() {
+    guard !failedGridSources.isEmpty else { return }
+    _ = controller.libraryRows
+    failedGridSources = failedGridSources.filter { id, source in
+      controller.libraryRowsCache.row(id: id)?.animationSource == source
+    }
+  }
+
   /// Re-evaluates after the grid scrolled, the window hid or showed, or the list changed, then
   /// starts and stops the loads the scheduler decided.
   func refreshGridPreviews() {
-    guard !playsPreviewsOnHover else { return }
+    guard viewMode == .gallery, !reducesPreviewMotion, !playsPreviewsOnHover else { return }
     let index = gridIndex()
-    // The books hold only the tiles on screen, those still holding an animation and those that
-    // failed. A row that left the list or no longer has an animation is forgotten, and so is a
-    // tile waiting off screen: it is asked afresh when it comes back.
+    // Keep only visible tiles and those still holding an animation in the scheduler.
+    // Single-frame GIFs and WebPs can be numerous. Look up their failures by source
+    // as they scroll back into view instead of revisiting them all on each scroll.
     let states = gridPreviews.states
     let kept = Set(
       states.keys.filter { id in
-        index[id] != nil && (states[id] != .queued || tilesOnScreen.contains(id))
-          && controller.libraryRow(id: id)?.animationSource != nil
+        guard states[id] != .failed, index[id] != nil, states[id] != .queued || tilesOnScreen.contains(id),
+          let source = controller.libraryRowsCache.row(id: id)?.animationSource else { return false }
+        return gridSources[id] == nil || gridSources[id] == source
       })
-    if kept.count != states.count { gridPreviews.retire(keeping: kept) }
+    if kept.count != states.count {
+      // Release before scheduling the new version under the same ID. A late reader of the old
+      // file is cancelled even if this tile never left the viewport.
+      for id in states.keys where !kept.contains(id) {
+        gridPreviewTasks.removeValue(forKey: id)?.cancel()
+        gridSources[id] = nil
+        if gridAnimations[id] != nil { gridAnimations[id] = nil }
+      }
+      gridPreviews.retire(keeping: kept)
+    }
     let ids = tilesOnScreen.union(kept.filter { gridPreviews.isAttached($0) })
       .compactMap { id in index[id].map { (id, $0) } }
       .sorted { $0.1 < $1.1 }
       .map(\.0)
     let tiles = ids.map { id in
-      LivePreviewScheduler.Tile(
+      let source = controller.libraryRowsCache.row(id: id)?.animationSource
+      return LivePreviewScheduler.Tile(
         id: id, isOnScreen: tilesOnScreen.contains(id),
-        hasAnimation: controller.libraryRow(id: id)?.animationSource != nil,
+        hasAnimation: source != nil && failedGridSources[id] != source,
         // The cover is local and drawn at once; there is no still to wait for.
         hasStill: true)
     }
@@ -112,28 +158,29 @@ extension InstalledBrowserModel {
     for id in released { gridAnimations[id] = nil }
     for id in ids where gridPreviews.isAttached(id) {
       guard gridPreviewTasks[id] == nil, gridAnimations[id] == nil,
-        let source = controller.libraryRow(id: id)?.animationSource
+        let source = controller.libraryRowsCache.row(id: id)?.animationSource
       else { continue }
       startGridPreview(id, source)
     }
   }
 
-  /// Each visible id's place, made again only when the list changed. Comparing the cached array
-  /// with itself is immediate, so an unchanged list costs nothing.
-  private func gridIndex() -> [String: Int] {
+  /// Reading the current result first lets it invalidate the index if its IDs changed.
+  func gridIndex() -> [String: Int] {
     let ids = visibleIDs
-    if let gridOrder, gridOrder.ids == ids { return gridOrder.index }
+    if let gridOrder { return gridOrder }
     let index = Dictionary(
       ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-    gridOrder = (ids, index)
+    gridOrder = index
     return index
   }
 
   private func startGridPreview(_ id: String, _ source: PanelImageSource) {
+    failedGridSources[id] = nil
+    gridSources[id] = source
     gridPreviewTasks[id] = Task { [weak self] in
       guard let images = self?.controller.images else { return }
       let data = try? await images.animation(for: source)
-      guard !Task.isCancelled, let self else { return }
+      guard !Task.isCancelled, let self, self.gridSources[id] == source else { return }
       self.gridPreviewArrived(id, data: data)
     }
   }
@@ -143,6 +190,7 @@ extension InstalledBrowserModel {
     // A tile released while its animation was on the way takes nothing.
     guard gridPreviews.isAttached(id) else { return }
     if let data { gridAnimations[id] = data }
+    else { failedGridSources[id] = gridSources[id] }
     gridPreviews.finish(id, loaded: data != nil)
     refreshGridPreviews()
   }
@@ -183,30 +231,33 @@ extension InstalledBrowserModel {
   /// The list changed: a tile no longer shown stops playing, whichever way the previews play.
   func releaseLivePreviewIfHidden() {
     refreshGridPreviews()
-    guard let id = livePreview?.id ?? liveCandidate, !visibleIDs.contains(id) else { return }
-    releaseLivePreview()
+    guard let id = livePreview?.id ?? liveCandidate else { return }
+    if gridIndex()[id] == nil { releaseLivePreview() }
+    else { retargetLivePreview() }
   }
 
   /// Makes the wanted tile the one that plays on hover: the old animation goes at once, and the
   /// new one loads only after the pointer or focus has rested for `LivePreviewTarget.dwell`.
   /// Nothing plays this way while a sweep is under way or while every tile on screen plays.
   func retargetLivePreview() {
-    let wanted = sweep == nil && playsPreviewsOnHover ? liveTarget.id : nil
-    guard wanted != liveCandidate else { return }
+    let enabled = viewMode == .gallery && !reducesPreviewMotion && !isGridHidden
+    let candidate = enabled && sweep == nil && playsPreviewsOnHover ? liveTarget.id : nil
+    let wanted = candidate.flatMap { scrollGrid == nil || tilesOnScreen.contains($0) ? $0 : nil }
+    let source = wanted.flatMap { controller.libraryRow(id: $0)?.animationSource }
+    guard wanted != liveCandidate || source != liveSource else { return }
     liveTask?.cancel()
     liveTask = nil
     liveCandidate = wanted
-    if livePreview?.id != wanted { livePreview = nil }
-    guard let wanted, let source = controller.libraryRow(id: wanted)?.animationSource else {
-      return
-    }
+    liveSource = source
+    livePreview = nil
+    guard let wanted, let source else { return }
     liveTask = Task { [weak self] in
       guard let sleep = self?.sleep else { return }
       do { try await sleep(LivePreviewTarget.dwell) } catch { return }
       guard let images = self?.controller.images, self?.liveCandidate == wanted else { return }
       // A single picture, or one over the animation budget, keeps its still and is not retried.
       guard let data = try? await images.animation(for: source) else { return }
-      guard !Task.isCancelled, let self, self.liveCandidate == wanted else { return }
+      guard !Task.isCancelled, let self, self.liveCandidate == wanted, self.liveSource == source else { return }
       self.livePreview = LivePreview(id: wanted, data: data)
     }
   }

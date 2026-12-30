@@ -37,6 +37,7 @@ struct InstalledFooter: View {
       }
       .background(theme.surfaceFill(reduceTransparency: reduceTransparency))
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+      .accessibilityElement(children: .contain)
       .accessibilityIdentifier("installed-summary")
     }
   }
@@ -146,13 +147,23 @@ private struct SelectionBar: View {
 
   var body: some View {
     let model = controller.library
+    let hidden = model.hiddenCount(among: model.selectedIDs)
+    let summary = InstalledBrowserModel.selectionSummary(count: count, hidden: hidden)
     let removalLabel = controller.permanentlyDeletesWallpapers
       ? L("Delete Permanently") : (count == 1 ? L("Move to Trash") : L("Move \(count) to Trash"))
     VStack(alignment: .leading, spacing: 6) {
       TagFlow(spacing: 10, centersRows: true) {
-        Text("\(count) selected")
+        Text(verbatim: summary)
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(theme.surface.text.color)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: summary))
+          .accessibilityIdentifier("installed-selection-summary")
+        if hidden > 0 {
+          Button("Keep only visible") { model.keepVisibleSelection() }
+            .modifier(FooterLink())
+            .accessibilityIdentifier("installed-keep-visible")
+        }
         Button("Select all") { model.selectAllVisible() }
           .modifier(FooterLink())
           .disabled(model.selection.containsAll(of: model.visibleIDs))

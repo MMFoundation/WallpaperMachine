@@ -329,7 +329,7 @@ extension PanelController {
         wallpaperIDs: playlist.wallpaperIDs,
         dayWallpaperID: playlist.dayWallpaperID,
         nightWallpaperID: playlist.nightWallpaperID)
-    }
+    }.sorted { $0.displayID < $1.displayID }
     let playlistPlanRefs = playlists.plans.map { plan in
       LibraryStorageHealthService.PlaylistPlanRef(
         id: plan.id,
@@ -358,7 +358,7 @@ extension PanelController {
         spaceWallpaperIDs: configuration.spaces.compactMapValues {
           $0.kind == .wallpaper ? $0.id : nil
         })
-    }
+    }.sorted { $0.displayID < $1.displayID }
     let appRuleWallpaperIDs = Set(
       playback.appRules.compactMap { rule -> String? in
         guard rule.action == .switchWallpaper, rule.wallpaperTarget?.kind == .wallpaper else {
@@ -420,7 +420,13 @@ extension PanelController {
       metadataWallpaperIDs: Set(metadata.entries.keys),
       presets: presetRefs,
       lockScreenWallpaperIDs: lockScreenIDs,
-      screenSaverWallpaperIDs: screenSaverIDs)
+      screenSaverWallpaperIDs: screenSaverIDs,
+      metadataValues: metadata.entries,
+      presetValues: presets.items,
+      automationRevisions: automations.configurations.mapValues(\.revision),
+      shortcutValues: userShortcuts.allBindings(),
+      videoTrims: videoTrim.allRanges(),
+      imagePlacements: defaults.data(forKey: StillImagePlacementStore.storageKey))
 
     return LibraryStorageHealthService.Input(
       libraryURL: ClientPaths.libraryURL,
@@ -429,7 +435,8 @@ extension PanelController {
       now: now,
       wallpapers: wallpapers,
       lastUsedDates: store.history.lastUsedDates(),
-      references: references)
+      references: references,
+      libraryAvailable: store.libraryLoadState == .loaded && libraryDriveMessage == nil && !imports.isBusy)
   }
 
   /// Opens the Storage Health sheet and starts an on-demand scan if no report is ready yet.
@@ -457,9 +464,12 @@ extension PanelController {
   /// (never permanently deleting user wallpapers), updates library stores, and refreshes metrics.
   /// Returns nil when the user declines the confirmation dialog.
   @discardableResult
-  func trashStorageHealthWallpapers(_ ids: [String]) async throws -> WallpaperDeletionReport? {
+  func trashStorageHealthWallpapers(
+    _ ids: [String], as removal: LibraryStorageHealthService.Removal
+  ) async throws -> WallpaperDeletionReport? {
     var result: WallpaperDeletionReport?
     try await run(.direct) {
+      guard let reviewed = storageHealth.report else { throw LibraryStorageHealthService.StaleReport() }
       let validIDs = try installedWallpaperIDs(ids)
       let name = store.librarySnapshot.wallpapers.first { $0.id == validIDs[0] }?.title ?? validIDs[0]
       let title =
@@ -477,13 +487,43 @@ extension PanelController {
         BridgeStore.activationSlot(displayId: $0.displayId)
       }
       try await store.commands.run(choosing: slots) {
+        let input = makeStorageHealthInput()
+        let approval = try await storageHealth.service.approveTrash(
+          Set(validIDs), as: removal, report: reviewed, input: input)
+        let current = makeStorageHealthInput()
+        guard !Task.isCancelled, storageHealth.report == reviewed, approval.evidence.matches(current),
+          validIDs.allSatisfy({ current.lastUsedDates[$0] == input.lastUsedDates[$0] })
+        else { throw LibraryStorageHealthService.StaleReport() }
         let report = try await store.deleteWallpapersAsync(
-          ids: validIDs, recycle: trashLibraryWallpaper(at:))
+          ids: validIDs,
+          afterEjection: { [weak self] folder, released in
+            let matches = await Task.detached(priority: .utility) { approval.allowsMove(folder) }.value
+            guard matches, !Task.isCancelled, let self, self.storageHealth.report == reviewed
+            else { throw LibraryStorageHealthService.StaleReport() }
+            let live = self.makeStorageHealthInput()
+            let id = folder.lastPathComponent
+            guard approval.permitsRecycle(id, current: live, releasedIDs: released),
+              live.lastUsedDates[id] == input.lastUsedDates[id]
+            else { throw LibraryStorageHealthService.StaleReport() }
+          },
+          recycle: { folder in
+            guard !Task.isCancelled, approval.stillOwnsDirectories(at: folder)
+            else { throw LibraryStorageHealthService.StaleReport() }
+            try trashLibraryWallpaper(at: folder)
+          })
         result = report
         if !report.deleted.isEmpty {
-          storageHealthModel?.recordDeletedWallpapers(Set(report.deleted))
-          try await forgetLibraryMetadata(report.deleted)
+          let deleted = Set(report.deleted)
+          let version = await Task.detached(priority: .utility) { approval.missingAfterMove(deleted) }.value
+          let live = makeStorageHealthInput()
+          storageHealthModel?.recordDeletedWallpapers(deleted)
           refreshStorageMetrics(force: true)
+          guard !Task.isCancelled, let version, approval.permitsForgetting(deleted, current: live),
+            LinkedFolderDirectoryVersion.read(input.libraryURL) == version
+          else {
+            throw WallpaperActionError(message: L("Files moved to Trash. The library changed, so saved references were kept. Scan again to review them."))
+          }
+          try await forgetLibraryMetadata(report.deleted)
         }
         if !report.failures.isEmpty {
           let titles = Dictionary(
@@ -516,8 +556,28 @@ extension PanelController {
     var repairedIDs = Set<String>()
     var firstError: Error?
     try await run(.direct) {
+      guard let reviewed = storageHealth.report, reviewed.brokenReferences == items
+      else { throw LibraryStorageHealthService.StaleReport() }
+      let evidence = reviewed.evidence
       let grouped = Dictionary(grouping: items, by: \.source)
-      for source in LibraryStorageHealthService.BrokenReferenceSource.allCases {
+      let sources = LibraryStorageHealthService.BrokenReferenceSource.allCases.filter { grouped[$0] != nil }
+      let stores = sources.map { StorageHealthModel.brokenSourceTitle($0) }
+        .formatted(.list(type: .and).locale(PanelLocale.shared.locale))
+      let count = items.count == 1 ? L("1 broken reference") : L("\(items.count) broken references")
+      guard await dialogs.confirm(
+        L("Remove broken references?"),
+        detail: count + "\n\n" + L("This permanently removes the listed references and any associated saved data from \(stores)."),
+        button: L("Remove")
+      ) else { return }
+      let ids = Set(items.map(\.wallpaperID))
+      let absent = await Task.detached(priority: .utility) { evidence.confirmsAbsence(of: ids) }.value
+      guard absent, !Task.isCancelled, storageHealth.report == reviewed,
+        evidence.matches(makeStorageHealthInput()),
+        LinkedFolderDirectoryVersion.read(evidence.library) == evidence.root
+      else { throw LibraryStorageHealthService.StaleReport() }
+      // Presets publish synchronously and then suspend to prune retained files.
+      // Keep that suspension after all of the approved store mutations.
+      for source in sources.filter({ $0 != .presets }) + [.presets] {
         guard let entries = grouped[source], !entries.isEmpty else { continue }
         let missingIDs = Array(Set(entries.map(\.wallpaperID))).sorted()
         do {
@@ -559,18 +619,26 @@ extension PanelController {
     guard !items.isEmpty else { return nil }
     var outcome: LibraryStorageHealthService.OrphanCleanupReport?
     try await run(.direct) {
+      guard let reviewed = storageHealth.report else { throw LibraryStorageHealthService.StaleReport() }
+      let count = items.count == 1 ? L("1 orphaned item") : L("\(items.count) orphaned items")
+      let bytes = ByteSize.format(Double(items.reduce(Int64(0)) { $0 + $1.sizeBytes }), locale: PanelLocale.shared.locale)
       guard
         await dialogs.confirm(
           L("Remove orphaned storage?"),
-          detail: L(
+          detail: "\(count) · \(bytes)\n\n" + L(
             "Only unused internal scene data and cached Space posters with no matching wallpaper are removed. Installed wallpapers and settings are not affected."
           ),
           button: L("Remove"))
       else { return }
+      let input = makeStorageHealthInput()
       let report = try await storageHealth.service.cleanOrphanedStorage(
-        items,
-        sceneStorageURL: ClientPaths.sceneStorageURL,
-        spacePosterCacheURL: ClientPaths.spacePosterCacheURL)
+        items, in: reviewed, input: input
+      ) { [weak self] in
+        guard let self, self.storageHealth.report == reviewed else { return false }
+        let live = self.makeStorageHealthInput()
+        return live.libraryAvailable && live.libraryURL == input.libraryURL
+          && live.references == input.references && live.wallpapers.map(\.id) == input.wallpapers.map(\.id)
+      }
       outcome = report
       if !report.removedIDs.isEmpty {
         storageHealthModel?.recordCleanedOrphans(Set(report.removedIDs))

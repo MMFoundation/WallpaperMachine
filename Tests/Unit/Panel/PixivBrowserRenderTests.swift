@@ -365,9 +365,18 @@ final class PixivBrowserRenderTests: MediaPanelTestCase {
       tiles.layoutSubtreeIfNeeded()
       return element("pixiv-tile-303", in: tiles)
     }
+    // The listing calls 301 a single illustration. Its fetched list has three
+    // pages, so even the first action now needs to say which page it will save.
+    XCTAssertEqual(actionNames(element("pixiv-tile-301", in: tiles)), ["Download"])
+    try await controller.pixivSelect(workID: "301")
+    try await hosted.fixture.waitUntil(timeout: 5) { hosted.fixture.pixiv.selectedPageList?.count == 3 }
+    try await hosted.fixture.waitUntil(timeout: 5) {
+      tiles.layoutSubtreeIfNeeded()
+      return self.actionNames(self.element("pixiv-tile-301", in: tiles)) == ["Download page 1"]
+    }
     let first = try XCTUnwrap(tile(), "the tile is in the accessibility tree")
     XCTAssertEqual(value(first, "accessibilityRole") as? String, NSAccessibility.Role.button.rawValue)
-    XCTAssertEqual(actionNames(first), ["Download"], "the double-click, by name")
+    XCTAssertEqual(actionNames(first), ["Download page 1"], "the double-click names the page it will save")
 
     press(first)
     try await hosted.fixture.waitUntil(timeout: 5) { hosted.fixture.pixiv.selectedWork?.id == "303" }
@@ -391,7 +400,7 @@ final class PixivBrowserRenderTests: MediaPanelTestCase {
         selected: false, previewPath: nil)
     ]
     try await Task.sleep(for: .milliseconds(200))
-    XCTAssertEqual(actionNames(tile()), ["Apply wallpaper"], "a saved page applies")
+    XCTAssertEqual(actionNames(tile()), ["Apply page 1"], "a saved page applies by number")
     hosted.fixture.store.settingsSnapshot.displays[0].mode = .mirror
     try await Task.sleep(for: .milliseconds(200))
     XCTAssertEqual(actionNames(tile()), [], "a mirror shows no wallpaper of its own")

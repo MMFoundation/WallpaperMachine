@@ -30,6 +30,54 @@ final class StorageMoveServiceTests: XCTestCase {
 
     // MARK: Moving
 
+    func testCopiedMovePreservesOnlyVerifiedDownloadReceiptsForItsOwnDirectories() throws {
+        let original = support.appendingPathComponent("Library")
+        let project = #"{"type":"video","file":"movie.mp4"}"#
+        for id in ["101", "102", "103", "104", "105"] {
+            try put(project, "Library/\(id)/project.json")
+            try put("movie", "Library/\(id)/movie.mp4")
+            if id == "102" { continue }  // Local project with a numeric folder name.
+            try WorkshopOrigin.markDownload(id, in: original.appendingPathComponent(id))
+            guard WorkshopOrigin.matches(id, in: original) else {
+                throw XCTSkip("The temporary volume cannot retain a download receipt.")
+            }
+        }
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try service.prepare(try service.plan(moveTo: drive))
+        let staging = target.appendingPathComponent(StorageMoveService.stagingName)
+        XCTAssertFalse(WorkshopOrigin.matches("101", in: staging.appendingPathComponent("Library")))
+
+        // Identical names and manifests do not justify transferring the receipt to a
+        // source replacement, a substituted staging directory, or a changed project.
+        try FileManager.default.moveItem(at: original.appendingPathComponent("103"), to: root.appendingPathComponent("old103"))
+        try put(project, "Library/103/project.json")
+        try FileManager.default.moveItem(at: staging.appendingPathComponent("Library/104"), to: root.appendingPathComponent("old104"))
+        try put(project, "Library/104/project.json", in: staging)
+        try put(#"{"type":"video","title":"Replacement","file":"movie.mp4"}"#, "Library/105/project.json")
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        let moved = target.appendingPathComponent("Library")
+        XCTAssertTrue(WorkshopOrigin.matches("101", in: moved))
+        for id in ["102", "103", "104", "105"] {
+            XCTAssertFalse(WorkshopOrigin.matches(id, in: moved), id)
+        }
+    }
+
+    func testMovedReceiptRequiresMatchingManifestBytesEvenWhenSizesAgree() throws {
+        let original = support.appendingPathComponent("Library")
+        let copy = root.appendingPathComponent("other/Library")
+        try put(#"{"type":"video","file":"a.mp4"}"#, "Library/101/project.json")
+        try put(#"{"type":"video","file":"b.mp4"}"#, "101/project.json", in: copy)
+        try WorkshopOrigin.markDownload("101", in: original.appendingPathComponent("101"))
+        guard WorkshopOrigin.matches("101", in: original) else {
+            throw XCTSkip("The temporary volume cannot retain a download receipt.")
+        }
+        let proof = LinkedFolderStore.CopiedDirectory(
+            source: try XCTUnwrap(LinkedFolderDestinationIdentity.read(original.appendingPathComponent("101"))),
+            destination: try XCTUnwrap(LinkedFolderDestinationIdentity.read(copy.appendingPathComponent("101"))))
+        WorkshopOrigin.preserveOnMove("101", from: original, to: copy, copy: proof)
+        XCTAssertFalse(WorkshopOrigin.matches("101", in: copy))
+    }
+
     func testCopiedMoveFinishesAtLaunchWithWhatChangedSinceTheCopy() throws {
         let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
         let plan = try service.plan(moveTo: drive)
@@ -301,6 +349,83 @@ final class StorageMoveServiceTests: XCTestCase {
         XCTAssertEqual(try read("Library/102/movie.mp4"), "movie-102")
     }
 
+    func testMoveRefusesAnUnmarkedStageAndRechecksTheFolderAfterConfirmation() throws {
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        let plan = try service.plan(moveTo: drive)
+        let stage = target.appendingPathComponent(StorageMoveService.stagingName)
+        try put("original", "Library/999/project.json", in: stage)
+        XCTAssertThrowsError(try service.prepare(plan))
+        XCTAssertThrowsError(try service.plan(moveTo: drive))
+        XCTAssertEqual(try read("Library/999/project.json", in: stage), "original")
+        XCTAssertNil(service.pending)
+    }
+
+    func testMoveNeverMirrorsThroughAReplacedStageOrDownloadsParent() throws {
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        let stage = target.appendingPathComponent(StorageMoveService.stagingName)
+        let other = root.appendingPathComponent("unrelated")
+        try put("personal", "Library/other.txt", in: other)
+        try put("personal", "Workshop/other.txt", in: other)
+        let container = stage.appendingPathComponent("Downloads")
+        for path in [container, stage] {
+            try service.prepare(try service.plan(moveTo: drive))
+            try FileManager.default.moveItem(at: path, to: root.appendingPathComponent(UUID().uuidString))
+            try FileManager.default.createSymbolicLink(at: path, withDestinationURL: other)
+            XCTAssertThrowsError(try XCTUnwrap(StorageMoveService.applyPending(support: support)).get())
+            XCTAssertEqual(StorageLocation.resolve(support: support), .support)
+            XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+            XCTAssertEqual(try read("Library/other.txt", in: other), "personal")
+            XCTAssertEqual(try read("Workshop/other.txt", in: other), "personal")
+            XCTAssertFalse(exists("Library/101", in: other))
+            XCTAssertFalse(exists("Workshop/123", in: other))
+        }
+    }
+
+    func testCancellingAMoveDoesNotDeleteAReplacementAtTheStagingPath() throws {
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try service.prepare(try service.plan(moveTo: drive))
+        let stage = target.appendingPathComponent(StorageMoveService.stagingName)
+        try FileManager.default.moveItem(at: stage, to: root.appendingPathComponent("old-stage"))
+        try put("personal", "Library/other.txt", in: stage)
+        try service.cancelPending()
+        XCTAssertNil(service.pending)
+        XCTAssertEqual(try read("Library/other.txt", in: stage), "personal")
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+    }
+
+    func testMoveDoesNotCommitOrRollBackAReplacedDestination() throws {
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try service.prepare(try service.plan(moveTo: drive))
+        let result = try XCTUnwrap(StorageMoveService.applyPending(support: support, beforeCommit: {
+            try FileManager.default.moveItem(at: self.target.appendingPathComponent("Library"),
+                                             to: self.root.appendingPathComponent("published"))
+            try self.put("personal", "Library/only.txt", in: self.target)
+        }))
+        XCTAssertThrowsError(try result.get())
+        XCTAssertEqual(StorageLocation.resolve(support: support), .support)
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+        XCTAssertEqual(try read("Library/only.txt", in: target), "personal")
+        XCTAssertFalse(exists(StorageMoveService.stagingName, in: target))
+    }
+
+    func testRetiredCleanupSkipsAReplacementButCleansTheOtherOwnedCopy() throws {
+        let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
+        try service.prepare(try service.plan(moveTo: drive))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        let retired = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(StorageMoveService.retiredPrefix) })
+        try FileManager.default.moveItem(at: retired, to: root.appendingPathComponent("retired-original"))
+        try put("personal", "Library/only.txt", in: retired)
+        try service.prepare(try service.plan(moveTo: nil))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        let owned = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: target, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(StorageMoveService.retiredPrefix) })
+        StorageMoveService.removeRetiredCopies(support: support)
+        XCTAssertEqual(try read("Library/only.txt", in: retired), "personal")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: owned.path))
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+    }
+
     func testPlanRefusesFoldersThatCannotHoldTheLibrary() throws {
         var volume = FakeVolumes.external
         volume.supportsExclusiveRenaming = false
@@ -411,19 +536,94 @@ final class StorageMoveServiceTests: XCTestCase {
 
     // MARK: Interrupted launches
 
-    func testLaunchThatStoppedAfterTheSwitchFinishesWithoutTouchingTheNewLibrary() throws {
+    private func interruptAfterStorageSwitch() throws {
         let service = StorageMoveService(support: support, volumes: FakeVolumes(drive: drive))
         try service.prepare(try service.plan(moveTo: drive))
-        let record = try Data(contentsOf: support.appendingPathComponent(StorageMoveService.pendingFileName))
-        XCTAssertNoThrow(try XCTUnwrap(StorageMoveService.applyPending(support: support)).get())
+        // A download started after preparation belongs to the final copy too.
+        try put("latest", "Downloads/Pixiv/new.bin")
+        let journal = support.appendingPathComponent(StorageMoveService.pendingFileName)
+        var record: Data?
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support, beforeCommit: {
+            record = try Data(contentsOf: journal)
+        })).get()
 
-        // As if that launch had stopped after recording the new folder, before retiring the old copy.
-        try put("old copy", "Library/101/project.json")
-        try record.write(to: support.appendingPathComponent(StorageMoveService.pendingFileName))
+        // Undo retirement with renames, retaining the original directories' identities.
+        let retired = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(StorageMoveService.retiredPrefix) })
+        for item in StorageLocation.movedItems {
+            try FileManager.default.moveItem(at: retired.appendingPathComponent(item), to: support.appendingPathComponent(item))
+        }
+        StorageMoveService.removeRetiredCopies(support: support)
+        try XCTUnwrap(record).write(to: journal)
+    }
+
+    func testLaunchThatStoppedAfterTheSwitchFinishesWithoutTouchingTheNewLibrary() throws {
+        try interruptAfterStorageSwitch()
         XCTAssertNoThrow(try XCTUnwrap(StorageMoveService.applyPending(support: support)).get())
+        StorageMoveService.removeRetiredCopies(support: support)
         XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
         XCTAssertEqual(try read("Library/101/project.json", in: target), "project-101")
+        XCTAssertEqual(try read("Downloads/Pixiv/new.bin", in: target), "latest")
         XCTAssertFalse(exists("Library"))
+        XCTAssertFalse(exists("Downloads/Workshop"))
+        XCTAssertFalse(exists("Downloads/Pixiv"))
+    }
+
+    func testCommittedMoveRetiresOnlyUnchangedSourceDirectories() throws {
+        try interruptAfterStorageSwitch()
+        try FileManager.default.moveItem(at: support.appendingPathComponent("Library"), to: root.appendingPathComponent("old-library"))
+        try put("new installation", "Library/101/project.json")
+        try FileManager.default.moveItem(at: support.appendingPathComponent("Downloads/Pixiv"), to: root.appendingPathComponent("old-pixiv"))
+        try put("new download", "Downloads/Pixiv/new.bin")
+
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        StorageMoveService.removeRetiredCopies(support: support)
+        XCTAssertEqual(try read("Library/101/project.json"), "new installation")
+        XCTAssertEqual(try read("Downloads/Pixiv/new.bin"), "new download")
+        XCTAssertFalse(exists("Downloads/Workshop"))
+        XCTAssertEqual(try read("Library/101/project.json", in: target), "project-101")
+    }
+
+    func testCommittedMoveDoesNotRetireThroughAReplacedDownloadsParent() throws {
+        try interruptAfterStorageSwitch()
+        let previous = root.appendingPathComponent("previous-downloads")
+        try FileManager.default.moveItem(at: support.appendingPathComponent("Downloads"), to: previous)
+        try put("unrelated", "Downloads/other.txt")
+        try FileManager.default.moveItem(at: previous.appendingPathComponent("Workshop"), to: support.appendingPathComponent("Downloads/Workshop"))
+
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        StorageMoveService.removeRetiredCopies(support: support)
+        XCTAssertEqual(try read("Downloads/Workshop/123/steamapps/part.bin"), "partial")
+        XCTAssertEqual(try read("Downloads/other.txt"), "unrelated")
+        XCTAssertFalse(exists("Library"))
+    }
+
+    func testCommittedMoveWithoutRetirementIdentitiesLeavesTheOldPathsAlone() throws {
+        try interruptAfterStorageSwitch()
+        var legacy = try XCTUnwrap(StorageMoveService(support: support).pending)
+        legacy.retirement = nil
+        try JSONEncoder().encode(legacy).write(to: support.appendingPathComponent(StorageMoveService.pendingFileName))
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        StorageMoveService.removeRetiredCopies(support: support)
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+        XCTAssertEqual(try read("Downloads/Pixiv/new.bin"), "latest")
+        XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
+    }
+
+    func testCommittedMoveKeepsOriginalsWhenPublishedDirectoriesDisappearOrChange() throws {
+        try interruptAfterStorageSwitch()
+        try FileManager.default.removeItem(at: target.appendingPathComponent("Library"))
+        try FileManager.default.moveItem(at: target.appendingPathComponent("Downloads/Pixiv"),
+                                         to: root.appendingPathComponent("previous-pixiv"))
+        try put("other", "Downloads/Pixiv/new.bin", in: target)
+
+        _ = try XCTUnwrap(StorageMoveService.applyPending(support: support)).get()
+        StorageMoveService.removeRetiredCopies(support: support)
+        XCTAssertEqual(try read("Library/101/project.json"), "project-101")
+        XCTAssertEqual(try read("Downloads/Pixiv/new.bin"), "latest")
+        XCTAssertEqual(try read("Downloads/Pixiv/new.bin", in: target), "other")
+        XCTAssertFalse(exists("Downloads/Workshop"))
+        XCTAssertEqual(StorageLocation.resolve(support: support), .chosen(target))
     }
 
     // MARK: Helpers

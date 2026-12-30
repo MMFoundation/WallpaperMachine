@@ -16,6 +16,10 @@ final class PanelWallpaperSettingsTests: PanelTestCase {
         previewPath: nil)
     ]
     store.appSnapshot.selectedWallpaperId = "wp"
+    store.settingsSnapshot.displays = [
+      OrganizationFixtures.display("primary", title: "Display (1 - Primary)"),
+      OrganizationFixtures.display("slow", title: "Slow (2 - Secondary)"),
+    ]
     let options = BridgeSnapshotFixtures.options(
       wallpaperId: "wp", kind: .projectScene,
       displayConfigurations: [
@@ -71,6 +75,42 @@ final class PanelWallpaperSettingsTests: PanelTestCase {
       XCTAssertEqual(display.frameRate, 24)
       XCTAssertTrue(options.isDirty, "the scale factor is a draft that waits for Apply changes")
       XCTAssertTrue(options.canApply)
+    }
+  }
+
+  func testAudioResponseRevocationReachesTheHostBeforeTheAcceptedSnapshot() async throws {
+    try await withSettings { panel, bridge in
+      var deliveries: [String] = []
+      panel.store.onAudioResponseChanged = { id, enabled in
+        deliveries.append("\(id) \(enabled)")
+      }
+      panel.store.onSnapshotApplied = { deliveries.append("snapshot") }
+      try await panel.controller.setAudioResponseEnabled(false, for: "wp")
+      XCTAssertEqual(deliveries, ["wp false", "snapshot"])
+      bridge.audioResponseFailure = InspectorTestRefusal()
+      do {
+        try await panel.controller.setAudioResponseEnabled(true, for: "wp")
+        XCTFail("The requested change should have been refused")
+      } catch {}
+      XCTAssertEqual(deliveries.filter { $0 != "snapshot" }, ["wp false"])
+    }
+  }
+
+  func testMediaConsentReachesHostsOnlyAfterAcceptanceAndBeforePublishingTheSnapshot() async throws {
+    try await withSettings { panel, bridge in
+      var deliveries: [String] = []
+      panel.store.onMediaIntegrationChanged = { id, enabled in
+        deliveries.append("\(id) \(enabled)")
+      }
+      panel.store.onSnapshotApplied = { deliveries.append("snapshot") }
+      try await panel.controller.setMediaIntegrationEnabled(false, for: "wp")
+      XCTAssertEqual(deliveries, ["wp false", "snapshot"])
+      bridge.mediaFailure = CocoaError(.fileWriteUnknown)
+      do {
+        try await panel.controller.setMediaIntegrationEnabled(true, for: "wp")
+        XCTFail("the setting was refused")
+      } catch {}
+      XCTAssertEqual(deliveries, ["wp false", "snapshot"])
     }
   }
 
@@ -192,6 +232,118 @@ final class PanelWallpaperSettingsTests: PanelTestCase {
       XCTAssertFalse(controller.isBusy(key))
     }
   }
+
+  func testQueuedInspectorEditsRefuseTheScreenThatInheritedThePrimaryRole() async throws {
+    try await withSettings { panel, bridge in
+      let controller = panel.controller
+      let gate = AsyncGate()
+      let running = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      let requests = [
+        Task { try await controller.setDisplayEnabled(false, on: "primary", for: "wp") },
+        Task { try await controller.setScalingMode(.match, on: "primary", for: "wp") },
+        Task { try await controller.setScalingFactor(1.25, on: "primary", for: "wp") },
+        Task { try await controller.setFrameRate(24, on: "primary", for: "wp") },
+        Task { try await controller.resetDisplayPosition("wp", display: "primary") },
+      ]
+      defer { gate.open() }
+      try await panel.waitUntil { panel.store.commands.waiting.count == requests.count }
+      panel.store.settingsSnapshot.displays[0].title = "Replacement (3 - Primary)"
+      gate.open()
+      _ = await running.value
+      for request in requests {
+        do {
+          try await request.value
+          XCTFail("the queued edit was redirected to a replacement display")
+        } catch WallpaperDisplayLayoutError.changed {}
+      }
+      XCTAssertTrue(bridge.calls.isEmpty)
+    }
+  }
+
+  func testApplyKeepsStagedAndTypedDraftsUntilTheOriginalDisplaysReturn() async throws {
+    try await withSettings { panel, bridge in
+      try OrganizationFixtures.installWebProject("wp", in: panel.library)
+      let controller = panel.controller
+      let store = panel.store
+      let editor = store.editorState
+      let key = WallpaperEditorState.FieldKey(wallpaperID: "wp", fieldID: "slow")
+      try await controller.setDisplayEnabled(false, on: "primary", for: "wp")
+      editor.setScalingText("1.25", key: key, locale: Locale(identifier: "en_US"))
+      let gate = AsyncGate()
+      let running = Task { @MainActor in await store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      let apply = Task { try await controller.apply("wp") }
+      defer { gate.open() }
+      try await panel.waitUntil { !store.commands.waiting.isEmpty }
+      store.settingsSnapshot.displays[0].title = "Replacement (3 - Primary)"
+      gate.open()
+      _ = await running.value
+      do {
+        try await apply.value
+        XCTFail("the replacement screen cannot inherit the Enabled change")
+      } catch WallpaperDisplayLayoutError.changed {}
+      XCTAssertEqual(bridge.calls, ["enabled wp primary false"])
+      XCTAssertEqual(editor.scalingDrafts[key]?.value, 1.25)
+      XCTAssertTrue(try XCTUnwrap(controller.inspectorOptions(for: "wp")).canRevert)
+
+      store.settingsSnapshot.displays[0].title = "Display (1 - Primary)"
+      store.attachedPlaybackDisplayIDs = [1]
+      do {
+        try await controller.apply("wp")
+        XCTFail("the disconnected second screen cannot receive a scale")
+      } catch is WallpaperActionError {}
+      XCTAssertEqual(bridge.calls, ["enabled wp primary false"])
+      XCTAssertEqual(editor.scalingDrafts[key]?.text, "1.25")
+      store.attachedPlaybackDisplayIDs = [1, 2]
+      try await controller.apply("wp")
+      XCTAssertEqual(bridge.calls, ["enabled wp primary false", "scalingFactor wp slow 1.25", "apply wp"])
+      XCTAssertTrue(editor.stagedDisplays.isEmpty)
+      XCTAssertNil(editor.scalingDrafts[key])
+    }
+  }
+
+  func testAChangedAssignmentKeepsTypedScaleButAnotherPhysicalScreenCannotOverwriteIt() async throws {
+    try await withSettings { panel, bridge in
+      let store = panel.store
+      let key = WallpaperEditorState.FieldKey(wallpaperID: "wp", fieldID: "primary")
+      let locale = Locale(identifier: "en_US")
+      store.editorState.setScalingText("1.25", key: key, locale: locale)
+      store.monitorInformationSnapshot.rows = [OrganizationFixtures.monitor("primary", wallpaper: "other")]
+      try store.validateWallpaperDisplayDrafts("wp", options: store.wallpaperOptionsSnapshot)
+      XCTAssertTrue(try XCTUnwrap(panel.controller.inspectorOptions(for: "wp")).canApply)
+      store.settingsSnapshot.displays[0].title = "Replacement (3 - Primary)"
+      let replacement = store.wallpaperDisplayTarget("primary")
+      store.editorState.setScalingText("1.5", key: key, locale: locale, target: replacement)
+      XCTAssertEqual(store.editorState.scalingDrafts[key]?.text, "1.25")
+      do {
+        try await panel.controller.apply("wp")
+        XCTFail("a local field must remember the screen it was typed on")
+      } catch WallpaperDisplayLayoutError.changed {}
+      XCTAssertTrue(bridge.calls.isEmpty)
+    }
+  }
+
+  func testAHiddenScaleDraftSurvivesRefreshAndRevertAllowsAnUnrelatedSave() async throws {
+    try await withSettings { panel, bridge in
+      try OrganizationFixtures.installWebProject("wp", in: panel.library)
+      let controller = panel.controller
+      try await controller.setScalingFactor(1.25, on: "primary", for: "wp")
+      panel.store.wallpaperOptionsSnapshot?.displayConfigurations.removeFirst()
+      panel.store.settingsSnapshot.displays.removeFirst()
+      do {
+        try await controller.apply("wp")
+        XCTFail("a missing row is not permission to forget its draft")
+      } catch is WallpaperActionError {}
+      XCTAssertEqual(bridge.calls, ["scalingFactor wp primary 1.25"])
+      XCTAssertEqual(panel.store.editorState.stagedDisplays.count, 1)
+      try await controller.revert("wp")
+      XCTAssertTrue(panel.store.editorState.stagedDisplays.isEmpty)
+      panel.store.settingsSnapshot.displays = []
+      try await controller.apply("wp")
+      XCTAssertEqual(bridge.calls, ["scalingFactor wp primary 1.25", "revert wp", "apply wp"])
+    }
+  }
 }
 
 /// A bridge that takes each setting the way the engine does and answers with the wallpaper's
@@ -201,6 +353,7 @@ private final class SettingsBridge: LayoutSnapshotBridge {
   @MainActor var current: BridgeWallpaperOptionsSnapshot?
   @MainActor var calls: [String] = []
   @MainActor var audioResponseFailure: Error?
+  @MainActor var mediaFailure: Error?
 
   override func wallpaperOptionsSnapshot(wallpaperId: String) async throws -> BridgeWallpaperOptionsSnapshot {
     try await read()
@@ -227,13 +380,16 @@ private final class SettingsBridge: LayoutSnapshotBridge {
   override func setMediaIntegrationEnabled(wallpaperId: String, enabled: Bool) async throws
     -> BridgeWallpaperMutationBundle
   {
-    try await change("mediaIntegration \(wallpaperId) \(enabled)") { $0.mediaIntegrationEnabled = enabled }
+    try await change("mediaIntegration \(wallpaperId) \(enabled)", failure: mediaFailure) { $0.mediaIntegrationEnabled = enabled }
   }
   override func setDisplayConfigEnabled(wallpaperId: String, displayId: String, enabled: Bool) async throws
     -> BridgeWallpaperMutationBundle
   {
-    try await change("enabled \(wallpaperId) \(displayId) \(enabled)") { options in
-      Self.update(&options, displayId) { $0.enabled = enabled }
+    try await change("enabled \(wallpaperId) \(displayId) \(enabled)", dirty: true) { options in
+      Self.update(&options, displayId) {
+        $0.enabled = enabled
+        $0.staged = true
+      }
     }
   }
   override func setScalingMode(wallpaperId: String, displayId: String, mode: BridgeScalingMode) async throws
@@ -247,7 +403,32 @@ private final class SettingsBridge: LayoutSnapshotBridge {
     -> BridgeWallpaperMutationBundle
   {
     try await change("scalingFactor \(wallpaperId) \(displayId) \(factor)", dirty: true) { options in
-      Self.update(&options, displayId) { $0.scalingFactor = factor }
+      Self.update(&options, displayId) {
+        $0.scalingFactor = factor
+        $0.staged = true
+      }
+    }
+  }
+  override func setDisplayPosition(wallpaperId: String, displayId: String, panX: Double?, panY: Double?)
+    async throws -> BridgeWallpaperMutationBundle
+  {
+    try await change("position \(wallpaperId) \(displayId)") { _ in }
+  }
+  override func applyWallpaperOptions(wallpaperId: String, userInitiated: Bool) async throws
+    -> BridgeWallpaperMutationBundle
+  {
+    try await change("apply \(wallpaperId)") { options in
+      options.dirty = false
+      for index in options.displayConfigurations.indices { options.displayConfigurations[index].staged = false }
+    }
+  }
+  override func cancelWallpaperOptions(wallpaperId: String) async throws -> BridgeWallpaperMutationBundle {
+    try await change("revert \(wallpaperId)") { options in
+      options.dirty = false
+      for index in options.displayConfigurations.indices {
+        options.displayConfigurations[index].scalingFactor = 1
+        options.displayConfigurations[index].staged = false
+      }
     }
   }
   override func setTargetFps(wallpaperId: String, displayId: String, fps: UInt32) async throws

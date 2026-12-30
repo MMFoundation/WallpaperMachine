@@ -10,6 +10,9 @@ struct PixivTileFacts: Equatable {
   /// The pages of a work that has several; nil for a single page.
   let pageCount: Int?
   let isSaved: Bool
+  /// Page indices outside the work's current bounds do not count as saved pages.
+  let savedCount: Int
+  var isPartial: Bool { savedCount > 0 && savedCount < (pageCount ?? 1) }
   /// "by Artist, Ranked #3, Mature (R-18), 2 pages, In your library", in that order and only what
   /// applies. Selection is carried by the tile's own accessibility trait.
   let spoken: String
@@ -19,14 +22,19 @@ struct PixivTileFacts: Equatable {
     let work = tile.work
     rank = work.rank
     isMature = work.rating == .mature
-    pageCount = work.pageCount > 1 ? work.pageCount : nil
-    isSaved = tile.isSaved
+    pageCount = tile.pageCount > 1 ? tile.pageCount : nil
+    savedCount = tile.savedPages.count { $0 >= 0 && $0 < tile.pageCount }
+    isSaved = savedCount > 0
     var facts: [String] = []
     if !work.authorName.isEmpty { facts.append(L("by \(work.authorName)")) }
     if let rank { facts.append(L("Ranked #\(rank)")) }
     if isMature { facts.append(L("Mature (R-18)")) }
-    if let pageCount { facts.append(L("\(pageCount) pages")) }
-    if isSaved { facts.append(L("In your library")) }
+    if let pageCount, savedCount > 0, savedCount < pageCount {
+      facts.append(L("\(savedCount) of \(pageCount) pages saved"))
+    } else {
+      if let pageCount { facts.append(L("\(pageCount) pages")) }
+      if isSaved { facts.append(L("In your library")) }
+    }
     spoken = facts.joined(separator: ", ")
   }
 }
@@ -45,6 +53,7 @@ struct PixivTileCorners: Equatable {
 
   let isCompact: Bool
   let showsSaved: Bool
+  let partialCount: Int?
   let showsMature: Bool
   /// The ranking badge; nil when unranked or when the tile has no room for it.
   let rank: Int?
@@ -53,7 +62,8 @@ struct PixivTileCorners: Equatable {
 
   init(_ facts: PixivTileFacts, isCompact: Bool) {
     self.isCompact = isCompact
-    showsSaved = facts.isSaved
+    showsSaved = facts.isSaved && !facts.isPartial
+    partialCount = facts.isPartial ? facts.savedCount : nil
     showsMature = facts.isMature
     rank = isCompact ? nil : facts.rank
     pageCount = isCompact ? nil : facts.pageCount
@@ -76,7 +86,10 @@ enum PixivMeta {
       let height = selection.pageHeight.formatted(.number.locale(locale))
       parts.append("\(width) × \(height)")
     }
-    if selection.pageCount > 1 { parts.append(L("\(selection.pageCount) pages")) }
+    if selection.pageCount > 1 {
+      let saved = selection.savedPages.count { $0 >= 0 && $0 < selection.pageCount }
+      parts.append(saved > 0 ? L("\(saved) of \(selection.pageCount) saved") : L("\(selection.pageCount) pages"))
+    }
     switch selection.work.rating {
     case .questionable: parts.append(L("Questionable (PG-13)"))
     case .mature: parts.append(L("Mature (R-18)"))

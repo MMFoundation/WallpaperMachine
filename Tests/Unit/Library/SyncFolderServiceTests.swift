@@ -50,6 +50,68 @@ final class SyncFolderServiceTests: XCTestCase {
 
   // MARK: - Local Binding Isolation
 
+  func testSyncPreservesNumericLocalReferencesWithoutInferringDownloadableWorkshopItems() throws {
+    let sync = service()
+    let localPreset = WallpaperPropertyPreset(
+      id: UUID().uuidString, wallpaperID: "123", name: "Local",
+      properties: [WallpaperPresetProperty(id: "rate", kind: "slider", value: .number(1), usesDefault: false)])
+    let built = try sync.buildSnapshot(from: SyncFolderLocalState(
+      libraryTitles: ["123": "Private", "456": "Public"],
+      verifiedWorkshopIDs: ["456"],
+      favorites: ["123", "456"], metadata: ["123": WallpaperMetadata(rating: 4)], presets: [localPreset]))
+    XCTAssertEqual(built.snapshot.workshopItems.map(\.id), ["456"])
+    XCTAssertEqual(built.snapshot.favorites, ["123", "456"])
+    XCTAssertEqual(built.snapshot.metadata["123"]?.rating, 4)
+    XCTAssertEqual(built.snapshot.presets.first?.preset.wallpaperID, "123")
+    let preview = try sync.previewPull(data: built.data, folderURL: syncDir, localState: .init())
+    XCTAssertEqual(preview.missingWorkshopItems.map(\.id), ["456"])
+    XCTAssertEqual(preview.snapshot.favorites, ["123", "456"])
+    // Old snapshots with an explicit index still import. Existing local references
+    // never turn into inferred download requests on the receiving Mac.
+    let old = SyncFolderSnapshot(workshopItems: [.init(id: "789")], favorites: ["123", "789"])
+    let legacy = try sync.previewPull(data: PortableSetupCodec.makeEncoder().encode(old),
+                                      folderURL: syncDir, localState: .init())
+    XCTAssertEqual(legacy.missingWorkshopItems.map(\.id), ["789"])
+    XCTAssertEqual(legacy.snapshot.favorites, ["123", "789"])
+  }
+
+  func testSyncSkipsWorkshopCollisionsAndNeverReplacesWithAPartialCategory() throws {
+    let sync = service()
+    let remote = SyncFolderSnapshot(
+      workshopItems: [.init(id: "123"), .init(id: "456"), .init(id: "789")],
+      favorites: ["123", "456", "90"],
+      collections: [.init(id: "group", name: "Favorites", wallpaperIDs: ["123", "456"])],
+      metadata: ["123": WallpaperMetadata(rating: 5), "456": WallpaperMetadata(rating: 3)],
+      videoTrims: ["123": try VideoTrimRange(startSeconds: 0, endSeconds: 4)])
+    var local = SyncFolderLocalState(
+      installedWallpaperIDs: ["123", "456", "90"], verifiedWorkshopIDs: ["456"],
+      favorites: ["91"], metadata: ["123": WallpaperMetadata(rating: 1)])
+    let preview = try sync.previewPull(
+      data: PortableSetupCodec.makeEncoder().encode(remote), folderURL: syncDir, localState: local)
+    XCTAssertEqual(preview.installedWorkshopItems.map(\.id), ["456"])
+    XCTAssertEqual(preview.missingWorkshopItems.map(\.id), ["789"])
+    XCTAssertEqual(preview.conflictingWorkshopItems.map(\.id), ["123"])
+    XCTAssertEqual(preview.categoriesWithIDConflicts, [.favorites, .collections, .metadata, .videoTrims])
+    XCTAssertEqual(preview.snapshot.favorites, ["456", "90"], "Unindexed local favorites still sync.")
+    XCTAssertEqual(preview.snapshot.collections.first?.wallpaperIDs, ["456"])
+    let merge = try sync.preparePullPlan(
+      preview: preview, options: .init(queueMissingDownloadsConfirmed: true), localState: local)
+    XCTAssertEqual(merge.favorites, ["456", "90", "91"])
+    XCTAssertNil(merge.metadata?.entriesToWrite["123"])
+    XCTAssertEqual(merge.metadata?.entriesToWrite["456"]?.rating, 3)
+    XCTAssertEqual(merge.confirmedDownloadWorkshopItems.map(\.id), ["789"])
+    let replace = try sync.preparePullPlan(preview: preview, options: .init(conflictStrategy: .replace), localState: local)
+    XCTAssertNil(replace.favorites)
+    XCTAssertNil(replace.collections)
+    XCTAssertNil(replace.metadata)
+    XCTAssertNil(replace.videoTrims)
+    local.verifiedWorkshopIDs.remove("456")
+    let late = try sync.preparePullPlan(preview: preview, options: .init(), localState: local)
+    XCTAssertEqual(late.favorites, ["90", "91"])
+    XCTAssertTrue(late.metadata?.entriesToWrite.isEmpty == true)
+    XCTAssertTrue(late.collections?.collectionsToCreate.isEmpty == true)
+  }
+
   func testSyncFolderBindingIsLocalOnlyAndExcludedFromBackupPreferencesAllowlist() throws {
     let binding = SyncFolderBindingStore.save(folderURL: syncDir, in: defaults)
     XCTAssertEqual(binding.folderPath, syncDir.standardizedFileURL.resolvingSymlinksInPath().path)
@@ -150,6 +212,7 @@ final class SyncFolderServiceTests: XCTestCase {
           isPrimary: true, width: 2560, height: 1440)
       ],
       libraryTitles: ["2841234567": "Cyberpunk Rain", "pixiv-9988": "Illust"],
+      verifiedWorkshopIDs: ["2841234567"],
       favorites: ["2841234567"],
       collections: [WallpaperCollection(id: "col-1", name: "Favorites Pack", wallpaperIDs: ["2841234567"])],
       metadata: [
@@ -484,6 +547,7 @@ final class SyncFolderServiceTests: XCTestCase {
       appVersion: "2.3.0",
       displays: sourceDisplays,
       libraryTitles: ["1001": "Nebula", "2002": "Ocean", "3003": "Forest"],
+      verifiedWorkshopIDs: ["1001", "2002", "3003"],
       favorites: ["1001", "2002"],
       collections: [
         WallpaperCollection(id: "col-shared", name: "Chill", wallpaperIDs: ["1001", "2002"]),
@@ -540,6 +604,7 @@ final class SyncFolderServiceTests: XCTestCase {
       appVersion: "2.3.0",
       displays: recipientDisplays,
       libraryTitles: ["1001": "Nebula"],
+      verifiedWorkshopIDs: ["1001"],
       favorites: ["1001", "9999"],
       collections: [
         WallpaperCollection(id: "local-col-1", name: "Chill", wallpaperIDs: ["1001"]),

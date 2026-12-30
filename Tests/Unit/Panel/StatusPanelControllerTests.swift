@@ -38,6 +38,12 @@ final class StatusPanelControllerTests: PanelTestCase {
       return input
     }
 
+    func validateStatusPanelTarget(_ display: WallpaperDisplayTarget) throws {
+      guard StatusPanelModel.make(input, display: display.id, strip: []).playbackTarget == display else {
+        throw WallpaperDisplayLayoutError.changed
+      }
+    }
+
     func performStatusPanel(_ command: Command) async throws {
       performed.append(command)
       log.append("perform")
@@ -48,9 +54,9 @@ final class StatusPanelControllerTests: PanelTestCase {
           try await action.perform(on: display, bridge: fixture.store, playlists: fixture.playlists,
                                    collections: fixture.collections, automations: fixture.automations)
         }
-      case .setVolume(let id, let fraction): volumes[id]?.volume = fraction
-      case .setScalingMode(let id, let display, let mode): scaling[id]?[display]?.mode = mode
-      case .setScalingFactor(let id, let display, let factor): scaling[id]?[display]?.factor = factor
+      case .setVolume(let id, _, let fraction): volumes[id]?.volume = fraction
+      case .setScalingMode(let id, let display, let mode): scaling[id]?[display.id]?.mode = mode
+      case .setScalingFactor(let id, let display, let factor): scaling[id]?[display.id]?.factor = factor
       default: break
       }
     }
@@ -148,7 +154,7 @@ final class StatusPanelControllerTests: PanelTestCase {
     let controller = makeController(source)
     controller.start()
     controller.chooseDisplay("2")
-    let display = try XCTUnwrap(controller.panel.displayID)
+    let display = try XCTUnwrap(controller.panel.playbackTarget)
     XCTAssertNil(controller.panel.playlist)
     XCTAssertEqual(controller.panel.savedPlaylists.count, 3)
     for plan in controller.panel.savedPlaylists {
@@ -196,6 +202,35 @@ final class StatusPanelControllerTests: PanelTestCase {
     XCTAssertEqual(manualChoices, ["primary", "primary"])
   }
 
+  func testRecoveryButtonsStayWithTheFailedAssignmentAndEvent() async throws {
+    let source = Source(input())
+    let failed = DisplayPlayback(
+      displayID: "primary", physicalDisplayID: 7, wallpaperID: "w1", isSelectable: true,
+      isMissing: false, phase: .failed, status: "Stopped", detail: "Retry the page",
+      recovery: .retryWeb, startupRevision: 42)
+    source.input.playbackByDisplay["primary"] = failed
+    source.input.changeByDisplay["primary"] = .init(failure: "Missed event", retryKey: "one")
+    let controller = makeController(source)
+    controller.start()
+    XCTAssertEqual(controller.panel.playback, failed)
+    try await controller.recoverPlayback(failed)
+    try await controller.retryAutomation(failed, key: "one")
+    XCTAssertEqual(source.performed, [.recoverPlayback(failed), .retryAutomation(failed, key: "one")])
+
+    source.input.changeByDisplay["primary"] = .init(failure: "Another failure", retryKey: "two")
+    try await waitUntil("the next rule event is visible") { controller.panel.change?.retryKey == "two" }
+    do {
+      try await controller.retryAutomation(failed, key: "one")
+      XCTFail("A stale button must not retry a different event")
+    } catch { XCTAssertTrue(error is WallpaperDisplayLayoutError) }
+    controller.chooseDisplay("2")
+    do {
+      try await controller.recoverPlayback(failed)
+      XCTFail("Changing display invalidates the old recovery button")
+    } catch { XCTAssertTrue(error is WallpaperDisplayLayoutError) }
+    XCTAssertEqual(source.performed.count, 2)
+  }
+
   func testTheButtonsAskForTheMenusOwnCommandsOnTheChosenDisplay() async throws {
     let source = Source(input())
     let controller = makeController(source)
@@ -203,10 +238,11 @@ final class StatusPanelControllerTests: PanelTestCase {
     XCTAssertEqual(controller.panel.displayID, "primary", "The panel starts on the control panel's target display")
 
     controller.chooseDisplay("2")
-    try await controller.previous()
-    try await controller.next()
-    try await controller.randomWallpaper()
-    try await controller.apply("w7")
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
+    try await controller.previous(on: target)
+    try await controller.next(on: target)
+    try await controller.randomWallpaper(on: target)
+    try await controller.apply("w7", on: target)
     try await controller.togglePlayback()
 
     XCTAssertEqual(source.performed, [
@@ -233,15 +269,83 @@ final class StatusPanelControllerTests: PanelTestCase {
     let controller = makeController(source)
     controller.start()
 
-    try await controller.toggleFavorite()
-    try await controller.setVolume(0.25, for: "w1")
-    try await controller.setMuted(true)
+    try await controller.toggleFavorite(controller.panel.wallpaper?.id)
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
+    try await controller.setVolume(0.25, for: "w1", on: target)
+    try await controller.setMuted(true, for: "w1", on: target)
     try await controller.setWallpapersMuted(true)
     try await controller.setWallpapersMuted(false)
 
     XCTAssertEqual(source.performed, [
-      .toggleFavorite(wallpaper: "w1"), .setVolume(wallpaper: "w1", volume: 0.25),
-      .setMuted(wallpaper: "w1", muted: true), .setWallpapersMuted(true), .setWallpapersMuted(false),
+      .toggleFavorite(wallpaper: "w1"), .setVolume(wallpaper: "w1", display: target, volume: 0.25),
+      .setMuted(wallpaper: "w1", display: target, muted: true), .setWallpapersMuted(true), .setWallpapersMuted(false),
+    ])
+  }
+
+  func testPendingButtonsKeepTheirOriginalDisplayAndFavoriteAcrossAPickerChange() async throws {
+    let source = Source(input())
+    let controller = makeController(source)
+    controller.start()
+    controller.chooseDisplay("2")
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
+    let wallpaper = try XCTUnwrap(controller.panel.wallpaper?.id)
+    let tasks = [
+      controller.launch("previous") { try await controller.previous(on: target) },
+      controller.launch("next") { try await controller.next(on: target) },
+      controller.launch("random") { try await controller.randomWallpaper(on: target) },
+      controller.launch("apply") { try await controller.apply(wallpaper, on: target) },
+      controller.launch("playlist") { try await controller.controlPlaylist(.pause, on: target) },
+      controller.launch("favorite") { try await controller.toggleFavorite(wallpaper) },
+    ]
+    controller.chooseDisplay("primary")
+    XCTAssertTrue(source.performed.isEmpty, "The picker moved before any button task ran")
+    for task in tasks { await task.value }
+    let expected: [Command] = [
+      .menu(.previous(display: "2")), .menu(.next(display: "2")), .menu(.random(display: "2")),
+      .menu(.apply(wallpaper: "w2", display: "2")), .playlist(.pause, display: "2"),
+      .toggleFavorite(wallpaper: "w2"),
+    ]
+    XCTAssertEqual(source.performed.count, expected.count)
+    for command in expected { XCTAssertTrue(source.performed.contains(command), "\(command)") }
+    XCTAssertEqual(controller.panel.displayID, "primary")
+    XCTAssertNil(controller.failure)
+  }
+
+  func testAReplacedOrDisconnectedDisplayRejectsOldButtonsButKeepsGlobalCommands() async throws {
+    var initial = input()
+    initial.menu.displays[0].physicalID = 7
+    initial.switching = ["primary"]
+    let source = Source(initial)
+    let controller = makeController(source)
+    controller.start()
+    let original = try XCTUnwrap(controller.panel.playbackTarget)
+    XCTAssertEqual(original.physicalID, 7)
+    XCTAssertNil(controller.panel.playback)
+    let apply = controller.launch("apply") { try await controller.apply("w1", on: original) }
+    source.input.menu.displays[0].physicalID = 8
+    await apply.value
+    XCTAssertEqual(controller.failure, WallpaperDisplayLayoutError.changed.localizedDescription)
+    try await waitUntil("the replacement screen is shown") { controller.panel.playbackTarget?.physicalID == 8 }
+    let replacement = try XCTUnwrap(controller.panel.playbackTarget)
+    let actions = [
+      controller.launch("previous") { try await controller.previous(on: original) },
+      controller.launch("next") { try await controller.next(on: original) },
+      controller.launch("random") { try await controller.randomWallpaper(on: original) },
+      controller.launch("playlist") { try await controller.controlPlaylist(.stop, on: original) },
+    ]
+    for action in actions { await action.value }
+    XCTAssertTrue(source.performed.isEmpty)
+
+    try await controller.apply("w1", on: replacement)
+    XCTAssertEqual(source.performed, [.menu(.apply(wallpaper: "w1", display: "primary"))],
+                   "Explicitly choosing the current item during a switch is still a command")
+    let pending = controller.launch("next") { try await controller.next(on: replacement) }
+    source.input.menu.displays.removeFirst()
+    await pending.value
+    try await controller.togglePlayback()
+    try await controller.setWallpapersMuted(true)
+    XCTAssertEqual(source.performed, [
+      .menu(.apply(wallpaper: "w1", display: "primary")), .menu(.playPause), .setWallpapersMuted(true),
     ])
   }
 
@@ -251,7 +355,7 @@ final class StatusPanelControllerTests: PanelTestCase {
     controller.start()
 
     do {
-      try await controller.toggleFavorite()
+      try await controller.toggleFavorite(controller.panel.wallpaper?.id)
       XCTFail("There is no wallpaper to favorite")
     } catch {}
     XCTAssertEqual(source.performed, [])
@@ -402,11 +506,12 @@ final class StatusPanelControllerTests: PanelTestCase {
     controller.start()
 
     source.failure = AutomationError(message: "Nope")
-    await controller.launch(controller.key("next")) { try await controller.next() }.value
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
+    await controller.launch(controller.key("next")) { try await controller.next(on: target) }.value
     XCTAssertEqual(controller.failure, "Nope")
 
     source.failure = nil
-    await controller.launch(controller.key("next")) { try await controller.next() }.value
+    await controller.launch(controller.key("next")) { try await controller.next(on: target) }.value
     XCTAssertNil(controller.failure)
   }
 
@@ -620,7 +725,7 @@ final class StatusPanelControllerTests: PanelTestCase {
 
     // The new mute flag distinguishes the post-save read from the immediate slider update.
     source.volumes["w1"]?.muted = true
-    try await controller.setVolume(0.25, for: "w1")
+    try await controller.setVolume(0.25, for: "w1", on: XCTUnwrap(controller.panel.playbackTarget))
     XCTAssertEqual(controller.volume?.volume, 0.25)
     try await waitUntil("the post-save volume read has landed") { controller.volume?.muted == true }
 
@@ -653,13 +758,15 @@ final class StatusPanelControllerTests: PanelTestCase {
     XCTAssertEqual(controller.scaling, .init(mode: .match, factor: 0.5), "the other display's scaling, from the same read")
     XCTAssertEqual(source.optionsReads, ["w1"])
 
-    try await controller.setScalingMode(.fillBlurred, for: "w1", on: "2")
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
+    XCTAssertEqual(target, .init(id: "2", physicalID: 2))
+    try await controller.setScalingMode(.fillBlurred, for: "w1", on: target)
     XCTAssertEqual(controller.scaling?.mode, .fillBlurred, "shown at once, before the next read")
-    try await controller.setScalingFactor(0.8, for: "w1", on: "2")
+    try await controller.setScalingFactor(0.8, for: "w1", on: target)
     XCTAssertEqual(controller.scaling, .init(mode: .fillBlurred, factor: 0.8))
     XCTAssertEqual(source.performed, [
-      .setScalingMode(wallpaper: "w1", display: "2", mode: .fillBlurred),
-      .setScalingFactor(wallpaper: "w1", display: "2", factor: 0.8),
+      .setScalingMode(wallpaper: "w1", display: target, mode: .fillBlurred),
+      .setScalingFactor(wallpaper: "w1", display: target, factor: 0.8),
     ])
 
     await controller.settled()
@@ -675,7 +782,7 @@ final class StatusPanelControllerTests: PanelTestCase {
 
     for factor in [0, -1, Double.nan, .infinity] {
       do {
-        try await controller.setScalingFactor(factor, for: "w1", on: "primary")
+        try await controller.setScalingFactor(factor, for: "w1", on: XCTUnwrap(controller.panel.playbackTarget))
         XCTFail("\(factor) is not a scale factor")
       } catch {}
     }
@@ -692,10 +799,10 @@ final class StatusPanelControllerTests: PanelTestCase {
 
     source.failure = WallpaperActionError(message: "This display now shows another wallpaper.")
     await controller.launch(controller.key("scalingMode")) {
-      try await controller.setScalingMode(.match, for: "w1", on: "primary")
+      try await controller.setScalingMode(.match, for: "w1", on: XCTUnwrap(controller.panel.playbackTarget))
     }.value
     await controller.launch(controller.key("scalingFactor")) {
-      try await controller.setScalingFactor(0.5, for: "w1", on: "primary")
+      try await controller.setScalingFactor(0.5, for: "w1", on: XCTUnwrap(controller.panel.playbackTarget))
     }.value
     XCTAssertEqual(controller.scaling, .init(mode: .fill, factor: 1))
     XCTAssertEqual(controller.failure, "This display now shows another wallpaper.", "the refusal shows under the panel")
@@ -1023,8 +1130,7 @@ final class StatusPanelControllerTests: PanelTestCase {
   }
 
   /// The menu bar panel's scaling path, as the app runs it for the wallpaper another display shows:
-  /// the mode is saved, the factor edited and then applied, and the inspector keeps its own options
-  /// and the drag on them through all three.
+  /// each field saves separately, and the inspector keeps its own options and the drag on them.
   func testTheScalingOfAnotherWallpaperLeavesTheInspectorOnItsOwn() async throws {
     let bridge = DisplaySettingsBridge(noPointer: .init())
     bridge.displays = [OrganizationFixtures.display("primary"), OrganizationFixtures.display("secondary")]
@@ -1053,13 +1159,11 @@ final class StatusPanelControllerTests: PanelTestCase {
 
       try await store.setScalingModeAsync(
         wallpaperId: "shown", displayId: "secondary", mode: .fillBlurred, keepingOpenOptions: true)
-      try await store.editScalingFactorAsync(
-        wallpaperId: "shown", displayId: "secondary", factor: 0.8, keepingOpenOptions: true)
-      try await store.applyWallpaperOptionsAsync(wallpaperId: "shown", keepingOpenOptions: true)
+      let target = try store.displayEditTarget("secondary", expecting: "shown")
+      try await store.saveDisplayScalingFactorAsync(0.8, target: target)
 
       XCTAssertEqual(bridge.calls, [
-        "setScalingMode shown secondary fillBlurred", "editScalingFactor shown secondary 0.8",
-        "applyWallpaperOptions shown false",
+        "setScalingMode shown secondary fillBlurred", "saveDisplayScalingFactor shown secondary 0.8",
       ])
       XCTAssertEqual(store.wallpaperOptionsSnapshot?.wallpaperId, "open", "the inspector's options stay open")
       XCTAssertNotNil(panel.controller.inspectorOptions(for: "open"), "The inspector does not fall back to loading")
@@ -1068,6 +1172,13 @@ final class StatusPanelControllerTests: PanelTestCase {
       let saved = try XCTUnwrap(bridge.options["shown"]?.displayConfigurations.first { $0.displayId == "secondary" })
       XCTAssertEqual(saved.scalingMode, .fillBlurred)
       XCTAssertEqual(saved.scalingFactor, 0.8)
+      store.monitorInformationSnapshot.rows[1].wallpaperId = "open"
+      XCTAssertThrowsError(try store.displayEditTarget("secondary", expecting: "shown"))
+      do {
+        try await store.saveDisplayScalingFactorAsync(0.5, target: target)
+        XCTFail("An old menu action must not change either wallpaper after rotation")
+      } catch {}
+      XCTAssertEqual(bridge.calls.count, 2)
     } catch {
       await panel.shutdown()
       throw error

@@ -86,7 +86,7 @@ final class InspectorPolicyTests: InspectorTestCase {
       _ id: String, kind: LibraryRow.Kind = .video, downloading: Bool = false, waiting: Bool = false
     ) -> Bool {
       InspectorPolicy.canReinstall(
-        row(id, kind: kind), hasPendingDownload: downloading, hasRequest: waiting)
+        row(id, kind: kind), hasWorkshopOrigin: true, hasPendingDownload: downloading, hasRequest: waiting)
     }
     XCTAssertTrue(offered("2819450811"))
     XCTAssertTrue(offered("2819450811", kind: .scene))
@@ -113,6 +113,8 @@ final class InspectorPolicyTests: InspectorTestCase {
           id: $0.0, title: $0.0, kind: $0.1, supported: $0.2, active: false, selected: false,
           previewPath: nil)
       }
+      XCTAssertFalse(controller.canReinstall("2819450811"), "A local folder may have a numeric name.")
+      panel.store.workshopOrigins.setVerifiedForTesting(["2819450811", "3000000001", "2819450812"])
       XCTAssertTrue(controller.canReinstall("2819450811"))
       XCTAssertFalse(controller.canReinstall("local-folder"), "only the Workshop has a copy")
       XCTAssertFalse(

@@ -201,7 +201,9 @@ final class DesktopWallpaperSync {
     private var frameObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var posters: [ObjectIdentifier: Data] = [:]
-    private var posterScopes: [ObjectIdentifier: DesktopPosterScope] = [:]
+    /// Identity of the pixels actually accepted. A pending request or a
+    /// resumed display may already have a different look from this poster.
+    private var posterSources: [ObjectIdentifier: (scope: DesktopPosterScope, look: DesktopPosterLook?)] = [:]
     /// The pixels each layer's poster was encoded from.
     private var frameDigests: [ObjectIdentifier: Data] = [:]
     private var revisions: [ObjectIdentifier: UInt64] = [:]
@@ -320,11 +322,19 @@ final class DesktopWallpaperSync {
     /// settle captures of its start could land, or given back as settled. The wallpaper's own
     /// pixels past any intro, for a picture of the desktop in the panel. Nil while the sync is
     /// suspended or the display has no such poster.
-    func settledPoster(display: String) -> Data? {
+    func settledPoster(display: String, wallpaperID: String? = nil) -> Data? {
         guard !stopped else { return nil }
         var newest: (arrival: UInt64, poster: Data)?
         for surface in surfaces() where surface.display == display && hasSettledPoster(surface) {
             let key = ObjectIdentifier(surface.layer)
+            if let wallpaperID {
+                // A page losing its snapshot must never borrow the outgoing
+                // wallpaper or a frame of an earlier placement or Space.
+                guard !showsUnsavedLook(surface), currentPosters.contains(key),
+                      scope(display) == .all, posterSources[key]?.scope == .all,
+                      let look = posterSources[key]?.look,
+                      look.wallpaperID == wallpaperID, posterLook(surface) == look else { continue }
+            }
             guard let poster = posters[key], let arrival = arrivals[key],
                   arrival >= newest?.arrival ?? 0 else { continue }
             newest = (arrival, poster)
@@ -661,7 +671,7 @@ final class DesktopWallpaperSync {
         arrivals[key] = arrivalCount
         posters[key] = poster
         currentPosters.insert(key)
-        posterScopes[key] = .all
+        posterSources[key] = (.all, look)
         frameDigests[key] = nil
         reusedLooks[key] = look
         return true
@@ -695,7 +705,7 @@ final class DesktopWallpaperSync {
             var reused: [String] = []
             for surface in surfaces() {
                 let key = ObjectIdentifier(surface.layer)
-                let hasCurrentPoster = posters[key] != nil && posterScopes[key] == scope(surface.display)
+                let hasCurrentPoster = posters[key] != nil && posterSources[key]?.scope == scope(surface.display)
                 if (request == .missingPoster && hasCurrentPoster)
                     || (request == .unsettled && keepsPoster(of: surface)) {
                     kept.append(surface.display)
@@ -751,7 +761,7 @@ final class DesktopWallpaperSync {
         for observer in workspaceObservers { workspaceCenter?.removeObserver(observer) }
         workspaceObservers.removeAll()
         posters.removeAll()
-        posterScopes.removeAll()
+        posterSources.removeAll()
         reusedLooks.removeAll()
         lookBaselines.removeAll()
         pendingLooks.removeAll()
@@ -833,7 +843,7 @@ final class DesktopWallpaperSync {
         // Keep an installed startup poster through intermediate samples. The final settle
         // frame still replaces it, including when the initial frame was an intro or black.
         if intermediateSettle, !refreshesPeriodically, receivedScope == .all,
-           currentPosters.contains(key), posterScopes[key] == receivedScope { return }
+           currentPosters.contains(key), posterSources[key]?.scope == receivedScope { return }
         if !asked, receivedScope == .all, !settlesAgain(surface) {
             // A renderer sends its first frame unasked, often an intro. One started again in the
             // same window draws the same wallpaper (a new wallpaper, a move or a new screen size
@@ -865,7 +875,11 @@ final class DesktopWallpaperSync {
             if self.posters[key] != nil, self.frameDigests[key] == digest {
                 // The same pixels can belong to a new Space visit. Reuse their encoding
                 // only after a fresh response validates the new context, then publish there.
-                self.posterScopes[key] = receivedScope
+                let previous = self.posterSources[key]
+                // A paused page can return the very same pixels outside the
+                // settle window. Keep their proven origin, never a new guess.
+                let sameScopeLook = previous?.scope == receivedScope ? previous?.look : nil
+                self.posterSources[key] = (receivedScope, keepable?.look ?? sameScopeLook)
                 self.currentPosters.insert(key)
                 self.arrivals[key] = arrival
                 if let poster = self.posters[key] {
@@ -881,7 +895,7 @@ final class DesktopWallpaperSync {
                       self.scope(surface.display) == receivedScope else { return }
                 self.posters[key] = image
                 self.currentPosters.insert(key)
-                self.posterScopes[key] = receivedScope
+                self.posterSources[key] = (receivedScope, keepable?.look)
                 self.frameDigests[key] = digest
                 self.arrivals[key] = arrival
                 self.reusedLooks[key] = nil
@@ -935,7 +949,7 @@ final class DesktopWallpaperSync {
         let surfaces = surfaces()
         let keys = Set(surfaces.map { ObjectIdentifier($0.layer) })
         posters = posters.filter { keys.contains($0.key) }
-        posterScopes = posterScopes.filter { keys.contains($0.key) }
+        posterSources = posterSources.filter { keys.contains($0.key) }
         frameDigests = frameDigests.filter { keys.contains($0.key) }
         revisions = revisions.filter { keys.contains($0.key) }
         arrivals = arrivals.filter { keys.contains($0.key) }
@@ -966,7 +980,7 @@ final class DesktopWallpaperSync {
             let currentScope = scope(surface.display)
             // A window with no poster yet must not take away the one its sibling has.
             let key = ObjectIdentifier(surface.layer)
-            guard currentScope != .hold, posterScopes[key] == currentScope,
+            guard currentScope != .hold, posterSources[key]?.scope == currentScope,
                   let poster = posters[key], let arrival = arrivals[key],
                   arrival >= newest[surface.display] ?? 0 else { continue }
             byDisplay[surface.display] = poster

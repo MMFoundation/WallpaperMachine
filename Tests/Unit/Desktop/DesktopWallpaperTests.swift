@@ -1987,8 +1987,12 @@ final class DesktopWallpaperTests: XCTestCase {
         let settledA = try XCTUnwrap(rig.workspace.pictures[one]?.url)
         XCTAssertGreaterThan(store.writes, 0, "a settled poster is kept for the wallpaper's return")
         XCTAssertEqual(settled, ["a:[3]"], "the settled frame, and no earlier one, is announced with its wallpaper")
+        XCTAssertEqual(rig.sync.settledPoster(display: "1", wallpaperID: "a"), Data([3]))
+        XCTAssertNil(rig.sync.settledPoster(display: "1", wallpaperID: "b"))
 
         wallpaper = "b"
+        XCTAssertNil(rig.sync.settledPoster(display: "1", wallpaperID: "a"), "the window now belongs to b")
+        XCTAssertNil(rig.sync.settledPoster(display: "1", wallpaperID: "b"), "a's frame is not b's")
         rig.sync.refresh()
         try await finishPosterCaptures(on: rig, sleeper: sleeper, startingAt: 4)
         try await Task.sleep(for: .milliseconds(600))
@@ -1998,6 +2002,7 @@ final class DesktopWallpaperTests: XCTestCase {
         rig.sync.refresh()
         try await waitUntil { rig.workspace.pictures[one]?.url == settledA }
         XCTAssertEqual(try Data(contentsOf: settledA), Data([3]), "the cache kept the final settle frame")
+        XCTAssertEqual(rig.sync.settledPoster(display: "1", wallpaperID: "a"), Data([3]))
         for _ in 0..<2 {
             try await waitUntil { sleeper.pendingCount == 1 }
             sleeper.fireNext()
@@ -2105,6 +2110,9 @@ final class DesktopWallpaperTests: XCTestCase {
         XCTAssertEqual(store.writes, 1, "asked under revision 0, arrived under revision 1")
         let current = DesktopPosterLook(display: "1", wallpaperID: "a", inputs: ["revision": "1"])
         XCTAssertNil(store.poster(for: current))
+        rig.sync.presentationResumed()
+        XCTAssertNil(rig.sync.settledPoster(display: "1", wallpaperID: "a"),
+                     "a new baseline must not relabel a frame accepted under an uncertain look")
     }
 
     /// The periodic setting asks for a fresh poster on purpose, so it replaces a poster given

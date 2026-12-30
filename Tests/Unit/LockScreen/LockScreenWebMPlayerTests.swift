@@ -11,10 +11,10 @@ import WallpaperMedia
 final class LockScreenWebMPlayerTests: XCTestCase {
   private let viewport = CGSize(width: 320, height: 200)
 
-  private func makePlayer(_ data: Data = WebMFixture.vp9, mode: NativeVideoScalingMode = .fill) throws
+  private func makePlayer(_ data: Data = WebMFixture.vp9, mode: NativeVideoScalingMode = .fill) async throws
     -> LockScreenWebMPlayer
   {
-    guard case .success(let file) = WebMOpening.open(data: data) else {
+    guard case .success(let file) = try await WebMFixture.opening(data) else {
       throw XCTSkip("the embedded WebM no longer opens")
     }
     return LockScreenWebMPlayer(
@@ -22,7 +22,7 @@ final class LockScreenWebMPlayerTests: XCTestCase {
   }
 
   func testPrepareReturnsTheFirstFrameComposedAtTheDisplaysSize() async throws {
-    let player = try makePlayer()
+    let player = try await makePlayer()
     let root = CALayer()
     root.frame = CGRect(origin: .zero, size: viewport)
     player.attach(to: root)
@@ -35,7 +35,7 @@ final class LockScreenWebMPlayerTests: XCTestCase {
   }
 
   func testPausingHoldsTheClipAndAFrameCanStillBeRead() async throws {
-    let player = try makePlayer()
+    let player = try await makePlayer()
     let root = CALayer()
     player.attach(to: root)
     defer { player.stop() }
@@ -49,7 +49,7 @@ final class LockScreenWebMPlayerTests: XCTestCase {
   }
 
   func testStoppingBeforeThePictureEndsPrepareAsStopped() async throws {
-    let player = try makePlayer()
+    let player = try await makePlayer()
     let root = CALayer()
     player.attach(to: root)
     let preparing = Task { @MainActor () -> Error? in
@@ -71,7 +71,7 @@ final class LockScreenWebMPlayerTests: XCTestCase {
     let cluster: [UInt8] = [0x1F, 0x43, 0xB6, 0x75]
     let start = try XCTUnwrap((0..<(bytes.count - 4)).first { Array(bytes[$0..<($0 + 4)]) == cluster })
     for index in (start + 80)..<bytes.count where index % 2 == 0 { bytes[index] ^= 0x5A }
-    let player = try makePlayer(Data(bytes))
+    let player = try await makePlayer(Data(bytes))
     let root = CALayer()
     player.attach(to: root)
     defer { player.stop() }

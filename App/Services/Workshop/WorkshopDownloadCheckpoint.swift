@@ -13,6 +13,33 @@ enum WorkshopDownloadCheckpoint {
         checkpoint.deletingLastPathComponent().appendingPathComponent(".previous-" + checkpoint.lastPathComponent)
     }
 
+    /// Inspect the same tree that restore would choose. A directory or a Steam
+    /// manifest alone is not evidence of saved wallpaper bytes. Stop at the
+    /// first piece of data. SteamCMD still has to validate it when resuming.
+    static func hasItemFiles(at checkpoint: URL) -> Bool {
+        let files = FileManager.default
+        let canonical = checkpoint.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(checkpoint.lastPathComponent, isDirectory: true)
+        let candidates = [pendingURL(for: canonical), canonical, backupURL(for: canonical)]
+        guard let root = candidates.map({ $0.appendingPathComponent("steamapps", isDirectory: true) })
+            .first(where: { files.fileExists(atPath: $0.path) }) else { return false }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        for area in ["downloads", "content", "temp"] {
+            let directory = root.appendingPathComponent("workshop/\(area)/\(WorkshopApp.id)", isDirectory: true)
+            guard directory.resolvingSymlinksInPath().standardizedFileURL.path
+                == directory.standardizedFileURL.path,
+                  let walker = files.enumerator(at: directory, includingPropertiesForKeys: Array(keys))
+            else { continue }
+            for case let entry as URL in walker {
+                if Task.isCancelled { return false }
+                guard let values = try? entry.resourceValues(forKeys: keys), values.isRegularFile == true,
+                      values.isSymbolicLink != true, (values.fileSize ?? 0) > 0 else { continue }
+                return true
+            }
+        }
+        return false
+    }
+
     static func restore(from checkpoint: URL, to staging: URL) throws {
         let files = FileManager.default
         // A crash or failed rename can leave publication incomplete. Each content directory

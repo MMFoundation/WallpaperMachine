@@ -35,6 +35,49 @@ final class WallpaperAutomationStoreTests: XCTestCase {
         XCTAssertNil(WallpaperAutomationStore(defaults: defaults).handled["screen"])
     }
 
+    func testFailuresPersistOnlyEventIdentityAndCannotTakeOverNewerChoices() throws {
+        let store = WallpaperAutomationStore(defaults: defaults)
+        store.markHandled("sunset", on: "screen", error: "Temporary /local/private/path")
+        let data = try XCTUnwrap(defaults.data(forKey: WallpaperAutomationStore.failuresKey))
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data), ["screen": "sunset"])
+        XCTAssertEqual(WallpaperAutomationStore(defaults: defaults).retryKey(for: "screen"), "sunset")
+        store.markHandled("chosen", on: "screen")
+        XCTAssertNil(defaults.object(forKey: WallpaperAutomationStore.failuresKey))
+        defaults.set(data, forKey: WallpaperAutomationStore.failuresKey) // Older build or interrupted save.
+        let newer = WallpaperAutomationStore(defaults: defaults)
+        XCTAssertNil(newer.retryKey(for: "screen"))
+        XCTAssertFalse(newer.retry("screen", expectedKey: "sunset"))
+        XCTAssertEqual(newer.handled["screen"], "chosen")
+    }
+
+    func testManualSelectionsRequireMatchingHandledEventsAndCannotOutliveReset() throws {
+        let store = WallpaperAutomationStore(defaults: defaults)
+        store.markHandled("light", on: "screen", manual: true)
+        let stale = try XCTUnwrap(defaults.data(forKey: WallpaperAutomationStore.manualSelectionsKey))
+        store.markHandled("dark", on: "screen")
+        defaults.set(stale, forKey: WallpaperAutomationStore.manualSelectionsKey)
+        let newer = WallpaperAutomationStore(defaults: defaults)
+        XCTAssertTrue(newer.manualSelections.isEmpty)
+        XCTAssertNil(defaults.object(forKey: WallpaperAutomationStore.manualSelectionsKey))
+        newer.markHandled("light", on: "screen")
+        XCTAssertTrue(WallpaperAutomationStore(defaults: defaults).manualSelections.isEmpty)
+        newer.markHandled("light", on: "screen", manual: true)
+        newer.retry("screen")
+        XCTAssertTrue(newer.manualSelections.isEmpty)
+        XCTAssertNil(defaults.object(forKey: WallpaperAutomationStore.manualSelectionsKey))
+    }
+
+    func testOldRestoreRecordDefaultsToRunningAndOversizedFailureInputIsDiscarded() throws {
+        let playlist = String(decoding: try JSONEncoder().encode(DisplayPlaylist()), as: UTF8.self)
+        let saved = #"{"screen":{"key":"focus","before":{"playlist":\#(playlist)},"expectedPlaylist":\#(playlist),"preserveWallpaper":false,"pending":false}}"#
+        defaults.set(Data(saved.utf8), forKey: WallpaperAutomationStore.focusRestoreKey)
+        defaults.set(Data(repeating: 0, count: 2 * 1024 * 1024 + 1), forKey: WallpaperAutomationStore.failuresKey)
+        let restored = WallpaperAutomationStore(defaults: defaults)
+        XCTAssertNil(try XCTUnwrap(restored.focusRestore["screen"]).before.wasUserPaused)
+        XCTAssertTrue(restored.errors.isEmpty)
+        XCTAssertNotNil(restored.loadError)
+    }
+
     func testInvalidUpdatesAreAtomicAndCorruptStoredRulesAreReported() throws {
         let store = WallpaperAutomationStore(defaults: defaults)
         try store.update("screen") { $0.mode = .appearance; $0.light = .init(kind: .wallpaper, id: "a") }
@@ -113,6 +156,28 @@ final class WallpaperAutomationStoreTests: XCTestCase {
         XCTAssertThrowsError(try WallpaperAutomationStore.validateConfigurations(data))
         defaults.set(data, forKey: WallpaperAutomationStore.configurationsKey)
         XCTAssertTrue(WallpaperAutomationStore(defaults: defaults).configurations.isEmpty)
+    }
+
+    func testExplicitRemovalPrunesTheRecoveryBaselineAndRetiresOnlyItsFailedRestore() throws {
+        let store = WallpaperAutomationStore(defaults: defaults)
+        var playlist = DisplayPlaylist()
+        playlist.mode = .rotate
+        playlist.source = .list
+        playlist.wallpaperIDs = ["a", "b"]
+        try store.rememberFocus(
+            .init(key: "focus", before: .init(playlist: playlist, wallpaperID: "a", wasUserPaused: true),
+                  expectedPlaylist: playlist), on: "primary")
+        store.markHandled("restore:focus:none", on: "primary", error: "Missing")
+        store.markHandled("appearance:0:false", on: "other", error: "Missing")
+        try store.forgetWallpapers(["a"])
+        let stored = WallpaperAutomationStore(defaults: defaults)
+        let recovery = try XCTUnwrap(stored.focusRestore["primary"])
+        XCTAssertNil(recovery.before.wallpaperID)
+        XCTAssertEqual(recovery.before.playlist.wallpaperIDs, ["b"])
+        XCTAssertEqual(recovery.expectedPlaylist.wallpaperIDs, ["b"])
+        XCTAssertTrue(recovery.before.wasUserPaused == true)
+        XCTAssertNil(stored.retryKey(for: "primary"))
+        XCTAssertEqual(stored.retryKey(for: "other"), "appearance:0:false")
     }
 
     func testALocationSavedBeforeTheSourceExistedReadsAsCoordinates() throws {

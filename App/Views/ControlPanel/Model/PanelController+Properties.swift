@@ -151,24 +151,29 @@ extension PanelController {
   /// property takes is refused first, as its own edit would have been. Applying also ends a slider
   /// or colour step that is still shown.
   func apply(_ wallpaperID: String) async throws {
+    // Remember the physical screens shown for any existing bridge drafts before
+    // waiting behind another command. Recheck even when the inspector has moved on.
+    if let shown = store.wallpaperOptionsSnapshot, shown.wallpaperId == wallpaperID {
+      try store.validateWallpaperDisplayDrafts(wallpaperID, options: shown)
+    }
+    try await store.editorState.inspectorDrags.finish(wallpaperID)?.value
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
+      try store.validateWallpaperDisplayDrafts(id)
       let drafts = store.editorState.propertyTextDrafts.filter { $0.key.wallpaperID == id }
       guard drafts.values.allSatisfy({ $0.count <= PanelValueRules.maximumTextLength }) else {
         throw InvalidControlValue()
       }
       try await store.applyWallpaperOptionsAsync(wallpaperId: id, userInitiated: true)
     }
-    commitPendingUserShortcutEdits(for: wallpaperID)
-    await pruneUnmatchedUserShortcuts(for: wallpaperID)
     reconcileInspectorContext()
   }
 
-  /// `revert`: Revert. Queued. The typed text goes first, as it did in the page, then the bridge
-  /// puts the saved look back on the displays that showed an edit and discards the draft; a display
-  /// that refuses keeps the edit so that Revert can be repeated.
+  /// `revert`: the store drops the text and scale drafts only once the bridge has
+  /// put the saved look back on the displays. A refusal keeps the drafts for another try.
   func revert(_ wallpaperID: String) async throws {
-    discardPropertyTextDrafts(of: wallpaperID)
+    // Revert still runs when the pending edit itself was refused.
+    _ = try? await store.editorState.inspectorDrags.finish(wallpaperID)?.value
     try await run(.queued) {
       try await store.cancelWallpaperOptionsAsync(wallpaperId: installedWallpaperID(wallpaperID))
     }
@@ -178,12 +183,17 @@ extension PanelController {
   }
 
   /// `restoreProperty`: stages the authored default of one property (pending: Apply keeps it,
-  /// Revert undoes it). Its typed text is dropped first.
+  /// Revert undoes it). Only drop the captured text when the restore succeeded.
   func restoreProperty(_ wallpaperID: String, property propertyID: String) async throws {
-    store.editorState.clearPropertyText(.init(wallpaperID: wallpaperID, fieldID: propertyID))
+    let typed = propertyTextDraft(propertyID, in: wallpaperID)
+    _ = try? await store.editorState.inspectorDrags.finish(
+      wallpaperID, key: InspectorAction.property(wallpaperID, propertyID))?.value
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
       try await store.restorePropertyDefaultAsync(wallpaperId: id, propertyId: propertyID)
+      if let typed, propertyTextDraft(propertyID, in: id) == typed {
+        store.editorState.clearPropertyText(.init(wallpaperID: id, fieldID: propertyID))
+      }
       if userShortcuts.binding(wallpaperID: id, propertyID: propertyID) != nil
           || pendingUserShortcutEdits[id]?[propertyID] != nil
       {
@@ -193,13 +203,17 @@ extension PanelController {
   }
 
   /// `restoreAllProperties`: stages the default of every property except the files and folders the
-  /// user chose, which keep their own Clear. It includes a value a visibility rule hides, and drops
-  /// every text draft first. Display settings, audio and presets are not touched.
+  /// user chose, which keep their own Clear. It includes a value a visibility rule hides.
+  /// Display settings, audio and presets are not touched.
   func restoreAllProperties(_ wallpaperID: String) async throws {
-    discardPropertyTextDrafts(of: wallpaperID)
+    let typed = store.editorState.propertyTextDrafts.filter { $0.key.wallpaperID == wallpaperID }
+    _ = try? await store.editorState.inspectorDrags.finish(wallpaperID, group: .properties)?.value
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
       try await store.restoreAllPropertyDefaultsAsync(wallpaperId: id)
+      for (key, value) in typed where store.editorState.propertyTextDrafts[key] == value {
+        store.editorState.clearPropertyText(key)
+      }
       let propertyIDs = Set(userShortcuts.bindings(for: id).keys)
         .union((pendingUserShortcutEdits[id] ?? [:]).keys)
       for propertyID in propertyIDs {
@@ -340,62 +354,54 @@ extension PanelController {
 
   /// Commits staged `usershortcut` approval additions/removals into `UserShortcutStore` once the
   /// bridge has applied `wallpaperID`'s edits.
-  func commitPendingUserShortcutEdits(for wallpaperID: String) {
-    guard let pending = pendingUserShortcutEdits.removeValue(forKey: wallpaperID), !pending.isEmpty else {
-      return
-    }
-    let snapshot = store.wallpaperOptionsSnapshot.flatMap { $0.wallpaperId == wallpaperID ? $0 : nil }
-    let valuesByID: [String: String]? = snapshot.map { snap in
-      Dictionary(
-        uniqueKeysWithValues: snap.properties.compactMap { descriptor in
-          guard case .string(let text) = descriptor.value else { return nil }
-          return (descriptor.id, text)
-        })
-    }
-    for (propertyID, edit) in pending {
-      switch edit {
-      case .approve(let binding):
-        if let valuesByID, valuesByID[propertyID] != binding.rawValue {
-          continue
-        }
-        _ = try? userShortcuts.approve(
-          wallpaperID: binding.wallpaperID,
-          propertyID: binding.propertyID,
-          target: binding.target,
-          displayName: binding.displayName,
-          now: binding.approvedAt)
-      case .remove:
-        userShortcuts.remove(wallpaperID: wallpaperID, propertyID: propertyID)
-      }
-    }
-    userShortcutsRevision &+= 1
+  func commitPendingUserShortcutEdits(applied snapshot: BridgeWallpaperOptionsSnapshot) {
+    let pending = pendingUserShortcutEdits.removeValue(forKey: snapshot.wallpaperId) ?? [:]
+    reconcileUserShortcuts(in: snapshot, pending: pending)
   }
 
   /// Drops any saved custom shortcut approvals whose wallpaper property no longer carries that
   /// target after Apply changes, Revert, or applying a property preset.
   func pruneUnmatchedUserShortcuts(for wallpaperID: String) async {
-    let existing = userShortcuts.bindings(for: wallpaperID)
-    guard !existing.isEmpty else { return }
+    guard !userShortcuts.bindings(for: wallpaperID).isEmpty else { return }
     let snapshot: BridgeWallpaperOptionsSnapshot?
     if let cached = store.wallpaperOptionsSnapshot, cached.wallpaperId == wallpaperID {
       snapshot = cached
     } else {
       snapshot = try? await store.wallpaperOptionsSnapshotAsync(wallpaperId: wallpaperID)
     }
-    guard let snapshot else { return }
-    let valuesByID: [String: String] = Dictionary(
-      uniqueKeysWithValues: snapshot.properties.compactMap { descriptor in
-        guard case .string(let text) = descriptor.value else { return nil }
+    guard let snapshot, snapshot.wallpaperId == wallpaperID else { return }
+    reconcileUserShortcuts(in: snapshot, pending: [:])
+  }
+
+  /// The committed values can differ from the draft, e.g. after a project
+  /// refresh. Only a matching, explicitly chosen binding can gain approval.
+  /// Drop old approvals if their property was removed or now has another value.
+  private func reconcileUserShortcuts(
+    in snapshot: BridgeWallpaperOptionsSnapshot, pending: [String: PendingUserShortcutEdit]
+  ) {
+    let wallpaperID = snapshot.wallpaperId
+    let existing = userShortcuts.bindings(for: wallpaperID)
+    guard !pending.isEmpty || !existing.isEmpty else { return }
+    let targets: [String: String] = Dictionary(
+      snapshot.properties.compactMap { descriptor in
+        guard UserShortcutDescriptor.isUserShortcut(descriptor),
+          case .string(let text) = descriptor.value else { return nil }
         return (descriptor.id, text)
-      })
-    var removed = false
-    for (propertyID, binding) in existing {
-      if valuesByID[propertyID] != binding.rawValue {
+      }, uniquingKeysWith: { _, _ in "" })
+    var changed = false
+    for propertyID in Set(existing.keys).union(pending.keys) {
+      if case .approve(let binding)? = pending[propertyID], targets[propertyID] == binding.rawValue {
+        _ = try? userShortcuts.approve(
+          wallpaperID: wallpaperID, propertyID: propertyID, target: binding.target,
+          displayName: binding.displayName, now: binding.approvedAt)
+        changed = true
+      } else if let saved = existing[propertyID],
+        pending[propertyID] == .remove || targets[propertyID] != saved.rawValue {
         userShortcuts.remove(wallpaperID: wallpaperID, propertyID: propertyID)
-        removed = true
+        changed = true
       }
     }
-    if removed { userShortcutsRevision &+= 1 }
+    if changed { userShortcutsRevision &+= 1 }
   }
 
   // MARK: Files, folders and images

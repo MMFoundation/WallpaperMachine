@@ -271,6 +271,21 @@ final class NativeVideoWallpaperHostSpanTests: XCTestCase {
         }
     }
 
+    func testAFrameOnTheSamePlayersSpanFollowerCannotTakeOverLostAudio() async throws {
+        let log = Log()
+        let (host, _) = try makeHost(log: log, span: true)
+        defer { host.shutdown() }
+        await host.apply([Offer(1).bridged, Offer(2, heardFrom: 2).bridged])
+        let leader = try XCTUnwrap(log.surface(on: 1))
+        leader.onAudioDropped?("audio failed")
+        XCTAssertTrue(leader.muted, "the other display uses the very same player")
+        XCTAssertEqual(host.hostStatesForTest[1]?.phase, .ready)
+        XCTAssertEqual(host.hostStatesForTest[2]?.phase, .ready)
+        let reason = try XCTUnwrap(host.hostStatesForTest[1]?.message)
+        XCTAssertEqual(host.hostStatesForTest[2]?.message, reason)
+        XCTAssertTrue(log.stopped.isEmpty)
+    }
+
     func testAFailedLeaderFailsItsFollowersAndAFailedFollowerOnlyItself() async throws {
         for row in Self.failures {
             let log = Log()

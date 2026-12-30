@@ -111,6 +111,11 @@ struct DisplaysLayoutsGroup: View {
   @ViewBuilder
   private func saveRow(state: DisplayLayoutsState, locked: Bool) -> some View {
     let model = controller.displaysSettings
+    if !state.omittedDisplayTitles.isEmpty, state.canSave {
+      let titles = state.omittedDisplayTitles.formatted(.list(type: .and).locale(PanelLocale.shared.locale))
+      DisplaysNote(text: L("Blank displays are left out of this layout and its auto-apply trigger (\(titles))."))
+        .accessibilityIdentifier("displays.layout-omitted")
+    }
     if model.layoutEditor == .new {
       DisplaysNameFormRow(
         form: Binding(get: { model.layoutName }, set: { model.layoutName = $0 }),
@@ -250,18 +255,44 @@ private struct DisplaysLayoutRow: View {
             "Apply automatically when connected",
             isOn: Binding(
               get: { layout.autoApplyOnConnect },
-              set: { enabled in
-                controller.launch(PanelActionCoordinator.key("displayLayoutAutoApply", id: layout.id)) {
-                  await model.setLayoutAutoApply(layout.id, enabled: enabled)
-                }
-              })
+              set: { enabled in model.setLayoutAutoApply(layout.id, enabled: enabled) })
           )
           .toggleStyle(.switch)
           .font(.panel(.footnote))
           .foregroundStyle(theme.surface.muted.color)
           .disabled(locked)
           .accessibilityLabel(Text(verbatim: L("Apply layout “\(layout.name)” automatically when connected")))
+          .accessibilityHint(Text(verbatim: layout.triggerDescription))
           .accessibilityIdentifier("displays.layout-auto-apply.\(layout.id)")
+          .focused(focus, equals: .automatic(layout.id))
+          Text(verbatim: layout.triggerDescription)
+            .font(.panel(.footnote))
+            .foregroundStyle(theme.surface.muted.color)
+            .fixedSize(horizontal: false, vertical: true)
+          if layout.matchesCurrentDisplays == false, layout.unavailableReason == nil {
+            Text("The connected displays don’t match this trigger. You can still apply the layout manually.")
+              .font(.panel(.footnote))
+              .foregroundStyle(theme.surface.muted.color)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if let pending = model.layoutReplacement, pending.target.id == layout.id {
+            DisplaysRowLayout {
+              Text("Using “\(pending.target.name)” will turn off automatic application for “\(pending.previous.name)”.")
+                .font(.panel(.body))
+                .fixedSize(horizontal: false, vertical: true)
+              HStack(spacing: 8) {
+                Button("Cancel") { model.cancelLayoutReplacement() }
+                  .buttonStyle(.panelSecondary(size: .small))
+                Button("Replace") {
+                  model.setLayoutAutoApply(layout.id, enabled: true, confirming: pending)
+                }
+                .buttonStyle(.panelPrimary(size: .small))
+                .focused(focus, equals: .confirmAutomatic(layout.id))
+                .disabled(locked)
+                .accessibilityIdentifier("displays.layout-replace.\(layout.id)")
+              }
+            }
+          }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -370,6 +401,11 @@ private struct DisplaysPlanRowView: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           HStack(spacing: 8) {
+            Button("Edit…") { controller.playlistsPage.openEditor(plan.id) }
+              .buttonStyle(.panelSecondary(size: .small))
+              .accessibilityValue(Text(verbatim: plan.name))
+              .accessibilityIdentifier("displays.plan-edit.\(plan.id)")
+              .disabled(locked)
             Button("Rename…") { model.beginRenaming(plan) }
               .buttonStyle(.panelSecondary(size: .small))
               .focused(focus, equals: .rename(plan.id))
@@ -499,7 +535,10 @@ struct DisplaysSolarGroup: View {
               }))
         }
       case .automatic:
-        DisplaysRow(item: DisplaysSettingsSection.solarActions, note: model.solarAutomaticStatus) {
+        DisplaysRow(
+          item: model.solarLocationDenied ? DisplaysSettingsSection.solarSettings : DisplaysSettingsSection.solarLocate,
+          title: L("Automatic"), note: model.solarAutomaticStatus, labelsControl: false
+        ) {
           if model.solarLocationDenied {
             Button("Open Location Settings") {
               controller.launch(PanelActionCoordinator.key("automationSolarSettings")) {

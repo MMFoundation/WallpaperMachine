@@ -6,10 +6,10 @@ extension BridgeStore {
         .init(displays: settingsSnapshot.displays.map { display in
             let assignment = monitorInformationSnapshot.rows.first { $0.displayId == display.displayId && $0.mirrorTargetDisplayId == nil }
             return .init(id: display.displayId, title: display.title.isEmpty ? display.displayId : display.title,
-                         eligible: display.isIndependent,
+                         eligible: display.isIndependent && isAttachedPlaybackTarget(display.displayId, title: display.title),
                          wallpaperID: assignment.flatMap { $0.wallpaperId.isEmpty ? nil : $0.wallpaperId })
         }, wallpapers: Set(librarySnapshot.wallpapers.filter(\.supported).map(\.id)), reliable: !activationNeedsRefresh,
-           held: Set(heldWallpaperIDs))
+           held: allHeldWallpaperIDs)
     }
 
     /// One wallpaper on every enabled independent display, or on none of them: a failure puts
@@ -19,15 +19,53 @@ extension BridgeStore {
         try await applyDisplayTransferAsync(.everywhere(wallpaperID: id))
     }
 
-    func applyDisplayTransferAsync(_ request: WallpaperDisplayTransfer.Request) async throws {
+    /// A layout may be disabled, removed or replaced between the connection
+    /// event and its turn in the queue. A rename alone is harmless.
+    func applyAutomaticLayout(_ layout: WallpaperDisplayLayout, from layouts: WallpaperDisplayLayoutStore) async throws {
+        try await applyDisplayTransferAsync(.layout(layout.assignments), automatic: true) {
+            let current = layouts.autoApplyLayout(for: layout.normalizedDisplayTopology())
+            return current?.id == layout.id && current?.assignments == layout.assignments
+        }
+    }
+
+    func applyDisplayTransferAsync(
+        _ request: WallpaperDisplayTransfer.Request, automatic: Bool = false,
+        isCurrent: @MainActor () -> Bool = { true }
+    ) async throws {
         // A layout is one user command. Later individual choices wait behind the whole
         // operation, including rollback; no screen receives half of a coalesced swap.
         // It has no slot of its own, so it counts as the user's choice for each display it
         // names as it is asked for, and work waiting on one of them (a Download and apply)
         // stands down.
-        commands.noteUserChoice(in: request.displayIDs(in: displayTransferSnapshot()).map { Self.activationSlot(displayId: $0) })
-        try await commands.run {
+        let targets = request.displayIDs(in: displayTransferSnapshot())
+        let slots = targets.map { Self.activationSlot(displayId: $0) }
+        // Recovery reuses the apply closure with the original wallpaper. Only
+        // the one explicitly named by the user can lift its crash hold.
+        let chosenWallpaper: String? = if case .everywhere(let id) = request, !automatic { id } else { nil }
+        let trigger = automatic ? WallpaperDisplayLayout.normalizedDisplayTopology(for: targets) : nil
+        // A logical role can move between physical monitors while we wait.
+        // A copy also depends on the identity of its read-only source.
+        var participants = targets
+        if case .copy(let source, _) = request { participants.append(source) }
+        let expected = Set(participants.map(wallpaperDisplayTarget))
+        let revisions = slots.map { commands.userRevision(for: $0) }
+        if automatic, slots.contains(where: { commands.holdsUserChoice(in: $0) }) {
+            throw CancellationError()
+        }
+        try await commands.run(origin: automatic ? .automation : .user, choosing: slots) {
+            guard isCurrent() else { throw CancellationError() }
+            if automatic, slots.map({ commands.userRevision(for: $0) }) != revisions { throw CancellationError() }
             let before = displayTransferSnapshot()
+            guard Set(participants.map(wallpaperDisplayTarget)) == expected,
+                  Set(request.displayIDs(in: before)) == Set(targets) else {
+                throw WallpaperDisplayLayoutError.changed
+            }
+            // A manual layout can intentionally be partial. A connection-triggered layout
+            // must still match exactly when the queued command reaches the front.
+            if let trigger {
+                guard before.reliable, DisplayTopologyLayoutAutoApplier.eligibleTopology(in: before) == trigger
+                else { throw WallpaperDisplayLayoutError.changed }
+            }
             var successful: [WallpaperDisplayAssignment] = []
             var touched = Set<String>()
             defer {
@@ -40,9 +78,11 @@ extension BridgeStore {
                         if let current = screen.wallpaperID, current != previous {
                             history.recordSwitch(from: previous, to: current, on: screen.id)
                             if !beforeWallpapers.contains(current) { newlyActivated.insert(current) }
-                            onUserWallpaperChoice?(current, screen.id)
-                            if !successful.isEmpty { supportPrompt?.recordSuccessfulActivation(wallpaperID: current) }
-                        } else if successful.contains(where: { $0.displayID == screen.id }), let current = screen.wallpaperID {
+                            if !automatic {
+                                onUserWallpaperChoice?(current, screen.id)
+                                if !successful.isEmpty { supportPrompt?.recordSuccessfulActivation(wallpaperID: current) }
+                            }
+                        } else if !automatic, successful.contains(where: { $0.displayID == screen.id }), let current = screen.wallpaperID {
                             onUserWallpaperChoice?(current, screen.id)
                         }
                     }
@@ -51,6 +91,7 @@ extension BridgeStore {
             }
             successful = try await WallpaperDisplayTransfer.execute(request, snapshot: { self.displayTransferSnapshot() },
                 prepare: { ids in
+                    if automatic { return }
                     for id in ids.sorted() {
                         let options = try await self.wallpaperOptionsSnapshotAsync(wallpaperId: id)
                         guard !options.dirty, !self.editorState.hasPendingEdits(wallpaperID: id) else {
@@ -58,11 +99,22 @@ extension BridgeStore {
                         }
                     }
                 }, apply: { id, display in
+                    guard expected.contains(self.wallpaperDisplayTarget(display)) else {
+                        throw WallpaperDisplayLayoutError.changed
+                    }
                     touched.insert(display)
-                    try await self.activateWallpaperAsync(id: id, displayId: display, origin: .layout, recordsHistory: false,
-                                                          releasesHold: request.releasesHold)
+                    try await self.activateWallpaperAsync(id: id, displayId: display, origin: automatic ? .automation : .layout, recordsHistory: false,
+                                                          releasesHold: id == chosenWallpaper)
                 }, clear: { id, display in
-                    try await self.ejectWallpaperFromDisplayAsync(displayId: display, wallpaperId: id)
+                    guard expected.contains(self.wallpaperDisplayTarget(display)) else {
+                        throw WallpaperDisplayLayoutError.changed
+                    }
+                    if automatic {
+                        guard self.shownWallpaperID(on: display) == id else { throw WallpaperDisplayLayoutError.changed }
+                        try await self.assignSavedWallpaperAsync(id: nil, displayId: display, origin: .automation)
+                    } else {
+                        try await self.ejectWallpaperFromDisplayAsync(displayId: display, wallpaperId: id)
+                    }
                 })
         }
     }

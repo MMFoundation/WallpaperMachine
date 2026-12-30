@@ -63,20 +63,20 @@ struct SetupPackService: Sendable {
     /// Builds a sanitized `SetupPackDocument` and returns its encoded UTF-8 JSON bytes and report.
     func buildDocument(from input: SetupPackExportInput) throws -> (document: SetupPackDocument, data: Data, report: SetupPackExportReport) {
         var sanitization = SetupPackSanitizationSummary()
-        var workshopIDs = Set(input.activeWallpaperIDs.compactMap(Self.validatedWorkshopID))
+        var workshopIDs = Set(input.activeWallpaperIDs.compactMap(input.workshopID))
         var slots = PortableDisplaySlotAllocator(
             targets: input.displays,
             maximumTitleLength: limits.maximumTitleLength
         )
 
         let sanitizedPresets = try sanitizeExportPresets(
-            input.presets, sanitization: &sanitization, workshopIDs: &workshopIDs
+            input.presets, verifiedID: input.workshopID, sanitization: &sanitization, workshopIDs: &workshopIDs
         )
         var sanitizedWidgets = sanitizeExportWidgets(
-            input.widgets, slots: &slots, sanitization: &sanitization, workshopIDs: &workshopIDs
+            input.widgets, verifiedID: input.workshopID, slots: &slots, sanitization: &sanitization, workshopIDs: &workshopIDs
         )
         var sanitizedLayouts = sanitizeExportLayouts(
-            input.layouts, slots: &slots, sanitization: &sanitization, workshopIDs: &workshopIDs
+            input.layouts, verifiedID: input.workshopID, slots: &slots, sanitization: &sanitization, workshopIDs: &workshopIDs
         )
         let descriptors = slots.canonicalizePrimaryFirst(
             widgets: &sanitizedWidgets, layouts: &sanitizedLayouts
@@ -116,12 +116,13 @@ struct SetupPackService: Sendable {
 
     private func sanitizeExportPresets(
         _ presets: [WallpaperPropertyPreset],
+        verifiedID: (String) -> String?,
         sanitization: inout SetupPackSanitizationSummary,
         workshopIDs: inout Set<String>
     ) throws -> [WallpaperPresetDocument] {
         var sanitized: [WallpaperPresetDocument] = []
         for preset in presets {
-            guard let validWorkshopID = Self.validatedWorkshopID(preset.wallpaperID) else {
+            guard let validWorkshopID = verifiedID(preset.wallpaperID) else {
                 sanitization.omittedNonWorkshopPresets += 1
                 continue
             }
@@ -147,6 +148,7 @@ struct SetupPackService: Sendable {
 
     private func sanitizeExportWidgets(
         _ widgets: [DesktopWidget],
+        verifiedID: (String) -> String?,
         slots: inout PortableDisplaySlotAllocator,
         sanitization: inout SetupPackSanitizationSummary,
         workshopIDs: inout Set<String>
@@ -166,16 +168,14 @@ struct SetupPackService: Sendable {
                 copy.scope = .everywhere
                 sanitization.downgradedSpaceWidgets += 1
             case .wallpapers(let ids):
-                let portableIDs = ids.compactMap(Self.validatedWorkshopID)
+                let portableIDs = ids.compactMap(verifiedID)
                 if portableIDs.count != ids.count {
                     sanitization.omittedNonWorkshopWidgetScopes += (ids.count - portableIDs.count)
                 }
-                if portableIDs.isEmpty {
-                    copy.scope = .everywhere
-                } else {
-                    copy.scope = .wallpapers(portableIDs)
-                    workshopIDs.formUnion(portableIDs)
-                }
+                // A widget scoped only to local projects should not appear everywhere.
+                guard !portableIDs.isEmpty else { continue }
+                copy.scope = .wallpapers(portableIDs)
+                workshopIDs.formUnion(portableIDs)
             }
             if case .display(let uuid, let name) = copy.placement {
                 let slot = slots.register(sourceKey: uuid, fallbackName: name)
@@ -188,6 +188,7 @@ struct SetupPackService: Sendable {
 
     private func sanitizeExportLayouts(
         _ layouts: [WallpaperDisplayLayout],
+        verifiedID: (String) -> String?,
         slots: inout PortableDisplaySlotAllocator,
         sanitization: inout SetupPackSanitizationSummary,
         workshopIDs: inout Set<String>
@@ -197,7 +198,7 @@ struct SetupPackService: Sendable {
             var portableAssignments: [WallpaperDisplayAssignment] = []
             var seenSlots = Set<String>()
             for assignment in layout.assignments {
-                guard let validWorkshopID = Self.validatedWorkshopID(assignment.wallpaperID) else {
+                guard let validWorkshopID = verifiedID(assignment.wallpaperID) else {
                     sanitization.omittedNonWorkshopAssignments += 1
                     continue
                 }
@@ -297,6 +298,7 @@ struct SetupPackService: Sendable {
     func preview(
         fileAt url: URL,
         installedWallpaperIDs: Set<String>,
+        verifiedWorkshopIDs: Set<String> = [],
         connectedDisplays: [SetupPackTargetDisplay]
     ) throws -> SetupPackPreview {
         let data = try readRegularFile(at: url)
@@ -304,6 +306,7 @@ struct SetupPackService: Sendable {
             data: data,
             fileName: url.lastPathComponent,
             installedWallpaperIDs: installedWallpaperIDs,
+            verifiedWorkshopIDs: verifiedWorkshopIDs,
             connectedDisplays: connectedDisplays
         )
     }
@@ -312,19 +315,21 @@ struct SetupPackService: Sendable {
         data: Data,
         fileName: String,
         installedWallpaperIDs: Set<String>,
+        verifiedWorkshopIDs: Set<String> = [],
         connectedDisplays: [SetupPackTargetDisplay]
     ) throws -> SetupPackPreview {
         let validated = try validatedContents(data: data)
-        let document = validated.document
-        let allWorkshopItems = validated.workshopItems
-        let installed = allWorkshopItems.filter { installedWallpaperIDs.contains($0.id) }
-        let missing = allWorkshopItems.filter { !installedWallpaperIDs.contains($0.id) }
+        let inventory = PortableWorkshopInventory(
+            validated.workshopItems, occupied: installedWallpaperIDs, verified: verifiedWorkshopIDs
+        )
+        let document = validated.document.excludingProjects(Set(inventory.conflicts.map(\.id)))
         let sourceDisplays = validated.displays
         let suggested = Self.suggestDisplayMapping(
             sourceDisplays: sourceDisplays,
             targetDisplays: connectedDisplays
         )
         var notes = validated.importWarnings
+        if !inventory.conflicts.isEmpty { notes.append(PortableWorkshopInventory.conflictNote) }
         if let sanitization = document.sanitization {
             notes.append(contentsOf: Self.sanitizationNotes(for: sanitization, context: .importPreview))
         }
@@ -333,8 +338,9 @@ struct SetupPackService: Sendable {
             document: document,
             byteCount: data.count,
             digest: WallpaperBackupFiles.digest(data),
-            installedWorkshopItems: installed,
-            missingWorkshopItems: missing,
+            installedWorkshopItems: inventory.installed,
+            missingWorkshopItems: inventory.missing,
+            conflictingWorkshopItems: inventory.conflicts,
             sourceDisplays: sourceDisplays,
             suggestedDisplayMapping: suggested,
             notes: notes
@@ -405,20 +411,26 @@ struct SetupPackService: Sendable {
     func prepareImportPlan(
         preview: SetupPackPreview,
         options: SetupPackImportOptions,
-        connectedDisplays: [SetupPackTargetDisplay]
+        connectedDisplays: [SetupPackTargetDisplay],
+        localProjectIDs: Set<String> = []
     ) throws -> SetupPackImportPlan {
         let mapping = PortableDisplayMapping(
             sources: preview.sourceDisplays, targets: connectedDisplays,
             suggested: preview.suggestedDisplayMapping, chosen: options.displayMapping
         )
 
+        // A local import can claim an ID while the review sheet is open.
+        let document = preview.document.excludingProjects(localProjectIDs)
         var notes: [String] = []
-        let presets = options.includePresets ? preview.document.presets.map(\.preset) : []
+        if !preview.conflictingWorkshopItems.isEmpty || document != preview.document {
+            notes.append(PortableWorkshopInventory.conflictNote)
+        }
+        let presets = options.includePresets ? document.presets.map(\.preset) : []
         let widgets = options.includeWidgets
-            ? remapImportWidgets(preview.document.widgets, mapping: mapping, notes: &notes)
+            ? remapImportWidgets(document.widgets, mapping: mapping, notes: &notes)
             : []
         let layouts = options.includeLayouts
-            ? remapImportLayouts(preview.document.layouts, mapping: mapping, notes: &notes)
+            ? remapImportLayouts(document.layouts, mapping: mapping, notes: &notes)
             : []
         let confirmedDownloads = options.queueMissingDownloadsConfirmed
             ? preview.missingWorkshopItems
@@ -485,5 +497,17 @@ struct SetupPackService: Sendable {
             )
         }
         return layouts
+    }
+}
+
+private extension SetupPackDocument {
+    func excludingProjects(_ ids: Set<String>) -> Self {
+        guard !ids.isEmpty else { return self }
+        let conflicts = PortableWallpaperConflicts(ids: ids)
+        var filtered = self
+        filtered.presets.removeAll { ids.contains($0.preset.wallpaperID) }
+        filtered.widgets = widgets.compactMap(conflicts.widget)
+        filtered.layouts = layouts.compactMap(conflicts.layout)
+        return filtered
     }
 }

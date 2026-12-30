@@ -183,6 +183,7 @@ final class InspectorPreviewBridge: LayoutSnapshotBridge {
   /// holds a wallpaper in the middle of being applied.
   @MainActor var holdApply = false
   @MainActor private var heldApplies: [CheckedContinuation<Void, Never>] = []
+  @MainActor var isApplyWaiting: Bool { !heldApplies.isEmpty }
   /// Paths the draft was given, and the properties restored, in order.
   @MainActor var paths: [(wallpaperId: String, propertyId: String, path: String?)] = []
   @MainActor var restored: [String] = []

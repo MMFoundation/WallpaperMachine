@@ -388,6 +388,38 @@ final class PanelDownloadActionsTests: MediaPanelTestCase {
     }
   }
 
+  func testFailedReviewedTransferKeepsItsPolicyThroughRetryAndAccountCorrection() async throws {
+    try await withPanel { panel in
+      try Data("#!/bin/sh\nprintf 'Logging in...failed (Timeout)\\n'\n".utf8)
+        .write(to: panel.executable)
+      try await useFakeSteamCMD(panel)
+      let wanted = item()
+      panel.workshop.username = "localtest"
+      panel.workshop.downloader.itemDetails = { [wanted] id in id == wanted.id ? wanted : nil }
+      let count = try panel.workshop.queueReviewedMissing([wanted], rememberSession: false, bridge: panel.store)
+      XCTAssertEqual(count, 1)
+      try await panel.waitUntil {
+        panel.workshop.downloader.download(for: wanted.id)?.errorMessage != nil
+          && panel.workshop.downloader.download(for: wanted.id)?.isPending == false
+      }
+      let job = try XCTUnwrap(panel.workshop.downloader.download(for: wanted.id))
+      XCTAssertTrue(job.missingOnly)
+      XCTAssertEqual(job.ageFilter?.excluded, ["mature", "questionable"])
+      try await panel.controller.retryDownload(id: job.id)
+      XCTAssertEqual(panel.workshop.downloadRequests.first?.missingOnly, true)
+      XCTAssertEqual(panel.workshop.downloadRequests.first?.rememberSession, false,
+                     "Retry keeps the original opt-out even if the panel default is on")
+      XCTAssertEqual(panel.workshop.downloadRequests.first?.ageFilter, job.ageFilter)
+      try await panel.controller.continueDownload(
+        id: job.id, account: "corrected", remembersSession: false, includeResources: false)
+      let next = try XCTUnwrap(panel.workshop.downloader.download(for: wanted.id))
+      XCTAssertFalse(next === job)
+      XCTAssertTrue(next.missingOnly)
+      XCTAssertEqual(next.ageFilter, job.ageFilter)
+      XCTAssertFalse(panel.workshop.appliesOnArrival(wanted.id))
+    }
+  }
+
   func testAFailedSteamCMDSignInCanRecoverWithQRCodeAndImportTheWallpaper() async throws {
     for signedInBeforeRetry in [false, true] {
       let steam = try FakeSteam(item: 222, files: [
@@ -657,6 +689,191 @@ final class PanelDownloadActionsTests: MediaPanelTestCase {
   }
 
   // MARK: Batch controls
+
+  func testReviewInheritsTheAccountOptOutAcrossQueuedAndWaitingDownloads() async throws {
+    try await withPanel { panel in
+      try await useFakeSteamCMD(panel)
+      let store = panel.workshop
+      store.setConcurrentDownloads(1)
+      let items = [item("5201"), item("5202"), item("5203")]
+      store.downloader.itemDetails = { [items] id in items.first { $0.id == id } }
+      XCTAssertEqual(try store.queueReviewedMissing(items, rememberSession: true, bridge: panel.store), 3)
+      XCTAssertEqual(panel.controller.downloadRequestRow(for: "5201")?.stage, .account)
+      try await panel.controller.continueDownload(
+        id: "5201", account: "localtest", remembersSession: false, includeResources: false)
+      try await panel.waitUntil {
+        store.downloader.download(for: "5201")?.worker.prompt == .password
+          && store.downloader.download(for: "5202")?.isQueued == true
+      }
+      XCTAssertEqual(store.downloader.download(for: "5202")?.rememberSession, false)
+      XCTAssertEqual(store.downloadRequests.map(\.id), ["5203"])
+      XCTAssertEqual(store.downloadRequests.first?.rememberSession, false)
+      let saved = try JSONDecoder().decode([WorkshopDownloadRequest].self,
+        from: Data(contentsOf: panel.root.appendingPathComponent("Downloads/workshop-requests.json")))
+      XCTAssertEqual(saved.map(\.rememberSession), [false])
+      try await panel.controller.cancelDownload(id: "5201")
+      try await panel.waitUntil {
+        store.downloader.download(for: "5202")?.worker.prompt == .password
+          && store.downloader.download(for: "5203")?.isQueued == true
+      }
+      XCTAssertEqual(store.downloader.download(for: "5203")?.rememberSession, false)
+    }
+  }
+
+  func testRejectedAccountDoesNotSpreadToOtherReviewedRequests() async throws {
+    try await withPanel { panel in
+      try await useFakeSteamCMD(panel)
+      let store = panel.workshop
+      let items = [item("5301"), item("5302")]
+      store.downloader.itemDetails = { [items] id in items.first { $0.id == id } }
+      XCTAssertEqual(try store.queueReviewedMissing(items, rememberSession: false, bridge: panel.store), 2)
+      do {
+        try await panel.controller.continueDownload(
+          id: "5301", account: "anonymous", remembersSession: true, includeResources: false)
+        XCTFail("The downloader must refuse anonymous sign-in")
+      } catch is WallpaperActionError {}
+      store.resumeDownloadRequests(bridge: panel.store)
+      let other = try XCTUnwrap(store.downloadRequests.first { $0.id == "5302" })
+      XCTAssertFalse(other.refused)
+      XCTAssertEqual(other.account, "")
+      try await panel.controller.continueDownload(
+        id: "5301", account: "corrected", remembersSession: true, includeResources: false)
+      try await panel.waitUntil { store.downloader.download(for: "5301")?.worker.prompt == .password }
+      let waiting = try XCTUnwrap(store.downloadRequests.first { $0.id == "5302" })
+      XCTAssertEqual(waiting.account, "corrected")
+      XCTAssertFalse(waiting.rememberSession, "An opt-in on one form cannot relax a different request's opt-out")
+    }
+  }
+
+  func testReviewedQRDownloadKeepsSteamCMDOptOutWhenResumedAfterSignOut() async throws {
+    let steam = try FakeSteam(item: 5401, files: [:])
+    steam.answersLogOn = false
+    let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()), timeout: .seconds(60))
+    await session.restore()
+    try await withPanel(nativeSession: session) { panel in
+      let store = panel.workshop
+      let wanted = item("5401")
+      store.downloader.itemDetails = { [wanted] _ in wanted }
+      XCTAssertEqual(try store.queueReviewedMissing([wanted], rememberSession: false, bridge: panel.store), 1)
+      try await panel.waitUntil { steam.connectionsOpened == 1 }
+      let native = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      XCTAssertNil(native.steamCMD)
+      XCTAssertFalse(native.rememberSession)
+      XCTAssertEqual(store.downloader.rememberSessionWhileRunning, true, "QR can still share its connection")
+      try await panel.controller.pauseDownload(id: wanted.id)
+      try await panel.waitUntil { !native.isPending }
+      try session.signOut()
+      try await panel.controller.resumeDownload(id: wanted.id)
+      XCTAssertEqual(panel.controller.downloadRequestRow(for: wanted.id)?.rememberSession, false)
+      try await useFakeSteamCMD(panel)
+      try await panel.waitUntil { store.downloader.download(for: wanted.id)?.worker.prompt == .password }
+      let resumed = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      XCTAssertNotNil(resumed.steamCMD)
+      XCTAssertFalse(resumed.rememberSession)
+      XCTAssertTrue(resumed.missingOnly)
+      XCTAssertEqual(resumed.ageFilter, native.ageFilter)
+    }
+  }
+
+  func testALargeReviewStaysControllableAndRefillsWhenASlotOpens() async throws {
+    try await withPanel { panel in
+      try await useFakeSteamCMD(panel)
+      let controller = panel.controller
+      let store = panel.workshop
+      store.setConcurrentDownloads(1)
+      let items = (5101...5150).map { item(String($0)) }
+      let manager = store.downloader
+      manager.itemDetails = { [items] id in items.first { $0.id == id } }
+      XCTAssertEqual(try store.queueReviewedMissing(items, rememberSession: false, bridge: panel.store), 50)
+      store.username = "localtest"
+      try await panel.waitUntil { manager.download(for: "5101")?.worker.prompt == .password }
+      XCTAssertEqual(manager.downloads.map(\.id), ["5101", "5102"])
+      XCTAssertEqual(store.downloadRequests.count, 48)
+      XCTAssertTrue(store.downloadRequests.allSatisfy { $0.account == "localtest" })
+      XCTAssertEqual(controller.downloadQueue.queuedCount, 49)
+      XCTAssertEqual(controller.downloadQueue.entries(showingCompleted: false).prefix(3).map(\.id),
+                     ["steam:5101", "steam:5102", "request:5103"])
+      try await controller.pauseDownload(id: "5150")
+      XCTAssertTrue(try XCTUnwrap(controller.downloadRequestRow(for: "5150")).isPaused)
+      try await controller.prioritizeDownload(id: "5149")
+      XCTAssertEqual(manager.downloads.filter(\.isQueued).map(\.id), ["5149", "5102"])
+      XCTAssertEqual(controller.downloadQueue.entries(showingCompleted: false).prefix(4).map(\.id),
+                     ["steam:5101", "steam:5149", "steam:5102", "request:5103"])
+      try await controller.cancelDownload(id: "5101")
+      try await panel.waitUntil { manager.download(for: "5149")?.worker.prompt == .password }
+      try await controller.cancelDownload(id: "5149")
+      try await panel.waitUntil {
+        manager.download(for: "5102")?.worker.prompt == .password && manager.download(for: "5103")?.isQueued == true
+      }
+      XCTAssertEqual(controller.downloadQueue.queuedCount, 46)
+      try await controller.pauseAllDownloads()
+      try await panel.waitUntil { !manager.isRunning }
+      XCTAssertEqual(controller.downloadQueue.resumableCount, 48)
+      try await controller.resumeAllDownloads()
+      try await panel.waitUntil { manager.download(for: "5102")?.worker.prompt == .password }
+      XCTAssertEqual(manager.downloads.filter(\.isPending).map(\.id), ["5102", "5103"])
+      XCTAssertEqual(controller.downloadQueue.queuedCount, 47)
+      XCTAssertTrue(store.downloadRequests.allSatisfy { $0.missingOnly == true && $0.ageFilter != nil })
+      panel.dialogs.confirmAnswer = true
+      try await controller.cancelQueuedDownloads()
+      XCTAssertTrue(store.downloadRequests.isEmpty)
+      XCTAssertEqual(manager.downloads.filter(\.isPending).map(\.id), ["5102"])
+    }
+  }
+
+  func testAReviewedRequestTakesOwnershipFromAnOlderFailedLogin() async throws {
+    try await withPanel { panel in
+      try Data("#!/bin/sh\nprintf 'Logging in...failed (Timeout)\\n'\n".utf8).write(to: panel.executable)
+      try await useFakeSteamCMD(panel)
+      let store = panel.workshop
+      let wanted = item("622")
+      store.selectedItem = wanted
+      store.username = "localtest"
+      try await panel.controller.requestDownload(item: wanted, apply: true)
+      let old = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      try await panel.waitUntil { !old.isPending }
+      XCTAssertTrue(try XCTUnwrap(old.steamCMD).canRetryAuthentication)
+      store.username = ""
+      XCTAssertEqual(try store.queueReviewedMissing([wanted], rememberSession: false, bridge: panel.store), 1)
+      store.retryDownload(old, rememberSession: true, bridge: panel.store)
+      XCTAssertNil(store.downloader.download(for: wanted.id))
+      XCTAssertFalse(store.appliesOnArrival(wanted.id))
+      XCTAssertTrue(panel.controller.retryableDownloads.isEmpty)
+      let request = try XCTUnwrap(store.downloadRequests.first)
+      XCTAssertEqual(request.missingOnly, true)
+      XCTAssertEqual(request.ageFilter?.excluded, ["mature", "questionable"])
+      XCTAssertFalse(request.refused)
+      XCTAssertEqual(store.stage(for: request), .account)
+    }
+  }
+
+  func testReviewedRetryKeepsItsRatingsWhileANewDownloadAndApplyHasItsOwnIntent() async throws {
+    try await withPanel { panel in
+      try await useFakeSteamCMD(panel)
+      let store = panel.workshop
+      let wanted = item("623")
+      store.selectedItem = wanted
+      store.username = "localtest"
+      store.downloader.itemDetails = { _ in nil }
+      XCTAssertEqual(try store.queueReviewedMissing([wanted], rememberSession: false, bridge: panel.store), 1)
+      try await panel.waitUntil { store.downloader.download(for: wanted.id)?.isPending == false }
+      let first = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      XCTAssertNotNil(first.errorMessage)
+      try await panel.controller.retryDownload(id: wanted.id)
+      let retry = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      XCTAssertFalse(first === retry)
+      XCTAssertEqual(retry.ageFilter, first.ageFilter)
+      XCTAssertTrue(retry.missingOnly)
+      try await panel.waitUntil { !retry.isPending }
+      XCTAssertNotNil(retry.errorMessage)
+      try await panel.controller.requestDownload(item: wanted, apply: true)
+      let direct = try XCTUnwrap(store.downloader.download(for: wanted.id))
+      XCTAssertFalse(direct === retry)
+      XCTAssertNil(direct.ageFilter)
+      XCTAssertFalse(direct.missingOnly)
+      XCTAssertTrue(store.appliesOnArrival(wanted.id))
+    }
+  }
 
   func testBatchCancelQueuedAsksFirstAndLeavesActiveRunningWhilePauseAndResumeAllActTogether()
     async throws

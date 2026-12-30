@@ -506,9 +506,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             store.willSwitchWallpaper = { [weak self] displays in await self?.beginWallpaperSwitch(displays) }
             store.didSettleWallpaperSwitch = { [weak self] displays in await self?.finishWallpaperSwitch(displays, committed: true) }
             store.didAbandonWallpaperSwitch = { [weak self] displays in await self?.finishWallpaperSwitch(displays, committed: false) }
-            // The panel's pictures of the desktop: the wallpaper's own frame once it has settled.
-            wireDesktopWallpaperFrames(for: store)
-
             let mediaScheduler = FoundationMediaTimerScheduler()
             let mediaSession = DesktopMediaSession(
                 provider: FallbackSystemMediaProvider(
@@ -527,6 +524,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     return stillSpan?.filterForWebHost(all) ?? all
                 })
             webWallpaperHost = webHost
+            wireDesktopWallpaperFrames(for: store)
+            webHost.suspensionPoster = { [weak self] display, wallpaperID in
+                guard self?.store?.isShowingPropertyEdits(onDisplay: String(display)) == false else { return nil }
+                return self?.desktopWallpaperSync?.settledPoster(display: String(display), wallpaperID: wallpaperID)
+            }
             stillSpan.applyWebHost = { [weak webHost] filtered in
                 await webHost?.applyFetched(filtered)
             }
@@ -556,6 +558,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             store.retryHostWallpaper = { [weak webHost] wallpaperID, displayID in
                 webHost?.retry(wallpaperID: wallpaperID, displayID: displayID)
+            }
+            store.onMediaIntegrationChanged = { [weak webHost] id, enabled in
+                webHost?.mediaIntegrationChanged(wallpaperID: id, enabled: enabled)
+            }
+            store.onAudioResponseChanged = { [weak webHost] id, enabled in
+                webHost?.audioResponseChanged(wallpaperID: id, enabled: enabled)
             }
             store.invalidateHostAsset = { [weak webHost] wallpaperID, propertyID in
                 webHost?.invalidateAsset(wallpaperID: wallpaperID, propertyID: propertyID)
@@ -704,6 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // does the library's drive going away, as a Stop.
                 appRuleActions: { [weak self] in
                     appRules.actions.union(conditions.actions).union(self?.libraryDrive?.presentationActions ?? [])
+                        .union(self?.presentationMode?.playbackActions ?? [])
                 },
                 otherAudioActive: { otherAudio.isActive },
                 otherAudioAction: { preferences.otherAudioAction },
@@ -897,6 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                 })
             presentationPolicy = policy
+            store.observePlaybackPolicy(policy, presentationActive: { [weak self] in self?.presentationMode?.isActive == true })
             syncPlaybackMonitors()
             conditions.start()
             let power = PowerSourceMonitor()
@@ -968,15 +978,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let playlists = startPlaylistScheduler(store: store)
             let presentation = PresentationModeController(
-                isPaused: { [weak store] in store?.appSnapshot.playbackState == .paused },
-                setPaused: { [weak self] paused in
-                    try await self?.performAutomation(paused ? .pause : .play)
-                },
-                isMuted: { PlaybackPreferences.shared.wallpapersMuted },
-                setMuted: { PlaybackPreferences.shared.wallpapersMuted = $0 },
                 areDesktopWidgetsHidden: { [weak self] in self?.desktopWidgetsHidden ?? false },
                 setDesktopWidgetsHidden: { [weak self] hidden in self?.setDesktopWidgetsHidden(hidden) })
             presentation.onChange = { [weak self] in
+                self?.presentationPolicy?.evaluate()
+                self?.store?.refreshDisplayPlayback()
                 self?.publishAutomationStatus()
                 self?.rebuildMenu()
             }
@@ -993,7 +999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 },
                 applyLayout: { [weak store] layout in
                     guard let store else { return }
-                    try await store.applyDisplayTransferAsync(.layout(layout.assignments))
+                    try await store.applyAutomaticLayout(layout, from: .shared)
                 })
             displayTopologyAutoApplier = topologyAutoApplier
             favoritesStatusObserver = NotificationCenter.default.addObserver(
@@ -1034,7 +1040,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             AppAutomation.shared.currentStatus = { [weak self] requestedDisplay in
                 guard let self else { throw AutomationError.notReady }
-                return try self.currentAutomationWallpaperStatus(display: requestedDisplay, store: store)
+                return try await self.currentAutomationWallpaperStatus(display: requestedDisplay, store: store)
             }
             AppAutomation.shared.displays = {
                 let titles = DisplayTitleResolver.system.resolved()
@@ -1099,6 +1105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             surface: { [weak self] in self?.previewSurface(on: $0) },
             awaitsFrame: { [weak self] layer in self?.desktopWallpaperSync?.awaitsFrame(from: layer) ?? false },
             settledPoster: settledPoster)
+        webWallpaperHost?.suspensionFrame = { [weak frames, weak store] display, wallpaperID in
+            guard store?.isShowingPropertyEdits(onDisplay: String(display)) == false else { return nil }
+            return frames?.confirmedFrame(display: display, wallpaperID: wallpaperID)
+        }
         store.wallpaperFrame = { display, maxPixelSize in await frames.frame(display: display, maxPixelSize: maxPixelSize) }
         store.wallpaperSettleChange = { [weak self] display in await self?.wallpaperSettling.nextChange(of: display) }
     }
@@ -1186,9 +1196,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             store: playlists,
             collections: WallpaperCollectionStore.shared,
             displays: {
-                store.settingsSnapshot.displays.filter(\.isIndependent).map(\.displayId)
+                store.settingsSnapshot.displays.compactMap { row in
+                    row.isIndependent && store.isAttachedPlaybackTarget(row.displayId, title: row.title)
+                        ? row.displayId : nil
+                }
             },
-            library: { store.librarySnapshot.wallpapers.filter(\.supported).map(\.id) },
+            library: {
+                let held = store.allHeldWallpaperIDs
+                return store.librarySnapshot.wallpapers.compactMap { $0.supported && !held.contains($0.id) ? $0.id : nil }
+            },
             favorites: { PanelPreferences.favorites() },
             current: { store.shownWallpaperID(on: $0) },
             isRunning: { outOfSight($0) == false },
@@ -1205,8 +1221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             activate: { display, choose in
                 var applied: String?
+                let physical = store.physicalDisplayID(display)
                 try await store.commands.run(slot: BridgeStore.activationSlot(displayId: display), origin: .playlist) {
-                    guard let id = choose() else { return }
+                    guard store.physicalDisplayID(display) == physical, let id = choose() else { return }
                     try await store.activateWallpaperAsync(id: id, displayId: display, origin: .playlist)
                     applied = id
                 }
@@ -1232,6 +1249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 try await store.applyDeletionReplacement(id, on: display, origin: .playlist)
             }
         }
+        playlists.canSkipHandler = { [weak scheduler] display in scheduler?.canSkip(display) ?? false }
         playlists.skipHandler = { [weak scheduler] display in
             guard scheduler?.skip(display) == true else { return false }
             WallpaperAutomationStore.shared.manualChoice?(display)
@@ -1414,6 +1432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let sampler = diagnosticsRequested
             ? nil : TelemetrySampler(source: store) { [weak self] in self?.telemetryFrameContext() }
         var inputs = TelemetryService.Inputs()
+        inputs.workshopID = { [weak store] id in store?.workshopOrigins.contains(id) == true ? id : nil }
         inputs.kind = { [weak store] id in store?.librarySnapshot.wallpapers.first { $0.id == id }?.kind }
         inputs.energy = { [weak store] in store?.wallpaperEnergyRatings?.entries ?? [:] }
         inputs.loadJournal = ClientPaths.supportURL.appendingPathComponent(DiagnosticsBundle.loadJournalFileName)
@@ -1483,23 +1502,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ResolvedDisplayTitles.liveDisplayID(row.displayId, title: row.title)
                 .flatMap { connected.contains($0) ? (row.displayId, $0) : nil }
         }, uniquingKeysWith: { first, _ in first })
-        let library = store.librarySnapshot.wallpapers
-        return WallpaperEnergyContext.resolve(
-            assignments: store.monitorInformationSnapshot.rows.map {
-                (display: $0.displayId, wallpaper: $0.wallpaperId)
-            },
+        return WallpaperEnergyContext.active(
+            assignments: store.monitorInformationSnapshot.rows,
             suspendedDisplays: policy.suspendedDisplayIDs,
             nativeVideoDisplays: nativeVideoHost?.activeDisplayIDs ?? [],
-            frameRateCap: settings.effectiveFrameRateCap, renderScale: settings.renderScale,
-            scene: WallpaperEnergySceneSettings(
-                resolution: settings.sceneResolution, quality: settings.sceneQuality,
-                metalFXUpscaling: settings.metalfxUpscalingEnabled),
-            // A wallpaper of unknown kind keeps the scene settings: rating it apart costs a
-            // new measurement, rating it together could mix two costs.
-            isScene: { id in
-                let kind = library.first { $0.id == id }?.kind
-                return kind != .video && kind != .webpage
-            },
+            settings: settings, web: webWallpaperHost,
             resolveDisplay: { liveDisplays[$0] })
     }
 
@@ -1765,7 +1772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         libraryDrive?.stop()
         linkedFolders.stop()
         globalHotKeys?.stop()
-        presentationMode?.restoreMuteForTermination()
+        presentationMode?.prepareForTermination()
         presentationMode = nil
         displayTopologyAutoApplier = nil
         automationStatusWriter = nil
@@ -2279,8 +2286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func checkWorkshopUpdatesIfDue() {
         guard let store, !shutdownInProgress, !shutdownComplete, playbackSnapshotCurrent else { return }
         if workshopStore.updates.checksAutomatically { workshopStore.follows.refresh(ifDue: true) }
+        guard !store.workshopOrigins.isRefreshing else { return }
         workshopStore.updates.checkIfDue(
-            installed: store.librarySnapshot.wallpapers.map(\.id), library: ClientPaths.libraryURL)
+            installed: store.librarySnapshot.wallpapers.map(\.id).filter { store.workshopOrigins.contains($0) },
+            library: ClientPaths.libraryURL)
     }
 
     private func startUpdateActivity() {
@@ -2520,21 +2529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Applies pending edits (if any) and activates the previewed wallpaper on its target display.
     private func applyPreviewSelection(_ selection: WallpaperPreviewSession.Selection) async throws {
         guard let store, !shutdownInProgress, !shutdownComplete else { throw AutomationError.notReady }
-        let id = selection.wallpaperID
-        let displayID = selection.displayID
-        try await store.commands.run {
-            let options = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
-            let drafts = store.editorState.propertyTextDrafts.filter { $0.key.wallpaperID == id }
-            guard drafts.values.allSatisfy({ $0.count <= PanelValueRules.maximumTextLength }) else {
-                throw InvalidControlValue()
-            }
-            if options.dirty || store.editorState.hasPendingEdits(wallpaperID: id) {
-                try await store.applyWallpaperOptionsAsync(wallpaperId: id, userInitiated: true)
-            }
-            if !store.isWallpaperActive(id: id, displayId: displayID) {
-                try await store.activateWallpaperAsync(id: id, displayId: displayID, origin: .user)
-            }
-        }
+        try await store.applyPreviewSelection(selection)
     }
 
     func canActivateNextWallpaper(store: BridgeStore, displayId: String) -> Bool {
@@ -2569,13 +2564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .play, .pause, .togglePlayback:
             do {
                 try await store.commands.run {
-                    let paused = store.appSnapshot.playbackState == .paused
-                    let play = command == .play || (command == .togglePlayback && paused)
-                    if play, paused {
-                        try await store.playAllAsync()
-                    } else if !play, !paused {
-                        try await store.pauseAllAsync()
-                    }
+                    try await AppAutomation.performPlayback(command, store: store)
                 }
             } catch {
                 // What playback is in is not known until the next snapshot.
@@ -2593,12 +2582,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             AppLog.info("all wallpapers \(muted ? "muted" : "unmuted")")
         case .previous(let display):
             let displayId = try automationDisplay(display, store: store)
+            let physical = store.physicalDisplayID(displayId)
             try await store.commands.run(slot: BridgeStore.activationSlot(displayId: displayId)) {
                 _ = try self.automationDisplay(displayId, store: store)
+                try store.validateActivationTarget(displayId, expectedPhysicalID: physical)
                 try await store.activatePreviousWallpaperAsync(displayId: displayId)
             }
         case .next(let display):
             let displayId = try automationDisplay(display, store: store)
+            let physical = store.physicalDisplayID(displayId)
             // The playlist's own next, with a fresh interval after it; a switch it is already
             // making counts as the answer rather than falling back to the library order.
             if PlaylistStore.shared.playlist(for: displayId).mode == .rotate {
@@ -2611,7 +2603,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // "Next" is measured from whatever the display shows when this one gets its turn.
             try await store.commands.run(slot: BridgeStore.activationSlot(displayId: displayId)) {
                 _ = try self.automationDisplay(displayId, store: store)
-                guard let id = store.nextWallpaperID(displayId: displayId) else { return }
+                try store.validateActivationTarget(displayId, expectedPhysicalID: physical)
+                guard let id = store.nextWallpaperID(displayId: displayId) else {
+                    throw AutomationError(message: String(localized: "There is no other wallpaper to change to."))
+                }
                 try await store.activateWallpaperAsync(id: id, displayId: displayId, origin: .user)
             }
         case .random(let display, let pool, let collectionQuery):
@@ -2633,11 +2628,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 collectionWallpaperIDs: resolvedCollection?.wallpaperIDs)
         case .apply(let id, let display):
             let displayId = try automationDisplay(display, store: store)
+            let physical = store.physicalDisplayID(displayId)
             guard store.librarySnapshot.wallpapers.contains(where: { $0.id == id }) else {
                 throw AutomationError(message: String(localized: "No installed wallpaper has the id “\(id)”."))
             }
             try await store.commands.run(slot: BridgeStore.activationSlot(displayId: displayId), subject: id) {
                 _ = try self.automationDisplay(displayId, store: store)
+                try store.validateActivationTarget(displayId, expectedPhysicalID: physical)
                 try await store.activateWallpaperAsync(id: id, displayId: displayId, origin: .user)
             }
         case .applyEverywhere(let id):
@@ -2651,8 +2648,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try await store.removeShownWallpaperAsync(displayId: try automationDisplay(display, store: store))
         case .applyPlaylist(let id, let display):
             let displayID = try automationDisplay(display, store: store)
+            let physical = store.physicalDisplayID(displayID)
             try await store.commands.run(slot: BridgeStore.activationSlot(displayId: displayID)) {
                 _ = try self.automationDisplay(displayID, store: store)
+                try store.validateActivationTarget(displayID, expectedPhysicalID: physical)
                 try WallpaperAutomationController.applyPlaylist(id, to: displayID, playlists: .shared, collections: .shared)
                 WallpaperAutomationStore.shared.manualChoice?(displayID)
             }
@@ -2691,13 +2690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 throw AutomationError(message: String(localized: "Volume must be between 0% and 100%."))
             }
             let resolvedDisplay = try automationDisplay(displayID, store: store)
-            try await store.commands.run(slot: BridgeStore.activationSlot(displayId: resolvedDisplay)) {
-                _ = try self.automationDisplay(resolvedDisplay, store: store)
-                guard let wallpaperID = store.shownWallpaperID(on: resolvedDisplay) else {
-                    throw AutomationError(message: String(localized: "This display does not have a wallpaper right now."))
-                }
-                try await store.setDisplayVolumeAsync(wallpaperId: wallpaperID, displayId: resolvedDisplay, volume: volume)
-            }
+            try await store.setAutomationVolume(volume, displayID: resolvedDisplay)
         case .toggleDesktopWidgets:
             setDesktopWidgetsHidden(!desktopWidgetsHidden)
             publishAutomationStatus()
@@ -2783,7 +2776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func currentAutomationWallpaperStatus(
         display requested: String?,
         store: BridgeStore
-    ) throws -> AppAutomation.CurrentWallpaperStatus {
+    ) async throws -> AppAutomation.CurrentWallpaperStatus {
         let available = Self.availableAutomationDisplays(store: store)
         let resolvedID: String
         if let requested {
@@ -2795,11 +2788,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             resolvedID = try automationDisplay(nil, store: store)
         }
+        let muted = try await AppAutomation.isMuted(on: resolvedID, store: store) {
+            PlaybackPreferences.shared.wallpapersMuted || self.presentationPolicy?.isAudioSuppressed == true
+        }
+        guard !shutdownInProgress, !shutdownComplete else { throw AutomationError.notReady }
         let titles = DisplayTitleResolver.system.resolved()
         let displayRow = available.first { $0.displayId == resolvedID }
         let displayTitle = displayRow.map { titles.title($0.title, displayId: $0.displayId) } ?? resolvedID
         let wallpaperID = store.shownWallpaperID(on: resolvedID)
         let entry = wallpaperID.flatMap { id in store.librarySnapshot.wallpapers.first { $0.id == id } }
+        let playback = store.displayPlayback(for: resolvedID)
         let favorites = PanelPreferences.favorites()
         return AppAutomation.CurrentWallpaperStatus(
             displayID: resolvedID,
@@ -2808,9 +2806,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             wallpaperTitle: entry?.title ?? wallpaperID,
             wallpaperKind: entry.map { AppAutomation.WallpaperKind($0.kind) },
             isFavorite: wallpaperID.map(favorites.contains) ?? false,
-            isPlaying: store.appSnapshot.playbackState == .playing,
-            isMuted: PlaybackPreferences.shared.wallpapersMuted,
-            isPresentationMode: presentationMode?.isActive ?? false)
+            isPlaying: playback.isPlaying,
+            isMuted: muted,
+            isPresentationMode: presentationMode?.isActive ?? false,
+            playbackStatus: playback.status)
     }
 
     /// Event-driven update of `status.json`; unchanged snapshots do not touch disk.
@@ -3093,7 +3092,7 @@ extension AppDelegate {
                   ResolvedDisplayTitles.liveDisplayID($0.displayId, title: $0.title) == display
               }), row.isIndependent, !WallpaperAutomationStore.shared.configuration(for: row.displayId).usesSpaces,
               let current = store.shownWallpaperID(on: row.displayId), !current.isEmpty, current != wallpaper,
-              !store.heldWallpaperIDs.contains(wallpaper), !desktopWallpaperIsLoaded(display: display, wallpaper: wallpaper),
+              !store.allHeldWallpaperIDs.contains(wallpaper), !desktopWallpaperIsLoaded(display: display, wallpaper: wallpaper),
               nativeVideoHost?.preparations.nextClips[display] == nil else { return false }
         return !Self.wallpaperWindows(on: display, excluding: keptWallpaperWindows()).isEmpty
     }

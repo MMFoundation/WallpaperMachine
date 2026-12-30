@@ -30,7 +30,7 @@ extension PanelController {
       letterbox: context?.kind == .video ? letterboxContext() : nil,
       letterboxStaged: letterboxStaged,
       selectedWallpaperID: store.appSnapshot.selectedWallpaperId,
-      workshopSelectedID: selected,
+      workshopSelectedID: selected.flatMap { store.workshopOrigins.contains($0) ? $0 : nil },
       libraryRefreshRevision: store.libraryRefreshRevision)
   }
 
@@ -105,6 +105,7 @@ extension PanelController {
     _ = store.wallpaperOptionsSnapshot
     _ = store.settingsSnapshot
     _ = store.libraryRefreshRevision
+    _ = store.workshopOrigins.revision
     _ = revisions.navigation
     _ = propertyAssets
     _ = letterboxStaged

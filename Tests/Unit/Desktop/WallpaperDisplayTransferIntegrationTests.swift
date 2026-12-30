@@ -21,6 +21,50 @@ final class WallpaperDisplayTransferIntegrationTests: XCTestCase {
         try FileManager.default.removeItem(at: root)
     }
 
+    func testFailedLibraryRescanRevokesFormerWorkshopOrigin() async throws {
+        store.workshopOrigins.setVerifiedForTesting(["123456"])
+        XCTAssertTrue(store.workshopOrigins.contains("123456"))
+        bridge.libraryRefreshFailure = CocoaError(.fileReadNoPermission)
+        do {
+            try await store.refreshLibraryAsync()
+            XCTFail("the scan was meant to fail")
+        } catch {}
+        XCTAssertFalse(store.workshopOrigins.contains("123456"))
+    }
+
+    func testLateLibraryResponseCannotReplaceANewerFailureOrItsRecovery() async throws {
+        for fail in [true, false] {
+            let gate = AsyncGate()
+            defer { gate.open() }
+            let revision = store.libraryRefreshRevision
+            bridge.assignments["primary"] = "a"
+            bridge.beforeLibraryReply = { await gate.wait() }
+            let older = Task { try await store.refreshLibraryAsync() }
+            await gate.waitUntilWaiting()
+            bridge.beforeLibraryReply = nil
+            bridge.assignments["primary"] = "c"
+            if fail {
+                bridge.libraryRefreshFailure = CocoaError(.fileReadNoPermission)
+                do { try await store.refreshLibraryAsync(); XCTFail("Expected the newer scan to fail") }
+                catch is CocoaError {}
+                bridge.libraryRefreshFailure = nil
+            } else {
+                try await store.refreshLibraryAsync()
+            }
+            gate.open()
+            if fail {
+                do { try await older.value; XCTFail("The failed scan cannot authorize a previous result") }
+                catch is WallpaperActionError {}
+                guard case .failed = store.libraryLoadState else { return XCTFail("Failure was overwritten") }
+                XCTAssertEqual(store.libraryRefreshRevision, revision)
+            } else {
+                try await older.value
+                XCTAssertEqual(store.shownWallpaperID(on: "primary"), "c")
+                XCTAssertEqual(store.libraryRefreshRevision, revision + 1)
+            }
+        }
+    }
+
     func testSuccessfulSwapRecordsOneHistoryEntryAndManualChoicePerDisplay() async throws {
         var chosen: [String] = []
         store.onUserWallpaperChoice = { id, display in chosen.append("\(display)=\(id)") }
@@ -117,6 +161,24 @@ final class WallpaperDisplayTransferIntegrationTests: XCTestCase {
         XCTAssertTrue(store.history.entries.isEmpty)
         XCTAssertEqual(chosen, 0)
         XCTAssertFalse(store.commands.isBusy)
+    }
+
+    func testFailedApplyEverywhereRestoresTheOriginalAssignmentWithoutRetryingAHeldWallpaper() async throws {
+        bridge.held = ["a"]
+        try await store.refreshAllAsync()
+        bridge.failOnce = "secondary=c"
+        bridge.failAfterMutation = true
+        do {
+            try await store.activateWallpaperEverywhereAsync(id: "c")
+            XCTFail("accepted a failed apply")
+        } catch {
+            guard case WallpaperDisplayLayoutError.restored = error else { return XCTFail("unexpected \(error)") }
+        }
+        XCTAssertEqual(bridge.assignments, ["primary": "a", "secondary": "b"])
+        XCTAssertEqual(bridge.applyRequests, [true, true, false, false], "only c was an explicit choice")
+        XCTAssertEqual(store.heldWallpaperIDs, ["a"])
+        XCTAssertEqual(store.allHeldWallpaperIDs, ["a"])
+        XCTAssertTrue(store.history.entries.isEmpty)
     }
 
     func testPendingEditsBlockApplyingEverywhereBeforeAnyWrite() async {
@@ -302,7 +364,190 @@ final class WallpaperDisplayTransferIntegrationTests: XCTestCase {
         XCTAssertEqual(removed, ["primary=c"])
     }
 
+    func testRemoveFromDisplayCannotCrossAPrimaryHandoverWhileQueuedOrRefreshing() async throws {
+        var removals: [String] = []
+        store.onUserWallpaperRemoved = { _, display in removals.append(display) }
+        for refresh in [false, true] {
+            bridge.physicalIDs = ["primary": 1, "secondary": 2]
+            try await store.refreshAllAsync()
+            let gate = AsyncGate()
+            defer { gate.open() }
+            bridge.beforeDisplayRefresh = { await gate.wait() }
+            let blocker = Task { @MainActor in
+                if refresh { try await store.refreshDisplaysAsync() }
+                else { await store.commands.run { await gate.wait() } }
+            }
+            await gate.waitUntilWaiting()
+            let requested = expectation(description: "Remove requested")
+            let removal = Task {
+                requested.fulfill()
+                try await store.removeShownWallpaperAsync(displayId: "primary")
+            }
+            await fulfillment(of: [requested], timeout: 2)
+            bridge.physicalIDs["primary"] = 3
+            if !refresh { try await store.refreshAllAsync() }
+            gate.open()
+            try await blocker.value
+            do { try await removal.value; XCTFail("Removed from a replacement screen") }
+            catch WallpaperDisplayLayoutError.changed {}
+            XCTAssertTrue(bridge.ejections.isEmpty)
+            XCTAssertTrue(removals.isEmpty)
+        }
+    }
+
     // MARK: Random Wallpaper
+
+    func testRandomStillExcludesAnUnassignedCrashHoldAcrossPools() async throws {
+        bridge.held = ["a"]
+        try await store.refreshAllAsync()
+        XCTAssertEqual(store.heldWallpaperIDs, ["a"])
+        try await store.activateWallpaperAsync(id: "b", displayId: "primary", origin: .user)
+        XCTAssertEqual(store.heldWallpaperIDs, [], "the warning left with its last assignment")
+        XCTAssertEqual(store.allHeldWallpaperIDs, ["a"])
+        let playlists = PlaylistStore(defaults: try TemporaryDefaults.make(for: self).defaults)
+        let before = store.history.entries
+        let attempts = bridge.applications.count
+        bridge.unsupported = ["c"]
+        try await store.refreshAllAsync()
+        for (pool, collection) in [(AutomationCommand.RandomPool.all, nil as String?), (.favorites, nil), (.all, "test")] {
+            do {
+                try await store.activateRandomWallpaperAsync(
+                    displayId: "primary", pool: pool, favorites: ["a", "b"], playlists: playlists,
+                    collectionID: collection, collectionWallpaperIDs: collection == nil ? nil : ["a", "b"])
+                XCTFail("picked a blocked wallpaper from \(pool)")
+            } catch is WallpaperActionError {}
+        }
+        XCTAssertEqual(bridge.applications.count, attempts)
+        XCTAssertEqual(store.history.entries, before)
+        XCTAssertTrue(playlists.randomRounds.isEmpty)
+        XCTAssertEqual(bridge.held, ["a"])
+        bridge.unsupported = []
+        try await store.refreshAllAsync()
+        try await randomWallpaper(playlists: playlists)
+        XCTAssertEqual(bridge.assignments["primary"], "c")
+        try await store.activateWallpaperAsync(id: "a", displayId: "primary", origin: .user)
+        XCTAssertTrue(store.allHeldWallpaperIDs.isEmpty, "the user can still choose it explicitly")
+    }
+
+    func testAutomaticChangesPreserveTheInspectedItemAndBothWallpapersDrafts() async throws {
+        bridge.dirtyWallpapers = ["a", "c"]
+        bridge.draftProperties = ["a": PanelPropertyContext.properties]
+        try await store.refreshAllAsync()
+        let scale = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "primary")
+        let text = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "note")
+        let destination = WallpaperEditorState.FieldKey(wallpaperID: "c", fieldID: "secondary")
+        store.editorState.setPropertyText("unsent", key: text)
+        store.editorState.setScalingText("1.25", key: scale, locale: Locale(identifier: "en_US"))
+        store.editorState.setScalingText("unfinished", key: destination)
+        var manual = 0
+        store.onUserWallpaperChoice = { _, _ in manual += 1 }
+        for (id, origin) in [("c", ActivationOrigin.playlist), ("a", .automation), ("a", .playlist)] {
+            try await store.activateWallpaperAsync(id: id, displayId: "primary", origin: origin)
+            XCTAssertEqual(store.shownWallpaperID(on: "primary"), id)
+            XCTAssertEqual(store.shownWallpaperID(on: "secondary"), "b")
+            XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "a")
+            XCTAssertEqual(store.wallpaperOptionsSnapshot?.wallpaperId, "a")
+            XCTAssertEqual(store.wallpaperOptionsSnapshot?.dirty, true)
+            XCTAssertEqual(store.editorState.scalingDrafts[scale]?.value, 1.25)
+            XCTAssertEqual(store.editorState.scalingDrafts[destination]?.text, "unfinished")
+            XCTAssertEqual(store.editorState.propertyTextDrafts[text], "unsent")
+        }
+        XCTAssertEqual(bridge.savedAssignments.compactMap(\.wallpaper), ["c", "a"])
+        XCTAssertEqual(manual, 0)
+        try await store.assignSavedWallpaperAsync(id: nil, displayId: "primary", origin: .automation)
+        XCTAssertNil(store.shownWallpaperID(on: "primary"))
+        XCTAssertEqual(store.editorState.propertyTextDrafts[text], "unsent")
+        XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "a")
+    }
+
+    func testAutomaticAssignmentRefusesAnUnassignedCrashHoldWithoutClearingAnotherScreen() async throws {
+        bridge.held = ["c"]
+        try await store.refreshAllAsync()
+        XCTAssertTrue(store.heldWallpaperIDs.isEmpty)
+        do {
+            try await store.activateWallpaperAsync(id: "c", displayId: "primary", origin: .automation)
+            XCTFail("a blocked project must not displace an active wallpaper")
+        } catch is WallpaperActionError {}
+        XCTAssertTrue(bridge.savedAssignments.isEmpty)
+        XCTAssertEqual(bridge.assignments, ["primary": "a", "secondary": "b"])
+    }
+
+    func testReloadCannotDiscardTheLastHeldAssignmentAndItsWarning() async throws {
+        bridge.held = ["a"]
+        try await store.refreshAllAsync()
+        try await store.reloadWallpaperAsync(id: "a")
+        XCTAssertEqual(store.heldWallpaperIDs, ["a"])
+        XCTAssertEqual(store.shownWallpaperID(on: "primary"), "a")
+        XCTAssertTrue(bridge.savedAssignments.isEmpty)
+        XCTAssertTrue(bridge.events.isEmpty)
+    }
+
+    func testManualTransferHoldsEachDisplayAgainstAnAutomaticChange() async throws {
+        let first = BridgeStore.activationSlot(displayId: "primary")
+        let second = BridgeStore.activationSlot(displayId: "secondary")
+        let queue = store.commands
+        let revisions = [first, second].map { queue.userRevision(for: $0) }
+        var outcomes: [UserCommandQueue.Outcome] = []
+        bridge.beforeApply = {
+            self.bridge.beforeApply = nil
+            for slot in [first, second] {
+                guard queue.holdsUserChoice(in: slot) else { return XCTFail("the swap did not reserve \(slot)") }
+                let outcome = await queue.runReporting(slot: slot, origin: .playlist) {
+                    XCTFail("a rotation cannot supersede a manual swap")
+                }
+                outcomes.append(outcome)
+            }
+        }
+        try await store.applyDisplayTransferAsync(.swap("primary", "secondary"))
+        XCTAssertEqual(outcomes, [.yieldedToUser, .yieldedToUser])
+        XCTAssertEqual([first, second].map { queue.userRevision(for: $0) }, revisions.map { $0 + 1 })
+        XCTAssertEqual(bridge.assignments, ["primary": "b", "secondary": "a"])
+    }
+
+    func testAutomaticLayoutAndFailureNeverSelectOrCommitInspectedWallpaper() async throws {
+        bridge.dirtyWallpapers = ["a", "b", "c"]
+        try await store.refreshAllAsync()
+        var choices = 0
+        store.onUserWallpaperChoice = { _, _ in choices += 1 }
+        let assignment = WallpaperDisplayTransfer.Request.layout([
+            .init(displayID: "primary", displayTitle: "One", wallpaperID: "c"),
+            .init(displayID: "secondary", displayTitle: "Two", wallpaperID: "a")
+        ])
+        bridge.failOnce = "secondary=a"
+        do {
+            try await store.applyDisplayTransferAsync(assignment, automatic: true)
+            XCTFail("a refused second display was ignored")
+        } catch {}
+        XCTAssertEqual(bridge.assignments, ["primary": "a", "secondary": "b"])
+        XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "a")
+        XCTAssertEqual(store.wallpaperOptionsSnapshot?.dirty, true)
+        XCTAssertFalse(store.activationNeedsRefresh)
+        try await store.applyDisplayTransferAsync(assignment, automatic: true)
+        XCTAssertEqual(bridge.assignments, ["primary": "c", "secondary": "a"])
+        XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "a")
+        XCTAssertEqual(store.wallpaperOptionsSnapshot?.dirty, true)
+        XCTAssertEqual(choices, 0)
+    }
+
+    func testDisconnectedTargetAndLateSelectionCannotBeOverwrittenByAnAutomaticSwitch() async throws {
+        bridge.dirtyWallpapers = ["a"]
+        try await store.refreshAllAsync()
+        bridge.beforeApply = { [weak self] in
+            guard let self else { return }
+            self.bridge.eligible.remove("primary")
+            _ = try? await self.bridge.selectWallpaper(id: "b")
+        }
+        do {
+            try await store.activateWallpaperAsync(id: "c", displayId: "primary", origin: .playlist)
+            XCTFail("the target left")
+        } catch {}
+        XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "b")
+        XCTAssertEqual(store.wallpaperOptionsSnapshot?.wallpaperId, "b")
+        XCTAssertEqual(store.shownWallpaperID(on: "primary"), "a")
+        XCTAssertEqual(bridge.dirtyWallpapers, ["a"])
+        XCTAssertFalse(store.activationNeedsRefresh)
+        XCTAssertNil(store.activatingWallpaperID)
+    }
 
     private func randomWallpaper(
         on display: String = "primary", from pool: AutomationCommand.RandomPool = .all, favorites: Set<String> = [],
@@ -465,6 +710,192 @@ final class WallpaperDisplayTransferIntegrationTests: XCTestCase {
     }
 
     // MARK: Display-topology auto-apply
+
+    func testDisablingOrReplacingTheAutomaticLayoutWhileQueuedPreventsAllWrites() async throws {
+        let layouts = WallpaperDisplayLayoutStore(defaults: try TemporaryDefaults.make(for: self).defaults)
+        let target = [WallpaperDisplayAssignment(displayID: "primary", displayTitle: "Laptop", wallpaperID: "c")]
+        bridge.eligible = ["primary"]
+        try await store.refreshAllAsync()
+        let original = try layouts.save(name: "Original", assignments: target, autoApplyOnConnect: true)
+        for replace in [false, true] {
+            try layouts.setAutoApplyOnConnect(true, for: original.id)
+            let gate = AsyncGate()
+            defer { gate.open() }
+            let busy = Task { await store.commands.run { await gate.wait() } }
+            await gate.waitUntilWaiting()
+            let attempt = Task { try await store.applyAutomaticLayout(original, from: layouts) }
+            while store.commands.waiting.isEmpty { await Task.yield() }
+            if replace {
+                _ = try layouts.save(name: "Replacement", assignments: target, autoApplyOnConnect: true)
+            } else {
+                try layouts.setAutoApplyOnConnect(false, for: original.id)
+            }
+            gate.open()
+            _ = await busy.value
+            do {
+                try await attempt.value
+                XCTFail("The old automatic layout was no longer chosen")
+            } catch is CancellationError {}
+            XCTAssertTrue(bridge.events.isEmpty)
+        }
+        try layouts.setAutoApplyOnConnect(true, for: original.id)
+        try layouts.rename(original.id, name: "Renamed")
+        try await store.applyAutomaticLayout(original, from: layouts)
+        XCTAssertEqual(bridge.assignments["primary"], "c")
+    }
+
+    func testAQueuedCopyOrApplyEverywhereCannotFollowAReassignedPrimary() async throws {
+        let requests: [WallpaperDisplayTransfer.Request] = [
+            .copy(from: "primary", to: "secondary"), .swap("secondary", "primary"),
+            .everywhere(wallpaperID: "c"),
+        ]
+        for request in requests {
+            bridge.physicalIDs = ["primary": 1, "secondary": 2]
+            try await store.refreshAllAsync()
+            let gate = AsyncGate()
+            defer { gate.open() }
+            let busy = Task { await store.commands.run { await gate.wait() } }
+            await gate.waitUntilWaiting()
+            let transfer = Task { try await store.applyDisplayTransferAsync(request) }
+            while store.commands.waiting.isEmpty { await Task.yield() }
+            bridge.physicalIDs["primary"] = 9
+            try await store.refreshAllAsync()
+            gate.open()
+            _ = await busy.value
+            do {
+                try await transfer.value
+                XCTFail("A different physical source or destination needs a new choice")
+            } catch WallpaperDisplayLayoutError.changed {}
+            XCTAssertTrue(bridge.events.isEmpty)
+        }
+    }
+
+    func testReconnectingABlankDisplayWhileQueuedCancelsOnlyAutomaticLayoutApplication() async throws {
+        bridge.eligible = ["primary"]
+        bridge.assignments["secondary"] = nil
+        try await store.refreshAllAsync()
+        let request = WallpaperDisplayTransfer.Request.layout([
+            .init(displayID: "primary", displayTitle: "Laptop", wallpaperID: "c")
+        ])
+        let gate = QueueGate()
+        defer { gate.open() }
+        let busy = Task { @MainActor in await store.commands.run { await gate.wait() } }
+        while !store.commands.isBusy { await Task.yield() }
+        let automatic = Task { try await store.applyDisplayTransferAsync(request, automatic: true) }
+        while store.commands.waiting.isEmpty { await Task.yield() }
+        bridge.eligible.insert("secondary")
+        try await store.refreshAllAsync()
+        gate.open()
+        _ = await busy.value
+        do {
+            try await automatic.value
+            XCTFail("an automatic layout needs the exact independent display set at execution")
+        } catch WallpaperDisplayLayoutError.changed {}
+        XCTAssertTrue(bridge.savedAssignments.isEmpty)
+        XCTAssertEqual(bridge.assignments, ["primary": "a"])
+        try await store.applyDisplayTransferAsync(request)
+        XCTAssertEqual(bridge.assignments, ["primary": "c"], "manual partial layouts still leave blank displays alone")
+    }
+
+    func testBlankIndependentDisplayCountsInConnectedSetButNeverBecomesAnAssignment() async throws {
+        let defaults = try TemporaryDefaults.make(for: self).defaults
+        let layouts = WallpaperDisplayLayoutStore(defaults: defaults)
+        bridge.assignments["secondary"] = nil
+        try await store.refreshAllAsync()
+        let saved = try layouts.save(name: "Solo", assignments: WallpaperDisplayTransfer.capture(store.displayTransferSnapshot()),
+                                     autoApplyOnConnect: true)
+        XCTAssertEqual(saved.normalizedDisplayTopology(), ["primary"])
+        let restored = WallpaperDisplayLayoutStore(defaults: defaults)
+        let applier = DisplayTopologyLayoutAutoApplier(
+            snapshot: { self.store.displayTransferSnapshot() },
+            matchingLayout: { restored.autoApplyLayout(for: $0) },
+            applyLayout: { try await self.store.applyDisplayTransferAsync(.layout($0.assignments), automatic: true) })
+        applier.seedTopology()
+        bridge.assignments["primary"] = "b"
+        try await store.refreshAllAsync()
+        let noChange = await applier.handleTopologySettled()
+        XCTAssertNil(noChange)
+        XCTAssertEqual(bridge.assignments, ["primary": "b"])
+        bridge.eligible = ["primary"]
+        try await store.refreshAllAsync()
+        let applied = await applier.handleTopologySettled()
+        XCTAssertEqual(applied, saved.id)
+        XCTAssertEqual(bridge.assignments, ["primary": "a"])
+        bridge.eligible = ["primary", "secondary"]
+        bridge.assignments["primary"] = "b"
+        try await store.refreshAllAsync()
+        let reconnected = await applier.handleTopologySettled()
+        XCTAssertNil(reconnected)
+        XCTAssertEqual(bridge.assignments, ["primary": "b"], "a blank display still counts for exact matching")
+    }
+
+    func testFocusRestoresAnEmptyDisplayThroughSavedAssignmentsAndPreservesTheEditor() async throws {
+        try await exerciseFocusRestore(baseline: nil)
+    }
+
+    func testMissingOriginalWallpaperKeepsTheFocusJournalUntilAnExplicitRetryAfterReinstall() async throws {
+        try await exerciseFocusRestore(baseline: "b")
+    }
+
+    private func exerciseFocusRestore(baseline: String?) async throws {
+        let defaults = try TemporaryDefaults.make(for: self).defaults
+        let playlists = PlaylistStore(defaults: defaults)
+        let collections = WallpaperCollectionStore(defaults: defaults)
+        let automations = WallpaperAutomationStore(defaults: defaults)
+        let focus = FocusFilterState(defaults: defaults)
+        bridge.playbackState = .playing
+        bridge.assignments["secondary"] = baseline
+        bridge.dirtyWallpapers = ["a", "c"]
+        try await store.refreshAllAsync()
+        let scale = WallpaperEditorState.FieldKey(wallpaperID: "a", fieldID: "primary")
+        store.editorState.setScalingText("1.25", key: scale, locale: Locale(identifier: "en_US"))
+
+        let scheduler = PlaylistScheduler(
+            store: playlists, collections: collections, displays: { ["secondary"] }, library: { ["a", "b", "c"] },
+            favorites: { [] }, current: { self.store.shownWallpaperID(on: $0) }, isRunning: { _ in true },
+            activate: { _, _ in XCTFail("the display does not rotate"); return nil },
+            metadata: WallpaperMetadataStore(defaults: defaults), libraryURL: root.appendingPathComponent("Library"),
+            pausePlayback: {})
+        let controller = WallpaperAutomationController(
+            bridge: store, rules: automations, playlists: playlists, collections: collections, focus: focus,
+            displays: { ["secondary"] }, targetDisplay: { "secondary" }, canRun: { _ in true },
+            playlistScheduler: scheduler, onBattery: { false }, onInputsChanged: { _ in }, onSettled: {})
+        func settle() async throws {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(10))
+            while !controller.scheduler.inFlight.isEmpty, clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertTrue(controller.scheduler.inFlight.isEmpty)
+        }
+        controller.scheduler.start()
+        defer { controller.scheduler.stop() }
+        focus.set(nil, selection: .init(target: .init(kind: .wallpaper, id: "c"), displayID: "secondary"))
+        try await settle()
+        XCTAssertEqual(bridge.assignments["secondary"], "c")
+        if let baseline { store.librarySnapshot.wallpapers.removeAll { $0.id == baseline } }
+        focus.set(nil)
+        try await settle()
+        if let baseline {
+            let retry = try XCTUnwrap(automations.retryKey(for: "secondary"))
+            XCTAssertEqual(automations.focusRestore["secondary"]?.before.wallpaperID, baseline)
+            XCTAssertEqual(bridge.assignments["secondary"], "c")
+            try await store.refreshAllAsync()
+            controller.scheduler.evaluate()
+            try await settle()
+            XCTAssertEqual(bridge.savedAssignments.count, 1, "reinstalling does not implicitly retry")
+            XCTAssertTrue(automations.retry("secondary", expectedKey: retry))
+            try await settle()
+            XCTAssertFalse(automations.retry("secondary", expectedKey: retry))
+        }
+        XCTAssertEqual(bridge.assignments["secondary"], baseline)
+        XCTAssertEqual(bridge.savedAssignments.map(\.display), ["secondary", "secondary"])
+        XCTAssertEqual(bridge.savedAssignments.map(\.wallpaper), ["c", baseline])
+        XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "a")
+        XCTAssertEqual(store.editorState.scalingDrafts[scale]?.value, 1.25)
+        XCTAssertTrue(automations.errors.isEmpty)
+        XCTAssertTrue(automations.focusRestore.isEmpty)
+    }
 
     func testTopologyAutoApplyRunsOnlyOnRealTopologyChangeAndAvoidsLoops() async throws {
         let layoutDefaults = try TemporaryDefaults.make(for: self).defaults

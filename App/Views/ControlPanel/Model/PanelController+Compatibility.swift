@@ -30,13 +30,16 @@ struct CompatibilityState: Equatable {
   /// wallpaper of unknown type never plays, so the card promises no such line for either.
   var reportsWhatDrawsIt: Bool { kind == .scene || kind == .video }
 
-  /// The counts the card summarizes in words, in the order it names them.
-  var unavailableCount: Int { checks.filter { $0.status == .unavailable }.count }
-  var warningCount: Int { checks.filter { $0.status == .warning }.count }
-  var unknownCount: Int { checks.filter { $0.status == .unknown }.count }
+  /// Every supported type has a separate lock-screen runtime caveat. Desktop
+  /// readiness includes the chosen target but excludes that independent route.
+  var desktopChecks: [WallpaperCompatibilityCheck] { checks.filter { $0.id != "lockScreen" } }
+  var lockScreenGuidance: WallpaperCompatibilityCheck? { checks.first { $0.id == "lockScreen" } }
+  var unavailableCount: Int { desktopChecks.count { $0.status == .unavailable } }
+  var warningCount: Int { desktopChecks.count { $0.status == .warning } }
+  var unknownCount: Int { desktopChecks.count { $0.status == .unknown } }
   /// Some check ran and none found a problem.
   var foundNoProblems: Bool {
-    !checks.isEmpty && unavailableCount == 0 && warningCount == 0 && unknownCount == 0
+    !desktopChecks.isEmpty && desktopChecks.allSatisfy { $0.status == .ok }
   }
 
   /// Only what a fresh copy from the Workshop repairs: an unavailable check of the installed files
@@ -102,10 +105,12 @@ extension PanelController {
         context.wallpaperID == id, context.displayID == displayID,
         context.targetAvailable
       else { throw InvalidControlValue() }
-      await compatibility.check(context, retry: true)
-      store.compatibilityCache?.recordManualCheck(
-        wallpaperID: id, kind: context.kind, checks: compatibility.checks,
-        libraryRevision: context.libraryRevision)
+      let cache = store.compatibilityCache
+      guard let result = await compatibility.check(context, retry: true, cache: cache?.cache),
+        compatibilityContext() == context, let stamp = result.stamp else { return }
+      cache?.recordManualCheck(
+        wallpaperID: id, kind: context.kind, checks: result.checks,
+        libraryRevision: context.libraryRevision, expectedStamp: stamp)
     }
   }
 

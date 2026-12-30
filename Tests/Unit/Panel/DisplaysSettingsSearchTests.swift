@@ -133,6 +133,69 @@ final class DisplaysSettingsSearchTests: SettingsBTestCase {
     XCTAssertTrue(appSwitch.opens(PlaybackSettingsSection.appRules))
   }
 
+  func testCountsExcludeRowsThatNoDisplayCanShowAndRefreshWithTheirAvailability() async throws {
+    try await withPanel { panel in
+      panel.configureDisplays()
+      let settings = panel.controller.settings
+      settings.query = "Must have tags"
+      XCTAssertTrue(settings.search.hasNoResults)
+      XCTAssertEqual(settings.search.count(in: .displays), 0)
+      panel.playlists.update("secondary") { $0.mode = .rotate; $0.source = .smart }
+      XCTAssertEqual(settings.search.count(in: .displays), 1)
+      XCTAssertTrue(settings.search.opens(S.playlist))
+      panel.playlists.update("primary") { $0.mode = .rotate; $0.source = .smart }
+      XCTAssertEqual(settings.search.count(in: .displays), 1, "the same item on two displays counts once")
+      panel.store.settingsSnapshot.displays[0].mode = .mirror
+      panel.playlists.update("secondary") { $0.source = .list }
+      XCTAssertTrue(settings.search.hasNoResults)
+      settings.query = "Minutes between changes"
+      XCTAssertFalse(settings.search.shows(S.playlistCustom))
+      try await panel.controller.displaysSettings.chooseInterval(.custom, display: "secondary")
+      XCTAssertTrue(settings.search.shows(S.playlistCustom))
+      try await panel.controller.displaysSettings.leaveCustomInterval(display: "secondary")
+      XCTAssertFalse(settings.search.shows(S.playlistCustom))
+      settings.query = "Retry automatic change"
+      XCTAssertTrue(settings.search.hasNoResults)
+      panel.automations.markHandled("test", on: "secondary", error: "Failed")
+      XCTAssertEqual(settings.search.count(in: .displays), 1)
+      XCTAssertTrue(settings.search.opens(S.automation))
+      panel.automations.markHandled("next", on: "secondary")
+      XCTAssertTrue(settings.search.hasNoResults)
+    }
+  }
+
+  func testSearchTracksSourceSpecificSunriseRowsAndDisplayCountWithoutOpeningAnything() async throws {
+    try await withPanel { panel in
+      panel.configureDisplays()
+      let settings = panel.controller.settings
+      settings.query = "Sunrise time"
+      XCTAssertFalse(settings.search.shows(S.solarSunrise))
+      settings.query = "Use current location"
+      XCTAssertFalse(settings.search.shows(.displays))
+      settings.query = "Clear location"
+      XCTAssertFalse(settings.search.shows(.displays))
+      try panel.automations.setLocation(.init(latitude: 10, longitude: 10))
+      XCTAssertTrue(settings.search.shows(S.solarClear))
+      // Only change the fixture's saved source. Do not ask the location manager for access.
+      try panel.automations.setSolar(.init(source: .automatic))
+      XCTAssertFalse(settings.search.shows(.displays))
+      settings.query = "Save location"
+      XCTAssertFalse(settings.search.shows(.displays))
+      settings.query = "Use current location"
+      XCTAssertTrue(settings.search.shows(S.solarLocate))
+      try panel.automations.setSolar(.init(source: .fixed))
+      XCTAssertFalse(settings.search.shows(.displays))
+      settings.query = "Sunrise time"
+      XCTAssertTrue(settings.search.shows(S.solarSunrise))
+      settings.query = "Longitude"
+      XCTAssertFalse(settings.search.shows(S.solarLongitude))
+      settings.query = "Span across displays"
+      XCTAssertTrue(settings.search.shows(S.spanEnabled))
+      panel.store.settingsSnapshot.displays.removeLast()
+      XCTAssertFalse(settings.search.shows(S.spanEnabled))
+    }
+  }
+
   /// A disclosure whose own words match stays, folded, on a display where nothing inside matches.
   func testADisclosureFoundByItsOwnWordsStaysFoldedWhereNothingInsideMatches() {
     let paused = card("Playlist paused", rows: dayNight)

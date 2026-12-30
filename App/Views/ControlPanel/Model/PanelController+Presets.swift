@@ -93,6 +93,7 @@ extension PanelController {
   @discardableResult
   func applyAndSavePreset(_ wallpaperID: String, name: String) async throws -> String? {
     var created: String?
+    try await store.editorState.inspectorDrags.finish(wallpaperID)?.value
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
       _ = try WallpaperPresetStore.validateName(name)
@@ -103,8 +104,6 @@ extension PanelController {
       let current = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
       if current.dirty || store.editorState.hasPendingEdits(wallpaperID: id) {
         try await store.applyWallpaperOptionsAsync(wallpaperId: id, userInitiated: true)
-        commitPendingUserShortcutEdits(for: id)
-        await pruneUnmatchedUserShortcuts(for: id)
       }
       let applied = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
       let pending =

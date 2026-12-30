@@ -271,6 +271,26 @@ final class WorkshopSourceTests: XCTestCase {
     XCTAssertNil(WorkshopService.item(details: detailsRow("6", tags: []))?.collectionSize)
   }
 
+  func testMalformedTagsNeverEraseAnAdjacentRestrictedRating() throws {
+    var row = detailsRow("5", tags: [])
+    let mixed: [Any] = [NSNull(), ["tag": "Video"], 17, ["tag": "  mAtUrE\n"], ["tag": false], "Questionable"]
+    row["tags"] = mixed
+    let data = try JSONSerialization.data(withJSONObject: ["response": ["publishedfiledetails": [row]]])
+    let details = try XCTUnwrap(WorkshopService.decodeDetails(data).first)
+    XCTAssertEqual(details.tags, ["Video", "mAtUrE", "Questionable"])
+    for hidden in ["Mature", "Questionable"] {
+      let batch = WorkshopBatch(contents: .init(ids: ["5"], details: [details]),
+                                installedIDs: [], queuedIDs: [], tags: [], excludedTags: [hidden])
+      XCTAssertEqual(batch.hiddenByAge, 1)
+      XCTAssertTrue(batch.withinAgeFilters.isEmpty)
+      XCTAssertTrue(batch.matching.isEmpty)
+    }
+    var tile = wallpaperRow("5", tags: [])
+    tile["tags"] = mixed
+    let page = try WorkshopService.decodeBrowse(String(decoding: browseHTML(rows: [tile]), as: UTF8.self)).page
+    XCTAssertEqual(page.items.first?.tags, details.tags)
+  }
+
   func testUnfilteredSourcesFollowTheSidebarsRules() {
     let page = WorkshopPage(
       items: [

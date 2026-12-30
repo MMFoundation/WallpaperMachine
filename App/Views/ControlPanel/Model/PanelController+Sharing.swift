@@ -18,16 +18,23 @@ extension PanelController {
         ? "https://www.wallpapermachine.app/zh/" : "https://www.wallpapermachine.app/")!
   }
 
-  /// A Workshop wallpaper, installed or on Discover: its Workshop page, with its title and the
-  /// website in the message. Nil for anything without a Workshop page (imports, pixiv saves,
-  /// pictures), which then offers no Share.
+  /// An installed item must have its own evidence. An unrelated item with the same
+  /// number on Discover cannot make a local folder shareable.
   func wallpaperShare(_ id: String) -> SharePayload? {
-    guard let workshopID = TelemetryWallpaper.workshopID(id),
+    guard store.workshopOrigins.contains(id),
+      let entry = store.librarySnapshot.wallpapers.first(where: { $0.id == id })
+    else { return nil }
+    return workshopShare(id: id, title: entry.title)
+  }
+
+  func workshopShare(_ item: WorkshopItem) -> SharePayload? {
+    workshopShare(id: item.id, title: item.title)
+  }
+
+  private func workshopShare(id: String, title: String) -> SharePayload? {
+    guard let workshopID = SetupPackService.validatedWorkshopID(id),
       let steam = URL(string: "https://steamcommunity.com/sharedfiles/filedetails/?id=\(workshopID)")
     else { return nil }
-    let title =
-      store.librarySnapshot.wallpapers.first { $0.id == id }?.title
-      ?? workshop.workshopItem(id: id)?.title ?? ""
     let line = L("Plays on a Mac with WallpaperMachine: \(websiteURL.absoluteString)")
     return SharePayload(
       url: steam, subject: title, message: title.isEmpty ? line : "\(title)\n\(line)")

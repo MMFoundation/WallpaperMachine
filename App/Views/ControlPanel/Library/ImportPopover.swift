@@ -42,9 +42,10 @@ struct ImportPopover: View {
           .font(.system(size: 13, weight: .semibold))
           .padding(.trailing, 24)
           .accessibilityAddTraits(.isHeader)
-        Text("Folders, videos, images or web pages")
+        Text("Videos, images, HTML files or wallpaper projects. Folders include media at the top level.")
           .font(.system(size: 11.5))
           .foregroundStyle(theme.surface.muted.color)
+          .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -114,7 +115,7 @@ struct ImportPopover: View {
       }
       .buttonStyle(.panelPrimary(size: .regular, expands: true))
       .disabled(isBusy || controller.isBusy(PanelActionCoordinator.key("import")))
-      if isBusy {
+      if isBusy && !controller.imports.awaitingRefresh {
         Button("Cancel import") { controller.cancelImport() }
           .buttonStyle(.panelCapsule)
       }
@@ -158,14 +159,28 @@ struct ImportPopover: View {
               .foregroundStyle(
                 report.needsAttention ? theme.surface.warning.color : theme.surface.approved.color)
             }
-            ForEach(Array(report.failures.enumerated()), id: \.offset) { _, failure in
-              Text(verbatim: failure)
-                .font(.system(size: 11.5))
-                .foregroundStyle(theme.surface.danger.color)
-                .textSelection(.enabled)
+            if !report.outcomes.isEmpty {
+              ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                  ForEach(report.outcomes.indices, id: \.self) { index in
+                    outcome(report.outcomes[index], awaitingRefresh: report.awaitingRefresh)
+                  }
+                }
+              }
+              .frame(height: min(150, CGFloat(report.outcomes.count) * 58))
+              .scrollBounceBehavior(.basedOnSize)
+            }
+            if report.awaitingRefresh {
+              Button("Retry library refresh") { controller.imports.retryRefresh() }
+                .buttonStyle(.panelLink)
+                .accessibilityIdentifier("import-retry-refresh")
+            } else if report.importedIDs.count > 1 {
+              Button("Show in Gallery") { controller.showImportedWallpapers(report.importedIDs) }
+                .buttonStyle(.panelLink)
+                .accessibilityIdentifier("import-show-all")
             }
           }
-          .accessibilityElement(children: .combine)
+          .accessibilityElement(children: .contain)
           .accessibilityAddTraits(.updatesFrequently)
         }
       }
@@ -175,6 +190,38 @@ struct ImportPopover: View {
         theme.surface.sunken.color,
         in: RoundedRectangle(cornerRadius: PanelCardSurface.cornerRadius, style: .continuous))
     }
+  }
+
+  private func outcome(_ row: WallpaperImportOutcome, awaitingRefresh: Bool) -> some View {
+    let label: String = switch row.kind {
+    case .added: awaitingRefresh ? L("Copied · waiting for refresh") : L("Added")
+    case .replaced: awaitingRefresh ? L("Copied · waiting for refresh") : L("Replaced")
+    case .identical: L("Identical")
+    case .skipped: L("Skipped")
+    case .cancelled: L("Cancelled")
+    case .changed: L("Source changed")
+    case .failed(let message): message
+    }
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(verbatim: row.source)
+        .font(.system(size: 12, weight: .medium))
+        .lineLimit(1).truncationMode(.middle)
+        .help(row.source)
+      Text(verbatim: label)
+        .font(.system(size: 11.5))
+        .foregroundStyle(row.isFailure ? theme.surface.danger.color : theme.surface.muted.color)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+      if let id = row.destinationID, !awaitingRefresh {
+        Button("Show in Gallery") { controller.showImportedWallpapers([id]) }
+          .buttonStyle(.panelLink)
+          .font(.system(size: 11.5))
+          .accessibilityValue(Text(verbatim: row.source))
+          .accessibilityIdentifier("import-show-\(id)")
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .contain)
   }
 
   // MARK: Notes
@@ -200,5 +247,12 @@ struct ImportPopover: View {
         .textSelection(.enabled)
     }
     .foregroundStyle(theme.surface.muted.color)
+  }
+}
+
+private extension WallpaperImportOutcome {
+  var isFailure: Bool {
+    if case .failed = kind { return true }
+    return false
   }
 }

@@ -3,6 +3,78 @@ import XCTest
 
 @MainActor
 final class AppAutomationTests: XCTestCase {
+    /// Both displays show b while the inspector is on a. The old mirror settings
+    /// deliberately disagree with b's independent sound settings on each screen.
+    private func muteFixture() async throws -> (BridgeStore, LayoutSnapshotBridge) {
+        let displays = DisplayTransferTestBridge(noPointer: .init())
+        displays.physicalIDs = ["primary": 1, "secondary": 2]
+        displays.assignments = ["primary": "b", "secondary": "b"]
+        var bundle = displays.currentBundle
+        bundle.settings.displays[0].muted = false
+        bundle.settings.displays[1].muted = true
+        var options = try await displays.wallpaperOptionsSnapshot(wallpaperId: "b")
+        options.displayConfigurations[0].muted = true
+        options.displayConfigurations[1].muted = false
+        let bridge = LayoutSnapshotBridge(noPointer: .init())
+        bridge.snapshot = bundle
+        bridge.options["b"] = options
+        let store = BridgeStore(bridge: bridge)
+        try await store.refreshAllAsync()
+        return (store, bridge)
+    }
+
+    func testCurrentMuteFollowsTheShownWallpaperOnEachScreenAndGlobalSuppression() async throws {
+        let (store, bridge) = try await muteFixture()
+        let primary = try await AppAutomation.isMuted(on: "primary", store: store) { false }
+        let secondary = try await AppAutomation.isMuted(on: "secondary", store: store) { false }
+        let suppressed = try await AppAutomation.isMuted(on: "secondary", store: store) { true }
+        XCTAssertTrue(primary)
+        XCTAssertFalse(secondary)
+        XCTAssertTrue(suppressed)
+        XCTAssertEqual(bridge.optionRequests, ["b", "b"])
+        XCTAssertEqual(store.wallpaperOptionsSnapshot?.wallpaperId, "a")
+
+        store.monitorInformationSnapshot.rows[1].wallpaperId = "missing"
+        let missing = try await AppAutomation.isMuted(on: "secondary", store: store) { false }
+        XCTAssertFalse(missing)
+        XCTAssertEqual(bridge.optionRequests, ["b", "b"], "A missing project still has a readable status")
+    }
+
+    func testCurrentMuteRejectsAReplacedScreenOrWallpaperDuringTheRead() async throws {
+        for movePrimary in [true, false] {
+            let (store, bridge) = try await muteFixture()
+            let options = try XCTUnwrap(bridge.options["b"])
+            bridge.holdOptions = true
+            let request = Task { try await AppAutomation.isMuted(on: "primary", store: store) { false } }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while bridge.pendingOptions.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+            guard !bridge.pendingOptions.isEmpty else { return XCTFail("Missing options read") }
+            if movePrimary { store.settingsSnapshot.displays[0].title = "primary (3 - Primary)" }
+            else { store.monitorInformationSnapshot.rows[0].wallpaperId = "c" }
+            bridge.finishOption(options)
+            do {
+                _ = try await request.value
+                XCTFail("The shortcut received the previous display's sound setting")
+            } catch is WallpaperActionError {}
+        }
+    }
+
+    func testExplicitShortcutAndURLPlaybackCommandsKeepTheirIntentUntilExecution() async throws {
+        let shared = AppAutomation.shared
+        let old = shared.handler
+        defer { shared.handler = old }
+        var received: [AutomationCommand] = []
+        shared.handler = { received.append($0) }
+        _ = try await PauseWallpapersIntent().perform()
+        _ = try await ResumeWallpapersIntent().perform()
+        _ = try await ToggleWallpaperPlaybackIntent().perform()
+        for name in ["pause", "play", "toggle"] {
+            let url = try XCTUnwrap(URL(string: "wallpapermachine://\(name)"))
+            try await shared.perform(XCTUnwrap(AutomationCommand(url: url)))
+        }
+        XCTAssertEqual(received, [.pause, .play, .togglePlayback, .pause, .play, .togglePlayback])
+    }
+
     func testPlaylistAndPresetCatalogsFollowCurrentSavedRecords() async throws {
         let automation = AppAutomation(wait: .milliseconds(30), poll: .milliseconds(5))
         automation.handler = { _ in }
@@ -129,7 +201,8 @@ final class AppAutomationTests: XCTestCase {
                 isFavorite: true,
                 isPlaying: true,
                 isMuted: false,
-                isPresentationMode: false)
+                isPresentationMode: false,
+                playbackStatus: "Playing on this display")
         }
 
         let currentIntent = GetCurrentWallpaperIntent()
@@ -139,6 +212,7 @@ final class AppAutomationTests: XCTestCase {
         XCTAssertEqual(currentEntity.wallpaperID, "w1")
         XCTAssertEqual(currentEntity.wallpaperTitle, "Aurora")
         XCTAssertTrue(currentEntity.isPlaying)
+        XCTAssertEqual(currentEntity.playbackStatus, "Playing on this display")
         XCTAssertFalse(currentEntity.isMuted)
         XCTAssertTrue(currentEntity.isFavorite)
 

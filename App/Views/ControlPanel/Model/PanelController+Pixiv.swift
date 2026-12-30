@@ -38,7 +38,7 @@ extension PanelController {
     let jobs = pixiv.downloads.downloads.filter { $0.work.id == work.id }.map(PixivDownloadRow.init)
     let ring = TileDownloadState.pixiv(title: work.displayTitle, jobs: jobs, savedPages: saved)
     return PixivTile(
-      work: work, savedPages: saved, image: work.thumbnail,
+      work: work, pageCount: pixiv.pageCount(of: work), savedPages: saved, image: work.thumbnail,
       ring: ring.map { PixivTile.Ring(state: $0.state, jobID: $0.jobID) })
   }
 

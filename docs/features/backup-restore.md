@@ -13,9 +13,10 @@ per-display and playlist source selections, [wallpaper switch transitions](wallp
 automatic-selection rules and sunrise/sunset settings included), retained
 [user-selected files](user-files.md), and what scene scripts saved with `localStorage`
 (`SceneStorage`, restored per wallpaper under the chosen conflict policy; an older app
-refuses a package that contains it). Handled automatic
-events and temporary Focus recovery state remain local and are cleared on
-successful restore; rollback restores their original values. **Include the
+refuses a package that contains it). Handled automatic events, automation failure records and
+temporary Focus recovery state stay local. A successful restore clears these records and a
+rollback restores their original values. Pending Finder icon recovery stays untouched.
+**Include the
 wallpaper library** also copies installed projects, from wherever the library is
 kept; a restore writes them to the library's place on the Mac it runs on, which
 may be [another folder or drive](library-location.md). Login sessions, passwords,
@@ -56,8 +57,18 @@ restart automatically.
 
 Packages reject traversal, links, special files, ambiguous filenames, changed
 bytes and unsupported configuration schemas. Publication is journaled and rolls
-back on failure. A failed pending restore is shown in Storage and is not retried
-every launch without explicit reconfirmation; **Cancel restore** removes staging.
+back on failure. If Storage shows **Restore failed**, reopening the app leaves that
+restore on hold. Choose **Review backup again…**, select a valid package, review the
+conflicts and confirm again. Canceling the picker, failing validation or just previewing
+another package preserves the failed staging. **Cancel restore** removes it. Once a
+healthy restore is ready, cancel it before choosing another backup.
+
+New restores use a version 3 journal. It records the identities of both the
+original files and the prepared replacements. Before publishing preferences the
+app verifies that the files it installed are still there. If someone has replaced
+one, recovery preserves the new file and the journal for inspection. An older
+journal that cannot establish ownership also leaves an uncertain file in place.
+
 An interrupted rollback retries before a new restore: it records the originals'
 volume, file identity and creation time before returning them, without copying
 their contents. Returning a file, restoring preferences and cleaning up can each
@@ -86,6 +97,8 @@ Unlike a full `.wmbackup` local backup, **Settings → Storage → Shareable set
 and imports a lightweight, single-file `.wmpack` JSON document meant for sharing a desktop setup
 with another Mac.
 
+- Setup packs share wallpapers with [verified Workshop origins](control-panel.md#downloads-and-import).
+  A numeric local folder stays local. A widget scoped only to local projects is omitted.
 - **What is exported:** strict numeric Steam Workshop wallpaper IDs (with optional display titles
   for preview), selected sanitized property presets (`WallpaperPresetDocument` entries with all
   `retainedPath` values, external filesystem paths, custom app and Apple Shortcut
@@ -109,9 +122,26 @@ with another Mac.
   map to one destination, your explicit choice takes priority, followed by the source primary
   display. A widget pinned to a disconnected display or a secondary display without a stable
   screen identifier is skipped with a note. Chosen components apply
-  immediately without restarting the app and without clobbering unrelated settings. Missing
-  Workshop wallpapers are **never** downloaded silently: queueing downloads is opt-in and requires
-  an explicit confirmation step before anything is added to the Steam download queue.
+  immediately without restarting the app and without clobbering unrelated settings.
+
+### Optional Workshop downloads for setup packs and sync folders
+
+If a local project already uses a Workshop ID, the preview marks that item
+**ID conflict**. The item is excluded from downloads and its settings are
+skipped. A widget limited to that wallpaper stays out of the import. A widget
+with other wallpapers keeps those assignments.
+
+Check **Queue downloads** and confirm the list to download missing wallpapers. Previewing
+or declining sends no IDs to Steam. After confirmation, WallpaperMachine asks Steam for
+current details and checks the required and excluded age ratings from this Mac’s Workshop
+filters. An unrated item cannot meet a required rating. The same checks apply to the base
+wallpaper a preset needs.
+
+The import summary shows how many downloads were added and reports hidden, unavailable
+or unsupported items and conflicts. Installed copies and existing downloads are left
+alone, including paused transfers and local projects with matching numeric IDs. If Steam
+is offline, the selected local settings still apply. To retry just the downloads, open
+the pack or pull the snapshot again and leave the other components unchecked.
 
 ## Cross-Mac sync folder (`WallpaperMachineSync.json`)
 
@@ -125,6 +155,11 @@ drive), without background directory watchers, real-time merge races or CloudKit
   (`schemaVersion: 1`, `exportedAt`, `deviceName`, `appVersion`) via a same-directory temporary
   file (`O_EXCL | O_NOFOLLOW` + `fsync`) and atomic replacement so cloud sync daemons never upload
   a half-written file.
+- Numeric local IDs remain usable in favorites, collections, metadata, presets and playlists.
+  Only the explicit Workshop index supplies download suggestions on the receiving Mac.
+  If a Workshop ID conflicts with a local project, **Merge** imports the other
+  entries. **Replace** leaves each affected category untouched so missing entries
+  cannot erase local settings.
 - **What is synced:** the Steam Workshop wallpaper index (numeric IDs and optional titles, no media
   binaries), favorites, collections, per-wallpaper metadata (1–5 star ratings, custom tags, notes
   and rotation exclusions), saved playlists (including Smart Playlists), sanitized portable property

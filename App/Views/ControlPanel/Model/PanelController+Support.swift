@@ -162,10 +162,7 @@ extension PanelController {
       steamWebSignInTask = Task { @MainActor [weak self] in
         guard let self else { return }
         do {
-          if try await self.importSteamSubscriptions() == 0 {
-            throw WallpaperActionError(
-              message: L("Every wallpaper you subscribe to is already in your library."))
-          }
+          _ = try await self.importSteamSubscriptions()
         } catch {
           self.errors.report(error)
         }

@@ -65,7 +65,7 @@ final class PortableSetupSupportTests: XCTestCase {
             }
         )
         let service = SetupPackService(supportRoot: FileManager.default.temporaryDirectory)
-        let built = try service.buildDocument(from: SetupPackExportInput(presets: [preset]))
+        let built = try service.buildDocument(from: SetupPackExportInput(verifiedWorkshopIDs: ["12345"], presets: [preset]))
         XCTAssertEqual(built.report.sanitization.strippedUserShortcutBindings, 2)
         XCTAssertFalse(built.report.notes.isEmpty)
         let raw = String(decoding: built.data, as: UTF8.self)
@@ -120,7 +120,7 @@ final class PortableSetupSupportTests: XCTestCase {
             XCTAssertThrowsError(try pack.parseAndValidate(data: packData), kind)
             XCTAssertThrowsError(try sync.parseAndValidate(data: syncData), kind)
 
-            let exported = try pack.buildDocument(from: SetupPackExportInput(presets: [preset]))
+            let exported = try pack.buildDocument(from: SetupPackExportInput(verifiedWorkshopIDs: ["12345"], presets: [preset]))
             XCTAssertEqual(exported.report.sanitization.strippedPresetPaths, 1)
             XCTAssertFalse(String(decoding: exported.data, as: UTF8.self).contains("/Users/Example/private"))
         }

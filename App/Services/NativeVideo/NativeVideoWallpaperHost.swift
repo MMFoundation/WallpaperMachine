@@ -15,10 +15,10 @@ final class NativeVideoWallpaperHost {
     private let screens: @MainActor () -> [(id: UInt32, frame: NSRect)]
     /// Decides whether a wallpaper can be played. Injected so the failure rules can be tested
     /// without an asset or a window server.
-    private let refusal: @MainActor (URL) async -> NativeVideoRefusal?
+    private let probe: @MainActor (URL) async -> Admission
     /// Builds one display's surface. Injected so the routing and suspension
     /// rules can be exercised without opening a desktop window.
-    private let makeSurface: @MainActor (URL, NSRect, RuntimeSurfaceKey, Bool) -> NativeVideoSurface
+    private let makeSurface: @MainActor (URL, NSRect, RuntimeSurfaceKey, Bool, Admission) -> NativeVideoSurface
     private let counters: RuntimeCounters
     private let frameCenter: NotificationCenter
     /// Where the system announces that the Mac or its displays woke and that
@@ -49,6 +49,9 @@ final class NativeVideoWallpaperHost {
 
     private var surfaces: [UInt32: NativeVideoSurface] = [:]
     private var descriptors: [UInt32: BridgeNativeVideoWallpaper] = [:]
+    /// A live player that lost its sound, and whether a separate player
+    /// currently owns that group's audio. Removed with the surface.
+    private var droppedAudio: [UInt32: Bool] = [:]
     /// The `load#N` each display's current clip was logged under, so a later
     /// playback failure is attributed to the load it belongs to.
     private var logLoads: [UInt32: UInt64] = [:]
@@ -79,7 +82,17 @@ final class NativeVideoWallpaperHost {
     private var rechecks: [UInt32: FailedOffer] = [:]
     /// Decisions already taken this session, so a display reconfiguration does
     /// not re-read the same file. Bounded, and cleared on shutdown.
-    private var admissionCache: [UInt64: NativeVideoRefusal?] = [:]
+    private struct Admission: Sendable {
+        let decision: NativeVideoRefusal?
+        /// Carry the checked backend into the synchronous window factory. It
+        /// cannot read the file again on the UI thread to choose a player.
+        var webM = false
+        /// Temporary I/O failures cover just this offer, including mirrors
+        /// and the transition from replacement preparation to opening.
+        var revision: UInt64?
+        var abandoned = false
+    }
+    private var admissionCache: [UInt64: Admission] = [:]
     private var admissionCacheOrder: [UInt64] = []
     static let admissionCacheLimit = 16
     /// How many times one offer's metadata is re-read after an unsettled
@@ -180,7 +193,11 @@ final class NativeVideoWallpaperHost {
     /// The metadata reads made for clips prepared ahead, by path. The display may change to such a
     /// clip before its read is over, and that change waits for the read under way
     /// (`admission(for:wallpaper:load:)`) instead of failing because the file is being read.
-    private var readsAhead: [String: Task<NativeVideoRefusal?, Never>] = [:]
+    private struct ReadAhead {
+        let task: Task<Admission, Never>
+        var shared = false
+    }
+    private var readsAhead: [String: ReadAhead] = [:]
     /// How long a next clip stays shown without the bridge offering it: the change failed.
     static let nextClipLimit = Duration.seconds(2)
     private var clipEndSerial: UInt64 = 0
@@ -206,19 +223,16 @@ final class NativeVideoWallpaperHost {
     ) {
         self.fetch = fetch
         self.screens = screens ?? { SystemDisplays.screens() }
-        self.refusal = refusal ?? { url in
-            await VideoFormatSupport.refusal(url: url, derived: derivedVideos)
+        self.probe = { url in
+            if let refusal { return Admission(decision: await refusal(url)) }
+            let verdict = await VideoFormatSupport.inspect(url: url)
+            let decision = await VideoFormatSupport.refusal(for: verdict, url: url, derived: derivedVideos)
+            return Admission(decision: decision, webM: verdict == .supportedWebM)
         }
         let sharedCounters = counters ?? .shared
-        self.makeSurface = makeSurface ?? { url, frame, surface, paused in
-            // AVFoundation plays what it opens; Matroska and WebM, which it never does, go to the
-            // app's own player. The format check opened the file and kept it for this.
-            if let file = WebMOpenedFiles.shared.file(for: url) {
-                return WebMVideoWallpaperWindow(
-                    frame: frame, url: url, file: file, surface: surface, counters: sharedCounters,
-                    paused: paused)
-            }
-            if VideoFormatSupport.isMatroska(url) {
+        self.makeSurface = { url, frame, surface, paused, admission in
+            if let makeSurface { return makeSurface(url, frame, surface, paused) }
+            if admission.webM {
                 return WebMVideoWallpaperWindow(
                     frame: frame, url: url, file: nil, surface: surface, counters: sharedCounters,
                     paused: paused)
@@ -304,16 +318,18 @@ final class NativeVideoWallpaperHost {
         guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display) else { return }
         let url = URL(fileURLWithPath: wallpaper.mediaPath)
-        if let refusal = await admission(for: url, wallpaper: wallpaper, load: nil) {
+        try Task.checkCancellation()
+        let result = await admissionAhead(for: url, wallpaper: wallpaper, cancelIfUnused: true)
+        try Task.checkCancellation()
+        if let refusal = result.decision {
             AppLog.warn("space preload: video \(wallpaper.wallpaperId) could not prepare: \(refusal.reason)")
             throw PreloadError.refused
         }
-        try Task.checkCancellation()
         guard !stopped, retains(wallpaper.wallpaperId, on: display),
               !containsWallpaper(wallpaper.wallpaperId, on: display), let frame = currentFrame(of: display) else { return }
         surfaceGeneration += 1
         let key = RuntimeSurfaceKey(kind: .desktopNativeVideo, displayID: display, generation: surfaceGeneration)
-        let surface = makeSurface(url, frame, key, true)
+        let surface = makeSurface(url, frame, key, true, result)
         surface.setVolume(wallpaper.volume, muted: true)
         applyAppearance(to: surface, wallpaper: wallpaper)
         surface.setUserPaused(true)
@@ -447,7 +463,8 @@ final class NativeVideoWallpaperHost {
         let soundRevision = preparations.soundRevision
         let url = URL(fileURLWithPath: wallpaper.mediaPath)
         // A clip that cannot play is reported when its turn comes, not now.
-        guard await admissionAhead(for: url, wallpaper: wallpaper) == nil,
+        let result = await admissionAhead(for: url, wallpaper: wallpaper)
+        guard result.decision == nil,
               preparations.nextClipRequests[displayID] == serial, mayPrepareNext(wallpaper),
               let current = surfaces[displayID], let frame = currentFrame(of: displayID) else { return }
         surfaceGeneration += 1
@@ -455,7 +472,7 @@ final class NativeVideoWallpaperHost {
         let file = derivedVideos.playableFile(for: url)
         if case .gone = file { return }
         defer { if case .copy(let lease) = file { lease.release() } }
-        let surface = makeSurface(url, frame, key, true)
+        let surface = makeSurface(url, frame, key, true, result)
         preparations.nextClips[displayID] = NativeVideoPreparations.NextClip(
             surface: surface, descriptor: wallpaper, soundBefore: soundBefore, soundRevision: soundRevision)
         surface.onPreparationFailure = { [weak self, weak surface] _, _, _ in
@@ -934,6 +951,8 @@ final class NativeVideoWallpaperHost {
         }
         surface.onAudioDropped = { [weak self, weak surface] detail in
             guard let self, let surface, self.surfaces[displayID] === surface else { return }
+            self.droppedAudio[displayID] = false
+            self.refreshAudioOutputs()
             AppLog.warn(
                 "native video wallpaper \(wallpaper.wallpaperId): the platform player could not "
                     + "play the clip with its audio (\(detail)); playing it without sound",
@@ -944,6 +963,7 @@ final class NativeVideoWallpaperHost {
                   let current = self.descriptors[displayID] else { return }
             self.preparations.finishPictureWait(for: surface, ready: true)
             self.cancelFirstFrameWatch(displayID)
+            if !self.droppedAudio.isEmpty { self.refreshAudioOutputs() }
             self.recordState(current, phase: .ready)
             // The clip has a picture: the held one, if this window carries it, goes. A window
             // that carries none does not mind.
@@ -988,7 +1008,7 @@ final class NativeVideoWallpaperHost {
     /// settled verdict on the file under its key, or an unsettled failure of this offer's own
     /// revision (a newer revision, from any apply or reconcile, tries the clip again).
     private func knownFailure(of wallpaper: BridgeNativeVideoWallpaper) -> NativeVideoRefusal? {
-        if let entry = admissionCache[wallpaper.admissionKey], let refusal = entry, refusal.isSettled {
+        if let refusal = admissionCache[wallpaper.admissionKey]?.decision, refusal.isSettled {
             return refusal
         }
         if let failed = failures[wallpaper.displayId], failed.key == wallpaper.admissionKey,
@@ -1072,12 +1092,13 @@ final class NativeVideoWallpaperHost {
         logLoads[displayID] = load
         // Decided before a window exists, so a refusal never shows a black
         // rectangle on the desktop.
-        if let refusal = await admission(for: url, wallpaper: wallpaper, load: load) {
-            guard !stopped, !Task.isCancelled else { return }
+        var result = await admission(for: url, wallpaper: wallpaper, load: load)
+        if let refusal = result.decision {
+            guard !stopped, generation == applyGeneration, !Task.isCancelled else { return }
             fail(wallpaper: wallpaper, refusal: refusal, load: load, restating: recheck?.refusal)
             return
         }
-        guard !stopped else { return }
+        guard !stopped, generation == applyGeneration, !Task.isCancelled else { return }
         if recheck != nil { recordState(wallpaper, phase: .loading) }
         // A clip that plays from a corrected copy holds it until its window holds it, so nothing
         // removes it in between. One whose copy went since it was admitted (Clear unused caches, a
@@ -1086,12 +1107,13 @@ final class NativeVideoWallpaperHost {
         var copy = derivedVideos.playableFile(for: url)
         if case .gone = copy {
             admissionCache.removeValue(forKey: wallpaper.admissionKey)
-            if let refusal = await admission(for: url, wallpaper: wallpaper, load: load) {
-                guard !stopped, !Task.isCancelled else { return }
+            result = await admission(for: url, wallpaper: wallpaper, load: load)
+            if let refusal = result.decision {
+                guard !stopped, generation == applyGeneration, !Task.isCancelled else { return }
                 fail(wallpaper: wallpaper, refusal: refusal, load: load)
                 return
             }
-            guard !stopped else { return }
+            guard !stopped, generation == applyGeneration, !Task.isCancelled else { return }
             copy = derivedVideos.playableFile(for: url)
             if case .gone = copy {
                 fail(wallpaper: wallpaper,
@@ -1121,10 +1143,13 @@ final class NativeVideoWallpaperHost {
                     + "is no longer in the screen list; not presented", load: load)
             return
         }
+        // A Space preload can finish during the shared read, after the first
+        // resumeKept check. Promote that window instead of building a second player.
+        if resumeKept(wallpaper, displayID: displayID) { return }
         surfaceGeneration += 1
         let key = RuntimeSurfaceKey(
             kind: .desktopNativeVideo, displayID: displayID, generation: surfaceGeneration)
-        let surface = makeSurface(url, frame, key, wallpaper.paused)
+        let surface = makeSurface(url, frame, key, wallpaper.paused, result)
         surfaces[displayID] = surface
         descriptors[displayID] = wallpaper
         installCallbacks(on: surface, wallpaper: wallpaper, displayID: displayID)
@@ -1343,7 +1368,7 @@ final class NativeVideoWallpaperHost {
         close(displayID: displayID, surface: surface)
         // The window the held picture sat on is closed, and nothing takes its place.
         switchHold?.cancel(displays: [displayID] + dependentFollowers.map(\.displayId))
-        if settled { admissionCache[wallpaper.admissionKey] = refusal }
+        if settled { cacheAdmission(Admission(decision: refusal), for: wallpaper) }
         fail(wallpaper: wallpaper, refusal: refusal, load: load)
         for followerWallpaper in dependentFollowers {
             fail(wallpaper: followerWallpaper, refusal: refusal, load: nil)
@@ -1376,37 +1401,64 @@ final class NativeVideoWallpaperHost {
     /// afresh when the bridge offers it again under a newer one.
     private func admission(
         for url: URL, wallpaper: BridgeNativeVideoWallpaper, load: UInt64?
-    ) async -> NativeVideoRefusal? {
-        if let cached = admissionCache[wallpaper.admissionKey] { return cached }
+    ) async -> Admission {
+        if let cached = cachedAdmission(for: wallpaper) { return cached }
         if let ahead = readsAhead[url.path] {
             // Bounded like a read of its own, and it leaves its verdict in the cache.
-            _ = await ahead.value
+            readsAhead[url.path]?.shared = true
+            _ = await ahead.task.value
             guard !stopped, !Task.isCancelled else { return Self.probeAbandoned }
-            if let cached = admissionCache[wallpaper.admissionKey] { return cached }
+            if let cached = cachedAdmission(for: wallpaper) { return cached }
         }
         return await readAdmission(for: url, wallpaper: wallpaper, load: load)
     }
 
-    /// `admission` for a clip prepared ahead of its turn. The read is entered in `readsAhead`, and
-    /// runs to its end even when the clip is no longer wanted, so whoever waits for it is answered.
+    private func cachedAdmission(for wallpaper: BridgeNativeVideoWallpaper) -> Admission? {
+        guard let entry = admissionCache[wallpaper.admissionKey],
+              entry.revision == nil || entry.revision == wallpaper.startupRevision else { return nil }
+        return entry
+    }
+
+    private func cacheAdmission(_ result: Admission, for wallpaper: BridgeNativeVideoWallpaper) {
+        let key = wallpaper.admissionKey
+        var entry = result
+        if result.decision?.isSettled == false { entry.revision = wallpaper.startupRevision }
+        admissionCache[key] = entry
+        admissionCacheOrder.removeAll { $0 == key }
+        admissionCacheOrder.append(key)
+        while admissionCacheOrder.count > Self.admissionCacheLimit {
+            admissionCache.removeValue(forKey: admissionCacheOrder.removeFirst())
+        }
+    }
+
+    /// Playlist and Space preparations share a read with an incoming live offer.
+    /// Unloading a Space cancels its own read until another caller needs it.
     private func admissionAhead(
-        for url: URL, wallpaper: BridgeNativeVideoWallpaper
-    ) async -> NativeVideoRefusal? {
+        for url: URL, wallpaper: BridgeNativeVideoWallpaper, cancelIfUnused: Bool = false
+    ) async -> Admission {
         let path = url.path
-        guard admissionCache[wallpaper.admissionKey] == nil, readsAhead[path] == nil else {
+        guard cachedAdmission(for: wallpaper) == nil, readsAhead[path] == nil else {
             return await admission(for: url, wallpaper: wallpaper, load: nil)
         }
         let read = Task {
             defer { readsAhead[path] = nil }
             return await readAdmission(for: url, wallpaper: wallpaper, load: nil)
         }
-        readsAhead[path] = read
-        return await read.value
+        readsAhead[path] = ReadAhead(task: read)
+        guard cancelIfUnused else { return await read.value }
+        return await withTaskCancellationHandler {
+            await read.value
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let pending = self?.readsAhead[path], pending.task == read, !pending.shared else { return }
+                read.cancel()
+            }
+        }
     }
 
     private func readAdmission(
         for url: URL, wallpaper: BridgeNativeVideoWallpaper, load: UInt64?
-    ) async -> NativeVideoRefusal? {
+    ) async -> Admission {
         // At most one read per file. The earlier one is still blocked, and
         // starting another would only add a second blocked call on the same
         // volume.
@@ -1429,18 +1481,14 @@ final class NativeVideoWallpaperHost {
                 "native video wallpaper \(wallpaper.wallpaperId): \(unsettled.reason); "
                     + "retrying (\(attempt)/\(Self.admissionAttemptLimit))", load: load)
             try? await Task.sleep(for: Self.admissionRetryDelay)
-            guard !stopped else { return unsettled }
+            guard !stopped else { return Self.probeAbandoned }
             read = await boundedProbe(
                 url: url, wallpaper: wallpaper, location: location, limit: limit, load: load)
         }
         // Not a verdict about the file: the next offer starts afresh.
-        if read.abandoned || read.decision?.awaitsCopy == true { return read.decision }
-        admissionCache[wallpaper.admissionKey] = read.decision
-        admissionCacheOrder.append(wallpaper.admissionKey)
-        while admissionCacheOrder.count > Self.admissionCacheLimit {
-            admissionCache.removeValue(forKey: admissionCacheOrder.removeFirst())
-        }
-        return read.decision
+        if read.abandoned || read.decision?.awaitsCopy == true { return read }
+        cacheAdmission(read, for: wallpaper)
+        return read
     }
 
     /// One metadata read, given up on after `limit`.
@@ -1459,24 +1507,26 @@ final class NativeVideoWallpaperHost {
     private func boundedProbe(
         url: URL, wallpaper: BridgeNativeVideoWallpaper,
         location: NativeVideoStoragePolicy.Location, limit: Duration, load: UInt64?
-    ) async -> (decision: NativeVideoRefusal?, abandoned: Bool) {
+    ) async -> Admission {
         let path = url.path
         probeSerial += 1
         let serial = probeSerial
-        let refusal = self.refusal
+        let probe = self.probe
         let outcome = await NativeVideoDeadline.race(limit, sleep: sleep) { [weak self] in
+            guard self?.stopped == false, !Task.isCancelled else { return Self.probeAbandoned }
+            guard self?.outstandingProbes[path] == nil else { return Self.probeStillPending }
             self?.outstandingProbes[path] = serial
-            let decision = await refusal(url)
+            let decision = await probe(url)
             if self?.outstandingProbes[path] == serial { self?.outstandingProbes[path] = nil }
             return decision
         }
         switch outcome {
         case let .value(decision):
-            return (decision, false)
+            return decision
         case .cancelled:
-            return (Self.probeAbandoned, true)
+            return Self.probeAbandoned
         case .timedOut:
-            guard !stopped else { return (Self.probeAbandoned, true) }
+            guard !stopped else { return Self.probeAbandoned }
             let reason = "the metadata read did not finish within \(limit.components.seconds) s "
                 + "(\(location.label))"
             counters.record(
@@ -1485,16 +1535,16 @@ final class NativeVideoWallpaperHost {
             AppLog.warn(
                 "native video wallpaper \(wallpaper.wallpaperId): \(reason); giving up on it "
                     + "and not reading this file again until that read returns", load: load)
-            return (.preparationFailed(reason), true)
+            return Admission(decision: .preparationFailed(reason), abandoned: true)
         }
     }
 
     /// Answers for an offer whose file already has a read that has not
     /// returned. Unsettled, like the timeout it follows from.
-    private static let probeStillPending = NativeVideoRefusal.preparationFailed(
-        "an earlier metadata read of this file has not returned")
-    private static let probeAbandoned = NativeVideoRefusal.preparationFailed(
-        "the metadata read was abandoned")
+    private static let probeStillPending = Admission(decision: .preparationFailed(
+        "an earlier metadata read of this file has not returned"), abandoned: true)
+    private static let probeAbandoned = Admission(decision: .preparationFailed(
+        "the metadata read was abandoned"), abandoned: true)
 
     /// Reports a wallpaper this host cannot play.
     ///
@@ -1604,6 +1654,13 @@ final class NativeVideoWallpaperHost {
     private func recordState(
         _ wallpaper: BridgeNativeVideoWallpaper, phase: HostWallpaperState.Phase, message: String? = nil
     ) {
+        var message = message
+        let playerID = spanFollowerLeaders[wallpaper.displayId] ?? wallpaper.displayId
+        if phase == .ready, let transferred = droppedAudio[playerID] {
+            message = transferred
+                ? String(localized: "This video lost its audio. Another display is handling sound.")
+                : String(localized: "Video is playing without sound because its audio could not be played.")
+        }
         let state = HostWallpaperState(kind: .nativeVideo, displayID: wallpaper.displayId,
             wallpaperID: wallpaper.wallpaperId, startupRevision: wallpaper.startupRevision,
             nativeAdmissionKey: wallpaper.admissionKey, phase: phase, message: message)
@@ -1645,6 +1702,7 @@ final class NativeVideoWallpaperHost {
         recordState(descriptor, phase: .closed)
         states.removeValue(forKey: displayID)
         surface.setUserPaused(true)
+        droppedAudio[displayID] = nil
         surfaces.removeValue(forKey: displayID)
         descriptors.removeValue(forKey: displayID)
         refreshAudioOutputs()
@@ -1721,6 +1779,7 @@ final class NativeVideoWallpaperHost {
         if let wallpaper = descriptors[displayID] { recordState(wallpaper, phase: .closed) }
         states.removeValue(forKey: displayID)
         surface.stop()
+        droppedAudio[displayID] = nil
         surfaces.removeValue(forKey: displayID)
         descriptors.removeValue(forKey: displayID)
         refreshAudioOutputs()
@@ -1821,8 +1880,23 @@ final class NativeVideoWallpaperHost {
         var playing = surfaces
         var offers = descriptors
         preparations.overlaySound(on: &offers, surfaces: &playing, paused: effectiveUserPaused(for:))
+        var degraded: [UInt32: BridgeNativeVideoWallpaper] = [:]
+        for id in droppedAudio.keys where playing[id] === surfaces[id] {
+            if let offer = offers[id] { degraded[offer.audioSourceDisplayId] = offer }
+        }
         let owners = MirrorAudioOwnership.owners(in: offers) { displayID in
-            playing[displayID] != nil && !suspended && !suspendedDisplays.contains(displayID)
+            let playerID = spanFollowerLeaders[displayID] ?? displayID
+            guard let player = playing[playerID], !suspended, !suspendedDisplays.contains(displayID),
+                  let offer = offers[displayID] else { return false }
+            if droppedAudio[playerID] != nil, player === surfaces[playerID] { return false }
+            guard let failed = degraded[offer.audioSourceDisplayId] else { return true }
+            // The normal source keeps its sound if only a mirror failed.
+            if displayID == offer.audioSourceDisplayId { return true }
+            // Span followers share the failed player. Neither they nor a
+            // different playlist item can take over a mirror's audio.
+            guard player === surfaces[playerID],
+                  offer.wallpaperId == failed.wallpaperId, offer.admissionKey == failed.admissionKey else { return false }
+            return player.isReadyForDisplay && player.isPlaying && player.hasConfirmedAudio
         }
         // A member that is not its group's owner is silent, whether another member is heard or
         // none can be. Those that lose the sound go first, so it never plays twice for a moment.
@@ -1846,6 +1920,13 @@ final class NativeVideoWallpaperHost {
                 return owners[memberWallpaper.audioSourceDisplayId] == memberID
             }), let ownerWallpaper = offers[owningMember] {
                 surface.setVolume(ownerWallpaper.volume, muted: ownerWallpaper.muted)
+            }
+        }
+        for id in droppedAudio.keys where playing[id] === surfaces[id] {
+            guard let offer = offers[id] else { continue }
+            droppedAudio[id] = owners[offer.audioSourceDisplayId] != nil
+            for member in [id] + followers(of: id) where states[member]?.phase == .ready {
+                if let descriptor = descriptors[member] { recordState(descriptor, phase: .ready) }
             }
         }
     }
@@ -1933,6 +2014,7 @@ final class NativeVideoWallpaperHost {
         }
         spanFollowerLeaders.removeAll()
         surfaces.removeAll()
+        droppedAudio.removeAll()
         descriptors.removeAll()
         clipEndWatches.removeAll()
         preparations.closeAll()
@@ -1948,7 +2030,7 @@ final class NativeVideoWallpaperHost {
         rechecks.removeAll()
         outstandingProbes.removeAll()
         // Each removes itself as it ends.
-        for read in readsAhead.values { read.cancel() }
+        for read in readsAhead.values { read.task.cancel() }
         offeredButUnseenDisplayIDsForTest.removeAll()
         warnedUnseen.removeAll()
     }

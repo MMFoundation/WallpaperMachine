@@ -14,6 +14,21 @@ import Foundation
 /// dropped.
 @MainActor
 enum NativeVideoDeadline {
+    /// Blocking volume access must leave both the UI actor and Swift's
+    /// cooperative pool free, even if the clock wins before the read returns.
+    nonisolated static func readBlocking<Value: Sendable>(
+        _ operation: @escaping @Sendable () throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        let value: Value = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try operation() })
+            }
+        }
+        try Task.checkCancellation()
+        return value
+    }
+
     enum Outcome<Value: Sendable>: Sendable {
         /// The operation finished first.
         case value(Value)

@@ -131,14 +131,24 @@ struct WorkshopTileCell: View {
   }
 }
 
-/// The marks of a tile, stacked in its top leading corner as small round chips.
+/// Keep marks inside the artwork as the inspector narrows the grid. VoiceOver
+/// still reads the complete list. A local copy and a remote subscription take
+/// priority over decorative marks at the smallest sizes.
 private struct MarkStack: View {
   let marks: [TileMark]
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      ForEach(marks, id: \.self) { mark in
-        TileMarkChip(mark)
+    if !marks.isEmpty {
+      ViewThatFits(in: .vertical) {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(marks, id: \.self) { TileMarkChip($0) }
+        }
+        let priority: [TileMark] = [.inLibrary, .subscribed, .favorite, .preset, .recentlyAdded, .approved]
+        let compact = priority.filter(marks.contains)
+        VStack(alignment: .leading, spacing: 3) {
+          ForEach(compact.prefix(2), id: \.self) { TileMarkChip($0, isCompact: true) }
+        }
+        if let first = compact.first { TileMarkChip(first, isCompact: true) }
       }
     }
   }
@@ -175,7 +185,7 @@ struct WorkshopTileContextMenu: View {
       Button {
         let id = item.id
         controller.launch(PanelActionCoordinator.key("activate", id: id)) { [controller] in
-          try await controller.activate(id)
+          try await controller.activateWorkshopItem(id)
         }
       } label: {
         Label("Apply wallpaper", systemImage: ApplyOffer.symbol)
@@ -239,11 +249,14 @@ struct WorkshopTileContextMenu: View {
     switch download.action {
     case .openCollection:
       EmptyView()
+    case .occupied:
+      Text(verbatim: controller.workshopConflictMessage)
     case .resume:
       Button {
         downloads.perform(.resume, forItem: item.id)
       } label: {
-        Label("Resume download", systemImage: DownloadRowAction.resume.systemImage)
+        Label(WorkshopResumeMode.actionTitle(download.request?.resumeMode ?? download.job?.resumeMode),
+              systemImage: DownloadRowAction.resume.systemImage)
       }
       .disabled(controller.isBusy(DownloadRowAction.resume.key(.steam, id: item.id)))
     case .continueSetup:

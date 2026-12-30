@@ -2,10 +2,10 @@ import Foundation
 
 /// The window's Now Playing bar: what the target display shows and which controls work.
 ///
-/// Play and pause act on every display, so the status line reports them even when the target is
-/// empty, and the toggle works while any display has a wallpaper. Previous, Next and Random act on
-/// the target display only.
+/// Transport acts globally, navigation locally. The selected display can be suspended,
+/// loading or missing its source while another display continues to play.
 struct NowPlayingState: Equatable {
+  var playback: DisplayPlayback?
   /// The target display's name; empty when the target is not in the display list.
   var displayTitle: String
   /// The wallpaper the target display shows, when it is in the library. A wallpaper that is not
@@ -55,24 +55,32 @@ struct NowPlayingState: Equatable {
   @MainActor
   static func make(
     target: TargetDisplayOption?, item: LibraryRow?, hasWallpaper: Bool, hasOtherWallpaper: Bool,
-    hasRandomCandidate: Bool, previousID: String?, isPaused: Bool, isBusy: Bool
+    hasRandomCandidate: Bool, previousID: String?, isPaused: Bool, isBusy: Bool,
+    playback: DisplayPlayback? = nil
   ) -> NowPlayingState {
-    let isUsable = target?.isSelectable ?? false
-    let status =
-      !hasWallpaper
-      ? L("No wallpaper playing") : isPaused ? L("Playback paused") : L("Playback running")
+    let isUsable = playback?.isSelectable ?? target?.isSelectable ?? false
+    let globalStatus = !hasWallpaper ? L("No wallpaper playing") :
+      isPaused ? L("Playback paused") : L("Playback running")
+    let empty = playback?.phase == .empty
+    let status = empty && (!hasWallpaper || isPaused) ? globalStatus : playback?.status ?? globalStatus
+    let showHint = !hasWallpaper && (empty || playback == nil)
+    let absent = item == nil && playback?.isMissing == true
+    let subtitle = absent ? playback?.wallpaperID ?? status : status
     let display = target?.title ?? ""
     return NowPlayingState(
+      playback: playback,
       displayTitle: display, item: item, hasWallpaper: hasWallpaper, isPaused: isPaused,
-      title: item?.title ?? L("Nothing on this display"), status: status,
-      detail: hasWallpaper ? status : L("Double-click a wallpaper or choose Apply wallpaper."),
+      title: item?.title ?? (absent ? L("Wallpaper unavailable") : L("Nothing on this display")),
+      status: status,
+      detail: showHint ? L("Double-click a wallpaper or choose Apply wallpaper.") : subtitle,
       help: item == nil ? status : "\(display) · \(status)",
       accessibilityLabel: L("Now playing on \(display)"),
       showInLibraryLabel: item.map { L("Show \($0.title) in your library") },
       playbackLabel: !hasWallpaper
         ? L("No wallpaper playing")
-        : isPaused ? L("Resume wallpaper playback") : L("Pause wallpaper playback"),
-      showsPlay: !hasWallpaper || isPaused, isEqualizerRunning: item != nil && !isPaused,
+        : isPaused ? L("Resume all wallpapers") : L("Pause all wallpapers"),
+      showsPlay: !hasWallpaper || isPaused,
+      isEqualizerRunning: item != nil && !isPaused && (playback?.isPlaying ?? true),
       canTogglePlayback: !isBusy && hasWallpaper,
       canGoPrevious: previousID != nil && isUsable, canGoNext: isUsable && hasOtherWallpaper,
       canPickRandom: isUsable && hasRandomCandidate)

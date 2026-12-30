@@ -5,6 +5,17 @@ struct SmartWallpaperFacts: Equatable, Sendable {
     var type: SmartWallpaperType?
     var manifestTags: [String] = []
     var energyLevel: EnergyLevel?
+
+    /// The panel and the background scheduler feed the same local facts to the matcher.
+    /// Only a rule that needs a manifest or energy rating reads that input.
+    static func local(
+        id: String, kind: BridgeWallpaperKind, query: SmartPlaylistQuery,
+        manifestTags: @autoclosure () -> [String]?, energy: @autoclosure () -> EnergyLevel?
+    ) -> Self {
+        .init(type: SmartWallpaperType.of(id: id, kind: kind),
+              manifestTags: query.needsManifestMetadata ? (manifestTags() ?? []) : [],
+              energyLevel: query.maximumEnergy == nil ? nil : energy())
+    }
 }
 
 /// The decisions a playlist makes, kept free of state and clocks so they can be checked
@@ -78,6 +89,27 @@ enum PlaylistPlanner {
         now: Date = Date(),
         current: String? = nil
     ) -> [String] {
+        let base = members(for: playlist, library: library, favorites: favorites,
+                           collectionIDs: collectionIDs, metadata: metadata, facts: facts)
+        return filterRecentlyUsed(
+            base,
+            skipRecentDays: playlist.skipRecentDays,
+            lastUsed: lastUsed,
+            now: now,
+            current: current
+        )
+    }
+
+    /// Source membership before any per-display exclusions for the current wallpaper,
+    /// recent history or failed loads. This is the list whose count the editor displays.
+    static func members(
+        for playlist: DisplayPlaylist,
+        library: [String],
+        favorites: Set<String>,
+        collectionIDs: [String],
+        metadata: [String: WallpaperMetadata] = [:],
+        facts: [String: SmartWallpaperFacts] = [:]
+    ) -> [String] {
         let base: [String]
         switch playlist.source {
         case .all:
@@ -102,13 +134,7 @@ enum PlaylistPlanner {
             let ids = playlist.source == .collection ? collectionIDs : playlist.wallpaperIDs
             base = ids.filter { playable.contains($0) && seen.insert($0).inserted }
         }
-        return filterRecentlyUsed(
-            base,
-            skipRecentDays: playlist.skipRecentDays,
-            lastUsed: lastUsed,
-            now: now,
-            current: current
-        )
+        return base
     }
 
     /// Removes wallpapers used within `skipRecentDays`, falling back to `candidates` when no

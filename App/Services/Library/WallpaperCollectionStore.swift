@@ -70,19 +70,25 @@ final class WallpaperCollectionStore {
     }
 
     /// A batch preserves request order; an existing membership never moves or duplicates.
-    func add(_ ids: [String], to id: String) throws {
+    @discardableResult
+    func add(_ ids: [String], to id: String) throws -> Int {
         var updated = collections
         guard let index = updated.firstIndex(where: { $0.id == id }) else { throw LibraryOrganizationError.missingCollection }
-        updated[index].wallpaperIDs = Self.unique(updated[index].wallpaperIDs + ids)
+        var members = Set(updated[index].wallpaperIDs)
+        let additions = ids.filter { members.insert($0).inserted }
+        updated[index].wallpaperIDs.append(contentsOf: additions)
         try commit(updated)
+        return additions.count
     }
 
-    func remove(_ ids: [String], from id: String) throws {
+    @discardableResult
+    func remove(_ ids: [String], from id: String) throws -> Int {
         var updated = collections
         guard let index = updated.firstIndex(where: { $0.id == id }) else { throw LibraryOrganizationError.missingCollection }
-        let removed = Set(ids)
+        let removed = Set(ids).intersection(updated[index].wallpaperIDs)
         updated[index].wallpaperIDs.removeAll(where: removed.contains)
         try commit(updated)
+        return removed.count
     }
 
     func forget(_ ids: [String]) throws {

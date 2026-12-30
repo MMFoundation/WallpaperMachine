@@ -52,6 +52,63 @@ final class PanelPlanActionsTests: PanelTestCase {
     XCTAssertEqual(controller.playlistPlanRows.count, 2)
   }
 
+  func testOpeningTheMatchingPlanKeepsTheSettingsSearchAndAStaleLinkCannotOpenAnotherPlan() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let first = try await controller.createPlaylist(with: ["b"])
+    let second = try await controller.createPlaylist(with: ["a"])
+    try await controller.renamePlaylistPlan(second, to: "Night walk")
+    try await controller.navigate(.settings)
+    controller.settings.query = "Night walk"
+    controller.settings.chooseFromList(.displays)
+    await controller.playlistsPage.openEditor(second).value
+    XCTAssertEqual(controller.shell.selection, .playlists)
+    XCTAssertEqual(controller.playlistsPage.shown?.id, second)
+    XCTAssertEqual(controller.settings.query, "Night walk")
+    XCTAssertEqual(controller.settings.searchSection, .displays)
+    XCTAssertFalse(controller.isPlaying(second, on: "primary"))
+    try await controller.navigate(.settings)
+    try await controller.deletePlaylistPlan(second)
+    await controller.playlistsPage.openEditor(second).value
+    XCTAssertEqual(controller.shell.selection, .settings)
+    XCTAssertFalse(controller.isPlaying(first, on: "primary"))
+  }
+
+  func testCustomIntervalForASavedPlanUsesTheSameValidationAndLeavesOtherDraftsUntouched() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let model = controller.displaysSettings
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    let target = PlaylistEditTarget.plan(id, title: "Evening", controller: controller)
+    try await model.chooseInterval(.custom, display: "secondary")
+    model.setIntervalText("44", display: "secondary")
+    try await model.chooseInterval(.custom, for: target)
+    XCTAssertEqual(model.intervalFocus, target.intervalID)
+    for invalid in ["0", "10081", "1.5"] {
+      model.setIntervalText(invalid, display: target.intervalID)
+      let accepted = try await model.commitCustomInterval(for: target)
+      XCTAssertFalse(accepted)
+      XCTAssertTrue(model.intervalDraft(of: target.intervalID).isInvalid)
+    }
+    model.setIntervalText("37", display: target.intervalID)
+    try await model.leaveCustomInterval(for: target)
+    XCTAssertEqual(controller.playlists.plan(id: id)?.playlist.interval, 37)
+    XCTAssertEqual(model.intervalDraft(of: "secondary").text, "44")
+    XCTAssertFalse(controller.isPlaying(id, on: "primary"))
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    try await controller.applyPlaylistPlan(id, display: "secondary")
+    try await model.chooseInterval(.unlock, for: target)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").trigger, .unlock)
+    XCTAssertEqual(panel.playlists.playlist(for: "secondary").trigger, .unlock)
+    model.setIntervalText("10080", display: target.intervalID)
+    let accepted = try await model.commitCustomInterval(for: target)
+    XCTAssertTrue(accepted)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").interval, 10080)
+    XCTAssertEqual(panel.playlists.playlist(for: "secondary").interval, 10080)
+  }
+
   func testRenamingKeepsThePlaylistAndAMissingPlanSaysSo() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

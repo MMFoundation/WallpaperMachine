@@ -435,14 +435,16 @@ actor WorkshopService {
     /// Current details of Workshop items, in the order asked, without those Steam no longer
     /// serves (removed, hidden, or not Wallpaper Engine's). The public endpoint needs no key and
     /// no sign-in, and names creators only by SteamID, so `creator` is the stand-in name.
-    func details(ids: [String]) async throws -> [WorkshopItem] {
+    func details(ids: [String], fresh: Bool = false) async throws -> [WorkshopItem] {
         var items: [WorkshopItem] = []
         var start = 0
         while start < ids.count {
             try Task.checkCancellation()
             let batch = Array(ids[start..<min(ids.count, start + Self.detailsBatchSize)])
             start += batch.count
-            let (data, response) = try await fetch(Self.detailsRequest(ids: batch))
+            var request = Self.detailsRequest(ids: batch)
+            if fresh { request.cachePolicy = .reloadIgnoringLocalCacheData }
+            let (data, response) = try await fetch(request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw WorkshopFailure(message: String(localized: "Steam did not answer the request for Workshop details. Check your connection and try again."))
             }
@@ -474,6 +476,17 @@ actor WorkshopService {
         return rows.compactMap(Self.item(details:))
     }
 
+    /// Steam uses both strings and objects. Decode each entry independently:
+    /// one malformed element must never erase a rating on a neighboring tag.
+    private static func decodedItemTags(_ value: Any?) -> [String] {
+        guard let value else { return [] }
+        return (value as? [Any] ?? [value]).compactMap { entry in
+            guard let tag = (entry as? [String: Any])?["tag"] as? String ?? entry as? String else { return nil }
+            let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
     /// One row of a details answer; nil unless Steam served it and it is Wallpaper Engine's.
     static func item(details row: [String: Any]) -> WorkshopItem? {
         guard (row["result"] as? Int) == 1, (row["consumer_app_id"] as? Int) == WorkshopApp.id,
@@ -485,7 +498,7 @@ actor WorkshopService {
             id: id, title: title, creator: String(localized: "Workshop creator"),
             summary: Self.summary(row["description"] as? String ?? ""),
             previewURL: preview?.scheme == "https" ? preview : nil,
-            tags: (row["tags"] as? [[String: Any]] ?? []).compactMap { $0["tag"] as? String },
+            tags: Self.decodedItemTags(row["tags"]),
             size: Int64(row["file_size"] as? String ?? "") ?? (row["file_size"] as? NSNumber)?.int64Value ?? 0,
             subscriptions: row["subscriptions"] as? Int ?? 0,
             creatorID: row["creator"] as? String,
@@ -886,6 +899,7 @@ actor WorkshopService {
         account: SteamWebSession, list: WorkshopProfileList
     ) async throws -> (ids: [String], name: String?) {
         var ids: [String] = []
+        var seen = Set<String>()
         var name: String?
         var page = 1
         var pages = 1
@@ -895,7 +909,7 @@ actor WorkshopService {
                 Self.profileURL(steamID: account.steamID, list: list, page: page), account: account)
             let listing = try Self.decodeProfileListing(html, requiresSignIn: true)
             if name == nil, let found = listing.name { name = found }
-            ids += listing.ids.filter { !ids.contains($0) }
+            ids += listing.ids.filter { seen.insert($0).inserted }
             pages = min(Self.maxPages, max(1, (listing.total + Self.pageSize - 1) / Self.pageSize))
             if listing.ids.isEmpty { break }
             page += 1
@@ -1255,7 +1269,7 @@ actor WorkshopService {
                 creator: creatorID.flatMap { names[$0] } ?? String(localized: "Workshop creator"),
                 summary: summary(row["short_description"] as? String ?? ""),
                 previewURL: preview?.scheme == "https" ? preview : nil,
-                tags: (row["tags"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["tag"] as? String ?? $0 as? String },
+                tags: Self.decodedItemTags(row["tags"]),
                 size: Int64(row["file_size"] as? String ?? "") ?? (row["file_size"] as? NSNumber)?.int64Value ?? 0,
                 subscriptions: number(row["subscriptions"]) ?? 0,
                 creatorID: creatorID,

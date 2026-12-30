@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  /// For an empty subsection sharing its height with other content, such as the filmstrip.
+  @Entry var compactPanelEmptyState = false
+}
+
 /// A page or a list with nothing to show yet, and what to do about it. Built on
 /// `ContentUnavailableView`, so it centres itself and follows the system's type and spacing.
 struct PanelEmptyState<Actions: View>: View {
@@ -11,6 +16,7 @@ struct PanelEmptyState<Actions: View>: View {
   private var art: SeasonalArt?
 
   @Environment(\.panelTheme) private var theme
+  @Environment(\.compactPanelEmptyState) private var compact
 
   /// For fixed wording, which is looked up in the catalog.
   init(
@@ -52,6 +58,24 @@ struct PanelEmptyState<Actions: View>: View {
   }
 
   var body: some View {
+    if compact {
+      VStack(spacing: 6) {
+        title
+          .font(.panel(.calloutStrong))
+          .lineLimit(1)
+          .modifier(EmptyStateSelection(isEnabled: selectsText))
+          .help(detail ?? title)
+        actions
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
+      .accessibilityElement(children: .contain)
+    } else {
+      fullPage
+    }
+  }
+
+  private var fullPage: some View {
     // `ContentUnavailableView` asks for about 260 points of width whatever it is given, which in a
     // page beside an open inspector would make the window wider than it is. Reading the width the
     // page offers and giving it back as the view's own keeps the minimum at zero.

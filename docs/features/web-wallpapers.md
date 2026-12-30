@@ -469,7 +469,15 @@ property name of 1 to 256.
   media playback (suspend and unsuspend, so media the user had paused is not
   started by a resume) and removes the web view from the window tree, which is the
   documented condition for `WKPreferences.inactiveSchedulingPolicy` (`.suspend`).
-  A snapshot taken before detaching stays on screen as a placeholder inside the
+  WebKit has one second to return a frame for the pause. If it returns an empty
+  image or takes longer, the host first looks for an existing settled desktop
+  poster, then a smaller frame the panel already holds. Both must match the
+  wallpaper, display and saved appearance. These images already include color
+  adjustments. Reuse takes no additional snapshots and works with the panel's
+  frame even when desktop picture writing is off. Without a matching image,
+  the host logs the missing frame and still detaches the view. The background
+  can then be black until playback resumes. A reply after resume, navigation or
+  close cannot replace the current image. The paused picture stays inside the
   window's container view, so the Space poster sync keeps identifying the surface
   by the same content layer, and a suspended page receives no pointer events. The
   document is never reloaded to suspend it, so its JavaScript state survives.
@@ -636,6 +644,11 @@ promise of delivery: the page receives nothing until it calls
 `wallpaperRegisterAudioListener`, and a wallpaper that never asks stays silent
 however the switch is left.
 
+Turning Audio response off stops spectrum delivery to that wallpaper as soon as
+the setting is saved, including during a folder import. A queued spectrum or an
+older settings response cannot restart delivery. Turning it back on waits for
+the current page and its listener to request audio.
+
 On the desktop, a playing page with Audio response enabled can register in one
 script and read its audio buffer in the next, before loading finishes and capture
 starts. The host script supplies 128 zeros once, after the registering script
@@ -703,6 +716,8 @@ The status listener describes the user's setting, independently of provider
 availability. With integration enabled but no data, properties are empty, playback
 is stopped and there is no timeline. An empty thumbnail string clears the previous
 cover. Pages must tolerate absent metadata and timelines.
+With integration off, a page receives only the disabled status. Registering a
+new listener cannot retrieve earlier track details from the host script.
 
 ## User-selected files and folders
 

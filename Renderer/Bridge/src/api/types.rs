@@ -345,6 +345,14 @@ pub struct BridgeAppSnapshot {
     /// because the app died while opening them in two sessions in a row,
     /// sorted. `BridgeStore` offers each one a retry; Apply clears them too.
     pub held_wallpaper_ids: Vec<String>,
+    /// All active journal holds, including wallpapers no display is assigned.
+    /// A random choice may never release a hold hidden from the warning list.
+    #[uniffi(default = [])]
+    pub all_held_wallpaper_ids: Vec<String>,
+    /// True only while the battery rule owns the effective Pause. An explicit
+    /// Play on battery overrides it, and an explicit Pause takes ownership.
+    #[uniffi(default = false)]
+    pub auto_paused_for_battery: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -816,7 +824,7 @@ pub struct BridgeSceneUpdateModeReport {
 ///
 /// `backend` is `"native_metal"` while Native Metal is drawing it, and
 /// `"unknown"` while the scene is still being read or is held in a failure.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct BridgeSceneBackendReport {
     pub display_id: u32,
     pub display_name: String,
@@ -848,6 +856,10 @@ pub struct BridgeSceneBackendReport {
     /// draw yet (MSAA, shadows, volumetrics) read off. `None` before the scene
     /// loaded or when the renderer could not say.
     pub quality_in_force: Option<BridgeSceneQuality>,
+    /// Scale sent to this wallpaper after its own override and power limits.
+    /// An unmatched report has no attributable scale.
+    #[uniffi(default = None)]
+    pub effective_render_scale: Option<f32>,
 }
 
 /// MSAA sample count, Wallpaper Engine's words `none` / `x2` / `x4` / `x8`.

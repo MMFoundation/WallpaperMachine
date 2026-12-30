@@ -195,6 +195,27 @@ final class LibraryFilterTests: XCTestCase {
     XCTAssertEqual(filter.clearingFilters().activeCount, 0)
   }
 
+  func testPersonalTagsAreAnIndependentIntersectionAndAnUnratedWallpaperFailsTheMinimum() {
+    let rows = ["personal", "manifest", "unrated", "other"].map { LibraryRows.row($0, tags: ["Favorite", "Work"]) }
+    let metadata: [String: WallpaperMetadata] = [
+      "personal": .init(customTags: ["WORK", "Favorite"], rating: 4),
+      "unrated": .init(customTags: ["Work", "Favorite"]),
+      "other": .init(customTags: ["Work"], rating: 5),
+    ]
+    var filter = LibraryFilter()
+    filter.setPersonalTag("Work", true)
+    filter.setPersonalTag("work", true)
+    filter.setPersonalTag("Favorite", true)
+    XCTAssertEqual(filter.activeCount, 2)
+    XCTAssertTrue(filter.requiredTags.isEmpty)
+    XCTAssertEqual(filter.apply(to: rows, favorites: [], members: nil, metadata: metadata).map(\.id),
+                   ["personal", "unrated"])
+    filter.minimumRating = 4
+    XCTAssertEqual(filter.apply(to: rows, favorites: [], members: nil, metadata: metadata).map(\.id),
+                   ["personal"])
+    XCTAssertEqual(filter.clearingFilters(), LibraryFilter())
+  }
+
   func testNarrowingFilterCountExcludesFavoritesAndCollectionViewScopes() {
     XCTAssertEqual(LibraryFilter().narrowingFilterCount, 0)
 

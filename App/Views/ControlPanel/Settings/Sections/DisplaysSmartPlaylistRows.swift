@@ -4,7 +4,20 @@ import SwiftUI
 struct PlaylistEditTarget {
   let id: String
   let title: String
+  var isSavedPlan = false
   let edit: @MainActor (PlaylistEdit) async throws -> Void
+
+  /// A saved plan and a display can both be edited in one window. Their unfinished
+  /// minute fields and pending actions must be independent.
+  var intervalID: String { isSavedPlan ? "plan:\(id)" : id }
+
+  @MainActor static func display(_ id: String, title: String = "", controller: PanelController) -> Self {
+    .init(id: id, title: title) { try await controller.editPlaylist($0, display: id) }
+  }
+
+  @MainActor static func plan(_ id: String, title: String, controller: PanelController) -> Self {
+    .init(id: id, title: title, isSavedPlan: true) { try await controller.editPlaylist(id, by: $0) }
+  }
 }
 
 /// Filter rows for a Smart Dynamic Playlist (`PlaylistSource.smart`).
@@ -35,13 +48,7 @@ struct PlaylistSmartRows: View {
         ForEach(SmartWallpaperType.allCases, id: \.self) { type in
           let selected = query.types.contains(type)
           Button {
-            updateQuery(detail: "smartTypes") { updated in
-              if let index = updated.types.firstIndex(of: type) {
-                updated.types.remove(at: index)
-              } else {
-                updated.types.append(type)
-              }
-            }
+            updateQuery(.toggleType(type), detail: "smartTypes")
           } label: {
             Text(verbatim: SmartPlaylistFormatting.typeTitle(type))
               .font(.panel(.controlSmall))
@@ -72,11 +79,7 @@ struct PlaylistSmartRows: View {
         placeholder: L("Add tag…"),
         detail: "smartRequiredTags",
         excludedStyle: false
-      ) { tag, updated in
-        updated.requiredTags.append(tag)
-      } onRemove: { tag, updated in
-        updated.requiredTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
-      }
+      )
     }
 
     // Excluded tags
@@ -90,11 +93,7 @@ struct PlaylistSmartRows: View {
         placeholder: L("Exclude tag…"),
         detail: "smartExcludedTags",
         excludedStyle: true
-      ) { tag, updated in
-        updated.excludedTags.append(tag)
-      } onRemove: { tag, updated in
-        updated.excludedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
-      }
+      )
     }
 
     // Minimum star rating
@@ -106,7 +105,7 @@ struct PlaylistSmartRows: View {
         get: { query.minimumRating ?? 0 },
         set: { value in
           let rating: Int? = value == 0 ? nil : value
-          updateQuery(detail: "smartRating") { $0.minimumRating = rating }
+          updateQuery(.minimumRating(rating), detail: "smartRating")
         })
       DisplaysTitleMenu(
         selection: selection,
@@ -130,7 +129,7 @@ struct PlaylistSmartRows: View {
         get: { query.maximumEnergy?.rawValue ?? "" },
         set: { raw in
           let level = raw.isEmpty ? nil : EnergyLevel(rawValue: raw)
-          updateQuery(detail: "smartEnergy") { $0.maximumEnergy = level }
+          updateQuery(.maximumEnergy(level), detail: "smartEnergy")
         })
       DisplaysTitleMenu(
         selection: selection,
@@ -153,7 +152,7 @@ struct PlaylistSmartRows: View {
         noLabel,
         isOn: Binding(
           get: { query.favoritesOnly },
-          set: { value in updateQuery(detail: "smartFavorites") { $0.favoritesOnly = value } })
+          set: { value in updateQuery(.favoritesOnly(value), detail: "smartFavorites") })
       )
       .toggleStyle(.switch)
       .labelsHidden()
@@ -169,7 +168,7 @@ struct PlaylistSmartRows: View {
         noLabel,
         isOn: Binding(
           get: { query.excludeMature },
-          set: { value in updateQuery(detail: "smartExcludeMature") { $0.excludeMature = value } })
+          set: { value in updateQuery(.excludeMature(value), detail: "smartExcludeMature") })
       )
       .toggleStyle(.switch)
       .labelsHidden()
@@ -182,16 +181,15 @@ struct PlaylistSmartRows: View {
     input: Binding<String>,
     placeholder: String,
     detail: String,
-    excludedStyle: Bool,
-    onAdd: @escaping (String, inout SmartPlaylistQuery) -> Void,
-    onRemove: @escaping (String, inout SmartPlaylistQuery) -> Void
+    excludedStyle: Bool
   ) -> some View {
     let trimmed = input.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
     let submit = {
       let value = input.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !value.isEmpty else { return }
+      guard SmartPlaylistQuery.normalizedTags([value]).first == value, tags.count < SmartPlaylistQuery.maximumTags
+      else { return }
       input.wrappedValue = ""
-      updateQuery(detail: detail) { updated in onAdd(value, &updated) }
+      updateQuery(.tag(value, excluded: excludedStyle, add: true), detail: detail)
     }
     return VStack(alignment: .leading, spacing: 8) {
       if !tags.isEmpty {
@@ -204,7 +202,7 @@ struct PlaylistSmartRows: View {
                 .strikethrough(excludedStyle)
                 .lineLimit(1)
               Button {
-                updateQuery(detail: detail) { updated in onRemove(tag, &updated) }
+                updateQuery(.tag(tag, excluded: excludedStyle, add: false), detail: detail)
               } label: {
                 Image(systemName: "xmark")
                   .font(.panel(.mark))
@@ -234,28 +232,18 @@ struct PlaylistSmartRows: View {
           .accessibilityLabel(Text(verbatim: placeholder))
         Button("Add", action: submit)
           .buttonStyle(.panelSecondary(size: .small))
-          .disabled(off || trimmed.isEmpty)
+          .disabled(off || SmartPlaylistQuery.normalizedTags([trimmed]).isEmpty || tags.count >= SmartPlaylistQuery.maximumTags)
       }
     }
     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
   }
 
-  private func updateQuery(detail: String, _ change: @escaping (inout SmartPlaylistQuery) -> Void) {
-    var updated = query
-    change(&updated)
-    let normalized = SmartPlaylistQuery(
-      requiredTags: updated.requiredTags,
-      excludedTags: updated.excludedTags,
-      types: updated.types,
-      minimumRating: updated.minimumRating,
-      maximumEnergy: updated.maximumEnergy,
-      favoritesOnly: updated.favoritesOnly,
-      excludeMature: updated.excludeMature)
+  private func updateQuery(_ edit: SmartFilterEdit, detail: String) {
     controller.launch(
-      PanelActionCoordinator.key("playlistSetting", id: target.id, detail: detail),
+      PanelActionCoordinator.key("playlistSetting", id: target.intervalID, detail: detail),
       policy: .latestWins
     ) { [target] in
-      try await target.edit(.smartQuery(normalized))
+      try await target.edit(.smartFilter(edit))
     }
   }
 }

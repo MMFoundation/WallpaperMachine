@@ -94,6 +94,12 @@ final class WebWallpaperHost {
     /// presentation policy and the desktop poster sync re-read the desktop.
     var onSurfacesChanged: (@MainActor () -> Void)?
     var onStateChanged: (@MainActor (HostWallpaperState) -> Void)?
+    /// Already composed desktop poster of this wallpaper on this physical display.
+    /// Consulted only if WebKit fails to return a usable suspension frame.
+    var suspensionPoster: (@MainActor (UInt32, String) -> Data?)?
+    /// The panel may already hold a smaller matching frame even when the user
+    /// has disabled writing desktop pictures.
+    var suspensionFrame: (@MainActor (UInt32, String) -> CGImage?)?
     private var states: [UInt32: HostWallpaperState] = [:]
     /// The wallpapers each display may keep paused for a desktop the person left
     /// (`WallpaperSpaceParking`), by display.
@@ -148,10 +154,49 @@ final class WebWallpaperHost {
     private let mediaListenerToken = MediaListenerKey()
     private var mediaListenerKey: ObjectIdentifier { ObjectIdentifier(mediaListenerToken) }
     private final class MediaListenerKey {}
-    /// Pages currently able to receive media events, which is not the same as
-    /// the pages consuming the provider: a page whose user turned integration
-    /// off still has to be told so.
+    /// Only live consumers receive broadcasts. A page with integration off
+    /// gets its own disabled status directly, outside this set.
     private var mediaListeners: Set<ObjectIdentifier> = []
+    /// A committed opt-out can overtake a descriptor read or a folder
+    /// preparation. An obsolete descriptor cannot grant that permission back.
+    private var revokedMedia = Set<String>()
+    private var revokedAudio = Set<String>()
+
+    func mediaIntegrationChanged(wallpaperID: String, enabled: Bool) {
+        guard !stopped else { return }
+        if enabled {
+            // Establish a new subscription only from the next live descriptor.
+            revokedMedia.remove(wallpaperID)
+            return
+        }
+        revokedMedia.insert(wallpaperID)
+        for (display, descriptor) in descriptors where descriptor.wallpaperId == wallpaperID {
+            descriptors[display]?.mediaIntegrationEnabled = false
+            windows[display]?.page.setMediaIntegrationEnabled(false)
+        }
+        for pages in kept.values {
+            pages[wallpaperID]?.window.page.setMediaIntegrationEnabled(false)
+        }
+    }
+
+    func audioResponseChanged(wallpaperID: String, enabled: Bool) {
+        guard !stopped else { return }
+        if enabled {
+            // The next descriptor and the page's listener decide whether to
+            // subscribe. The settings callback alone never opens a capture tap.
+            revokedAudio.remove(wallpaperID)
+            return
+        }
+        revokedAudio.insert(wallpaperID)
+        for (display, descriptor) in descriptors where descriptor.wallpaperId == wallpaperID {
+            descriptors[display]?.audioResponseEnabled = false
+            windows[display]?.page.setAudioResponseEnabled(false)
+        }
+        for pages in kept.values {
+            pages[wallpaperID]?.window.page.setAudioResponseEnabled(false)
+        }
+    }
+
     /// Built per project, and keyed on the stable wallpaper id so the managed store
     /// survives the project being deleted and downloaded again.
     private let makeAssetStore: (@MainActor (URL, String) -> any WebWallpaperAssetSource)?
@@ -250,6 +295,15 @@ final class WebWallpaperHost {
     }
 
     var activeDisplayIDs: Set<UInt32> { Set(windows.keys) }
+
+    /// A descriptor may already name a successor while the old page is
+    /// retiring. Only measure a confirmed assignment with a running page.
+    func energySettings(on display: UInt32, wallpaperID: String) -> (scale: Float, fps: UInt32)? {
+        guard !presentationHidden, !isSuspended(displayID: display),
+              states[display]?.phase == .ready, states[display]?.wallpaperID == wallpaperID,
+              descriptors[display]?.wallpaperId == wallpaperID else { return nil }
+        return windows[display]?.page.energySettings
+    }
     /// True while a loaded, unsuspended page can use pointer events. A window
     /// that exists but is host-suspended installs no global monitor.
     var isPointerMonitorActive: Bool { mouse.isActive }
@@ -554,6 +608,22 @@ final class WebWallpaperHost {
         var next: [UInt32: BridgeWebWallpaper] = [:]
         for wallpaper in wallpapers where screens[wallpaper.displayId] != nil {
             next[wallpaper.displayId] = wallpaper
+            // Revoke on every display before an unrelated project's fingerprint
+            // or a failed scan can hold up the normal descriptor delivery.
+            if !wallpaper.mediaIntegrationEnabled {
+                if descriptors[wallpaper.displayId]?.wallpaperId == wallpaper.wallpaperId {
+                    descriptors[wallpaper.displayId]?.mediaIntegrationEnabled = false
+                    windows[wallpaper.displayId]?.page.setMediaIntegrationEnabled(false)
+                }
+                kept[wallpaper.displayId]?[wallpaper.wallpaperId]?.window.page.setMediaIntegrationEnabled(false)
+            }
+            if !wallpaper.audioResponseEnabled {
+                if descriptors[wallpaper.displayId]?.wallpaperId == wallpaper.wallpaperId {
+                    descriptors[wallpaper.displayId]?.audioResponseEnabled = false
+                    windows[wallpaper.displayId]?.page.setAudioResponseEnabled(false)
+                }
+                kept[wallpaper.displayId]?[wallpaper.wallpaperId]?.window.page.setAudioResponseEnabled(false)
+            }
         }
         for (displayID, var state) in states where next[displayID] == nil {
             state.phase = .closed
@@ -678,6 +748,13 @@ final class WebWallpaperHost {
     }
 
     private func installCallbacks(on page: WebWallpaperPage, wallpaper: BridgeWebWallpaper, displayID: UInt32, load: UInt64?) {
+        let wallpaperID = wallpaper.wallpaperId
+        page.suspensionFallback = { [weak self] in
+            if let bytes = self?.suspensionPoster?(displayID, wallpaperID),
+               let image = WebWallpaperPage.usableSuspensionPoster(NSImage(data: bytes)) { return image }
+            guard let image = self?.suspensionFrame?(displayID, wallpaperID) else { return nil }
+            return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        }
         page.onLoading = { [weak self, weak page] in
             guard let self, let page, self.windows[displayID]?.page === page,
                   let current = self.descriptors[displayID] else { return }
@@ -733,7 +810,7 @@ final class WebWallpaperHost {
         }
         page.onMediaDemandChanged = { [weak self, weak page] demand in
             guard let self, let page else { return }
-            self.setMediaDemand(demand, page: page, displayID: displayID)
+            self.setMediaDemand(demand, page: page)
         }
         page.onRandomFileRequest = { [weak self, weak page] requestId, propertyId in
             guard let self, let page else { return }
@@ -825,17 +902,32 @@ final class WebWallpaperHost {
         }
     }
 
-    private func push(_ wallpaper: BridgeWebWallpaper, into page: WebWallpaperPage, previous: BridgeWebWallpaper?) async {
+    /// A revocation alone must not discard the other settings being prepared.
+    /// Always take consent from the current descriptor after staging.
+    private func currentPush(_ wallpaper: BridgeWebWallpaper, into page: WebWallpaperPage) -> BridgeWebWallpaper? {
+        guard !stopped, windows[wallpaper.displayId]?.page === page,
+              let current = descriptors[wallpaper.displayId] else { return nil }
+        var expected = wallpaper
+        expected.mediaIntegrationEnabled = current.mediaIntegrationEnabled
+        expected.audioResponseEnabled = current.audioResponseEnabled
+        return current == expected ? current : nil
+    }
+
+    private func push(_ incoming: BridgeWebWallpaper, into page: WebWallpaperPage, previous: BridgeWebWallpaper?) async {
+        var wallpaper = incoming
+        if revokedMedia.contains(wallpaper.wallpaperId) { wallpaper.mediaIntegrationEnabled = false }
+        if revokedAudio.contains(wallpaper.wallpaperId) { wallpaper.audioResponseEnabled = false }
         // Recorded before anything is pushed: the page reports its own demand
         // back synchronously, and answering it from a stale descriptor would
         // tell the page the previous wallpaper's settings.
         descriptors[wallpaper.displayId] = wallpaper
-        let staged = await stageAssets(for: wallpaper)
-        guard !stopped, windows[wallpaper.displayId]?.page === page,
-              descriptors[wallpaper.displayId] == wallpaper else { return }
-        page.applyColors(wallpaper.webColors)
-        page.setAudioResponseEnabled(wallpaper.audioResponseEnabled)
+        // A slow folder import must never extend the old permission.
         page.setMediaIntegrationEnabled(wallpaper.mediaIntegrationEnabled)
+        if !wallpaper.audioResponseEnabled { page.setAudioResponseEnabled(false) }
+        let staged = await stageAssets(for: wallpaper)
+        guard let current = currentPush(wallpaper, into: page) else { return }
+        wallpaper = current
+        page.applyColors(wallpaper.webColors)
         if previous?.propertiesJson != wallpaper.propertiesJson || staged.restaged
             || placementDirtyDisplays.remove(wallpaper.displayId) != nil {
             do {
@@ -862,6 +954,7 @@ final class WebWallpaperHost {
             page.setPaused(wallpaper.paused)
         }
         applyPresentationSuspension(to: page, displayID: wallpaper.displayId)
+        page.setAudioResponseEnabled(wallpaper.audioResponseEnabled)
         if page.isLoaded { recordState(wallpaper, phase: .ready) }
         else if let prior = states[wallpaper.displayId], prior.startupRevision != wallpaper.startupRevision {
             recordState(wallpaper, phase: prior.phase, message: prior.message, canRetry: prior.canRetry)
@@ -894,9 +987,10 @@ final class WebWallpaperHost {
             guard let page = windows[displayID]?.page else { continue }
             placementDirtyDisplays.insert(displayID)
             Task { @MainActor [weak self, weak page] in
-                guard let self, let page else { return }
-                await self.push(wallpaper, into: page, previous: wallpaper)
-                guard self.windows[displayID]?.page === page else { return }
+                guard let self, let page, self.windows[displayID]?.page === page,
+                      let current = self.descriptors[displayID], current.wallpaperId == wallpaperID else { return }
+                await self.push(current, into: page, previous: current)
+                guard self.currentPush(current, into: page) != nil else { return }
                 if reloadUpgradedPage { page.load() }
             }
         }
@@ -1032,8 +1126,12 @@ final class WebWallpaperHost {
         switchTargets.removeAll()
         audioPump.removeAllSubscribers()
         mediaRelay.removeListener(mediaListenerKey)
-        mediaRelay.removeAllConsumers()
+        // The relay is shared with scenes, widgets and the lock-screen coordinator.
+        // Only this host's remaining consumers belong to this teardown.
+        for key in mediaListeners { mediaRelay.setConsuming(false, for: key) }
         mediaListeners.removeAll()
+        revokedMedia.removeAll()
+        revokedAudio.removeAll()
         for (displayID, subscribed) in audioSubscriptions where subscribed {
             guard let wallpaperId = descriptors[displayID]?.wallpaperId else { continue }
             flushAudioSubscription(wallpaperId: wallpaperId, displayID: displayID, subscribed: false)
@@ -1112,6 +1210,12 @@ final class WebWallpaperHost {
         let previous = audioSubscriptionTask
         audioSubscriptionTask = Task { @MainActor [weak self, weak page, setAudioSubscribed] in
             await previous?.value
+            // A queued subscribe can outlive its listener or its permission.
+            // Unsubscriptions still run to close any already-open tap.
+            if subscribed {
+                guard let self, let page, !self.stopped, self.windows[displayID]?.page === page,
+                      self.audioSubscriptionTokens[displayID] == token else { return }
+            }
             do {
                 try await setAudioSubscribed(wallpaperId, displayID, subscribed)
                 guard let self, let page, !self.stopped, self.windows[displayID]?.page === page,
@@ -1175,24 +1279,22 @@ final class WebWallpaperHost {
 
     // MARK: - media
 
-    private func setMediaDemand(_ demand: WebWallpaperPage.MediaDemand, page: WebWallpaperPage, displayID: UInt32) {
+    private func setMediaDemand(_ demand: WebWallpaperPage.MediaDemand, page: WebWallpaperPage) {
         let key = ObjectIdentifier(page)
+        if !demand.consuming { mediaListeners.remove(key) }
         mediaRelay.setConsuming(demand.consuming, for: key)
-        guard demand.listening else {
-            mediaListeners.remove(key)
-            return
-        }
-        mediaListeners.insert(key)
+        guard demand.listening else { return }
+        if demand.consuming { mediaListeners.insert(key) }
         // A page that has just registered, reloaded or resumed is given the
         // whole current state; the page drops any part of it that has not
         // actually changed since it last saw it.
-        let enabled = descriptors[displayID]?.mediaIntegrationEnabled ?? false
-        for event in mediaRelay.currentEvents(userEnabled: enabled) {
+        for event in mediaRelay.currentEvents(userEnabled: demand.consuming) {
             page.deliverMediaEvent(slot: event.slot, event: event.payload)
         }
     }
 
     private func broadcast(_ event: WebWallpaperMediaRelay.Event) {
+        guard !mediaListeners.isEmpty else { return }
         let payload = event.payload
         for window in windows.values where mediaListeners.contains(ObjectIdentifier(window.page)) {
             window.page.deliverMediaEvent(slot: event.slot, event: payload)
@@ -1333,7 +1435,11 @@ final class WebWallpaperHost {
                     let limit = UserAssetStore.defaultDirectoryFileLimit
                     onError?(String(localized: "Web wallpaper “\(title)” uses only the first \(limit) files in the folder you chose."))
                 }
-                deliverDirectory(project: project, propertyId: property.id, added: files, removed: previousFiles)
+                // A staged path depends on the property and filename. Reselecting a folder
+                // or replacing it with one containing the same names updates those paths.
+                let remaining = Set(files)
+                deliverDirectory(project: project, propertyId: property.id, added: files,
+                                 removed: previousFiles.filter { !remaining.contains($0) })
             }
         } catch is CancellationError {
             return
@@ -1384,6 +1490,13 @@ final class WebWallpaperHost {
         guard fetchAllProperties[project]?.contains(propertyId) == true else { return }
         for window in windows.values where Self.projectKey(window.page.projectURL.path) == project {
             window.page.deliverDirectoryFiles(property: propertyId, added: added, removed: removed)
+        }
+        // A page kept for another Space resumes without loading. Its existing
+        // suspension buffer must also see the changes made while it was away.
+        for pages in kept.values {
+            for entry in pages.values where Self.projectKey(entry.window.page.projectURL.path) == project {
+                entry.window.page.deliverDirectoryFiles(property: propertyId, added: added, removed: removed)
+            }
         }
     }
 
@@ -1460,8 +1573,11 @@ final class WebWallpaperHost {
         // Published a turn later, like a live snapshot, because the requester
         // is still inside its own refresh when it asks.
         if let poster = page.suspensionPoster {
-            Task { @MainActor in
-                guard let frame = Self.rgbaPixels(of: poster, colors: page.colors) else { return }
+            let colors = page.suspensionPosterColors
+            let generation = page.documentGeneration
+            Task { @MainActor [weak page] in
+                guard let page, page.documentGeneration == generation, page.suspensionPoster === poster,
+                      let frame = Self.rgbaPixels(of: poster, colors: colors) else { return }
                 DesktopPosterFrame(pixels: frame.pixels, width: frame.width, height: frame.height, bgra: false)
                     .publish(for: layer, to: center, context: context)
             }
@@ -1494,14 +1610,20 @@ final class WebWallpaperHost {
     }
 
     private func snapshotPoster(of page: WebWallpaperPage, for layer: CALayer, contexts: [String?]) {
+        // A deadline may have detached a page without a usable frame. Never
+        // publish a snapshot of the empty view as a replacement desktop poster.
+        guard !page.hostSuspended || page.isInWindowTree else { return }
         let center = frameCenter
+        let generation = page.documentGeneration
         page.webView.takeSnapshot(with: nil) { [weak page] image, error in
             MainActor.assumeIsolated {
+                guard let page, page.documentGeneration == generation, page.isLoaded,
+                      !page.hostSuspended || page.isInWindowTree else { return }
                 guard let image else {
                     if let error { AppLog.warn("web wallpaper poster snapshot failed: \(error.localizedDescription)") }
                     return
                 }
-                guard let page, let frame = Self.rgbaPixels(of: image, colors: page.colors) else { return }
+                guard let frame = Self.rgbaPixels(of: image, colors: page.colors) else { return }
                 let poster = DesktopPosterFrame(pixels: frame.pixels, width: frame.width, height: frame.height, bgra: false)
                 for context in contexts { poster.publish(for: layer, to: center, context: context) }
             }

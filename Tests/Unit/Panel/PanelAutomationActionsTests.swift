@@ -520,6 +520,19 @@ final class PanelAutomationActionsTests: PanelTestCase {
     XCTAssertFalse(quiet.isFocused)
   }
 
+  func testRetryFromAStaleDisplayRowLeavesAMoreRecentFailureInPlace() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    panel.automations.markHandled("old", on: "primary", error: "Old")
+    let key = try XCTUnwrap(controller.automationState(for: "primary").retryKey)
+    panel.automations.markHandled("new", on: "primary", error: "New")
+    try await controller.retryAutomation(display: "primary", expectedKey: key)
+    XCTAssertEqual(controller.automationState(for: "primary").error, "New")
+    try await controller.retryAutomation(display: "primary", expectedKey: "new")
+    XCTAssertNil(controller.automationState(for: "primary").error)
+  }
+
   func testTheTargetsAreTheWallpapersThatCanPlayAndTheSavedPlaylistsAndUnresolvedOnesReadAsUnavailable() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }

@@ -45,7 +45,7 @@ struct LibraryPreviewFetcher: WorkshopThumbnailFetching {
         return resolved
     }
 
-    /// The address a preview is cached under: the file stamped with its modification time and size,
+    /// The address a preview is cached under: the file stamped with its identity, modification time and size,
     /// so a preview that was replaced gets a new entry and the old one ages out of the cache.
     static func identity(of file: URL, in root: URL = ClientPaths.libraryURL) throws -> URL {
         guard let confined = confined(file, in: root) else { throw URLError(.noPermissionsToReadFile) }
@@ -56,6 +56,7 @@ struct LibraryPreviewFetcher: WorkshopThumbnailFetching {
         components.queryItems = [
             URLQueryItem(name: "m", value: String(print.modified)),
             URLQueryItem(name: "s", value: String(print.size)),
+            URLQueryItem(name: "i", value: print.identity),
         ]
         guard let stamped = components.url else { throw URLError(.badURL) }
         return stamped
@@ -67,8 +68,11 @@ struct LibraryPreviewFetcher: WorkshopThumbnailFetching {
     /// the file cannot be read. Reads the file system, so never on the main actor's snapshot path.
     static func coverStamp(of file: URL) -> UInt64? {
         guard let print = try? fingerprint(of: file.resolvingSymlinksInPath()) else { return nil }
-        // FNV-1a over the eight bytes of each fact.
+        // FNV-1a over the file identity and the eight bytes of each number.
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in print.identity.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
+        }
         for word in [UInt64(bitPattern: print.modified), UInt64(clamping: print.size)] {
             for shift in stride(from: 0, to: 64, by: 8) {
                 hash = (hash ^ ((word >> UInt64(shift)) & 0xff)) &* 0x0000_0100_0000_01b3
@@ -77,10 +81,11 @@ struct LibraryPreviewFetcher: WorkshopThumbnailFetching {
         return hash
     }
 
-    /// The modification time in microseconds and the size in bytes.
-    private static func fingerprint(of file: URL) throws -> (modified: Int64, size: Int) {
-        let values = try file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let modified = Int64(((values.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1_000_000).rounded())
-        return (modified, values.fileSize ?? 0)
+    /// An import can replace a project atomically with another whose preview happens to have
+    /// the same timestamp and byte length. Use one uncached metadata read, never a content scan.
+    private static func fingerprint(of file: URL) throws -> (modified: Int64, size: Int, identity: String) {
+        let stamp = try VideoFileStamp(url: file)
+        let modified = Int64(((stamp.modified ?? .distantPast).timeIntervalSince1970 * 1_000_000).rounded())
+        return (modified, stamp.size, stamp.identity)
     }
 }

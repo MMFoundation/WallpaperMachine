@@ -22,6 +22,12 @@ struct DownloadDialogHost: View {
       ) {
         DownloadDialogView().panelPresentationLocale()
       }
+      .sheet(item: Binding(
+        get: { model.workshopReview },
+        set: { if $0 == nil { model.closeWorkshopReview() } }
+      ), onDismiss: { model.reconcile() }) { review in
+        WorkshopReviewSheet(review: review).panelPresentationLocale()
+      }
       .onAppear { model.start() }
       .onDisappear { model.stop() }
   }

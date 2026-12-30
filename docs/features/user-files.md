@@ -85,7 +85,11 @@ derived link inside the project that exists only to satisfy WebKit.
 - **Watching.** A `fetchall` folder is watched with FSEvents, never polled. A burst
   of changes is debounced into one added/removed diff, which re-stages added or
   rewritten files, drops the links for removed ones, and reaches the page as
-  `userDirectoryFilesAddedOrChanged` / `userDirectoryFilesRemoved`. An unavailable
+  `userDirectoryFilesAddedOrChanged` / `userDirectoryFilesRemoved`. When you
+  reselect a folder or choose another containing some of the same filenames,
+  the page receives the retained names as updates. Only names missing from the
+  new selection count as removals. Paused pages receive the changes on resume.
+  An unavailable
   directory, an unreadable matching file or a failed manifest write preserves the
   last committed list and bytes; pruning happens only after the new manifest is
   durable.

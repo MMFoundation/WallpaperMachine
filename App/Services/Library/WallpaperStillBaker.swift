@@ -91,6 +91,12 @@ final class WallpaperStillBaker {
     }
 
     @ObservationIgnored private let stills: WallpaperStillStore
+
+    /// Available to the Library when the project supplied no preview. Reading a still
+    /// never schedules a render or changes the user's background-rendering preference.
+    func existingStill(for id: String) -> WallpaperStillStore.Still? {
+        stills.still(for: id)
+    }
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let center: NotificationCenter
     /// The pause between two wallpapers, so rendering never holds the GPU without a break.

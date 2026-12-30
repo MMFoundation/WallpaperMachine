@@ -98,6 +98,30 @@ final class DownloadsModel {
   /// Whether the download dialog is on show, which the support prompt waits behind.
   var isDialogOpen: Bool { session != nil }
 
+  /// A review owns the sheet until dismissed. Authentication requested by another
+  /// job will be presented afterwards, without dismissing or silencing it.
+  private(set) var workshopReview: WorkshopReviewModel?
+  var isWorkshopReviewOpen: Bool { workshopReview != nil }
+
+  @discardableResult
+  func reviewMissing(_ source: WorkshopBatchSource) async throws -> Int? {
+    guard !controller.isStopped, !isDialogOpen, !isWorkshopReviewOpen else { return nil }
+    if source.requiresAccount && controller.workshop.steamWebSession == nil {
+      throw SteamSignInRequired()
+    }
+    controller.shell.closePopover()
+    let review = WorkshopReviewModel(source: source, controller: controller)
+    workshopReview = review
+    await review.refresh()
+    guard workshopReview === review else { return nil }
+    return review.batch?.matching.count
+  }
+
+  func closeWorkshopReview() {
+    workshopReview?.cancel()
+    workshopReview = nil
+  }
+
   // MARK: The dialog
 
   /// What the dialog is open on, or nil.
@@ -171,7 +195,7 @@ final class DownloadsModel {
       // nothing must not wake the loop again.
       if stage != resolution.stage { stage = resolution.stage }
       if resolution.beginsHandoff { beginHandoff(resolution.subjectID) }
-    } else if controller.presentation.isVisible,
+    } else if !isWorkshopReviewOpen, controller.presentation.isVisible,
       let asking = controller.steamAuthRequestToSurface(dismissed: dismissedAuth)
     {
       open(asking.id)
@@ -205,6 +229,7 @@ final class DownloadsModel {
   }
 
   func stop() {
+    closeWorkshopReview()
     loop?.stop()
     handoffTask?.cancel()
     handoffTask = nil

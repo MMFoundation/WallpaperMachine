@@ -244,11 +244,40 @@ pub(crate) fn prepare_apply(
 }
 
 pub(crate) fn rebase_existing_drafts(
+    previous: &AppConfig,
     config: &AppConfig,
+    displays: &[wallpaper_core::DisplaySnapshotEntry],
     drafts: &mut BTreeMap<String, WallpaperOptionsDraft>,
 ) {
+    if drafts.is_empty() {
+        return;
+    }
+    // An Eject, disabling a display, or changing its role supersedes edits
+    // there. A change to another monitor does not own that checkbox.
+    let mut unchanged = Vec::new();
+    for row in config.monitor_rows(displays) {
+        if !row.connected
+            || !row.config.enabled
+            || row.config.is_mirror()
+            || !previous.monitors.contains(&row.config)
+        {
+            continue;
+        }
+        if row.selector == SerializedSelector::Primary {
+            if previous.primary_display != config.primary_display {
+                continue;
+            }
+            // The checkbox for the main screen edits both selectors together.
+            unchanged.extend(config.primary_display.iter().cloned());
+        } else if previous.primary_display.as_ref() == Some(&row.selector) {
+            continue;
+        }
+        unchanged.push(row.selector);
+    }
     for (id, draft) in drafts {
-        draft.rebase_enabled_displays(enabled_selectors(config, id));
+        draft.follow_assignments(enabled_selectors(config, id), |selector| {
+            unchanged.contains(selector)
+        });
     }
 }
 
@@ -885,7 +914,7 @@ mod tests {
             monitor(selector(74), "basalt", true, "independent"),
         ];
         let before = config.clone();
-        rebase_existing_drafts(&config, &mut drafts);
+        rebase_existing_drafts(&config, &config, &[], &mut drafts);
         assert_eq!(drafts.len(), 1);
         assert!(!drafts.contains_key("basalt"));
         let draft = &drafts["aurora"];

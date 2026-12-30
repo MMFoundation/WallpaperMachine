@@ -27,6 +27,17 @@ final class PlaylistsModel {
     selectedID = id
   }
 
+  /// A Settings result points at one specific saved plan. Leave the search and its scope
+  /// in place for the return trip. A removed plan cannot redirect this action to the first row.
+  @discardableResult
+  func openEditor(_ id: String) -> Task<Void, Never> {
+    controller.launch(PanelActionCoordinator.key("navigate"), policy: .latestWins) { [controller] in
+      guard controller.playlists.plan(id: id) != nil else { throw LibraryOrganizationError.missingPlan }
+      self.show(id)
+      try await controller.navigate(.playlists)
+    }
+  }
+
   /// Rename…: the title becomes a text field with the current name.
   func beginRename(_ id: String) {
     guard let plan = controller.playlistPlanRows.first(where: { $0.id == id }) else { return }

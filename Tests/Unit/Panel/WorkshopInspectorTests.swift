@@ -187,6 +187,7 @@ final class WorkshopInspectorTests: MediaPanelTestCase {
     let panel = try makeDiscoverPanel()
     let controller = panel.controller
     let installed = item("333")
+    panel.store.workshopOrigins.setVerifiedForTesting([installed.id])
     panel.store.librarySnapshot.wallpapers = [
       BridgeWallpaperEntry(
         id: "333", title: "x", kind: .video, supported: true, active: false, selected: false,

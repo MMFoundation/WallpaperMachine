@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import WallpaperMedia
 
@@ -57,7 +58,7 @@ enum WebMOpening {
 
 /// Files opened to judge a wallpaper, kept for the surface that plays them, so a file the format check
 /// has just indexed is not indexed again. A handful at most, each tied to the file's size and
-/// modification time: a file that changed on disk is a different entry.
+/// modification time and file identity. A replacement can keep both its size and timestamp.
 final class WebMOpenedFiles: @unchecked Sendable {
   static let shared = WebMOpenedFiles()
   static let capacity = 4
@@ -65,26 +66,46 @@ final class WebMOpenedFiles: @unchecked Sendable {
   private struct Key: Hashable {
     var path: String
     var size: Int64
-    var modified: TimeInterval
+    var device: dev_t
+    var inode: ino_t
+    var modified: time_t
+    var nanoseconds: Int
   }
 
   private let lock = NSLock()
   private var entries: [(key: Key, file: WebMFile)] = []
 
   private func key(for url: URL) -> Key? {
-    // A URL caches what it read; the file may have changed since.
-    var fresh = url
-    fresh.removeAllCachedResourceValues()
-    guard let values = try? fresh.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-      let size = values.fileSize
-    else { return nil }
-    return Key(
-      path: url.standardizedFileURL.path, size: Int64(size),
-      modified: values.contentModificationDate?.timeIntervalSince1970 ?? 0)
+    var info = stat()
+    guard stat(url.path, &info) == 0 else { return nil }
+    return Key(path: url.standardizedFileURL.path, size: info.st_size,
+      device: info.st_dev, inode: info.st_ino, modified: info.st_mtimespec.tv_sec,
+      nanoseconds: info.st_mtimespec.tv_nsec)
+  }
+
+  /// Keep the index only if it still describes the same file. Both this
+  /// lookup and the initial indexing can block on a remote volume.
+  func open(_ url: URL, read: (URL) -> Result<WebMFile, WebMOpenFailure> = WebMOpening.open(url:))
+    -> Result<WebMFile, WebMOpenFailure>
+  {
+    guard let before = key(for: url) else { return read(url) }
+    if let file = lock.withLock({ entries.last { $0.key == before }?.file }) { return .success(file) }
+    let result = read(url)
+    if case .success(let file) = result {
+      guard key(for: url) == before else {
+        return .failure(WebMOpenFailure(kind: .unreadable, detail: "file changed while indexing"))
+      }
+      store(file, key: before)
+    }
+    return result
   }
 
   func store(_ file: WebMFile, for url: URL) {
     guard let key = key(for: url) else { return }
+    store(file, key: key)
+  }
+
+  private func store(_ file: WebMFile, key: Key) {
     lock.withLock {
       entries.removeAll { $0.key == key }
       entries.append((key, file))

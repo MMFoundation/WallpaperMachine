@@ -187,6 +187,17 @@ final class WallpaperPresentationPolicy {
     private(set) var qualityReductions: Set<QualityReduction> = []
     /// Displays suspended on their own, by occlusion or a covered working area.
     private(set) var suspendedDisplayIDs: Set<UInt32> = []
+    /// Only updated from readings the policy already makes. Display summaries
+    /// never need another coverage probe, window query or timer.
+    private(set) var idleDisplayIDs: Set<UInt32> = []
+    private(set) var pausedForAudio = false
+    var onPlaybackChange: (@MainActor () -> Void)?
+    var onScreenLayoutChange: (@MainActor () -> Void)?
+    var withdrawnForScreenTime: Bool { hiddenOnlyForScreenTime }
+    var failedPlaybackDelivery: Bool { appliedGlobal == nil }
+    var failedDisplayDeliveries: Set<UInt32> { failedDisplays }
+    var resumingGlobally: Bool { globalPresentation == .running && appliedGlobal != .running }
+    var resumingDisplayIDs: Set<UInt32> { pendingDisplays.subtracting(suspendedDisplayIDs) }
 
     /// True when presentation is suspended or unloaded. Occlusion of one display
     /// does not set this.
@@ -482,6 +493,7 @@ final class WallpaperPresentationPolicy {
         let probedSleep = displaysAsleepProbe?()
         let sleepChanged = probedSleep.map { $0 != displaysAsleep } ?? false
         guard layout != evaluatedScreenLayout || sleepChanged else { return }
+        if layout != evaluatedScreenLayout { onScreenLayoutChange?() }
         if let probedSleep { displaysAsleep = probedSleep }
         evaluatedScreenLayout = layout
         evaluate()
@@ -536,6 +548,8 @@ final class WallpaperPresentationPolicy {
         // Teardown must never leave a surface suspended, muted or turned down.
         pendingDisplays.formUnion(suspendedDisplayIDs)
         suspendedDisplayIDs.removeAll()
+        idleDisplayIDs.removeAll()
+        pausedForAudio = false
         hiddenOnlyForScreenTime = false
         globalPresentation = .running
         isAudioSuppressed = false
@@ -611,7 +625,9 @@ final class WallpaperPresentationPolicy {
     private func currentSurfaces() -> [WallpaperSurfaceVisibility] {
         let current = surfaces()
         let hidden = hiddenFromView(current)
-        let hiddenByPolicy = hidden.union(unusedDisplays(in: current, hidden: hidden))
+        let unused = unusedDisplays(in: current, hidden: hidden)
+        if onPlaybackChange != nil { idleDisplayIDs = unused.subtracting(hidden) }
+        let hiddenByPolicy = hidden.union(unused)
         guard !hiddenByPolicy.isEmpty else { return current }
         return current.map { surface in
             hiddenByPolicy.contains(surface.displayID)
@@ -876,7 +892,8 @@ final class WallpaperPresentationPolicy {
         } else if rules.contains(.pause) {
             strongest = max(strongest, .suspended)
         }
-        if otherAudioActive(), otherAudioAction() == .pause {
+        pausedForAudio = otherAudioActive() && otherAudioAction() == .pause
+        if pausedForAudio {
             strongest = max(strongest, .suspended)
         }
         return strongest
@@ -938,6 +955,7 @@ final class WallpaperPresentationPolicy {
     }
 
     private func deliverPending() {
+        defer { onPlaybackChange?() }
         guard !deliveryInFlight else { return }
         // The global condition is the coarser one, so it goes first. Audio (a mute before
         // the gain, its release after a lower one) and quality follow, then per-display
@@ -953,6 +971,7 @@ final class WallpaperPresentationPolicy {
                     // back. Keep it pending for a later evaluation, and stop
                     // here: retrying now would spin on a rejecting renderer.
                     appliedGlobal = nil
+                    onPlaybackChange?()
                     return
                 }
                 appliedGlobal = presentation
@@ -1027,6 +1046,7 @@ final class WallpaperPresentationPolicy {
                     // that keeps rejecting the transition.
                     appliedDisplays[displayID] = nil
                     failedDisplays.insert(displayID)
+                    onPlaybackChange?()
                     return
                 }
                 appliedDisplays[displayID] = target

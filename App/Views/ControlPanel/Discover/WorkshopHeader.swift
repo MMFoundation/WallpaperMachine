@@ -349,7 +349,7 @@ private struct SortMenu: View {
 // MARK: - Sources
 
 /// An author's or a collection's wallpapers are open: the way back, what is open, and for a
-/// collection, the one-click download of what the library lacks.
+/// collection, a review of missing items across its pages.
 struct WorkshopSourceBar: View {
   let source: WorkshopSourceState
   let isLoading: Bool
@@ -429,21 +429,21 @@ struct WorkshopSourceBar: View {
     Button {
       model.downloadCollection(id: collectionID)
     } label: {
-      Label("Download missing", systemImage: "arrow.down.circle")
+      Label("Review downloads…", systemImage: "checklist")
     }
     .buttonStyle(.panelPrimary(size: .compact))
     .fixedSize()
     .disabled(
-      !WorkshopSubscriptionBar.canDownloadMissing(
+      controller.isBusy(PanelActionCoordinator.key("workshopSearch")) || !WorkshopSubscriptionBar.canDownloadMissing(
         isBusy: busy, hasLoaded: hasLoaded, totalCount: totalCount)
     )
-    .help(L("Downloads every wallpaper in this collection that isn’t in your library yet"))
+    .help(L("Choose missing wallpapers to download across all pages"))
     .accessibilityIdentifier("workshop-collection-download-missing")
   }
 }
 
-/// Your subscriptions, signed in: whose list it is, how many, the one-click download of what the
-/// library lacks, and the way to sign out. Nothing is subscribed or unsubscribed from here.
+/// The browsing account, subscription count, download review and sign-out.
+/// Opening the review never changes a Steam subscription.
 struct WorkshopSubscriptionBar: View {
   let browse: WorkshopBrowseState
 
@@ -490,14 +490,15 @@ struct WorkshopSubscriptionBar: View {
     Button {
       model.downloadSubscribed()
     } label: {
-      Label("Download the ones not in your library", systemImage: "arrow.down.circle")
+      Label("Review downloads…", systemImage: "checklist")
     }
     .buttonStyle(.panelPrimary(size: .compact))
     .disabled(
-      !Self.canDownloadMissing(
+      controller.isBusy(PanelActionCoordinator.key("workshopSearch")) || !Self.canDownloadMissing(
         isBusy: busy, hasLoaded: browse.hasLoaded, totalCount: browse.totalCount)
     )
-    .help(L("Downloads every wallpaper you subscribe to that isn’t in your library yet"))
+    .help(L("Choose missing wallpapers to download across all pages"))
+    .accessibilityIdentifier("workshop-subscriptions-download-missing")
     Button("Sign out of Steam") { model.signOutOfSteam() }
       .buttonStyle(.panelLink)
       .font(.system(size: 12))
@@ -506,7 +507,7 @@ struct WorkshopSubscriptionBar: View {
 }
 
 /// Your favorites, signed in: whose list it is, how many, the order Steam lists them in, the
-/// one-click download of what the library lacks, and the way to sign out. Nothing is favorited or
+/// review of what the library lacks, and the way to sign out. Nothing is favorited or
 /// unfavorited from here.
 struct WorkshopFavoritesBar: View {
   let browse: WorkshopBrowseState
@@ -547,15 +548,15 @@ struct WorkshopFavoritesBar: View {
     Button {
       model.downloadFavorites()
     } label: {
-      Label("Download missing", systemImage: "arrow.down.circle")
+      Label("Review downloads…", systemImage: "checklist")
     }
     .buttonStyle(.panelPrimary(size: .compact))
     .fixedSize()
     .disabled(
-      !WorkshopSubscriptionBar.canDownloadMissing(
+      controller.isBusy(PanelActionCoordinator.key("workshopSearch")) || !WorkshopSubscriptionBar.canDownloadMissing(
         isBusy: busy, hasLoaded: browse.hasLoaded, totalCount: browse.totalCount)
     )
-    .help(L("Downloads every favorite wallpaper that isn’t in your library yet"))
+    .help(L("Choose missing wallpapers to download across all pages"))
     .accessibilityIdentifier("workshop-favorites-download-missing")
     Menu {
       Picker(selection: Binding(get: { order }, set: { model.choose(favoritesOrder: $0) })) {

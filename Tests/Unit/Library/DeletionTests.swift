@@ -50,6 +50,41 @@ final class DeletionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: storage.appendingPathComponent("456/global.json").path))
     }
 
+    func testReinstallDuringRecyclePreservesNewSceneStorageAndPlayableCopy() async throws {
+        let wallpaper = library.appendingPathComponent("123")
+        let storage = root.appendingPathComponent("SceneStorage")
+        let saved = storage.appendingPathComponent("123/global.json")
+        let folder = root.appendingPathComponent("DerivedVideos")
+        let derived = DerivedVideoCache(folder: { folder }, verify: { _ in true })
+        try FileManager.default.createDirectory(at: wallpaper, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: saved)
+        let clip = try Hev1Fixture.write(name: "clip", into: wallpaper)
+        guard case let .retag(plan) = try HevcSampleEntryRetag.inspect(url: clip) else { return XCTFail("planned") }
+        let playable = try await derived.prepare(source: clip, plan: plan).get()
+        try WallpaperDeletionService.moveToTrash(id: "123", library: library, sceneStorage: storage, derivedVideos: derived) { old in
+            try FileManager.default.moveItem(at: old, to: root.appendingPathComponent("retired"))
+            try FileManager.default.createDirectory(at: old, withIntermediateDirectories: false)
+            try Data("new".utf8).write(to: old.appendingPathComponent("project.json"))
+            try Data("new scene data".utf8).write(to: saved)
+        }
+        XCTAssertEqual(try Data(contentsOf: wallpaper.appendingPathComponent("project.json")), Data("new".utf8))
+        XCTAssertEqual(try Data(contentsOf: saved), Data("new scene data".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: playable.path))
+    }
+
+    func testFreshSceneStorageCreatedDuringTheMoveIsNotOwnedByTheRemovedCopy() throws {
+        let storage = root.appendingPathComponent("SceneStorage")
+        let saved = storage.appendingPathComponent("123/global.json")
+        try FileManager.default.createDirectory(at: library.appendingPathComponent("123"), withIntermediateDirectories: true)
+        try WallpaperDeletionService.moveToTrash(id: "123", library: library, sceneStorage: storage) { old in
+            try FileManager.default.removeItem(at: old)
+            try FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("new".utf8).write(to: saved)
+        }
+        XCTAssertEqual(try Data(contentsOf: saved), Data("new".utf8))
+    }
+
     func testDeletingAWallpaperAlsoDeletesThePlayableCopiesOfItsVideoOnly() async throws {
         let folder = root.appendingPathComponent("DerivedVideos")
         let derived = DerivedVideoCache(folder: { folder }, verify: { _ in true })
@@ -79,6 +114,19 @@ final class DeletionTests: XCTestCase {
             })
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
+    }
+
+    func testPendingSceneCleanupRejectsInvalidIDsAndALinkedRoot() throws {
+        let outside = root.appendingPathComponent("outside")
+        let saved = outside.appendingPathComponent("original")
+        let link = root.appendingPathComponent("SceneStorage")
+        try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        XCTAssertThrowsError(try WallpaperDeletionService.forgetSceneStorage(id: "original", sceneStorage: link))
+        for id in ["original\0suffix", "../outside/original"] {
+            XCTAssertThrowsError(try WallpaperDeletionService.forgetSceneStorage(id: id, sceneStorage: outside))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
     }
 
     func testTrashFailureLeavesWallpaperInLibrary() throws {

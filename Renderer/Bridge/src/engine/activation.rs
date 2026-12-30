@@ -227,12 +227,9 @@ const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// crosses the FFI boundary to the host and back. FNV-1a is a few lines, needs
 /// no dependency, and yields the same key for the same inputs on every build.
 ///
-/// Length and modification time stand in for the file's contents: hashing the
-/// media itself would read hundreds of megabytes on every activation. Two
-/// different clips written to the same path with the same length inside one
-/// filesystem timestamp tick are indistinguishable here, and that is the
-/// accepted cost — it is a re-evaluation that does not happen, never a wrong
-/// frame on screen.
+/// Use the metadata already available during activation. Length and modification
+/// time catch ordinary edits. Device and inode also catch atomic replacements
+/// that preserve both values, without a second file read or any per-frame work.
 fn native_video_admission_key(media_path: &Path, metadata: &fs::Metadata) -> u64 {
     let modified_nanos = metadata
         .modified()
@@ -243,6 +240,12 @@ fn native_video_admission_key(media_path: &Path, metadata: &fs::Metadata) -> u64
         FNV1A_OFFSET_BASIS,
         media_path.as_os_str().as_encoded_bytes(),
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        hash = fnv1a(hash, &metadata.dev().to_le_bytes());
+        hash = fnv1a(hash, &metadata.ino().to_le_bytes());
+    }
     hash = fnv1a(hash, &metadata.len().to_le_bytes());
     fnv1a(hash, &modified_nanos.to_le_bytes())
 }

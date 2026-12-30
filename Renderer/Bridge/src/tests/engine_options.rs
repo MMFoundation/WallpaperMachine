@@ -802,6 +802,50 @@ async fn two_running_presets(h: &Harness) {
 }
 
 #[tokio::test]
+async fn automatic_switch_keeps_a_missing_live_scene_and_its_mirror_on_other_displays() {
+    let (engine, _release) = new_engine();
+    let h = harness(&engine);
+    two_running_presets(&h).await;
+    let before = engine.rendered_scenes();
+    std::fs::remove_file(h.paths.project_json("200")).unwrap();
+    install_preset(
+        &h.paths,
+        "300",
+        SCENE,
+        serde_json::json!({"wec_e": true, "wec_hue": 18}),
+    );
+    h.bridge.refresh_library().await.unwrap();
+    assert_eq!(engine.rendered_scenes().len(), 3);
+    h.bridge
+        .assign_saved_wallpaper(
+            "primary".into(),
+            Some(7),
+            Some("100".into()),
+            Some("300".into()),
+        )
+        .await
+        .unwrap();
+    let after = engine.rendered_scenes();
+    assert_eq!(
+        after.len(),
+        3,
+        "switching the first display must not tear down the other two"
+    );
+    for live in before.iter().filter(|scene| scene.display.display_id != 7) {
+        assert!(after.contains(live));
+    }
+    assert_eq!(
+        after
+            .iter()
+            .find(|scene| scene.display.display_id == 7)
+            .unwrap()
+            .user_options
+            .hue,
+        18.0
+    );
+}
+
+#[tokio::test]
 async fn refreshing_one_preset_keeps_another_missing_live_scene_and_its_mirror() {
     let (engine, _release) = new_engine();
     let h = harness(&engine);

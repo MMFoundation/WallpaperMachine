@@ -115,6 +115,79 @@ final class PanelLibraryImportTests: PanelTestCase {
 
   // MARK: The pill
 
+  func testCopiedResultsSurviveARefreshFailureAndRetryWithoutRecopying() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let project = try makeProject(in: panel.root, id: "imported")
+    let imports = controller.imports
+    var scans = 0
+    imports.refreshLibrary = {
+      scans += 1
+      if scans == 1 { throw CocoaError(.fileReadUnknown) }
+    }
+    try imports.start([project], duplicates: .skip)
+    try await panel.waitUntil(timeout: 10) { !imports.isBusy }
+    XCTAssertTrue(imports.awaitingRefresh)
+    XCTAssertNotNil(imports.failure)
+    imports.dismissFailure()
+    let initial = try XCTUnwrap(controller.importState.report)
+    XCTAssertEqual(initial.outcomes, [.init(source: "imported", destinationID: "imported", kind: .added)])
+    XCTAssertTrue(initial.needsAttention)
+    XCTAssertTrue(initial.importedIDs.isEmpty)
+    XCTAssertEqual(initial.summary, L("Copied · waiting for refresh"))
+    var pill = ImportPill()
+    pill.observe(controller.importState, popoverOpen: false)
+    XCTAssertTrue(pill.isReportUnseen, "A window opened after import can still find its report")
+    try FileManager.default.removeItem(at: project)
+    imports.retryRefresh()
+    imports.retryRefresh()
+    try await panel.waitUntil(timeout: 10) { !imports.isBusy }
+    let retried = try XCTUnwrap(controller.importState.report)
+    XCTAssertFalse(retried.needsAttention)
+    XCTAssertEqual(retried.importedIDs, ["imported"])
+    XCTAssertEqual(retried.outcomes, initial.outcomes)
+    XCTAssertEqual(scans, 2)
+    XCTAssertNil(imports.failure)
+    controller.library.openImport(from: .pill)
+    controller.library.closeImport()
+    XCTAssertFalse(controller.importState.hasUnseenReport)
+    var reopened = ImportPill()
+    reopened.observe(controller.importState, popoverOpen: false)
+    XCTAssertFalse(reopened.isReportUnseen)
+  }
+
+  func testShowImportedWallpapersTemporarilyRevealsActualDestinationsWithoutSelectingOrPlaying() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try panel.installLibrary([
+      LibrarySpec("current", preview: .none),
+      LibrarySpec("local-file.mp4-copy", preview: .none),
+    ])
+    panel.store.appSnapshot.selectedWallpaperId = "current"
+    panel.store.monitorInformationSnapshot.rows = [
+      OrganizationFixtures.monitor("primary", wallpaper: "current")
+    ]
+    let controller = panel.controller
+    let model = controller.library
+    controller.favoriteIDs = ["current"]
+    model.show(.favorites)
+    model.setText("current")
+    model.setViewMode(.preview)
+    let before = model.filter
+    model.openImport(from: .page)
+    controller.showImportedWallpapers(["local-file.mp4-copy", "gone"])
+    XCTAssertNil(model.importAnchor)
+    XCTAssertEqual(model.viewMode, .gallery)
+    XCTAssertEqual(model.visibleIDs, ["local-file.mp4-copy"])
+    XCTAssertEqual(controller.selectedWallpaperID, "current")
+    XCTAssertEqual(panel.store.monitorInformationSnapshot.rows.map(\.wallpaperId), ["current"])
+    model.returnToResults()
+    XCTAssertEqual(model.filter, before)
+    XCTAssertEqual(model.viewMode, .preview)
+    XCTAssertEqual(model.visibleIDs, ["current"])
+  }
+
   private func report(imported: Int = 0, skipped: Int = 0, failures: [String] = [], cancelled: Bool = false)
     -> LibraryImportState.Report
   {
@@ -156,7 +229,7 @@ final class PanelLibraryImportTests: PanelTestCase {
     pill.observe(busy(), popoverOpen: false)
     pill.observe(finished(report(imported: 1, failures: ["Not a wallpaper"])), popoverOpen: false)
     XCTAssertTrue(pill.needsAttention)
-    XCTAssertEqual(pill.label, L("\(L("\(1) imported · \(0) skipped")) · needs attention"))
+    XCTAssertEqual(pill.label, L("\(L("\(1) imported · \(0) skipped · \(1) failed")) · needs attention"))
 
     pill.observe(busy(), popoverOpen: false)
     XCTAssertFalse(pill.needsAttention, "while it runs the pill has nothing to ask")

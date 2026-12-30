@@ -195,11 +195,16 @@ async fn choosing_a_wallpaper_while_a_mirror_is_main_replaces_its_saved_mirror()
 #[tokio::test]
 async fn an_automatic_apply_while_a_mirror_is_main_keeps_its_saved_mirror() {
     for earlier in [None, Some("400")] {
-        assert_automatic_apply_preserves_saved_mirror(earlier).await;
+        for saved_assignment in [false, true] {
+            assert_automatic_apply_preserves_saved_mirror(earlier, saved_assignment).await;
+        }
     }
 }
 
-async fn assert_automatic_apply_preserves_saved_mirror(earlier: Option<&str>) {
+async fn assert_automatic_apply_preserves_saved_mirror(
+    earlier: Option<&str>,
+    saved_assignment: bool,
+) {
     let root = tempdir().unwrap();
     let home = tempdir().unwrap();
     let store = ConfigStore::open(root.path());
@@ -248,8 +253,30 @@ async fn assert_automatic_apply_preserves_saved_mirror(earlier: Option<&str>) {
     // Wake: the right display is main for a moment, and the playlist advances.
     engine.set_snapshot_after_refresh(vec![right.clone(), main.clone(), left.clone()]);
     bridge.refresh_displays().await.unwrap();
-    bridge.set_display_config_enabled("400".into(), "primary".into(), true).await.unwrap();
-    bridge.apply_wallpaper_options("400".into(), false).await.unwrap();
+    if saved_assignment {
+        let current = bridge
+            .all_snapshots()
+            .await
+            .unwrap()
+            .monitor_information
+            .rows
+            .into_iter()
+            .find(|row| row.display_id == "primary")
+            .map(|row| row.wallpaper_id);
+        bridge
+            .assign_saved_wallpaper("primary".into(), Some(1), current, Some("400".into()))
+            .await
+            .unwrap();
+    } else {
+        bridge
+            .set_display_config_enabled("400".into(), "primary".into(), true)
+            .await
+            .unwrap();
+        bridge
+            .apply_wallpaper_options("400".into(), false)
+            .await
+            .unwrap();
+    }
     assert_eq!(
         store.load().unwrap().config.monitors.iter()
             .find(|row| row.selector == right_config.selector),

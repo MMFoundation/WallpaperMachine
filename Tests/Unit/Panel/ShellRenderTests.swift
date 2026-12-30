@@ -59,7 +59,7 @@ final class ShellRenderTests: PanelTestCase {
         NSSize(width: 760, height: 560),
       ] {
         host.layout(at: size)
-        try await host.settle(300)
+        try await host.settle(550)
         host.layout(at: size)
         let content = host.window.contentView!.bounds
         for split in host.splitViews {
@@ -67,10 +67,14 @@ final class ShellRenderTests: PanelTestCase {
           XCTAssertGreaterThanOrEqual(frame.minX, -1, "\(Int(size.width)): the split view starts inside")
           XCTAssertLessThanOrEqual(frame.maxX, content.maxX + 1, "\(Int(size.width)): and ends inside")
         }
-        // No sidebar: the page starts at the window's leading edge.
+        // The same destinations move to the toolbar when the sidebar would
+        // consume the space the grid needs.
         let page = try XCTUnwrap(host.pageScrollView)
-        XCTAssertLessThan(
-          page.convert(page.bounds, to: host.window.contentView).minX, 40, "\(Int(size.width))")
+        let frame = page.convert(page.bounds, to: host.window.contentView)
+        let leading: CGFloat = size.width < ShellLayout.compactWidth ? 0 : ShellLayout.Columns.navigation
+        XCTAssertEqual(frame.minX, leading, accuracy: 2, "\(Int(size.width))")
+        XCTAssertGreaterThanOrEqual(frame.width, 404)
+        XCTAssertLessThanOrEqual(frame.maxX, content.maxX + 1)
       }
     }
   }
@@ -146,13 +150,18 @@ final class ShellRenderTests: PanelTestCase {
   func testInstalledLaysOutWhenTheWindowJumpsToANarrowWidthWhereScrollBarsTakeRoom() async throws {
     try await withShellHost(store: try await quietStore()) { host in
       host.scrollBarsTakeRoom = true
-      host.layout(at: NSSize(width: 1240, height: 800))
-      try await host.settle(300)
       for width in [760.0, 860.0] {
+        // The compact layout waits for the end of a resize. Starting the
+        // second jump on a timer could leave the first narrow layout in place.
+        host.layout(at: NSSize(width: 1240, height: 800))
+        try await host.settle {
+          guard let grid = host.pageScrollView as? LibraryCollectionScrollView,
+            let shell = grid.owner?.model.controller.shell else { return false }
+          return !shell.isCompact && shell.isInspectorShown &&
+            abs(grid.frame.width - (1240 - ShellLayout.Columns.navigation - shell.inspectorWidth - 0.5)) < 1
+        }
         host.layout(at: NSSize(width: width, height: 560))
         try await sweepHeights(of: host, width: width)
-        host.layout(at: NSSize(width: 1240, height: 800))
-        try await host.settle(300)
       }
     }
   }
@@ -164,23 +173,40 @@ final class ShellRenderTests: PanelTestCase {
   private func sweepHeights(of host: ShellHost, width: CGFloat) async throws {
     let tall = 1000.0
     host.layout(at: NSSize(width: width, height: tall))
-    // The page has the window's whole width once the inspector has closed, and the grid all of the
-    // page's once nothing needs a scroll bar.
+    // Read the natural height only from the fully settled collection. A
+    // wider, outgoing frame would meet a lower-bound width check and give us
+    // the wrong number of rows for the entire sweep.
     try await host.settle {
-      host.pageScrollView?.documentView.map { $0.frame.width > width - 1 } ?? false
+      guard let scroll = host.pageScrollView as? LibraryCollectionScrollView,
+        let grid = scroll.owner else { return false }
+      let geometry = grid.gridLayout.geometry
+      return grid.model.controller.shell.isCompact && geometry.isMeasured && grid.rows.count == 8 &&
+        abs(geometry.viewport.width - width) < 1 && abs(scroll.frame.width - width) < 1 &&
+        abs(grid.collection.frame.width - width) < 1 && scroll.verticalScroller?.isHidden != false
     }
-    let scrollView = try XCTUnwrap(host.pageScrollView)
-    let document = try XCTUnwrap(scrollView.documentView)
+    let scrollView = try XCTUnwrap(host.pageScrollView as? LibraryCollectionScrollView)
+    let grid = try XCTUnwrap(scrollView.owner)
     // A collection may expand its document frame to fill a tall viewport. The layout's natural
     // content height is the threshold we need to cross, not that temporary expanded frame.
-    let contentHeight = (document as? NSCollectionView)?.collectionViewLayout?.collectionViewContentSize.height
-      ?? document.frame.height
+    let contentHeight = grid.gridLayout.collectionViewContentSize.height
     let fits = contentHeight + (tall - scrollView.frame.height)
     var barShown: Set<Bool> = []
-    for height in stride(from: max(560.0, fits - 40), through: fits + 10, by: 2) {
+    let lower = max(560.0, fits - 40)
+    for height in stride(from: lower, through: fits + 10, by: 2) {
       host.layout(at: NSSize(width: width, height: height))
-      try await host.settle(10)
-      barShown.insert(host.pageScrollView?.verticalScroller?.isHidden == false)
+      if height == lower || height > fits + 8 {
+        // At both ends of the band, require AppKit to have committed the
+        // expected scrollbar and the corresponding document geometry.
+        let needsScroll = height == lower
+        try await host.settle {
+          host.layoutWindow()
+          let overflows = grid.gridLayout.collectionViewContentSize.height > scrollView.contentView.bounds.height
+          return overflows == needsScroll && (scrollView.verticalScroller?.isHidden == false) == needsScroll
+        }
+      } else {
+        try await host.settle(10)
+      }
+      barShown.insert(scrollView.verticalScroller?.isHidden == false)
       XCTAssertLessThanOrEqual(
         host.widestSplitView, width + 1, "\(Int(width)) x \(Int(height))")
     }
@@ -320,6 +346,68 @@ final class ShellRenderTests: PanelTestCase {
       host.layout(at: NSSize(width: 760, height: 640))
       try await host.settle(900)
       XCTAssertLessThanOrEqual(host.widestSplitView, 761, "both open in the narrowest window")
+    }
+  }
+
+  func testTheFullWidthMaterialHostDoesNotDisableNestedScrolling() {
+    struct MonitorStrip: View {
+      @Environment(\.isScrollEnabled) private var canScroll
+
+      var body: some View {
+        ScrollView(.horizontal) {
+          HStack {
+            ForEach(0..<3) { number in
+              Text("Display \(number)").frame(width: 280)
+                .accessibilityIdentifier(canScroll ? "scrollable-monitor" : "locked-monitor")
+            }
+          }
+        }
+      }
+    }
+    let host = NSHostingView(rootView: PageScrollHost { _ in MonitorStrip() }.frame(width: 420, height: 82))
+    host.frame.size = NSSize(width: 420, height: 82)
+    host.layoutSubtreeIfNeeded()
+    let ids = AccessibilityElement.everything(in: host).compactMap(\.identifier)
+    XCTAssertTrue(ids.contains("scrollable-monitor"))
+    XCTAssertFalse(ids.contains("locked-monitor"))
+    XCTAssertNil(host.window)
+  }
+
+  func testAUserPinnedInspectorAndFiltersYieldSpaceAndRestoreAfterResize() async throws {
+    try await withPanel { panel in
+      try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
+      let host = ShellFixtureHost(panel: panel)
+      defer { host.close() }
+      let shell = panel.controller.shell
+      let wide = NSSize(width: 1240, height: 800)
+      let narrow = NSSize(width: 760, height: 560)
+      host.layout(at: wide)
+      try await host.settle(450)
+      shell.toggleInspector()
+      shell.toggleInspector()
+      shell.inspectorWidth = 420
+      shell.setFiltersShown(true)
+      try await host.settle(400)
+      host.layout(at: narrow)
+      try await host.settle(850)
+      host.layout(at: narrow)
+      XCTAssertTrue(shell.areFiltersShown)
+      XCTAssertFalse(shell.isInspectorShown)
+      XCTAssertGreaterThanOrEqual(panel.controller.library.geometry.viewport.width, 404)
+      shell.toggleInspector()
+      try await host.settle(450)
+      host.layout(at: narrow)
+      XCTAssertFalse(shell.areFiltersShown)
+      XCTAssertTrue(shell.isInspectorShown)
+      XCTAssertGreaterThanOrEqual(panel.controller.library.geometry.viewport.width, 404)
+      host.layout(at: wide)
+      try await host.settle(850)
+      host.layout(at: wide)
+      XCTAssertTrue(shell.areFiltersShown)
+      XCTAssertTrue(shell.isInspectorShown)
+      XCTAssertEqual(shell.inspectorWidth, 420)
+      XCTAssertGreaterThanOrEqual(panel.controller.library.geometry.viewport.width, 404)
+      XCTAssertFalse(host.window.isVisible)
     }
   }
 

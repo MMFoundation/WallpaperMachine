@@ -107,84 +107,51 @@ struct QuickTile: Identifiable, Equatable {
   }
 }
 
-/// A Control Center style tile: a disc with the glyph, the setting's name and its state. The disc
-/// takes the accent while the setting is on.
+/// Native switches keep keyboard, accessibility and pending-value behavior
+/// consistent with the same preferences on their full Settings pages.
 struct QuickTileView: View {
   let tile: QuickTile
   let title: String
-  /// The Mac is busy, so the tile waits.
   let isLocked: Bool
   let action: () -> Void
 
   @Environment(\.panelTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    Button(action: action) {
-      HStack(spacing: 10) {
+    Toggle(
+      isOn: Binding(get: { tile.isOn }, set: { value in
+        if value != tile.isOn { action() }
+      })
+    ) {
+      HStack(spacing: 11) {
         Image(systemName: tile.symbol)
-          .font(.system(size: 14, weight: .semibold))
-          .foregroundStyle(tile.isOn ? theme.accent.onPrimary.color : theme.surface.text.color)
-          .frame(width: 32, height: 32)
-          .background(
-            Circle().fill(tile.isOn ? theme.accent.primary.color : theme.surface.badge.color)
-          )
-        VStack(alignment: .leading, spacing: 1) {
-          // A long name ("Wallpaper per Desktop" on the narrowest tile) shrinks a little before
-          // it truncates.
+          .font(.panel(.control))
+          .foregroundStyle(tile.isOn ? theme.accent.accent.color : theme.surface.muted.color)
+          .frame(width: 20)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
           Text(verbatim: title)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.panel(.body))
             .foregroundStyle(theme.surface.text.color)
-            .lineLimit(1)
-            .allowsTightening(true)
-            .minimumScaleFactor(0.8)
-          // The whole line when it fits; the state alone when the tile is too narrow for the badge.
-          ViewThatFits(in: .horizontal) {
-            stateText(tile.stateLine)
-            stateText(tile.state)
+            .fixedSize(horizontal: false, vertical: true)
+          if tile.note != nil || tile.isExperimental {
+            Text(verbatim: tile.stateLine)
+              .font(.panel(.footnote))
+              .foregroundStyle(theme.surface.muted.color)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
-        Spacer(minLength: 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-      .background(
-        theme.surface.card.color, in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-      )
-      .overlay {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(theme.surface.divider.color, lineWidth: 0.5)
-      }
-      .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
-    .buttonStyle(QuickTilePressStyle(reduceMotion: reduceMotion))
+    .toggleStyle(.switch)
+    .controlSize(.small)
     .disabled(!tile.isEnabled || isLocked)
-    .panelDisabledOpacity(tile.isEnabled)
-    .accessibilityElement(children: .ignore)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
     .accessibilityLabel(Text(verbatim: title))
     .accessibilityValue(Text(verbatim: tile.stateLine))
-    .accessibilityAddTraits(.isToggle)
     .accessibilityIdentifier("quick.tile.\(tile.key.rawValue)")
-  }
-}
-
-extension QuickTileView {
-  private func stateText(_ text: String) -> some View {
-    Text(verbatim: text)
-      .font(.system(size: 11.5))
-      .foregroundStyle(tile.isOn ? theme.accent.accent.color : theme.surface.muted.color)
-      .lineLimit(1)
-  }
-}
-
-/// Shrinks the tile a little while it is pressed.
-private struct QuickTilePressStyle: ButtonStyle {
-  let reduceMotion: Bool
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
   }
 }

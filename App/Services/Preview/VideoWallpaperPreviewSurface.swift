@@ -135,10 +135,16 @@ final class VideoWallpaperPreviewSurface: WallpaperPreviewSurface {
             try await playWithAVFoundation(url: url)
             return
         }
-        // AVFoundation never opens Matroska or WebM; the app's reader may.
-        if case .notPlayable = refusal, case .success(let file) = WebMOpening.open(url: url) {
-            playWithWebM(file)
-            return
+        // Indexing WebM and registering its decoder can both block. A preview
+        // closed during either operation must never install the late player.
+        if case .notPlayable = refusal {
+            let result = try await NativeVideoDeadline.readBlocking { WebMOpening.open(url: url) }
+            try Task.checkCancellation()
+            guard !stopped else { throw CancellationError() }
+            if case .success(let file) = result {
+                playWithWebM(file)
+                return
+            }
         }
         // HEVC tagged `hev1` plays from a copy retagged `hvc1`, as it does on the desktop, and a
         // copy that cannot be had is refused in the desktop's words.

@@ -1,6 +1,54 @@
 import Foundation
 @testable import WallpaperMachine
 
+/// Shared by the two transfer clients. A public record may be unrated,
+/// unavailable, or carry different tags than it had at review time.
+enum WorkshopRatingScenario: CaseIterable, Sendable {
+    case excludedBase, unavailableBase, requiredRatingAbsent, changedOriginal
+    case changedDuringTransfer, changedBaseDuringTransfer, unavailableOnDelivery
+    case unratedBase, explicitlyAllowedBase
+
+    var filter: WorkshopAgeFilter {
+        switch self {
+        case .requiredRatingAbsent: WorkshopAgeFilter(tags: ["EVERYONE", "Nature"], excludedTags: [])
+        case .explicitlyAllowedBase, .unavailableBase: WorkshopAgeFilter(tags: [], excludedTags: [])
+        default: WorkshopAgeFilter(tags: [], excludedTags: ["Mature", "Questionable"])
+        }
+    }
+
+    var succeeds: Bool { self == .unratedBase || self == .explicitlyAllowedBase }
+
+    var passesInitialChecks: Bool {
+        succeeds || self == .changedDuringTransfer || self == .changedBaseDuringTransfer || self == .unavailableOnDelivery
+    }
+
+    private actor Reads {
+        var checked = Set<String>()
+        func isFirst(_ id: String) -> Bool { checked.insert(id).inserted }
+    }
+
+    func lookup(original: String, base: String) -> WorkshopDownloader.ItemDetails {
+        let reads = Reads()
+        return { id in
+            let first = await reads.isFirst(id)
+            let tags: [String]
+            if id == original {
+                if !first && self == .unavailableOnDelivery { return nil }
+                tags = self == .changedOriginal || (!first && self == .changedDuringTransfer) ? ["Mature"] : ["Everyone"]
+            } else if id == base {
+                if self == .unavailableBase { return nil }
+                let unrated = self == .requiredRatingAbsent || self == .unratedBase || self == .changedDuringTransfer
+                    || self == .unavailableOnDelivery || (self == .changedBaseDuringTransfer && first)
+                tags = unrated ? ["Video"] : ["Video", "mAtUrE"]
+            } else {
+                return nil
+            }
+            return WorkshopItem(id: id, title: "Private listing title", creator: "", summary: "", previewURL: nil,
+                                tags: tags, size: 1, subscriptions: 0)
+        }
+    }
+}
+
 final class MemorySteamTokenStore: SteamClientTokenStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var saved: SteamRefreshToken?
@@ -44,7 +92,7 @@ final class GatedSteamTokenStore: SteamClientTokenStoring, @unchecked Sendable {
     func remove() { lock.withLock { saved = nil } }
 }
 
-/// A whole Steam for one Workshop item: directory, logon, item details, depot key, manifest
+/// A whole Steam for Workshop items: directory, logon, item details, depot key, manifest
 /// and chunks. Files are served unencrypted-named, one chunk each.
 final class FakeSteam: @unchecked Sendable {
     static let app: UInt32 = 431_960
@@ -69,6 +117,11 @@ final class FakeSteam: @unchecked Sendable {
                   json: #"{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}"#)
         api.serve("IContentServerDirectoryService/GetServersForSteamPipe/v1/",
                   json: #"{"response":{"servers":[{"type":"CDN","host":"cdn.test","https_support":"mandatory"}]}}"#)
+        try serve(item: item, manifestID: manifestID, files: files)
+    }
+
+    /// Register a separate manifest for each fixture, including a preset's base.
+    func serve(item: UInt64, manifestID: UInt64, files: [String: Data]) throws {
         var payload = SteamProto.Writer()
         for (path, data) in files.sorted(by: { $0.key < $1.key }) {
             var mapping = SteamProto.Writer()
@@ -94,13 +147,13 @@ final class FakeSteam: @unchecked Sendable {
             manifest.append(section)
         }
         fetcher.serve("depot/\(Self.app)/manifest/\(manifestID)/5/999", PrefixDecompressor.pack(manifest))
-        self.item = item
-        self.manifestID = manifestID
+        lock.withLock { manifests[item] = manifestID }
     }
 
-    private let item: UInt64
-    private let manifestID: UInt64
+    private var manifests: [UInt64: UInt64] = [:]
+    private var requestedItems: [UInt64] = []
 
+    var transferRequests: [UInt64] { lock.withLock { requestedItems } }
     var connectionsOpened: Int { lock.withLock { opened } }
     var hasPendingLogOn: Bool { lock.withLock { pendingLogOn != nil } }
 
@@ -143,11 +196,16 @@ final class FakeSteam: @unchecked Sendable {
                 }
                 return [reply]
             case (_, "PublishedFile.GetDetails#1"):
+                let item = (try? SteamProto.Message(packet.body))?.fixed64(1) ?? 0
+                let manifestID = lock.withLock {
+                    requestedItems.append(item)
+                    return manifests[item]
+                }
                 var details = SteamProto.Writer()
-                details.varint(1, 1)
+                details.varint(1, manifestID == nil ? 9 : 1)
                 details.varint(2, item)
                 details.varint(5, UInt64(Self.app))
-                details.fixed64(14, manifestID)
+                details.fixed64(14, manifestID ?? 0)
                 body.message(1, details)
             case (_, "ContentServerDirectory.GetManifestRequestCode#1"):
                 body.varint(1, 999)

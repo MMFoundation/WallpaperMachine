@@ -26,6 +26,8 @@ enum SettingsRegistry {
       .union(WallpaperColorSettingsGroup.unofferedItems(controller))
       .union(PlaybackSettingsSection.unofferedItems(controller))
       .union(PerformanceSettingsSection.unofferedItems(controller))
+      .union(DisplaysSettingsSection.unofferedItems(controller))
+      .union(ShortcutsSettingsSection.unofferedItems(controller))
       .union(AboutSettingsSection.unofferedItems(controller))
       .union(WidgetsSettingsSection.unofferedItems(controller))
   }

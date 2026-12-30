@@ -22,6 +22,11 @@ final class WorkshopDownload: Identifiable {
   let item: WorkshopItem?
   let account: String
   let worker: any WorkshopDownloadWorker
+  /// A reviewed batch only has permission to add missing items, including after relaunch.
+  let missingOnly: Bool
+  let ageFilter: WorkshopAgeFilter?
+  fileprivate var skippedBeforeStart = false
+  var skippedExisting: Bool { skippedBeforeStart || worker.skippedExisting }
   fileprivate(set) var isQueued = true
   fileprivate(set) var isPaused = false
   fileprivate(set) var hold = Hold.slot
@@ -29,12 +34,16 @@ final class WorkshopDownload: Identifiable {
   fileprivate var wasCancelled = false
   /// Set once Steam ended this session for another sign-in and the manager put it back in line.
   fileprivate(set) var retriesAfterSessionConflict = false
+  /// The SteamCMD preference survives a pause even when a QR sign-in is serving this attempt.
   let rememberSession: Bool
+  /// A QR client shares its own connection independently of the SteamCMD checkbox.
+  fileprivate var sharesSignIn: Bool { steamCMD == nil || rememberSession }
   @ObservationIgnored fileprivate var begin: (() -> Void)?
 
   var isPending: Bool { isQueued || occupiesSlot }
   var isCancelled: Bool { wasCancelled || worker.wasCancelled }
   var status: String {
+    if skippedExisting { return String(localized: "Skipped because this wallpaper is already in your library.") }
     if isPaused { return String(localized: "Download paused") }
     if isQueued {
       if retriesAfterSessionConflict {
@@ -62,12 +71,14 @@ final class WorkshopDownload: Identifiable {
   var steamCMD: WorkshopDownloader? { worker as? WorkshopDownloader }
 
   fileprivate init(id: String, item: WorkshopItem?, account: String, rememberSession: Bool,
-                   worker: any WorkshopDownloadWorker) {
+                   worker: any WorkshopDownloadWorker, missingOnly: Bool = false, ageFilter: WorkshopAgeFilter? = nil) {
     self.id = id
     self.item = item
     self.account = account
     self.rememberSession = rememberSession
     self.worker = worker
+    self.missingOnly = missingOnly
+    self.ageFilter = ageFilter
   }
 }
 
@@ -102,6 +113,10 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   @ObservationIgnored private let downloadRegion: @Sendable () -> SteamCMDDownloadRegion
   @ObservationIgnored private var isShuttingDown = false
   @ObservationIgnored private var persistenceDirectory: URL?
+  /// Inspected on restore, pause and opening Downloads. Reading a tile or a
+  /// progress update must never walk the disk.
+  private(set) var reusableCheckpoints = Set<String>()
+  @ObservationIgnored private var checkpointReads: [String: UUID] = [:]
   @ObservationIgnored private let wakeCenter: NotificationCenter
   @ObservationIgnored private var wakeObserver: NSObjectProtocol?
   /// Where failed runs leave what SteamCMD printed, beside the saved sign-in.
@@ -110,6 +125,8 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   /// reason, which is how an outdated SteamCMD fails; the store checks for a newer one.
   @ObservationIgnored var onUnexplainedSignInFailure: (@MainActor (WorkshopDownload) -> Void)?
   @ObservationIgnored var onRateLimit: (@MainActor () -> Void)?
+  @ObservationIgnored var onSkippedExisting: (@MainActor (String) -> Void)?
+  @ObservationIgnored var itemDetails: WorkshopDownloader.ItemDetails = WorkshopDownloader.publicItemDetails
 
   // Steam gives no expiry. A short local hold stops repeated clicks, including after relaunch.
   // Only an explicit action can resume a paused request. No timer sends another sign-in.
@@ -135,6 +152,9 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     let item: WorkshopItem?
     let account: String
     let rememberSession: Bool
+    // Absent from queues written before reviewed batches.
+    let missingOnly: Bool?
+    let ageFilter: WorkshopAgeFilter?
   }
 
   /// Configured by the app store, separate from Steam's replaceable sign-in directory.
@@ -148,35 +168,66 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
       let saved = try? JSONDecoder().decode([SavedDownload].self, from: data)
     else { return }
     var seen = Set<String>()
-    for record in saved where seen.insert(record.id).inserted {
-      guard record.id == "scene-assets" || (record.item?.id == record.id && record.id.allSatisfy(\.isNumber)),
-        WorkshopDownloader.normalizedAccount(record.account) != nil else { continue }
+    for record in saved {
+      guard WorkshopDownloadRequest.canRestore(
+        id: record.id, item: record.item, missingOnly: record.missingOnly, ageFilter: record.ageFilter),
+        WorkshopDownloader.normalizedAccount(record.account) != nil, seen.insert(record.id).inserted else { continue }
       // A restored job only shows as paused, whichever client ran it: resuming goes through
       // `WorkshopStore.resolve`, which picks SteamCMD or the QR sign-in afresh.
       let job = WorkshopDownload(id: record.id, item: record.item, account: record.account,
-        rememberSession: record.rememberSession, worker: makeSteamCMDWorker(for: record.id))
+        rememberSession: record.rememberSession, worker: makeSteamCMDWorker(for: record.id),
+        missingOnly: record.missingOnly == true, ageFilter: record.ageFilter)
       job.isQueued = false
       job.isPaused = true
       downloads.append(job)
     }
+    refreshCheckpoints(for: Set(downloads.map(\.id)))
+  }
+
+  @discardableResult
+  func refreshCheckpoints(for ids: Set<String>) -> Task<Void, Never>? {
+    guard let directory = persistenceDirectory else { return nil }
+    let items = ids.filter { WallpaperImportService.workshopID($0) != nil }
+    guard !items.isEmpty else { return nil }
+    let token = UUID()
+    for id in items { checkpointReads[id] = token }
+    return Task { [weak self] in
+      let available = await Task.detached(priority: .utility) {
+        items.filter { id in
+          WorkshopDownloadCheckpoint.hasItemFiles(at: directory.appendingPathComponent(id, isDirectory: true))
+        }
+      }.value
+      guard let self else { return }
+      for id in items where checkpointReads[id] == token {
+        checkpointReads[id] = nil
+        if available.contains(id) { reusableCheckpoints.insert(id) } else { reusableCheckpoints.remove(id) }
+      }
+    }
+  }
+
+  private func forgetCheckpointStatus(_ id: String) {
+    checkpointReads[id] = nil
+    reusableCheckpoints.remove(id)
   }
 
   private func makeSteamCMDWorker(for id: String) -> WorkshopDownloader {
     WorkshopDownloader(
       sessionDirectory: sessionDirectory, runtimeProvider: runtimeProvider,
       networkMonitor: networkMonitorFactory?(), checkpointDirectory: checkpointDirectory(for: id),
-      downloadRegion: downloadRegion)
+      itemDetails: itemDetails, downloadRegion: downloadRegion)
   }
 
   private func checkpointDirectory(for id: String) -> URL? {
-    persistenceDirectory?.appendingPathComponent(id, isDirectory: true)
+    guard id == WorkshopStore.sceneAssetsRequestID || WallpaperImportService.workshopID(id) != nil else { return nil }
+    return persistenceDirectory?.appendingPathComponent(id, isDirectory: true)
   }
 
   @discardableResult
   private func persist() -> Bool {
     guard let directory = persistenceDirectory else { return true }
     let saved = downloads.filter { !$0.isCancelled && ($0.isPending || $0.isPaused || $0.errorMessage != nil) }.map {
-      SavedDownload(id: $0.id, item: $0.item, account: $0.account, rememberSession: $0.rememberSession)
+      SavedDownload(id: $0.id, item: $0.item, account: $0.account, rememberSession: $0.rememberSession,
+                    missingOnly: $0.missingOnly ? true : nil, ageFilter: $0.ageFilter)
     }
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -203,7 +254,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   var slotLimit: Int { sessionConflictDetected ? 1 : maximumConcurrentDownloads }
   var suggestedAccount: String? { downloads.last(where: { $0.isPending })?.account ?? savedAccount }
   var rememberSessionWhileRunning: Bool? {
-    downloads.first(where: { $0.isPending })?.rememberSession
+    downloads.first(where: { $0.isPending })?.sharesSignIn
   }
 
   init(
@@ -263,26 +314,35 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
 
   func start(
     item: WorkshopItem, username: String, executable: URL, library: URL,
-    rememberSession: Bool = true, onImported: @escaping @MainActor () async throws -> Void
+    rememberSession: Bool = true, missingOnly: Bool = false, requiresFreshBase: Bool = false,
+    ageFilter: WorkshopAgeFilter? = nil,
+    onImported: @escaping @MainActor () async throws -> Void
   ) {
     let worker = makeSteamCMDWorker(for: item.id)
-    enqueue(id: item.id, item: item, username: username, rememberSession: rememberSession, worker: worker) {
+    enqueue(id: item.id, item: item, username: username, rememberSession: rememberSession, worker: worker,
+            missingOnly: missingOnly, ageFilter: ageFilter) {
       [weak worker] account in
       worker?.start(
         item: item, username: account, executable: executable, library: library,
-        rememberSession: rememberSession, onImported: onImported)
+        rememberSession: rememberSession, missingOnly: missingOnly, requiresFreshBase: requiresFreshBase,
+        ageFilter: ageFilter, onImported: onImported)
     }
   }
 
   /// Downloads with the app's own Steam client, signed in with a QR code: no SteamCMD and no prompt.
   func startNative(
     item: WorkshopItem, session: SteamNativeSession, library: URL,
+    rememberSession: Bool = true, missingOnly: Bool = false, requiresFreshBase: Bool = false,
+    ageFilter: WorkshopAgeFilter? = nil,
     onImported: @escaping @MainActor () async throws -> Void
   ) {
     guard let account = session.accountName else { return }
-    let worker = NativeWorkshopDownloader(session: session, supportDirectory: sessionDirectory.deletingLastPathComponent())
-    enqueue(id: item.id, item: item, username: account, rememberSession: true, worker: worker) { [weak worker] _ in
-      worker?.start(item: item, library: library, onImported: onImported)
+    let worker = NativeWorkshopDownloader(session: session, supportDirectory: sessionDirectory.deletingLastPathComponent(),
+                                          itemDetails: itemDetails)
+    enqueue(id: item.id, item: item, username: account, rememberSession: rememberSession, worker: worker,
+            missingOnly: missingOnly, ageFilter: ageFilter) { [weak worker] _ in
+      worker?.start(item: item, library: library, missingOnly: missingOnly, requiresFreshBase: requiresFreshBase,
+                    ageFilter: ageFilter, onImported: onImported)
     }
     removeCheckpoint(id: item.id, onceQueuedFor: worker)
   }
@@ -301,11 +361,12 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   }
 
   func installAssetsNative(
-    session: SteamNativeSession, destination: URL, onInstalled: @escaping @MainActor () throws -> Void
+    session: SteamNativeSession, destination: URL, rememberSession: Bool = true,
+    onInstalled: @escaping @MainActor () throws -> Void
   ) {
     guard let account = session.accountName else { return }
     let worker = NativeWorkshopDownloader(session: session, supportDirectory: sessionDirectory.deletingLastPathComponent())
-    enqueue(id: "scene-assets", item: nil, username: account, rememberSession: true, worker: worker) { [weak worker] _ in
+    enqueue(id: "scene-assets", item: nil, username: account, rememberSession: rememberSession, worker: worker) { [weak worker] _ in
       worker?.installAssets(destination: destination, onInstalled: onInstalled)
     }
     removeCheckpoint(id: "scene-assets", onceQueuedFor: worker)
@@ -316,12 +377,14 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
   private func removeCheckpoint(id: String, onceQueuedFor worker: NativeWorkshopDownloader) {
     guard downloads.first(where: { $0.id == id })?.worker === worker, let checkpoint = checkpointDirectory(for: id)
     else { return }
+    forgetCheckpointStatus(id)
     try? WorkshopDownloadCheckpoint.remove(at: checkpoint)
   }
 
   func cancel(_ job: WorkshopDownload) {
     guard downloads.contains(where: { $0 === job }), job.isPending || job.isPaused else { return }
     job.isPaused = false
+    forgetCheckpointStatus(job.id)
     job.wasCancelled = true
     if job.isQueued || !job.occupiesSlot {
       job.isQueued = false
@@ -400,17 +463,34 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     job.isQueued && !job.isPaused && downloads.first(where: { $0.isQueued && !$0.isPaused }) !== job
   }
 
-  /// A prerequisite request owns this paused job until it can be enqueued again.
-  /// Its content checkpoint remains available under the same stable id.
-  func transferPausedToRequest(id: String) {
-    downloads.removeAll { $0.id == id && $0.isPaused && !$0.isPending }
+  /// Only the durable request can now resume or retry this ID. A previous
+  /// failed row must not reintroduce its old policy or discard a live checkpoint.
+  func transferToRequests(ids: Set<String>) {
+    guard !ids.isEmpty else { return }
+    downloads.removeAll { ids.contains($0.id) && !$0.isPending }
     persist()
   }
 
   func discardRetainedCheckpoint(id: String) {
     guard !downloads.contains(where: { $0.id == id && $0.isPending }),
       let checkpoint = checkpointDirectory(for: id) else { return }
+    forgetCheckpointStatus(id)
     try? WorkshopDownloadCheckpoint.remove(at: checkpoint)
+  }
+
+  /// A retained request can be satisfied by an import while it waits for setup or resume.
+  /// Leave the same visible receipt as a conflict at the final exclusive rename.
+  func skipExisting(_ item: WorkshopItem, request: WorkshopDownloadRequest) {
+    guard download(for: item.id)?.isPending != true else { return }
+    let job = WorkshopDownload(id: item.id, item: item, account: request.account,
+      rememberSession: request.rememberSession, worker: makeSteamCMDWorker(for: item.id), missingOnly: true,
+      ageFilter: request.ageFilter)
+    job.isQueued = false
+    job.skippedBeforeStart = true
+    if let index = downloads.firstIndex(where: { $0.id == item.id }) { downloads[index] = job }
+    else { downloads.append(job) }
+    discardRetainedCheckpoint(id: item.id)
+    persist()
   }
 
   func clearCompleted() {
@@ -439,14 +519,15 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     if let wakeObserver { wakeCenter.removeObserver(wakeObserver) }
     wakeObserver = nil
     // Stop every child before awaiting any one. Download bytes survive; sign-in prompts do not.
-    for job in downloads where job.isPending { pause(job) }
+    pauseAll()
     for job in downloads where job.occupiesSlot { await job.worker.shutdown() }
     persist()
   }
 
   private func enqueue(
     id: String, item: WorkshopItem?, username: String, rememberSession: Bool,
-    worker: any WorkshopDownloadWorker, begin: @escaping (String) -> Void
+    worker: any WorkshopDownloadWorker, missingOnly: Bool = false, ageFilter: WorkshopAgeFilter? = nil,
+    begin: @escaping (String) -> Void
   ) {
     guard !isShuttingDown, downloads.first(where: { $0.id == id })?.isPending != true else { return }
     guard permitsNewDownload() else { return }
@@ -455,17 +536,18 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
         String(localized: "Enter your Steam account login name (not your display name). An account that owns Wallpaper Engine is required.")
       return
     }
-    if let current = rememberSessionWhileRunning, current != rememberSession {
+    let job = WorkshopDownload(id: id, item: item, account: account, rememberSession: rememberSession,
+                               worker: worker, missingOnly: missingOnly, ageFilter: ageFilter)
+    if let current = rememberSessionWhileRunning, current != job.sharesSignIn {
       errorMessage =
         String(localized: "Wait for active and queued downloads to finish before changing saved sign-in settings.")
       return
     }
-    if !rememberSession && !isRunning {
+    if !job.sharesSignIn && !isRunning {
       forgetSavedAccount()
       guard errorMessage == nil else { return }
     }
     errorMessage = nil
-    let job = WorkshopDownload(id: id, item: item, account: account, rememberSession: rememberSession, worker: worker)
     job.begin = { begin(account) }
     job.worker.onAuthenticated = { [weak self] in
       guard let self else { return }
@@ -477,13 +559,15 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
       guard let self, let job else { return }
       job.occupiesSlot = false
       self.savedAccount = WorkshopDownloader.readSavedAccount(at: self.sessionDirectory)
-      if job.worker.completedSuccessfully {
+      if job.worker.completedSuccessfully || job.skippedExisting {
         job.isPaused = false
         job.wasCancelled = false
       }
+      if job.skippedExisting { self.onSkippedExisting?(job.id) }
       if let output = job.worker.failureOutput { self.failureLog.append(output) }
       self.settleSessionConflict(for: job)
       self.settleRateLimit(for: job)
+      if job.isPaused || job.errorMessage != nil { self.refreshCheckpoints(for: [job.id]) }
       if !job.isQueued && !job.isPaused { job.begin = nil }
       self.persist()
       self.startQueuedDownloads()
@@ -550,6 +634,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
       }
       job.isQueued = false
       job.occupiesSlot = true
+      forgetCheckpointStatus(job.id)
       AppLog.info("Starting Workshop download \(job.id) (\(activeCount) of \(slotLimit) slots in use)")
       job.begin?()
       persist()
@@ -576,7 +661,7 @@ final class WorkshopDownloadManager: SteamCMDDownloadActivity {
     if running.contains(where: { $0.worker.prompt != nil || $0.worker.steamGuardChallenge != nil }) {
       return .signIn
     }
-    if !job.rememberSession || sessionConflictDetected { return .previous }
+    if !job.sharesSignIn || sessionConflictDetected { return .previous }
     if savedAccount == job.account { return nil }
     return running.contains(where: { $0.worker.isAuthenticating }) ? .signIn : nil
   }

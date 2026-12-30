@@ -372,6 +372,11 @@ final class WebWallpaperAudioMediaTests: XCTestCase {
     provider.onThumbnailChanged?(Self.thumbnail)
 
     relay.setConsuming(false, for: ObjectIdentifier(page))
+    // A delayed callback after the consumer left cannot refill the cache.
+    provider.onPropertiesChanged?(.init(title: "Stale"))
+    provider.onPlaybackChanged?(.playing)
+    provider.onThumbnailChanged?(Self.thumbnail)
+    provider.onTimelineChanged?(.init(position: 1, duration: 2))
     XCTAssertEqual(
       relay.currentEvents(userEnabled: true),
       [.status(true), .properties(SystemMediaProperties()), .playback(.stopped)],
@@ -399,8 +404,8 @@ final class WebWallpaperAudioMediaTests: XCTestCase {
     relay.setConsuming(true, for: ObjectIdentifier(second))
     XCTAssertTrue(events.isEmpty)
     XCTAssertEqual(
-      relay.currentEvents(userEnabled: false).first, .status(false),
-      "the joining page is given the state directly, with its own wallpaper's setting")
+      relay.currentEvents(userEnabled: false), [.status(false)],
+      "a consumer opting out is told only its status, even while another page owns a live track")
   }
 
   // MARK: - helpers

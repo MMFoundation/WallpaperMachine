@@ -38,7 +38,7 @@ extension PanelController {
   /// the Installed page shows, with nothing while its stamp is still being read. A tile shows this
   /// and not Steam's preview once the wallpaper is installed.
   func workshopInstalledStill(for id: String) -> PanelImageSource? {
-    libraryRow(id: id)?.still
+    hasWorkshopInstallation(id) ? libraryRow(id: id)?.still : nil
   }
 
   /// **Apply wallpaper** or **Reapply wallpaper** for a Workshop item in the library: enabled for a
@@ -51,7 +51,8 @@ extension PanelController {
     let kind = libraryRow(id: item.id)?.kind ?? .unknown
     return ApplyOffer(
       wallpaperID: item.id, target: mediaApplyTarget,
-      canRun: item.canRunOnMac && kind != .unknown, targetName: applyTargetName,
+      canRun: hasWorkshopInstallation(item.id) && !item.isCollection && item.canRunOnMac && kind != .unknown,
+      targetName: applyTargetName, requiresWorkshopOrigin: true,
       isBusy: { isBusy($0) })
   }
 
@@ -59,7 +60,7 @@ extension PanelController {
   /// (its id is the Workshop's number) that runs on macOS, with no download under way and no
   /// request waiting for a prerequisite.
   func canReinstallWorkshopItem(_ item: WorkshopItem) -> Bool {
-    guard item.id.allSatisfy(\.isNumber), item.canRunOnMac, mediaLibraryContains(item.id) else {
+    guard hasWorkshopInstallation(item.id), !item.isCollection, item.canRunOnMac else {
       return false
     }
     return steamDownloadRow(for: item.id)?.isPending != true && downloadRequestRow(for: item.id) == nil

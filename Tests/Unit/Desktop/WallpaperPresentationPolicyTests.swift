@@ -880,6 +880,32 @@ final class WallpaperPresentationPolicyTests: XCTestCase {
         return probe
     }
 
+    func testDisplayReadoutFollowsOnlyTheSettledDisplayWithoutPolling() async throws {
+        let probe = twoVisibleDisplays()
+        let policy = makePolicy(probe, settle: .zero)
+        let bridge = DisplayTransferTestBridge(noPointer: .init())
+        bridge.physicalIDs = ["primary": 1, "secondary": 2]
+        bridge.playbackState = .playing
+        let store = BridgeStore(bridge: bridge)
+        try await store.refreshAllAsync()
+        store.observePlaybackPolicy(policy, connected: { [1, 2] })
+        policy.start()
+        defer { policy.stop() }
+        probe.inactive = [2]
+        policy.evaluate()
+        let reads = probe.inactiveQueries.count
+        XCTAssertEqual(store.displayPlayback(for: "secondary").status, L("Paused while another display is in use"))
+        XCTAssertNotEqual(store.displayPlayback(for: "primary").phase, .suspended)
+        XCTAssertEqual(probe.inactiveQueries.count, reads, "reading status must not trigger another evaluation")
+        probe.covered = [2]
+        policy.evaluate()
+        XCTAssertEqual(store.displayPlayback(for: "secondary").status, L("Paused while covered"))
+        probe.inactive = []
+        probe.covered = []
+        policy.evaluate()
+        XCTAssertNotEqual(store.displayPlayback(for: "secondary").phase, .suspended)
+    }
+
     func testAnInactiveDisplayIsSuspendedOnItsOwnAfterTheSettleDelayAndResumesAtOnce() async throws {
         let probe = twoVisibleDisplays()
         let policy = makePolicy(probe)

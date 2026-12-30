@@ -13,6 +13,9 @@ struct FocusWallpaperSelection: Codable, Equatable, Sendable {
 struct WallpaperAutomationDisplayState: Codable, Equatable, Sendable {
     var playlist: DisplayPlaylist
     var wallpaperID: String?
+    /// Earlier journals omitted this field. A display emptied by the user has a different
+    /// hold that ends when a wallpaper appears and must not be revived on restoration.
+    var wasUserPaused: Bool?
 }
 
 struct FocusWallpaperRestore: Codable, Equatable, Sendable {
@@ -22,6 +25,19 @@ struct FocusWallpaperRestore: Codable, Equatable, Sendable {
     var preserveWallpaper = false
     var baselineKey: String?
     var pending = false
+    var expectedUserPause: Bool?
+    /// A nested override can displace a manual wallpaper. Keep its identity even
+    /// when returning to it requires an actual switch instead of leaving it alone.
+    var manualBaseline: Bool?
+    /// A failed or superseded first override left the original playlist running.
+    /// Its recovery record protects the choice without restarting that playlist.
+    var baselineStillActive: Bool?
+
+    /// An explicit pause or resume is a newer user decision even if the plan's fields
+    /// are unchanged. An interrupted assignment has no confirmed result to compare yet.
+    func owns(_ current: WallpaperAutomationDisplayState) -> Bool {
+        pending || (current.playlist == expectedPlaylist && (current.wasUserPaused == true) == (expectedUserPause == true))
+    }
 }
 
 /// Temporary wallpaper override tiers above base automatic selection, in descending priority.
@@ -29,6 +45,18 @@ enum WallpaperAutomationOverrideKind: String, Codable, Equatable, Sendable {
     case focus
     case app
     case battery
+}
+
+/// What the scheduler decided during its existing evaluation. A schedule can have a next
+/// occurrence while a pinned desktop or a temporary choice masks it on this display.
+struct WallpaperSelectionStatus: Equatable, Sendable {
+    enum Pending: Equatable, Sendable {
+        case change, restoration
+    }
+    var desktopPinned = false
+    var waitingForDesktop = false
+    var playbackPaused = false
+    var pending: Pending?
 }
 
 /// Persistent rules and local override recovery; runtime status is separate from settings.
@@ -43,6 +71,8 @@ final class WallpaperAutomationStore {
     nonisolated static let locationKey = "WallpaperMachine.solarLocation"
     nonisolated static let solarKey = "WallpaperMachine.solarSettings"
     nonisolated static let handledKey = "WallpaperMachine.automaticWallpaperHandled"
+    nonisolated static let manualSelectionsKey = "WallpaperMachine.automaticWallpaperManualSelections"
+    nonisolated static let failuresKey = "WallpaperMachine.automaticWallpaperFailures"
     nonisolated static let focusRestoreKey = "WallpaperMachine.focusWallpaperRestore"
     static let didChangeNotification = Notification.Name("WallpaperMachine.automationSettingsChanged")
     static let statusChangedNotification = Notification.Name("WallpaperMachine.automationStatusChanged")
@@ -60,9 +90,14 @@ final class WallpaperAutomationStore {
     private var unreadFocusRestore: [String: Data] = [:]
     private(set) var loadError: String?
     private(set) var errors: [String: String] = [:]
+    /// The scheduler rechecks a Retry at the moment it is pressed, even if the new rule's
+    /// notification or the regular timer has not caught up with the clock yet.
+    var retryIsCurrent: (@MainActor (_ display: String, _ key: String) -> Bool)?
     private(set) var next: [String: WallpaperAutomationOccurrence] = [:]
     private(set) var focusedDisplays: Set<String> = []
     private(set) var activeOverrides: [String: WallpaperAutomationOverrideKind] = [:]
+    private(set) var selectionStatus: [String: WallpaperSelectionStatus] = [:]
+    private(set) var manualSelections: Set<String> = []
     var manualChoice: (@MainActor (String) -> Void)?
 
     init(defaults: UserDefaults = ClientPreferences.defaults) {
@@ -117,6 +152,17 @@ final class WallpaperAutomationStore {
         }
         focusRestore = restores.values
         unreadFocusRestore = restores.unread
+        // Persist only the event identity. Renderer error text may include a local path,
+        // can be arbitrarily long and may be in the previous session's language.
+        let failures = read(Self.failuresKey, [String: String].self, fallback: [:])
+        for (display, key) in failures.prefix(Self.displayLimit) where handled[display] == key {
+            errors[display] = String(localized: "The last automatic wallpaper change failed.")
+        }
+        let manual = read(Self.manualSelectionsKey, [String: String].self, fallback: [:])
+        for (display, key) in manual.prefix(Self.displayLimit) where handled[display] == key && errors[display] == nil {
+            manualSelections.insert(display)
+        }
+        if manualSelections.count != manual.count { persistManualSelections() }
         if failed {
             loadError = String(localized: "Some automatic wallpaper settings could not be read. Check your rules and Focus choices before using them.")
             AppLog.warn("automatic wallpaper preferences could not be fully decoded")
@@ -253,31 +299,74 @@ final class WallpaperAutomationStore {
         changed()
     }
 
-    func retry(_ display: String) {
-        handled[display] = nil
-        errors[display] = nil
-        persistHandled()
-        changed()
+    func retryKey(for display: String) -> String? {
+        errors[display] == nil ? nil : handled[display]
     }
 
-    func markHandled(_ key: String, on display: String, error: String? = nil) {
+    @discardableResult
+    func retry(_ display: String, expectedKey: String? = nil) -> Bool {
+        if let key = expectedKey ?? retryKey(for: display) {
+            guard retryKey(for: display) == key, retryIsCurrent?(display, key) != false else { return false }
+        }
+        handled[display] = nil
+        errors[display] = nil
+        if manualSelections.remove(display) != nil { persistManualSelections() }
+        persistHandled()
+        persistFailures()
+        changed()
+        return true
+    }
+
+    /// A rule was removed or superseded, or a temporary override ended. Retiring only the
+    /// failed occurrence leaves successful and manual choices untouched.
+    func retireFailure(on display: String, unless key: String?) {
+        guard let failed = retryKey(for: display), failed != key else { return }
+        errors[display] = nil
+        handled[display] = nil
+        persistFailures()
+        persistHandled()
+        statusChanged()
+    }
+
+    /// Returning to a configured appearance after an unconfigured one is a new
+    /// occurrence, even though the planner uses the same key for both visits.
+    func retireChoice(on display: String) {
+        guard handled[display] != nil, errors[display] == nil else { return }
+        handled[display] = nil
+        if manualSelections.remove(display) != nil { persistManualSelections() }
+        persistHandled()
+        statusChanged()
+    }
+
+    func markHandled(_ key: String, on display: String, error: String? = nil, manual: Bool = false) {
+        let wasFailed = errors[display] != nil
         handled[display] = key
         errors[display] = error
+        if manual {
+            manualSelections.insert(display)
+            persistManualSelections()
+        } else if manualSelections.remove(display) != nil {
+            persistManualSelections()
+        }
+        selectionStatus[display]?.pending = nil
+        if wasFailed || error != nil { persistFailures() }
         persistHandled()
         statusChanged()
     }
 
     func setStatus(
         on display: String, next: WallpaperAutomationOccurrence?, focused: Bool,
-        activeOverride: WallpaperAutomationOverrideKind? = nil
+        activeOverride: WallpaperAutomationOverrideKind? = nil, selection: WallpaperSelectionStatus = .init()
     ) {
         let effectiveOverride = activeOverride ?? (focused ? .focus : nil)
-        let changed = self.next[display] != next
+        let state = selection == WallpaperSelectionStatus() ? nil : selection
+        let changed = self.next[display] != next || self.selectionStatus[display] != state
             || focusedDisplays.contains(display) != focused
             || activeOverrides[display] != effectiveOverride
         self.next[display] = next
         if focused { focusedDisplays.insert(display) } else { focusedDisplays.remove(display) }
         activeOverrides[display] = effectiveOverride
+        selectionStatus[display] = state
         if changed { statusChanged() }
     }
 
@@ -293,10 +382,21 @@ final class WallpaperAutomationStore {
 
     /// A temporary change is in place and left the display with `playlist`. It starts from the saved
     /// record, which a playlist edited or deleted while the change was made has updated.
-    func finishFocusChange(on display: String, expecting playlist: DisplayPlaylist) throws {
+    func finishFocusChange(on display: String, expecting playlist: DisplayPlaylist, userPaused: Bool? = nil) throws {
         guard var record = focusRestore[display] else { return }
         record.expectedPlaylist = playlist
+        record.expectedUserPause = userPaused
         record.pending = false
+        try rememberFocus(record, on: display)
+    }
+
+    /// A temporary rule can select the very plan it interrupted. Pause and Resume then apply
+    /// to both copies, without turning the temporary wallpaper into a manual assignment.
+    func updateTemporaryPlanPause(on display: String, playlist: DisplayPlaylist, paused: Bool) throws {
+        guard var record = focusRestore[display], !record.pending, record.expectedPlaylist == playlist,
+              record.before.playlist == playlist else { return }
+        record.before.wasUserPaused = paused ? true : nil
+        record.expectedUserPause = record.before.wasUserPaused
         try rememberFocus(record, on: display)
     }
 
@@ -310,14 +410,51 @@ final class WallpaperAutomationStore {
         statusChanged()
     }
 
-    func preserveManualWallpaper(on display: String) {
-        guard var record = focusRestore[display], !record.preserveWallpaper else { return }
+    func preserveManualWallpaper(on display: String, baselineKey: String?, current: WallpaperAutomationDisplayState) {
+        guard var record = focusRestore[display] else { return }
+        if !record.owns(current) {
+            // Choosing a different playlist replaces the old baseline too. A
+            // nested override must return to the newly chosen playlist.
+            record.before = current
+            record.expectedPlaylist = current.playlist
+            record.expectedUserPause = current.wasUserPaused
+            record.baselineStillActive = true
+        } else if record.preserveWallpaper, record.baselineKey == baselineKey, record.manualBaseline == true {
+            return
+        }
         record.preserveWallpaper = true
+        record.manualBaseline = true
+        record.baselineKey = baselineKey
         do { try rememberFocus(record, on: display) }
         catch { AppLog.error("could not save manual Focus wallpaper choice: \(error.localizedDescription)") }
     }
 
+    /// An appearance key can recur while a temporary override covers the display.
+    /// Once its period ends, only a fresh manual choice can claim the next one.
+    func retireCoveredChoice(on display: String, unless baseKey: String?) {
+        guard var record = focusRestore[display], let original = record.baselineKey, original != baseKey,
+              record.manualBaseline == true || record.preserveWallpaper || record.before.wasUserPaused == true
+        else { return }
+        record.baselineKey = nil
+        do { try rememberFocus(record, on: display) }
+        catch { AppLog.error("could not retire a covered wallpaper choice: \(error.localizedDescription)") }
+    }
+
     func forgetWallpapers(_ ids: Set<String>) throws {
+        // This is an explicit deletion/cleanup. A rescan that temporarily cannot see
+        // a project does not call this and its original assignment stays recoverable.
+        let removed = focusRestore.compactMap { display, record -> String? in
+            guard let id = record.before.wallpaperID, ids.contains(id) else { return nil }
+            return display
+        }
+        try updateFocusRestore {
+            if let id = $0.before.wallpaperID, ids.contains(id) { $0.before.wallpaperID = nil }
+            $0.before.playlist = $0.before.playlist.removing(ids)
+            $0.expectedPlaylist = $0.expectedPlaylist.removing(ids)
+        }
+        for display in removed where retryKey(for: display)?.hasPrefix("restore:") == true {
+            retireFailure(on: display, unless: nil)
+        }
         for display in Array(configurations.keys) {
             if display == Self.globalDisplayID {
                 if let target = globalBatteryTarget, target.kind == .wallpaper, ids.contains(target.id) {
@@ -335,6 +472,7 @@ final class WallpaperAutomationStore {
                 value.spaces = value.spaces.filter { $0.value.kind != .wallpaper || !ids.contains($0.value.id) }
             }
         }
+        if !removed.isEmpty { changed() }
     }
 
     /// Editing a saved plan edits its active copies. That is neither a manual replacement of the
@@ -357,8 +495,14 @@ final class WallpaperAutomationStore {
     /// manual replacement of the temporary Focus playlist, and the Focus must not bring the plan back.
     func forgetPlan(_ id: String) throws {
         try updateFocusRestore {
-            if $0.before.playlist.planID == id { $0.before.playlist = DisplayPlaylist() }
-            if $0.expectedPlaylist.planID == id { $0.expectedPlaylist = DisplayPlaylist() }
+            if $0.before.playlist.planID == id {
+                $0.before.playlist = DisplayPlaylist()
+                $0.before.wasUserPaused = nil
+            }
+            if $0.expectedPlaylist.planID == id {
+                $0.expectedPlaylist = DisplayPlaylist()
+                $0.expectedUserPause = nil
+            }
         }
     }
 
@@ -402,6 +546,29 @@ final class WallpaperAutomationStore {
     }
     private func persistHandled() {
         if let data = try? JSONEncoder().encode(handled) { defaults.set(data, forKey: Self.handledKey) }
+    }
+    private func persistManualSelections() {
+        persistOccurrences(manualSelections, forKey: Self.manualSelectionsKey)
+    }
+    private func persistFailures() {
+        persistOccurrences(errors.keys, forKey: Self.failuresKey)
+    }
+    private func persistOccurrences(_ displays: some Collection<String>, forKey preference: String) {
+        guard !displays.isEmpty else {
+            defaults.removeObject(forKey: preference)
+            return
+        }
+        var records: [String: String] = [:]
+        for display in displays.sorted().prefix(Self.displayLimit) {
+            if let key = handled[display], Self.validDisplay(display), key.count <= 4096 {
+                records[display] = key
+            }
+        }
+        if let data = try? JSONEncoder().encode(records), data.count <= 2 * 1024 * 1024 {
+            defaults.set(data, forKey: preference)
+        } else {
+            defaults.removeObject(forKey: preference)
+        }
     }
     private func changed() { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
     private func statusChanged() { NotificationCenter.default.post(name: Self.statusChangedNotification, object: self) }

@@ -280,6 +280,74 @@ final class WebWallpaperAuthorAPITests: XCTestCase {
 
   // MARK: - media
 
+  func testRevokingConsentCancelsQueuedDeliveryAndClearsEveryCachedMediaSlot() async throws {
+    let page = try await mediaPage()
+    defer { page.stop() }
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Before"))
+    page.deliverMediaEvent(slot: .thumbnail, event: Self.thumbnail)
+    page.deliverMediaEvent(slot: .timeline, event: ["position": 7, "duration": 11])
+    page.deliverMediaEvent(slot: .playback, event: ["state": 0])
+    let slots = ["properties", "thumbnail", "timeline", "playback"]
+    try await pollState(page) { state in
+      slots.allSatisfy { (state[$0] as? [Any])?.count == 1 }
+    }
+    // No suspension point between scheduling the old delivery and revoking it.
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Queued"))
+    page.setMediaIntegrationEnabled(false)
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "After"))
+    page.deliverMediaEvent(slot: .thumbnail, event: ["thumbnail": "new"])
+    try await pollState(page) { ($0["status"] as? [[String: Bool]])?.last?["enabled"] == false }
+    for slot in ["Properties", "Thumbnail", "Playback", "Timeline"] {
+      try await eval(page, """
+        wallpaperRegisterMedia\(slot)Listener(e => window.__received.\(slot.lowercased()).push(e));
+        """)
+    }
+    let disabled = try await state(page)
+    for slot in slots { XCTAssertEqual((disabled[slot] as? [Any])?.count, 1, slot) }
+    page.setMediaIntegrationEnabled(true)
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Before"))
+    try await pollState(page) { ($0["properties"] as? [Any])?.count == 2 }
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Stale"))
+    page.setMediaIntegrationEnabled(false)
+    page.setMediaIntegrationEnabled(true)
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Current"))
+    let restored = try await pollState(page) {
+      ($0["properties"] as? [[String: Any]])?.last?["title"] as? String == "Current"
+    }
+    XCTAssertEqual((restored["properties"] as? [[String: Any]])?.compactMap { $0["title"] as? String },
+                   ["Before", "Before", "Current"])
+  }
+
+  func testRevocationWithoutListenersCannotReplayFromTheNextStatusCallback() async throws {
+    let page = try await mediaPage()
+    defer { page.stop() }
+    page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "Old"))
+    page.deliverMediaEvent(slot: .thumbnail, event: Self.thumbnail)
+    try await pollState(page) {
+      ($0["properties"] as? [Any])?.count == 1 && ($0["thumbnail"] as? [Any])?.count == 1
+    }
+    try await eval(page, """
+      for (const slot of ['Status', 'Properties', 'Thumbnail', 'Playback', 'Timeline'])
+        window['wallpaperRegisterMedia' + slot + 'Listener'](null);
+      """)
+    page.setPresentationSuspended(true)
+    page.setMediaIntegrationEnabled(false)
+    page.setMediaIntegrationEnabled(true)
+    page.setPresentationSuspended(false)
+    try await eval(page, """
+      wallpaperRegisterMediaStatusListener(status => {
+        window.__received.status.push(status);
+        wallpaperRegisterMediaPropertiesListener(e => window.__received.properties.push(e));
+        wallpaperRegisterMediaThumbnailListener(e => window.__received.thumbnail.push(e));
+      });
+      """)
+    let resumed = try await pollState(page) {
+      ($0["status"] as? [[String: Bool]])?.last?["enabled"] == true
+    }
+    XCTAssertEqual((resumed["properties"] as? [Any])?.count, 1)
+    XCTAssertEqual((resumed["thumbnail"] as? [Any])?.count, 1)
+  }
+
   func testAnUnchangedMediaStateSendsNothingAndFieldsAreIndependent() async throws {
     let page = try await mediaPage()
     page.deliverMediaEvent(slot: .properties, event: Self.properties(title: "First"))

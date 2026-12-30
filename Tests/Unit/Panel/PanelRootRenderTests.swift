@@ -244,9 +244,10 @@ final class PanelRootRenderTests: PanelTestCase {
     return AccessibilityElement(object: content).first(identifier: identifier)?.text
   }
 
-  /// What the title bar's tab for `page` says, as VoiceOver reads it; nil while it is not drawn.
+  /// Read the same destination from the sidebar or compact toolbar.
   private static func tab(_ page: SidebarSelection, in window: NSWindow) -> String? {
     let identifier = "tab-\(PanelTabs.identifier(of: page))"
+    if let name = element(identifier, in: window), !name.isEmpty { return name }
     for view in window.toolbar?.items.compactMap(\.view) ?? [] {
       if let text = AccessibilityElement(object: view).first(identifier: identifier)?.text,
         !text.isEmpty

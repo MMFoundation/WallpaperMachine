@@ -68,6 +68,22 @@ extension PanelController {
     }
   }
 
+  /// Every quality row shares one saved struct. Merge the field at its turn,
+  /// so choosing Shadows immediately after MSAA cannot put the old MSAA back.
+  func updateWallpaperSceneQuality(
+    for wallpaperID: String, _ edit: (inout BridgeSceneQuality) -> Void
+  ) async throws {
+    try await run(.queued) {
+      let id = try installedWallpaperID(wallpaperID)
+      let options = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
+      guard options.kind == .projectScene, var quality = options.sceneQualityOverride
+      else { throw InvalidControlValue() }
+      edit(&quality)
+      guard quality != options.sceneQualityOverride else { return }
+      try await store.setWallpaperSceneQualityAsync(wallpaperId: id, quality: quality)
+    }
+  }
+
   /// Clears both per-wallpaper quality overrides back to the global settings.
   func resetWallpaperQuality(for wallpaperID: String) async throws {
     try await run(.queued) {
@@ -93,7 +109,7 @@ extension PanelController {
       if options.kind == .projectScene || options.kind == .webpage {
         let currentScale = options.renderScaleOverride ?? settings.preferredRenderScale
         let nextScale = Self.loweredRenderScale(from: currentScale)
-        if options.renderScaleOverride != nextScale {
+        if currentScale != nextScale {
           try await store.setWallpaperRenderScaleAsync(wallpaperId: id, scale: nextScale)
         }
       }
@@ -128,47 +144,79 @@ extension PanelController {
 
   // MARK: One display's setting
 
+  /// A SwiftUI action can itself wait behind earlier edits of the same control.
+  /// Use its row identity when available, otherwise capture it before queueing.
+  func inspectorDisplayTarget(_ displayID: String, requested: WallpaperDisplayTarget?) throws -> WallpaperDisplayTarget {
+    guard store.settingsSnapshot.displays.contains(where: { $0.displayId == displayID }) else {
+      throw InvalidControlValue()
+    }
+    let target = requested ?? store.wallpaperDisplayTarget(displayID)
+    guard target.id == displayID else { throw InvalidControlValue() }
+    return target
+  }
+
   /// `displayConfig` `enabled`: whether the display plays this wallpaper.
-  func setDisplayEnabled(_ enabled: Bool, on displayID: String, for wallpaperID: String)
+  func setDisplayEnabled(_ enabled: Bool, on displayID: String, for wallpaperID: String,
+                         target requested: WallpaperDisplayTarget? = nil)
     async throws
   {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
     try await run(.queued) {
-      try await store.setDisplayConfigEnabledAsync(
-        wallpaperId: installedWallpaperID(wallpaperID), displayId: displayID, enabled: enabled)
+      let id = try installedWallpaperID(wallpaperID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
+      try await store.setDisplayConfigEnabledAsync(wallpaperId: id, displayId: displayID, enabled: enabled)
     }
   }
 
   /// `displayConfig` `scalingMode`.
-  func setScalingMode(_ mode: BridgeScalingMode, on displayID: String, for wallpaperID: String)
+  func setScalingMode(_ mode: BridgeScalingMode, on displayID: String, for wallpaperID: String,
+                      target requested: WallpaperDisplayTarget? = nil)
     async throws
   {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
     try await run(.queued) {
-      try await store.setScalingModeAsync(
-        wallpaperId: installedWallpaperID(wallpaperID), displayId: displayID, mode: mode)
+      let id = try installedWallpaperID(wallpaperID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
+      try await store.setScalingModeAsync(wallpaperId: id, displayId: displayID, mode: mode)
     }
   }
 
   /// `displayConfig` `scalingFactor`: a finite factor greater than zero, held as a draft (it shows on
   /// the playing display, Apply changes keeps it and Revert restores the saved one). An empty or
   /// zero field is the control's to catch: it must never reach here as 0.
-  func setScalingFactor(_ factor: Double, on displayID: String, for wallpaperID: String)
+  func setScalingFactor(_ factor: Double, on displayID: String, for wallpaperID: String,
+                        target requested: WallpaperDisplayTarget? = nil)
     async throws
   {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
+    let key = WallpaperEditorState.FieldKey(wallpaperID: wallpaperID, fieldID: displayID)
+    let typed = store.editorState.scalingDrafts[key]
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       try await store.editScalingFactorAsync(
         wallpaperId: id, displayId: displayID, factor: try PanelValueRules.scalingFactor(factor))
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
+      // A different value typed while this request waited still belongs to the field.
+      if let typed, typed.target == target, typed.value == factor,
+        store.editorState.scalingDrafts[key]?.text == typed.text {
+        store.editorState.clearScaling(key)
+      }
     }
   }
 
   /// `displayConfig` `fps`: a whole number from 1 to the display's own maximum, read from a fresh
   /// options snapshot of the wallpaper (a display it has no row for is refused).
-  func setFrameRate(_ fps: Int, on displayID: String, for wallpaperID: String) async throws {
+  func setFrameRate(_ fps: Int, on displayID: String, for wallpaperID: String,
+                    target requested: WallpaperDisplayTarget? = nil) async throws {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
     try await run(.queued) {
       let id = try installedWallpaperID(wallpaperID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       let options = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
       guard let row = options.displayConfigurations.first(where: { $0.displayId == displayID })
       else { throw InvalidControlValue() }
+      try store.validateWallpaperDisplay(target, wallpaperID: id, options: options)
       try await store.setTargetFpsAsync(
         wallpaperId: id, displayId: displayID,
         fps: try PanelValueRules.frameRate(fps, maximum: row.maxFps))

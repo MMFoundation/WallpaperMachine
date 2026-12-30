@@ -251,6 +251,8 @@ final class PanelPropertyPreviewTests: XCTestCase {
         "a web page and a video have nothing for the desktop to follow")
       XCTAssertTrue(context.bridge.previews.isEmpty)
       XCTAssertEqual(context.bridge.events, ["edit web", "edit clip"])
+      XCTAssertEqual(context.store.wallpaperOptionsSnapshot?.wallpaperId, "wp",
+                     "An edit arriving late leaves the current inspector in place")
     }
   }
 
@@ -528,12 +530,50 @@ final class PanelPropertyPreviewTests: XCTestCase {
       try await context.drag("alpha", .number(0.4))
       context.bridge.previews = []
       // The inspector shows wp2 from now on.
+      context.store.appSnapshot.selectedWallpaperId = "wp2"
       try await context.controller.commitProperty("wp2", property: "mode", value: .bool(value: true))
 
+      XCTAssertEqual(context.store.wallpaperOptionsSnapshot?.wallpaperId, "wp2")
       XCTAssertTrue(context.store.editorState.propertyPreviewValues.isEmpty)
       XCTAssertEqual(Set(named), ["wp", "wp2"], "the wallpaper it left follows its draft again")
       await context.letTheEditsPause()
       XCTAssertTrue(context.bridge.previews.contains(.init(wallpaperID: "wp", show: true)))
+    }
+  }
+
+  func testADelayedEditCannotDisplaceTheNewSelectionOrEndItsDrag() async throws {
+    try await PanelPropertyContext.with { context in
+      let store = context.store
+      let controller = context.controller
+      let old = try XCTUnwrap(store.wallpaperOptionsSnapshot)
+      let previousApp = store.appSnapshot
+      var previousLibrary = store.librarySnapshot
+      previousLibrary.wallpapers[0].selected = true
+      store.appSnapshot.selectedWallpaperId = "wp2"
+      store.librarySnapshot.wallpapers[1].selected = true
+      store.wallpaperOptionsSnapshot = context.bridge.options["wp2"]
+      controller.setPropertyText("still typing", property: "note", in: "wp2")
+      try await context.drag("alpha", .number(0.4), id: "wp2")
+
+      // First an old view settles after the selection. Its reply knows about the switch,
+      // but its options are for the old wallpaper.
+      try await context.edit(true, id: "wp")
+      XCTAssertNotNil(controller.inspectorOptions(for: "wp2"))
+      XCTAssertEqual(store.editorState.propertyPreviews(wallpaperID: "wp2").count, 1)
+
+      // Even a reply captured before the selection cannot switch the inspector back.
+      context.bridge.scalingFactorReply = { _, _, _ in
+        BridgeWallpaperMutationBundle(
+          app: previousApp, library: previousLibrary, wallpaperOptions: old,
+          monitorInformation: store.monitorInformationSnapshot, settings: store.settingsSnapshot)
+      }
+      defer { context.bridge.scalingFactorReply = nil }
+      try await store.editScalingFactorAsync(wallpaperId: "wp", displayId: "primary", factor: 1.2)
+      XCTAssertEqual(store.appSnapshot.selectedWallpaperId, "wp2")
+      XCTAssertEqual(store.librarySnapshot.wallpapers.filter(\.selected).map(\.id), ["wp2"])
+      XCTAssertNotNil(controller.inspectorOptions(for: "wp2"))
+      XCTAssertEqual(controller.propertyTextDraft("note", in: "wp2"), "still typing")
+      XCTAssertEqual(store.editorState.propertyPreviews(wallpaperID: "wp2").count, 1)
     }
   }
 

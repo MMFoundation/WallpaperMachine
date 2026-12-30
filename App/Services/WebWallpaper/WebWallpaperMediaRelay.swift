@@ -4,9 +4,9 @@ import Foundation
 /// holding only what the provider actually reported.
 ///
 /// It never invents a title, artwork, playback state or position. A provider
-/// that is unavailable — no entitlement, nothing playing, integration off —
-/// simply leaves this in its empty state, and the empty state is what the page
-/// is told: no properties, `PLAYBACK_STOPPED`, and no timeline event at all.
+/// that is unavailable leaves this in its empty state. An authorized page
+/// receives empty properties and `PLAYBACK_STOPPED`, with no timeline. A
+/// disabled page receives only its status.
 @MainActor
 final class WebWallpaperMediaRelay {
     enum Event: Equatable {
@@ -59,7 +59,9 @@ final class WebWallpaperMediaRelay {
     /// anything, because the page is being told about the setting, not about
     /// the system's capabilities.
     func currentEvents(userEnabled: Bool) -> [Event] {
-        var events: [Event] = [.status(userEnabled), .properties(properties)]
+        // Another consumer, including a desktop widget, may still own the provider.
+        guard userEnabled else { return [.status(false)] }
+        var events: [Event] = [.status(true), .properties(properties)]
         if let thumbnail { events.append(.thumbnail(thumbnail)) }
         events.append(.playback(playback))
         if let timeline { events.append(.timeline(timeline)) }
@@ -117,19 +119,19 @@ final class WebWallpaperMediaRelay {
     }
 
     private func apply(properties: SystemMediaProperties) {
-        guard properties != self.properties else { return }
+        guard !consumers.isEmpty, properties != self.properties else { return }
         self.properties = properties
         emit(.properties(properties))
     }
 
     private func apply(thumbnail: SystemMediaThumbnail) {
-        guard thumbnail != self.thumbnail else { return }
+        guard !consumers.isEmpty, thumbnail != self.thumbnail else { return }
         self.thumbnail = thumbnail
         emit(.thumbnail(thumbnail))
     }
 
     private func apply(playback: SystemMediaPlaybackState) {
-        guard playback != self.playback else { return }
+        guard !consumers.isEmpty, playback != self.playback else { return }
         self.playback = playback
         emit(.playback(playback))
     }
@@ -139,7 +141,7 @@ final class WebWallpaperMediaRelay {
     /// so the value is forgotten and nothing is sent — reporting 0/0 would be a
     /// position the provider never supplied.
     private func apply(timeline: SystemMediaTimeline?) {
-        guard timeline != self.timeline else { return }
+        guard !consumers.isEmpty, timeline != self.timeline else { return }
         self.timeline = timeline
         if let timeline { emit(.timeline(timeline)) }
     }

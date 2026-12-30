@@ -732,6 +732,28 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
     }
   }
 
+  func testASecondChoiceWaitsForTheFirstAndStaysVisibleUntilItCommits() async throws {
+    try await withPanel { panel in
+      let model = panel.controller.displaysSettings
+      let first = QueueGate()
+      let second = QueueGate()
+      var received: [Int] = []
+      let binding = model.binding("minutes", current: 30) { value in
+        received.append(value)
+        if value == 60 { await first.wait() } else { await second.wait() }
+      }
+      binding.wrappedValue = 60
+      binding.wrappedValue = 90
+      try await panel.waitUntil { received == [60] }
+      XCTAssertEqual(binding.wrappedValue, 90)
+      first.open()
+      try await panel.waitUntil { received == [60, 90] }
+      XCTAssertEqual(binding.wrappedValue, 90)
+      second.open()
+      try await panel.waitUntil { model.drafts["minutes"] == nil }
+    }
+  }
+
   func testARefusedChangeTakesTheOldValueBackAndReachesTheBanner() async throws {
     try await withPanel { panel in
       let controller = panel.controller
@@ -765,6 +787,7 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
   /// person's choice outlives the search.
   func testADisclosureIsOpenByThePersonOrByTheSearchOnThatDisplay() async throws {
     try await withPanel { panel in
+      panel.configureDisplays()
       let model = panel.controller.displaysSettings
       let item = DisplaysSettingsSection.playlist
       XCTAssertTrue(model.isOpen(item, display: "primary", searchOpens: true))
@@ -772,6 +795,8 @@ final class DisplaysSettingsModelTests: SettingsBTestCase {
       model.setOpen(true, item, display: "primary")
       XCTAssertTrue(model.isOpen(item, display: "primary", searchOpens: false), "opened by hand stays open")
       panel.controller.settings.query = "Shuffle"
+      XCTAssertFalse(model.isOpen(item, display: "secondary"), "Shuffle is unavailable while rotation is off")
+      panel.playlists.update("secondary") { $0.mode = .rotate }
       XCTAssertTrue(model.isOpen(item, display: "secondary"), "without a card's answer, a match inside opens it")
       panel.controller.settings.query = ""
       XCTAssertFalse(model.isOpen(item, display: "secondary"), "closed again")

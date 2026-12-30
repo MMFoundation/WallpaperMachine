@@ -6,8 +6,8 @@ import Foundation
 /// The pill shows while an import runs, and after one that finished while the Import popover was
 /// closed, until the user has looked: opening the popover and closing it again clears it. A report
 /// that arrives while the popover is open is already being read, so it needs no pill. The popover
-/// keeps showing the report it had when the store forgets it (a new import starts), so it never
-/// goes blank under the reader.
+/// keeps a report until the next import starts. A failed staging attempt replaces that report
+/// with the reasons the new sources could not be copied.
 ///
 /// A value type that its owner feeds from `PanelController.importState`: call `observe(_:popoverOpen:)`
 /// whenever that changes (`onChange(of:)`) and `popoverDidClose()` when the popover closes.
@@ -22,7 +22,7 @@ struct ImportPill: Equatable {
   mutating func observe(_ imports: LibraryImportState, popoverOpen: Bool) {
     if imports.isBusy {
       isReportUnseen = false
-    } else if wasBusy, imports.report != nil {
+    } else if wasBusy || imports.hasUnseenReport, imports.report != nil {
       isReportUnseen = !popoverOpen
     }
     wasBusy = imports.isBusy

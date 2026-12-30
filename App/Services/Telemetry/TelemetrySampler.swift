@@ -66,7 +66,7 @@ final class TelemetrySampler {
 
     /// One window's rows. Empty when nothing was on screen, the window was voided, or the
     /// counters could not be read.
-    func sample(day: String) async -> [TelemetryReport.Frame] {
+    func sample(day: String, workshopID: (String) -> String? = { _ in nil }) async -> [TelemetryReport.Frame] {
         guard !isSampling, let opening = context(), !opening.scenes.isEmpty else { return [] }
         isSampling = true
         invalidated = false
@@ -84,7 +84,7 @@ final class TelemetrySampler {
             counting = false
             guard !invalidated, let closing = context() else { return [] }
             return Self.rows(start: start, end: end, elapsed: elapsed,
-                             opening: opening, closing: closing, day: day)
+                             opening: opening, closing: closing, day: day, workshopID: workshopID)
         } catch {
             if counting {
                 do {
@@ -102,7 +102,8 @@ final class TelemetrySampler {
 
     static func rows(
         start: BridgeRendererCountersReport, end: BridgeRendererCountersReport, elapsed: Duration,
-        opening: TelemetryFrameContext, closing: TelemetryFrameContext, day: String
+        opening: TelemetryFrameContext, closing: TelemetryFrameContext, day: String,
+        workshopID: (String) -> String? = { _ in nil }
     ) -> [TelemetryReport.Frame] {
         let seconds = Double(elapsed.components.seconds)
             + Double(elapsed.components.attoseconds) / 1_000_000_000_000_000_000
@@ -116,10 +117,11 @@ final class TelemetrySampler {
                   let scene = closing.scenes[display], opening.scenes[display]?.wallpaperID == scene.wallpaperID
             else { continue }
             let screen = closing.displays[display]
+            let publicID = workshopID(scene.wallpaperID)
             rows.append(TelemetryReport.Frame(
                 day: day,
-                wallpaper: TelemetryWallpaper.workshopID(scene.wallpaperID),
-                source: TelemetryWallpaper.source(scene.wallpaperID),
+                wallpaper: publicID,
+                source: publicID == nil ? .local : .workshop,
                 kind: scene.kind,
                 backend: TelemetryVocabulary.backend(scene.backend),
                 fallback: false,

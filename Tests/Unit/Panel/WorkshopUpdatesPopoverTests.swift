@@ -19,7 +19,17 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
     }, now: { installedAt })
     let panel = try makeBrowsingPanel(service: WorkshopService(session: OfflineSteamProtocol.session()), updates: updates)
     panel.controller.markWelcomeSeen()
-    for (id, _) in installed { updates.recordInstalled(id) }
+    // Each completed update triggers a real origin rescan. Every pending
+    // fixture must still have its own evidence when the next slot opens.
+    for (id, _) in installed {
+      let folder = panel.root.appendingPathComponent("Library/\(id)")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data(#"{"type":"video","file":"movie.mp4","workshopid":"\#(id)"}"#.utf8)
+        .write(to: folder.appendingPathComponent("project.json"))
+      try Data("previous".utf8).write(to: folder.appendingPathComponent("movie.mp4"))
+      updates.recordInstalled(id)
+    }
+    panel.store.workshopOrigins.setVerifiedForTesting(Set(installed.map { $0.0 }))
     panel.store.librarySnapshot.wallpapers = installed.map { id, title in
       BridgeWallpaperEntry(id: id, title: title, kind: .video, supported: true,
                            active: false, selected: false, previewPath: nil)
@@ -179,6 +189,86 @@ final class WorkshopUpdatesPopoverTests: MediaPanelTestCase {
     XCTAssertEqual(controller.steamDownloadRow(for: row.id)?.isPending, true)
     XCTAssertFalse(controller.downloads.isDialogOpen)
     XCTAssertEqual(controller.downloadRequestRow(for: "222")?.isPaused, true)
+  }
+
+  func testRestoredResumeWordingFollowsActualFilesAndTheCurrentRoute() async throws {
+    let controller = try await restoringUpdateRequests()
+    let folder = ClientPaths.workshopDownloadsURL(in: ClientPaths.storageURL)
+      .appendingPathComponent("123/steamapps/workshop/downloads/431960")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("partial".utf8).write(to: folder.appendingPathComponent("123.partial"))
+    await controller.workshop.downloader.refreshCheckpoints(for: ["123", "222"])?.value
+    XCTAssertEqual(controller.downloadRequestRow(for: "123")?.resumeMode, .checkSavedFiles)
+    XCTAssertEqual(controller.downloadRequestRow(for: "222")?.resumeMode, .startsOver)
+    XCTAssertEqual(controller.downloadQueue.restartOnResumeCount, 1)
+    await controller.workshop.nativeSession?.restore()
+    XCTAssertEqual(controller.downloadRequestRow(for: "123")?.resumeMode, .startsOver)
+    XCTAssertEqual(controller.downloadQueue.restartOnResumeCount, 2)
+    XCTAssertFalse(controller.workshop.downloader.isRunning, "restoring a session is not consent to restart")
+  }
+
+  func testUpdateAllRebuildsThePresetWhicheverJobFinishesFirst() async throws {
+    // This fixture orders Night 10 (123) ahead of Night 2 (222). A single
+    // slot makes both completion orders deterministic without live Steam.
+    try await verifyPresetUpdate(preset: "123", base: "222", all: true)
+    try await verifyPresetUpdate(preset: "222", base: "123", all: true)
+  }
+
+  func testUpdatingOnePresetPreservesTheSeparateBaseAndKeepsNoticesOnFailure() async throws {
+    try await verifyPresetUpdate(preset: "123", base: "222", all: false)
+    try await verifyPresetUpdate(preset: "123", base: "222", all: false, failBase: true)
+  }
+
+  private func verifyPresetUpdate(preset: String, base: String, all: Bool, failBase: Bool = false) async throws {
+    let panel = try updatesPanel()
+    panel.store.librarySnapshot.wallpapers.removeAll { $0.id != preset && $0.id != base }
+    let library = panel.root.appendingPathComponent("Library")
+    let manifest = library.appendingPathComponent("\(preset)/project.json")
+    try Data(#"{"type":"video","file":"movie.mp4","workshopid":"\#(preset)","dependency":"\#(base)"}"#.utf8)
+      .write(to: manifest)
+    let steam = try FakeSteam(item: XCTUnwrap(UInt64(preset)), files: [
+      "project.json": Data(#"{"title":"Updated","dependency":"\#(base)","preset":{}}"#.utf8)
+    ])
+    if !failBase {
+      try steam.serve(item: XCTUnwrap(UInt64(base)), manifestID: 88, files: [
+        "project.json": Data(#"{"type":"video","file":"movie.mp4"}"#.utf8),
+        "movie.mp4": Data("updated base".utf8),
+      ])
+    }
+    let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()))
+    await session.restore()
+    let manager = WorkshopDownloadManager(sessionDirectory: panel.root.appendingPathComponent("session"),
+      maximumConcurrentDownloads: 1, downloadRegion: { .steamsChoice })
+    let workshop = WorkshopStore(
+      service: WorkshopService(session: OfflineSteamProtocol.session()), downloader: manager,
+      supportDirectory: panel.root, defaults: panel.controller.defaults,
+      updates: panel.workshop.updates, nativeSession: session)
+    let bridge = try XCTUnwrap(panel.store.bridge as? LayoutSnapshotBridge)
+    bridge.snapshot = BridgeSnapshotBundle(
+      app: panel.store.appSnapshot, library: panel.store.librarySnapshot, wallpaperOptions: nil,
+      monitorInformation: panel.store.monitorInformationSnapshot, settings: panel.store.settingsSnapshot)
+    let controller = PanelController(
+      store: panel.store, navigation: panel.controller.navigation, workshop: workshop, pixiv: panel.controller.pixiv,
+      defaults: panel.controller.defaults, dialogs: panel.dialogs, appLanguage: panel.controller.appLanguage,
+      searchTranslation: panel.controller.searchTranslation)
+    addTeardownBlock { @MainActor in
+      controller.stop()
+      await manager.shutdown()
+      await workshop.steamCMDSetup.shutdown()
+    }
+    try await controller.checkWorkshopUpdates()
+    try await waitFor { !workshop.updates.isChecking }
+    XCTAssertEqual(Set(workshop.updates.available.keys), [preset, base])
+    if all { try await controller.updateAllWorkshopItems() }
+    else { try await controller.updateWorkshopItem(id: preset) }
+    try await waitFor { !manager.isRunning }
+    XCTAssertEqual(manager.downloads.map(\.id), all ? ["123", "222"] : [preset])
+    XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("\(preset)/movie.mp4")),
+                   Data((failBase ? "previous" : "updated base").utf8))
+    XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("\(base)/movie.mp4")),
+                   Data((all ? "updated base" : "previous").utf8))
+    XCTAssertEqual(workshop.updates.available[preset] != nil, failBase)
+    XCTAssertEqual(workshop.updates.available[base] != nil, !all)
   }
 
   func testUpdateAllResumesRestoredRequestsWithoutRestartingAnActiveUpdate() async throws {

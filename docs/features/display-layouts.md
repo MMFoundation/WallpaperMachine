@@ -24,17 +24,29 @@ across disconnects and preference changes.
 ## Automatic apply when displays connect
 
 Each saved layout offers an **Apply automatically when connected** toggle (`autoApplyOnConnect`,
-off by default and backward-compatible with older stored JSON and backups). At most one saved
-layout can have automatic apply enabled for a given normalized display topology (the sorted set
-of unique display selectors): turning it on for a layout clears it on any other layout sharing
-the same normalized topology.
+off by default and backward-compatible with older stored JSON and backups). The row lists the
+exact set of enabled, independent displays the trigger expects. Only one automatic layout can
+use that set. If another one already does, review the two names and choose **Replace** or
+**Cancel**. The app checks both layouts again when you confirm. Changing this setting leaves
+the current wallpapers alone.
+
+When saving, the panel names blank displays that will be left out. For example, if the laptop
+has a wallpaper and a separate external display is blank, the saved layout includes only the
+laptop's primary display role. It can apply automatically after undocking, when that role is
+the only independent display. While both displays remain independent, **Apply** still restores
+the saved assignment and leaves the other screen unchanged. A mirror or disabled display never
+counts toward the trigger.
 
 After `DisplayRefreshCoalescer` settles on a connected display topology change (such as docking
 or undocking an external monitor), `DisplayTopologyLayoutAutoApplier` checks for a matching
 auto-apply layout and applies it through `BridgeStore.applyDisplayTransferAsync`. Resolution or
 refresh-rate changes that keep the same connected topology, initial launch, unavailable layouts,
 and layouts whose wallpapers are already showing are skipped so auto-apply never re-triggers in
-a loop.
+a loop. Before the queued change starts, the app checks that the layout is still
+enabled for these screens and has the same assignments. Removing it or choosing
+another automatic layout cancels the old request. Renaming it leaves the request
+valid. Copy, swap and Apply to all displays also check that the physical screens
+still match the original choice.
 
 ## Copy and swap
 

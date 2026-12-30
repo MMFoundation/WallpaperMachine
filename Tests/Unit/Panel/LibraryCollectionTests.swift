@@ -91,6 +91,28 @@ final class LibraryCollectionTests: PanelTestCase {
     }
   }
 
+  func testBothDeleteShortcutsDiscloseChecksOutsideTheResultsAndCancelKeepsThem() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel, count: 8)
+    let model = panel.controller.library
+    model.selectAllVisible()
+    model.setText("Wallpaper 3")
+    XCTAssertEqual(model.visibleIDs, ["item3"])
+    let hosted = HostedPanel(panel, size: NSSize(width: 760, height: 560))
+    defer { hosted.close() }
+    try await hosted.settle(0.4)
+    let coordinator = try XCTUnwrap(grid(in: hosted.hosting.view))
+    coordinator.focus("item3", byKeyboard: true)
+    for command in [false, true] {
+      let previous = panel.dialogs.confirmations.count
+      XCTAssertTrue(coordinator.keyDown(key(51, command: command, window: hosted.window)))
+      try await panel.waitUntil { panel.dialogs.confirmations.count > previous && model.canTrash }
+      XCTAssertTrue(try XCTUnwrap(panel.dialogs.confirmations.last).detail.contains(L("\(8) selected, \(7) hidden")))
+      XCTAssertEqual(model.selectedIDs.count, 8)
+    }
+  }
+
   func testLayoutQueriesOnlyIntersectingRowsAndKeepsSweepCoordinatesInSync() {
     let layout = LibraryCollectionLayout()
     layout.configure(viewport: CGSize(width: 1000, height: 700), preferredWidth: 140, count: 10_000)
@@ -106,6 +128,58 @@ final class LibraryCollectionTests: PanelTestCase {
       }
     }
     XCTAssertFalse(layout.shouldInvalidateLayout(forBoundsChange: CGRect(x: 0, y: 5000, width: 1000, height: 700)))
+  }
+
+  func testAllModesShareHitTestingAndBoundedLayoutAtEveryZoom() throws {
+    let layout = LibraryCollectionLayout()
+    for mode in LibraryViewMode.allCases {
+      for zoom in TileGridLayout.zoomWidths {
+        for width: CGFloat in [404, 760, 1059, 1060, 1061, 1240] {
+          let height: CGFloat = mode == .preview ? LibraryCollectionLayout.stripHeight(zoom) : 480
+          let viewport = CGSize(width: width, height: height)
+          layout.configure(viewport: viewport, preferredWidth: zoom, count: 10_000, mode: mode)
+          var geometry = layout.geometry
+          let offset = try XCTUnwrap(geometry.offsetToShow(index: 7312, in: CGRect(origin: .zero, size: viewport), center: true))
+          let origin = geometry.scrollPoint(offset)
+          let visible = layout.layoutAttributesForElements(in: CGRect(origin: origin, size: viewport))
+          XCTAssertLessThan(visible.count, 64)
+          XCTAssertTrue(visible.contains { $0.indexPath?.item == 7312 })
+          geometry.offset = offset
+          let frame = geometry.frame(ofIndex: 7312)
+          XCTAssertEqual(geometry.index(at: CGPoint(x: frame.midX, y: frame.midY), count: 10_000), 7312)
+          XCTAssertGreaterThan(frame.width, 2 * (LibraryGridGeometry.controlSize + LibraryGridGeometry.controlInset + 2))
+          if mode == .preview { XCTAssertEqual(geometry.columns, 10_000) }
+          if mode == .displays { XCTAssertEqual(geometry.columns, 1) }
+          if mode == .gallery {
+            XCTAssertEqual(frame.width / (frame.height - LibraryCollectionLayout.captionHeight),
+                           LibraryGridGeometry.galleryAspect, accuracy: 0.001)
+          }
+        }
+      }
+    }
+  }
+
+  func testShortDisplayListConsumesItsAnchorAndContinuesReportingScroll() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    panel.store.librarySnapshot.wallpapers = (0..<24).map { OrganizationFixtures.wallpaper("row\($0)") }
+    let model = panel.controller.library
+    let last = try XCTUnwrap(model.visibleIDs.last)
+    model.focusChanged(last, isFocused: true, byKeyboard: true)
+    model.setViewMode(.displays)
+    let coordinator = LibraryCollectionCoordinator(model: model, restoring: 0)
+    defer { coordinator.stop() }
+    coordinator.scrollView.setFrameSize(CGSize(width: 420, height: 84))
+    coordinator.scrollView.tile()
+    coordinator.update(rows: model.visibleRows, otherDisplays: [], environment: EnvironmentValues(),
+      preferredWidth: 140, scrollToTopCount: model.scrollToTopCount)
+    XCTAssertGreaterThan(model.geometry.viewport.height, 0)
+    XCTAssertLessThan(model.geometry.viewport.height, 100)
+    XCTAssertNil(coordinator.pendingOffset)
+    XCTAssertTrue(model.tilesOnScreen.contains(last))
+    XCTAssertGreaterThan(model.scrollOffset, 100)
+    coordinator.scroll(to: 36)
+    XCTAssertEqual(model.scrollOffset, 36, accuracy: 1)
   }
 
   func testRapidScrollReusesHostsAndReportsOnlyVisiblePreviewIDs() async throws {
@@ -158,6 +232,181 @@ final class LibraryCollectionTests: PanelTestCase {
     coordinator.collection.keyDown(with: key(115, window: hosted.window))
     XCTAssertEqual(panel.controller.library.focusedID, coordinator.rows.first?.id)
     XCTAssertLessThanOrEqual(panel.controller.library.scrollOffset, LibraryGridGeometry.insets.top)
+    XCTAssertFalse(hosted.window.isVisible)
+  }
+
+  func testReorderingAndReturningFocusRevealTheSameWallpaperInEachLayout() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel, count: 64)
+    let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+    defer { hosted.close() }
+    try await hosted.settle(0.3)
+    let coordinator = try XCTUnwrap(grid(in: hosted.hosting.view))
+    let model = panel.controller.library
+    let inspected = panel.controller.selectedWallpaperID
+    XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+    func position(_ id: String) -> String {
+      let index = model.gridIndex()[id] ?? -1
+      let frame = coordinator.gridLayout.geometry.frame(ofIndex: index)
+      let clip = coordinator.scrollView.contentView.bounds
+      let document = coordinator.collection.frame
+      return "target \(index) \(frame) clip \(clip) document \(document), visible \(model.tilesOnScreen.sorted())"
+    }
+    for mode in LibraryViewMode.allCases {
+      model.setViewMode(mode)
+      try await hosted.settle(0.2)
+      XCTAssertTrue(coordinator.keyDown(key(115, window: hosted.window)))
+      let first = try XCTUnwrap(coordinator.rows.first?.id)
+      XCTAssertEqual(model.focusedID, first)
+      model.toggleSortDirection()
+      try await hosted.settle(0.2)
+      XCTAssertEqual(coordinator.rows.last?.id, first)
+      XCTAssertEqual(model.focusedID, first)
+      XCTAssertTrue(model.tilesOnScreen.contains(first), "sort moved focus offscreen in \(mode), \(position(first))")
+      XCTAssertTrue(coordinator.item(for: first)?.tile.isFocused == true)
+
+      XCTAssertTrue(hosted.window.makeFirstResponder(nil))
+      XCTAssertNil(model.focusedID)
+      coordinator.scroll(to: 0)
+      XCTAssertFalse(model.tilesOnScreen.contains(first))
+      XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+      XCTAssertEqual(model.focusedID, first)
+      XCTAssertEqual(coordinator.collection.frame.width, coordinator.gridLayout.collectionViewContentSize.width,
+                     accuracy: 1, "The document must retain its scroll range when focus returns in \(mode)")
+      XCTAssertTrue(model.tilesOnScreen.contains(first), "returning focus missed the tile in \(mode), \(position(first))")
+      XCTAssertTrue(coordinator.item(for: first)?.tile.isFocused == true)
+    }
+    XCTAssertEqual(panel.controller.selectedWallpaperID, inspected)
+    XCTAssertTrue(model.selectedIDs.isEmpty)
+    XCTAssertFalse(hosted.window.isVisible)
+  }
+
+  func testScrollingAwayFromFocusRevealsTheTargetBeforeSingleTileDelete() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel, count: 64)
+    let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+    defer { hosted.close() }
+    try await hosted.settle(0.3)
+    let coordinator = try XCTUnwrap(grid(in: hosted.hosting.view))
+    let model = panel.controller.library
+    XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+    XCTAssertTrue(coordinator.keyDown(key(119, window: hosted.window)))
+    let last = try XCTUnwrap(coordinator.rows.last)
+    coordinator.scroll(to: 0)
+    XCTAssertFalse(model.tilesOnScreen.contains(last.id))
+    XCTAssertTrue(coordinator.keyDown(key(51, command: true, window: hosted.window)))
+    XCTAssertEqual(model.focusedID, last.id)
+    XCTAssertTrue(model.tilesOnScreen.contains(last.id))
+    try await panel.waitUntil { !panel.dialogs.confirmations.isEmpty }
+    XCTAssertTrue(try XCTUnwrap(panel.dialogs.confirmations.last).title.contains(last.title))
+    XCTAssertFalse(hosted.window.isVisible)
+  }
+
+  func testFirstArrowReestablishesFocusWhenFilteringRemovedThePreviousTarget() async throws {
+    // Filmstrip navigation reads options for the focused item. Use a real
+    // fixture selection path and verify the display never receives Apply.
+    try await withApplyingPanel { panel, bridge, _ in
+      panel.show()
+      let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+      defer { hosted.close() }
+      try await hosted.settle(0.3)
+      let model = panel.controller.library
+      let coordinator = try XCTUnwrap(self.grid(in: hosted.hosting.view))
+      XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+      for mode in LibraryViewMode.allCases {
+        model.clearSearch()
+        model.setViewMode(mode)
+        try await hosted.settle(0.2)
+        coordinator.focus("b", byKeyboard: true)
+        model.setText("Ocean")
+        try await hosted.settle(0.2)
+        XCTAssertEqual(model.visibleIDs, ["a"])
+        XCTAssertNil(model.focusedID)
+        XCTAssertFalse(coordinator.keyDown(self.key(36, command: true, window: hosted.window)))
+        XCTAssertFalse(coordinator.keyDown(self.key(51, window: hosted.window)))
+        XCTAssertTrue(coordinator.keyDown(self.key(mode == .displays ? 125 : 124, window: hosted.window)))
+        XCTAssertEqual(model.focusedID, "a")
+        XCTAssertTrue(coordinator.item(for: "a")?.tile.isFocused == true)
+        XCTAssertTrue(model.selectedIDs.isEmpty)
+      }
+      XCTAssertTrue(panel.dialogs.confirmations.isEmpty)
+      XCTAssertFalse(hosted.window.isVisible)
+      XCTAssertTrue(bridge.applications.isEmpty)
+    }
+  }
+
+  func testFilmstripArrowsInspectWithoutApplyingAndRespectModifiersDraftsAndSelectionMode() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      panel.show()
+      let controller = panel.controller
+      let model = controller.library
+      model.setViewMode(.preview)
+      let hosted = HostedPanel(panel, size: NSSize(width: 760, height: 560))
+      defer { hosted.close() }
+      try await hosted.settle(0.4)
+      let coordinator = try XCTUnwrap(self.grid(in: hosted.hosting.view))
+      XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+      let first = coordinator.rows[0].id
+      let second = coordinator.rows[1].id
+      try await controller.select(first)
+      let draft = WallpaperEditorState.FieldKey(wallpaperID: first, fieldID: "primary")
+      panel.store.editorState.setScalingText("1.25", key: draft, locale: Locale(identifier: "en_US"))
+      coordinator.focus(first, byKeyboard: true)
+      XCTAssertTrue(coordinator.keyDown(self.key(124, window: hosted.window)))
+      try await panel.waitUntil { controller.selectedWallpaperID == second }
+      XCTAssertEqual(model.focusedID, second)
+      XCTAssertTrue(coordinator.keyDown(self.key(123, window: hosted.window)))
+      try await panel.waitUntil { controller.selectedWallpaperID == first }
+      XCTAssertEqual(panel.store.editorState.scalingDrafts[draft]?.value, 1.25)
+      XCTAssertTrue(coordinator.keyDown(self.key(124, shift: true, window: hosted.window)))
+      try await panel.quiet()
+      XCTAssertEqual(model.selectedIDs, [first, second])
+      XCTAssertEqual(controller.selectedWallpaperID, first)
+      model.clearSelection()
+      model.toggleSelecting()
+      coordinator.focus(first, byKeyboard: true)
+      XCTAssertTrue(coordinator.keyDown(self.key(124, window: hosted.window)))
+      try await panel.quiet()
+      XCTAssertEqual(model.focusedID, second)
+      XCTAssertTrue(model.selectedIDs.isEmpty)
+      XCTAssertEqual(controller.selectedWallpaperID, first)
+      XCTAssertEqual(panel.store.editorState.scalingDrafts[draft]?.value, 1.25)
+      XCTAssertTrue(bridge.applications.isEmpty)
+    }
+  }
+
+  func testADeepKeyboardAnchorSurvivesSwitchingAxesAndRetainsTheOrderedSelection() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel, count: 80)
+    let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+    defer { hosted.close() }
+    try await hosted.settle(0.3)
+    let coordinator = try XCTUnwrap(grid(in: hosted.hosting.view))
+    let model = panel.controller.library
+    let ids = model.visibleIDs
+    let last = try XCTUnwrap(ids.last)
+    model.toggleChecked(ids[1])
+    model.toggleChecked(ids[0])
+    XCTAssertTrue(hosted.window.makeFirstResponder(coordinator.collection))
+    XCTAssertTrue(coordinator.keyDown(key(119, window: hosted.window)))
+    for mode in [LibraryViewMode.preview, .displays, .gallery] {
+      model.setViewMode(mode)
+      try await hosted.settle(0.3)
+      let active = try XCTUnwrap(grid(in: hosted.hosting.view))
+      XCTAssertTrue(active === coordinator)
+      XCTAssertEqual(active.gridLayout.geometry.mode, mode)
+      XCTAssertEqual(active.rows.map(\.id), ids)
+      XCTAssertEqual(model.focusedID, last)
+      XCTAssertTrue(model.tilesOnScreen.contains(last), "focus must be visible after switching to \(mode)")
+      XCTAssertEqual(model.selectedIDs, [ids[1], ids[0]])
+      XCTAssertTrue(active.keyDown(key(115, window: hosted.window)))
+      XCTAssertEqual(model.focusedID, ids.first)
+      XCTAssertTrue(active.keyDown(key(119, window: hosted.window)))
+      XCTAssertEqual(model.focusedID, last)
+    }
     XCTAssertFalse(hosted.window.isVisible)
   }
 

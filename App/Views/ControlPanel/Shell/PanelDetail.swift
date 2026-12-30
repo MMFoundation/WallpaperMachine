@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The page on show, with its title, toolbar, banners, Filters sidebar and inspector. Library pages
-/// (Installed, Steam Workshop, pixiv) have the Filters sidebar before them and an inspector column
-/// beside them; Settings is a page of its own.
+/// The shared navigation, page and banners. Library, Steam Workshop and pixiv also
+/// offer a Filters sidebar and an inspector. Settings and Playlists own their columns.
 struct PanelDetail: View {
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
@@ -28,9 +27,16 @@ struct PanelDetail: View {
       workshopSubtitle: selection == .workshop ? controller.workshopTitleSubtitle : nil)
     // One full-width host holds the Filters sidebar, the page and the inspector column, so the title
     // bar has one section and one band across the window (`PageScrollHost`).
-    PageScrollHost {
+    PageScrollHost { width in
+      let columns = ShellLayout.Columns(
+        width: width, compact: shell.isCompact, filters: shell.areFiltersShown,
+        inspector: shell.hasInspector && shell.isInspectorShown,
+        preferredInspector: shell.inspectorWidth, prefersFilters: shell.prefersFilters)
       HStack(spacing: 0) {
-        if shell.areFiltersShown {
+        if columns.navigationWidth > 0 {
+          WorkspaceNavigation(width: columns.navigationWidth)
+        }
+        if columns.showsFilters {
           // It slides out from the window's leading edge.
           FilterSidebar(selection: selection)
             .transition(
@@ -45,10 +51,8 @@ struct PanelDetail: View {
         // Open by the person's choice, or by the window's width while they have not chosen, on the
         // pages that have an inspector; closed on Settings, and the choice is kept for when they
         // come back.
-        if shell.hasInspector && shell.isInspectorShown {
-          // It slides out from the window's trailing edge, as the Filters sidebar does from the
-          // leading one.
-          InspectorColumn { inspector(for: selection) }
+        if columns.showsInspector {
+          InspectorColumn(maximumWidth: columns.maximumInspectorWidth) { inspector(for: selection) }
             .transition(
               reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
         }
@@ -61,7 +65,7 @@ struct PanelDetail: View {
     // title bar, where the tabs already say which page is on show.
     .navigationTitle(shell.isWelcomeOpen ? "" : title.title)
     .navigationSubtitle(shell.isWelcomeOpen ? "" : title.subtitle ?? "")
-    .toolbar { PanelToolbarContent(controller: controller) }
+    .toolbar { PanelToolbarContent(controller: controller, title: title) }
     .toolbar(removing: .title)
   }
 
@@ -96,17 +100,18 @@ struct PanelDetail: View {
 /// scroll view spanning the window makes it one column, whose band is the page's colour under the
 /// same light wash from the traffic lights to the window's edge. Nothing scrolls here: the pages
 /// scroll their own grids.
-private struct PageScrollHost<Content: View>: View {
-  @ViewBuilder var content: Content
+struct PageScrollHost<Content: View>: View {
+  @ViewBuilder var content: (CGFloat) -> Content
 
   var body: some View {
     // The host offers its content the size it was given and asks for none of its own, as the pages
     // do: a minimum here would make the window's content wider than the smallest window.
     GeometryReader { proxy in
       ScrollView(.vertical) {
-        content.frame(width: proxy.size.width, height: proxy.size.height)
+        content(proxy.size.width).frame(width: proxy.size.width, height: proxy.size.height)
       }
-      .scrollDisabled(true)
+      // The fixed viewport gives this host no scroll range. Disabling it would
+      // also disable scrolling in the monitor strip and the nested inspector.
       .scrollIndicators(.never)
       .scrollBounceBehavior(.basedOnSize)
     }

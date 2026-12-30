@@ -98,6 +98,24 @@ final class StatusPanelRenderTests: PanelTestCase {
                    "A display with no active playlist shows no playlist badge")
   }
 
+  func testPlaybackAndRuleFailuresExposeSeparateRecoveryActions() throws {
+    var model = input(displays: 2)
+    model.playbackByDisplay["primary"] = .init(
+      displayID: "primary", physicalDisplayID: 1, wallpaperID: "w1", isSelectable: true,
+      isMissing: false, phase: .held, status: "Held", detail: nil,
+      recovery: .release, startupRevision: nil)
+    model.changeByDisplay["primary"] = .init(
+      failure: String(repeating: "missed automatic change ", count: 8), retryKey: "rule")
+    let (hosting, controller) = host(Source(model))
+    let ids = Set(AccessibilityElement.everything(in: hosting).compactMap(\.identifier))
+    XCTAssertTrue(ids.contains("status-panel-recover"))
+    XCTAssertTrue(ids.contains("status-panel-retry-automation"))
+    XCTAssertTrue(controller.panel.statusExplanation.contains("missed automatic change"))
+    controller.chooseDisplay("2")
+    XCTAssertNil(controller.panel.playback?.recovery)
+    XCTAssertNil(controller.panel.change?.retryKey)
+  }
+
   func testSavedPlanPickerIsReachableOnAnEmptyDisplay() throws {
     try pinPanelLanguageToEnglish()
     var fixture = input(displays: 1)
@@ -285,6 +303,7 @@ final class StatusPanelRenderTests: PanelTestCase {
     XCTAssertEqual([slider.minValue, slider.maxValue, slider.doubleValue], [10, 100, 100])
 
     // Both steps land in one turn of the main actor, so the first save has not started.
+    let target = try XCTUnwrap(controller.panel.playbackTarget)
     slider.nudge(by: -1)
     slider.nudge(by: 1)
     XCTAssertTrue(source.performed.isEmpty)
@@ -293,8 +312,8 @@ final class StatusPanelRenderTests: PanelTestCase {
       try await Task.sleep(for: .milliseconds(2))
     }
     XCTAssertEqual(source.performed, [
-      .setScalingFactor(wallpaper: "w1", display: "primary", factor: 0.99),
-      .setScalingFactor(wallpaper: "w1", display: "primary", factor: 1),
+      .setScalingFactor(wallpaper: "w1", display: target, factor: 0.99),
+      .setScalingFactor(wallpaper: "w1", display: target, factor: 1),
     ], "the newest lands last")
     XCTAssertNil(controller.failure)
   }

@@ -76,7 +76,8 @@ final class TelemetrySamplerTests: XCTestCase {
         // Counting is cumulative: an earlier window left 500 draws behind.
         counters.readings = [Self.reading(Self.surface(draws: 500, dropped: 4, presents: 500)),
                              Self.reading(Self.surface(draws: 4_100, dropped: 10, presents: 4_100))]
-        let rows = await sampler(counters, contexts: [Self.context(), Self.context()]).sample(day: "2026-10-14")
+        let rows = await sampler(counters, contexts: [Self.context(), Self.context()])
+            .sample(day: "2026-10-14", workshopID: { $0 == "2873461829" ? $0 : nil })
 
         let row = try XCTUnwrap(rows.first)
         XCTAssertEqual(rows.count, 1)
@@ -130,6 +131,16 @@ final class TelemetrySamplerTests: XCTestCase {
         let counters = Counters()
         counters.readings = [Self.reading(Self.surface(draws: 0)), Self.reading(Self.surface(draws: 1_800))]
         let local = Self.context(wallpaper: "My Holiday Photos")
+        let rows = await sampler(counters, contexts: [local, local]).sample(day: "2026-10-14")
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertNil(row.wallpaper)
+        XCTAssertEqual(row.source, .local)
+    }
+
+    func testAFrameForANumericLocalFolderStaysAnonymous() async throws {
+        let counters = Counters()
+        counters.readings = [Self.reading(Self.surface(draws: 0)), Self.reading(Self.surface(draws: 1_800))]
+        let local = Self.context(wallpaper: "123456")
         let rows = await sampler(counters, contexts: [local, local]).sample(day: "2026-10-14")
         let row = try XCTUnwrap(rows.first)
         XCTAssertNil(row.wallpaper)

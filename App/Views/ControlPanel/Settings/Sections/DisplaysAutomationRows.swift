@@ -216,9 +216,7 @@ struct DisplaysTargetPicker: View {
     if let onSelect {
       onSelect(target)
     } else {
-      controller.displaysSettings.setDraft(key, to: Self.identifier(target))
-      controller.launch(key) {
-        defer { controller.displaysSettings.setDraft(key, to: nil) }
+      controller.displaysSettings.submitDraft(key, value: Self.identifier(target)) {
         try await commit(target)
       }
     }
@@ -303,12 +301,13 @@ private struct DisplaysScheduleRows: View {
             .focused(focus, equals: .addRule(display: display.id))
             .disabled(locked || state.rules.count >= Self.ruleLimit || editing != nil)
           Spacer(minLength: 0)
-          if let next = state.next {
-            Text(verbatim: nextLine(next))
-              .font(.system(size: 11.5))
-              .foregroundStyle(theme.surface.muted.color)
-              .lineLimit(1)
-          }
+        }
+        if let next = state.next {
+          Text(verbatim: controller.wallpaperChangeStatus(for: display.id).maskedScheduleLabel ?? nextLine(next))
+            .font(.panel(.footnote))
+            .foregroundStyle(theme.surface.muted.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("displays.automation-scheduled.\(display.id)")
         }
         DisplaysCaption(item: DisplaysSettingsSection.automationSchedule, forced: forced)
       }
@@ -318,14 +317,14 @@ private struct DisplaysScheduleRows: View {
     .announcesChanges(of: model.ruleAnnouncement)
   }
 
-  /// "Next: Evening at Fri 18:30".
+  /// A clock occurrence, which may follow an earlier playlist change.
   private func nextLine(_ date: Date) -> String {
     let locale = PanelLocale.shared.locale
     let time = date.formatted(
       Date.FormatStyle(locale: locale).weekday(.abbreviated).hour(.twoDigits(amPM: .abbreviated))
         .minute(.twoDigits))
     let name = state.nextTarget.flatMap { targets.title(of: $0) } ?? L("Unavailable")
-    return L("Next: \(name) at \(time)")
+    return L("Scheduled for \(time) · \(name)")
   }
 }
 
@@ -664,12 +663,12 @@ private struct DisplaysAutomationFooter: View {
     if let overrideNote = overrideNotice {
       DisplaysNote(text: overrideNote)
     }
-    if let error = state.error {
+    if let error = state.error, let key = state.retryKey {
       DisplaysMessageRow(text: error, isError: true)
       HStack {
         Button("Retry automatic change") {
           controller.launch(PanelActionCoordinator.key("automationRetry", id: display.id)) {
-            try await controller.retryAutomation(display: display.id)
+            try await controller.retryAutomation(display: display.id, expectedKey: key)
           }
         }
         .buttonStyle(.panelSecondary(size: .small))

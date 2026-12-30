@@ -16,6 +16,8 @@ protocol WorkshopDownloadWorker: AnyObject {
     var errorMessage: String? { get }
     var wasCancelled: Bool { get }
     var completedSuccessfully: Bool { get }
+    /// A missing-only job found a copy at publication. No install callback ran.
+    var skippedExisting: Bool { get }
 
     /// Still establishing the session, before any content moves.
     var isAuthenticating: Bool { get }

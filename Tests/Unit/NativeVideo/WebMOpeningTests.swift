@@ -9,8 +9,8 @@ import WallpaperMedia
 /// behaviour is covered by `webm_reader_test`; this proves the module is reachable from Swift and
 /// that Swift gets the values the player depends on.
 final class WebMOpeningTests: XCTestCase {
-  private func open(_ data: Data) throws -> WebMFile {
-    switch WebMOpening.open(data: data) {
+  private func open(_ data: Data) async throws -> WebMFile {
+    switch try await WebMFixture.opening(data) {
     case .success(let file): return file
     case .failure(let failure):
       XCTFail("expected the file to open: \(failure)")
@@ -18,8 +18,8 @@ final class WebMOpeningTests: XCTestCase {
     }
   }
 
-  func testAVp9FileOpensWithItsFormatSizeAndLength() throws {
-    let file = try open(WebMFixture.vp9)
+  func testAVp9FileOpensWithItsFormatSizeAndLength() async throws {
+    let file = try await open(WebMFixture.vp9)
     XCTAssertEqual(file.containerName, "WebM")
     XCTAssertEqual(file.videoCodecName, "VP9")
     XCTAssertEqual(file.codedSize, CGSize(width: 128, height: 96))
@@ -32,8 +32,8 @@ final class WebMOpeningTests: XCTestCase {
     XCTAssertEqual(CMFormatDescriptionGetMediaSubType(file.videoFormatDescription), kCMVideoCodecType_VP9)
   }
 
-  func testTheReaderGivesSampleBuffersInDecodeOrderAndSeeksToKeyFrames() throws {
-    let file = try open(WebMFixture.vp9)
+  func testTheReaderGivesSampleBuffersInDecodeOrderAndSeeksToKeyFrames() async throws {
+    let file = try await open(WebMFixture.vp9)
     let reader = file.makeVideoReader()
     var count = 0
     var syncCount = 0
@@ -53,8 +53,8 @@ final class WebMOpeningTests: XCTestCase {
     XCTAssertFalse(reader.atEnd)
   }
 
-  func testTheAudioOfAnOpusFileDecodesToFloatBuffers() throws {
-    let file = try open(WebMFixture.vp9Opus)
+  func testTheAudioOfAnOpusFileDecodesToFloatBuffers() async throws {
+    let file = try await open(WebMFixture.vp9Opus)
     XCTAssertTrue(file.hasPlayableAudio)
     XCTAssertEqual(file.audioCodecName, "Opus")
     let audio = try XCTUnwrap(try? file.makeAudioReader())
@@ -66,31 +66,32 @@ final class WebMOpeningTests: XCTestCase {
     XCTAssertTrue(audio.atEnd)
   }
 
-  func testVp8IsRefusedWithItsNameAndJunkIsNotMatroska() {
-    guard case .failure(let vp8) = WebMOpening.open(data: WebMFixture.vp8) else {
+  func testVp8IsRefusedWithItsNameAndJunkIsNotMatroska() async throws {
+    guard case .failure(let vp8) = try await WebMFixture.opening(WebMFixture.vp8) else {
       return XCTFail("a VP8 file must not open")
     }
     XCTAssertEqual(vp8.kind, .unsupported(format: "VP8"))
-    guard case .failure(let junk) = WebMOpening.open(data: Data(repeating: 0x41, count: 64)) else {
+    guard case .failure(let junk) = try await WebMFixture.opening(Data(repeating: 0x41, count: 64)) else {
       return XCTFail("junk must not open")
     }
     XCTAssertEqual(junk.kind, .notMatroska)
   }
 
-  func testAFileCutOffInsideItsHeadersIsDamagedAndAMissingFileIsUnreadable() {
-    guard case .failure(let cut) = WebMOpening.open(data: WebMFixture.vp9.prefix(120)) else {
+  func testAFileCutOffInsideItsHeadersIsDamagedAndAMissingFileIsUnreadable() async throws {
+    guard case .failure(let cut) = try await WebMFixture.opening(WebMFixture.vp9.prefix(120)) else {
       return XCTFail("a cut file must not open")
     }
     XCTAssertEqual(cut.kind, .damaged)
     let missing = FileManager.default.temporaryDirectory.appendingPathComponent("no-such-\(UUID().uuidString).webm")
-    guard case .failure(let gone) = WebMOpening.open(url: missing) else {
+    let result = try await WebMFixture.read { WebMOpening.open(url: missing) }
+    guard case .failure(let gone) = result else {
       return XCTFail("a missing file must not open")
     }
     XCTAssertEqual(gone.kind, .unreadable)
   }
 
-  func testThePosterIsADecodedPictureOfTheClipsSize() throws {
-    let file = try open(WebMFixture.vp9)
+  func testThePosterIsADecodedPictureOfTheClipsSize() async throws {
+    let file = try await open(WebMFixture.vp9)
     let poster = try XCTUnwrap(file.copyPosterImage(at: .zero))
     XCTAssertEqual(poster.width, 128)
     XCTAssertEqual(poster.height, 96)

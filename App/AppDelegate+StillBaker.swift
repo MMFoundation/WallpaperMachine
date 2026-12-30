@@ -13,7 +13,7 @@ extension AppDelegate {
             guard let self, let store = self.store, !self.shutdownInProgress, !self.shutdownComplete,
                   store.libraryLoadState == .loaded, LibraryDriveStatus.shared.disconnectedRoot == nil
             else { return [] }
-            let held = Set(store.heldWallpaperIDs)
+            let held = store.allHeldWallpaperIDs
             return store.librarySnapshot.wallpapers
                 .filter { $0.kind != .unknown && $0.supported && !held.contains($0.id) }
                 .map(\.id)

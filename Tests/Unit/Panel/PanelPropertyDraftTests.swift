@@ -102,6 +102,95 @@ final class PanelPropertyDraftTests: XCTestCase {
     }
   }
 
+  func testApplyOnlyClearsTheFieldsItActuallySent() async throws {
+    try await PanelPropertyContext.with { context in
+      let controller = context.controller
+      let editor = context.store.editorState
+      let scale = WallpaperEditorState.FieldKey(wallpaperID: "wp", fieldID: "primary")
+      controller.setPropertyText("sent", property: "note", in: "wp")
+      context.bridge.holdApply = true
+      let apply = Task { @MainActor in try await controller.apply("wp") }
+      defer { context.bridge.releaseApply() }
+      try await context.panel.waitUntil { context.bridge.isApplyWaiting }
+      controller.setPropertyText("typed later", property: "note", in: "wp")
+      editor.setScalingText("1.5", key: scale, locale: Locale(identifier: "en_US"))
+      context.bridge.releaseApply()
+      try await apply.value
+      XCTAssertEqual(context.bridge.events, ["edit wp", "apply wp"])
+      XCTAssertEqual(context.bridge.edits.first?.value, .string(value: "sent"))
+      XCTAssertEqual(controller.propertyTextDraft("note", in: "wp"), "typed later")
+      XCTAssertEqual(editor.scalingDrafts[scale]?.text, "1.5")
+      XCTAssertTrue(try XCTUnwrap(controller.inspectorOptions(for: "wp")).canApply)
+    }
+  }
+
+  func testBlurCannotResubmitTextConsumedByApplyRevertOrRestore() async throws {
+    try await PanelPropertyContext.with { context in
+      let controller = context.controller
+      for action in [InspectorAction.apply("wp"), InspectorAction.revert("wp"),
+                     InspectorAction.restoreProperty("wp", "note"), InspectorAction.restoreAll("wp")] {
+        controller.setPropertyText("typed", property: "note", in: "wp")
+        let task = controller.launch(action) {
+          switch action {
+          case InspectorAction.apply("wp"): try await controller.apply("wp")
+          case InspectorAction.revert("wp"): try await controller.revert("wp")
+          case InspectorAction.restoreAll("wp"): try await controller.restoreAllProperties("wp")
+          default: try await controller.restoreProperty("wp", property: "note")
+          }
+        }
+        XCTAssertNil(controller.commitPropertyText("note", in: "wp"))
+        await task.value
+        XCTAssertNil(controller.propertyTextDraft("note", in: "wp"))
+      }
+      XCTAssertEqual(context.bridge.events, ["edit wp", "apply wp", "cancel wp"])
+      XCTAssertEqual(context.bridge.restored, ["note", "*"])
+      controller.setPropertyText("returned", property: "note", in: "wp")
+      let first = controller.commitPropertyText("note", in: "wp")
+      let blur = controller.commitPropertyText("note", in: "wp")
+      await first?.value
+      await blur?.value
+      XCTAssertEqual(context.bridge.edits.map(\.value), [.string(value: "typed"), .string(value: "returned")])
+    }
+  }
+
+  func testARefusedRestoreOrRevertKeepsTextForAnotherTry() async throws {
+    try await PanelPropertyContext.with { context in
+      let controller = context.controller
+      controller.setPropertyText("keep this", property: "note", in: "wp")
+      context.bridge.options["wp"] = nil
+      do { try await controller.restoreProperty("wp", property: "note"); XCTFail("expected refusal") } catch {}
+      XCTAssertEqual(controller.propertyTextDraft("note", in: "wp"), "keep this")
+      do { try await controller.restoreAllProperties("wp"); XCTFail("expected refusal") } catch {}
+      XCTAssertEqual(controller.propertyTextDraft("note", in: "wp"), "keep this")
+      do { try await controller.revert("wp"); XCTFail("expected refusal") } catch {}
+      XCTAssertEqual(controller.propertyTextDraft("note", in: "wp"), "keep this")
+    }
+  }
+
+  func testExplicitApplyOutsideThePanelCommitsOnlyMatchingShortcutApprovals() async throws {
+    try await PanelPropertyContext.with { context in
+      let controller = context.controller
+      var options = try XCTUnwrap(context.bridge.options["wp"])
+      var button = PanelPropertyContext.property("btn", .combo, .string(value: ""))
+      button.comboOptions = UserShortcutDescriptor.builtInValues.map { .init(label: "Action", value: $0) }
+      options.properties = [button]
+      context.bridge.options["wp"] = options
+      context.store.wallpaperOptionsSnapshot = options
+      try await controller.bindUserShortcut("wp", property: "btn", shortcutName: "Morning")
+      XCTAssertNil(controller.userShortcuts.binding(wallpaperID: "wp", propertyID: "btn"))
+      try await context.store.applyWallpaperOptionsAsync(wallpaperId: "wp", userInitiated: true)
+      XCTAssertEqual(controller.userShortcuts.binding(wallpaperID: "wp", propertyID: "btn")?.target,
+                     .shortcut(name: "Morning"))
+      XCTAssertTrue(controller.pendingUserShortcutEdits.isEmpty)
+      try await controller.bindUserShortcut("wp", property: "btn", shortcutName: "Evening")
+      context.bridge.options["wp"] = options
+      try await context.store.applyWallpaperOptionsAsync(wallpaperId: "wp", userInitiated: true)
+      XCTAssertNil(controller.userShortcuts.binding(wallpaperID: "wp", propertyID: "btn"),
+                   "neither the stale draft nor the previous approval is valid for the saved default")
+      XCTAssertTrue(controller.pendingUserShortcutEdits.isEmpty)
+    }
+  }
+
   func testRevertAndTheRestoresDropTypedText() async throws {
     try await PanelPropertyContext.with { context in
       let controller = context.controller

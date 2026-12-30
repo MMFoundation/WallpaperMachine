@@ -107,13 +107,18 @@ enum VideoFormatSupport {
         url: URL, hardwareAV1: Bool = hasHardwareAV1Decode,
         read: (@Sendable (URL) async -> Result<TrackReport, ReadFailure>)? = nil
     ) async -> Verdict {
-        let container = sniff(head: readHead(of: url), fileExtension: url.pathExtension)
+        let container: Container
+        do {
+            container = try await NativeVideoDeadline.readBlocking { Self.container(of: url) }
+        } catch { return .unreadable(error.localizedDescription) }
         let outcome = await (read ?? readTracks)(url)
         switch outcome {
         case let .success(report):
             var finding = HevcSampleEntryRetag.Finding.none
             if needsHev1Finding(container: container, report: report) {
-                do { finding = try HevcSampleEntryRetag.inspect(url: url) } catch {
+                do {
+                    finding = try await NativeVideoDeadline.readBlocking { try HevcSampleEntryRetag.inspect(url: url) }
+                } catch {
                     return .unreadable(error.localizedDescription)
                 }
             }
@@ -121,7 +126,7 @@ enum VideoFormatSupport {
                 container: container, report: report, hardwareAV1: hardwareAV1, hev1: finding)
             // AVFoundation does not open Matroska at all; the app's own reader decides.
             if case .unsupported(_, .notPlayable) = verdict, container.family == .matroska {
-                return judgeWebM(url, container: container)
+                return await judgeWebM(url, container: container)
             }
             return verdict
         case let .failure(failure):
@@ -132,11 +137,12 @@ enum VideoFormatSupport {
     /// What the app's own reader says about a Matroska or WebM file, which it opens to find out:
     /// the opened file is kept for the surface. Reads the file's headers and block headers, so it
     /// takes as long as the volume does.
-    private static func judgeWebM(_ url: URL, container: Container) -> Verdict {
-        switch WebMOpening.open(url: url) {
-        case .success(let file):
-            WebMOpenedFiles.shared.store(file, for: url)
-            return .supportedWebM
+    private static func judgeWebM(_ url: URL, container: Container) async -> Verdict {
+        guard let opened = try? await NativeVideoDeadline.readBlocking({ WebMOpenedFiles.shared.open(url) }) else {
+            return .unreadable(CancellationError().localizedDescription)
+        }
+        switch opened {
+        case .success: return .supportedWebM
         case .failure(let failure):
             switch failure.kind {
             case .unsupported(let name):
@@ -164,7 +170,11 @@ enum VideoFormatSupport {
     /// any window opens. A full copy is not waited for: the clip waits for it (`awaitingCopy`) and
     /// the host opens it when `DerivedVideoCache.copiesChanged` says the copy is done.
     static func refusal(url: URL, derived: DerivedVideoCache = .shared) async -> NativeVideoRefusal? {
-        switch await inspect(url: url) {
+        await refusal(for: inspect(url: url), url: url, derived: derived)
+    }
+
+    static func refusal(for verdict: Verdict, url: URL, derived: DerivedVideoCache) async -> NativeVideoRefusal? {
+        switch verdict {
         case .supported, .supportedWebM:
             derived.forget(url)
             return nil

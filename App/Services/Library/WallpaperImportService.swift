@@ -18,6 +18,12 @@ struct LinkedFolderDestinationIdentity: Codable, Equatable, Sendable {
 
 /// Copies user imports non-destructively and adopts validated private Steam downloads.
 actor WallpaperImportService {
+    /// Publication is the last authority on whether an item was installed. In particular,
+    /// an item found by RENAME_EXCL was not installed by this request.
+    enum DownloadOutcome: Sendable, Equatable {
+        case installed, replaced, skippedExisting
+    }
+
     enum DuplicatePolicy: String, CaseIterable, Identifiable, Sendable {
         case skip = "Skip existing"
         case keepBoth = "Keep both copies"
@@ -28,6 +34,7 @@ actor WallpaperImportService {
     }
 
     struct Report: Sendable {
+        var outcomes: [WallpaperImportOutcome] = []
         var importedIDs: [String] = []
         var skipped: [String] = []
         /// The part of `skipped` that Keep both copies left alone because the library already held
@@ -48,6 +55,13 @@ actor WallpaperImportService {
         mutating func recordFailure(_ error: Error, source: String) {
             failedSources.insert(source)
             failures.append("\(source): \(error.localizedDescription)")
+            outcomes.append(.init(source: source, kind: .failed(error.localizedDescription)))
+        }
+
+        mutating func recordSkip(_ name: String, destinationID: String? = nil, identical: Bool = false) {
+            skipped.append(name)
+            if identical { self.identical.append(name) }
+            outcomes.append(.init(source: name, destinationID: destinationID, kind: identical ? .identical : .skipped))
         }
     }
 
@@ -127,6 +141,7 @@ actor WallpaperImportService {
     nonisolated static let stagingOwnerName = ".owner"
     nonisolated private static let stagingOwnerMarker = Data("WallpaperMachine local import v1\n".utf8)
 
+    private let listDirectory: @Sendable (URL) throws -> [URL]
     private let downscale: @Sendable (Data, Int) throws -> Data
     private let poster: @Sendable (URL, Int) async throws -> Data
 
@@ -134,6 +149,9 @@ actor WallpaperImportService {
     /// uses the thumbnail cache's ImageIO encoder, which also proves the bytes decode. `poster`
     /// makes the same of a frame of a video file (`VideoPoster`).
     init(
+        listDirectory: @escaping @Sendable (URL) throws -> [URL] = {
+            try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        },
         downscale: @escaping @Sendable (Data, Int) throws -> Data = {
             try WorkshopThumbnailCache.encodeThumbnail($0, maxPixelSize: $1)
         },
@@ -141,6 +159,7 @@ actor WallpaperImportService {
             try await VideoPoster.jpeg(of: $0, maxPixelSize: $1)
         }
     ) {
+        self.listDirectory = listDirectory
         self.downscale = downscale
         self.poster = poster
     }
@@ -173,11 +192,14 @@ actor WallpaperImportService {
         var report = Report()
         var seen = Set<String>()
         for source in sources {
+            var importing = source.lastPathComponent
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             do {
                 try Task.checkCancellation()
-                for candidate in try (linked == nil ? discover(source) : [source]) {
+                let candidates = try linked == nil ? discover(source, report: &report) : [source]
+                for candidate in candidates {
+                    importing = candidate.lastPathComponent
                     try Task.checkCancellation()
                     guard seen.insert(candidate.resolvingSymlinksInPath().standardizedFileURL.path).inserted else { continue }
                     let name = candidate.lastPathComponent
@@ -189,12 +211,14 @@ actor WallpaperImportService {
                         throw CancellationError()
                     } catch is ChangedSource {
                         report.changedSources.insert(name)
+                        report.outcomes.append(.init(source: name, kind: .changed))
                     } catch {
                         report.recordFailure(error, source: name)
                     }
                 }
             } catch is CancellationError {
                 report.cancelled = true
+                report.outcomes.append(.init(source: importing, kind: .cancelled))
                 break
             } catch {
                 report.recordFailure(error, source: source.lastPathComponent)
@@ -266,20 +290,23 @@ actor WallpaperImportService {
         var destination = library.appendingPathComponent(id, isDirectory: true)
         let authorized = linked?.replacingOwned[id]
         var replacing = false
+        var localReplacement: StorageHealthVersion.Node?
         if (try? downloadMetadata(at: destination)) != nil {
             if linked != nil, authorized == nil || authorized != LinkedFolderDestinationIdentity.read(destination) {
-                report.skipped.append(name)
+                report.recordSkip(name)
                 return
             }
             var imageExtension: String?
             if case .image(let kept) = kind { imageExtension = kept }
+            if linked == nil, duplicates == .replaceChanged {
+                localReplacement = StorageHealthVersion.Node.read(destination)
+            }
             switch try resolveDuplicate(duplicates, candidate: candidate, isDirectory: isDirectory,
                                         imageExtension: imageExtension, installed: destination) {
             case .skip(let identical):
                 try linked?.verifySource(candidate, checkingStamp: identical)
-                report.skipped.append(name)
+                report.recordSkip(name, destinationID: Self.installedDirectoryName(at: destination), identical: identical)
                 if identical {
-                    report.identical.append(name)
                     if let authorized, LinkedFolderDestinationIdentity.read(destination) == authorized {
                         report.linkedDestinations[Self.installedDirectoryName(at: destination)] = authorized
                     }
@@ -298,7 +325,7 @@ actor WallpaperImportService {
         case .project:
             if let preset = presetManifest(at: candidate) {
                 try buildPreset(preset, from: candidate, into: built, library: library,
-                                workshopID: Self.workshopID(id), linked: linked)
+                                workshopID: Self.inferredWorkshopID(in: preset.manifest), linked: linked)
             } else {
                 try validateProject(at: candidate)
                 try copySafely(candidate, to: built)
@@ -316,7 +343,8 @@ actor WallpaperImportService {
                 "file": name,
                 "general": ["properties": [String: Any]()],
             ]
-            if isVideo, try await writePoster(of: name, in: built) {
+            if isVideo, let still = try await posterBytes(of: name, in: built) {
+                try still.write(to: built.appendingPathComponent(StillImageWallpaper.previewFile), options: .atomic)
                 manifest["preview"] = StillImageWallpaper.previewFile
             }
             let data = try JSONSerialization.data(withJSONObject: manifest,
@@ -340,8 +368,15 @@ actor WallpaperImportService {
         if replacing {
             try requireInstalledProject(destination)
             if let authorized, LinkedFolderDestinationIdentity.read(destination) != authorized {
-                report.skipped.append(name)
+                report.recordSkip(name)
                 return
+            }
+            // Building a large copy or awaiting its video poster can leave time
+            // for a different installation to take this name.
+            if linked == nil {
+                guard let localReplacement, localReplacement.isDirectory,
+                      StorageHealthVersion.Node.read(destination) == localReplacement
+                else { throw Self.replaceFailure(id, POSIXError(.ESTALE).localizedDescription) }
             }
             let code = Self.exchange(built, with: destination)
             guard code == 0 else { throw Self.replaceFailure(id, String(cString: strerror(code)) + ".") }
@@ -353,7 +388,7 @@ actor WallpaperImportService {
         } else if linked != nil {
             guard renamex_np(built.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
                 if errno == EEXIST {
-                    report.skipped.append(name)
+                    report.recordSkip(name)
                     return
                 }
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -365,6 +400,7 @@ actor WallpaperImportService {
         }
         report.linkedDestinations[id] = publishedIdentity
         report.importedIDs.append(id)
+        report.outcomes.append(.init(source: name, destinationID: id, kind: replacing ? .replaced : .added))
     }
 
     /// Reads the exact on-disk directory entry name (preserving NFC or NFD bytes on APFS) so
@@ -373,20 +409,19 @@ actor WallpaperImportService {
         (try? url.resourceValues(forKeys: [.nameKey]).name) ?? url.lastPathComponent
     }
 
-    /// Writes the library's still of the video `file` in `folder` as its preview. A clip the
+    /// Makes the library's still of the video `file` in `folder` for its preview. A clip the
     /// system cannot decode (a codec only the renderer plays) still imports, without one.
-    private func writePoster(of file: String, in folder: URL) async throws -> Bool {
+    private func posterBytes(of file: String, in folder: URL) async throws -> Data? {
         let still: Data
         do {
             still = try await poster(folder.appendingPathComponent(file), StillImageWallpaper.previewPixels)
         } catch {
             try Task.checkCancellation()
             AppLog.warn("import: no preview for \(file): \(error.localizedDescription)")
-            return false
+            return nil
         }
         try Task.checkCancellation()
-        try still.write(to: folder.appendingPathComponent(StillImageWallpaper.previewFile), options: .atomic)
-        return true
+        return still
     }
 
     /// Gives every video this service imported from disk before it made previews one, so its
@@ -399,19 +434,26 @@ actor WallpaperImportService {
         for id in names.sorted() where id.hasPrefix("local-") {
             guard !Task.isCancelled else { break }
             let folder = library.appendingPathComponent(id, isDirectory: true)
-            guard holdsProjectManifest(folder), var manifest = Self.readManifest(at: folder),
+            let project = folder.appendingPathComponent("project.json")
+            let preview = folder.appendingPathComponent(StillImageWallpaper.previewFile)
+            guard holdsProjectManifest(folder), let original = StorageHealthVersion.Node.read(project),
+                  var manifest = Self.readManifest(at: folder),
                   manifest["type"] as? String == "video", manifest["preview"] == nil,
                   let file = manifest["file"] as? String, !file.contains("/"), isSafeRelativePath(file),
                   file != StillImageWallpaper.previewFile,
-                  let metadata = try? downloadMetadata(at: folder.appendingPathComponent(file)),
-                  metadata.st_mode & S_IFMT == S_IFREG
+                  let movie = StorageHealthVersion.Node.read(folder.appendingPathComponent(file)), !movie.isDirectory,
+                  LinkedFolderRemoval.isAbsent(preview) == true
             else { continue }
             do {
-                guard try await writePoster(of: file, in: folder) else { continue }
+                guard let still = try await posterBytes(of: file, in: folder),
+                      StorageHealthVersion.Node.read(project) == original,
+                      StorageHealthVersion.Node.read(folder.appendingPathComponent(file)) == movie else { continue }
                 manifest["preview"] = StillImageWallpaper.previewFile
                 let data = try JSONSerialization.data(withJSONObject: manifest,
                                                       options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                try data.write(to: folder.appendingPathComponent("project.json"), options: .atomic)
+                try still.write(to: preview, options: .withoutOverwriting)
+                guard StorageHealthVersion.Node.read(project) == original else { continue }
+                try data.write(to: project, options: .atomic)
                 added.append(id)
             } catch {
                 AppLog.warn("library: could not add a preview to \(id): \(error.localizedDescription)")
@@ -634,6 +676,15 @@ actor WallpaperImportService {
     /// and the base's manifest carrying the preset's title, property values and color options. The base comes
     /// from the same staging (see `presetBaseToDownload`) or, failing that, from the library.
     func importDownloadedItem(_ itemID: String, from staging: URL, into library: URL, replacing: Bool = false) throws {
+        _ = try publishDownloadedItem(itemID, from: staging, into: library, replacing: replacing, requiresFreshBase: false)
+    }
+
+    /// Keep missing-only intent through the atomic rename. A preset update may require
+    /// the base fetched into this job's staging area, regardless of installed copies.
+    func publishDownloadedItem(
+        _ itemID: String, from staging: URL, into library: URL, replacing: Bool, requiresFreshBase: Bool,
+        requireWorkshopOriginForReplacement: Bool = false, permittedPresetBases: Set<String>? = nil
+    ) throws -> DownloadOutcome {
         try Task.checkCancellation()
         guard Self.workshopID(itemID) != nil else {
             throw ImportError(message: String(localized: "Choose a valid numeric Workshop item identifier."))
@@ -648,7 +699,13 @@ actor WallpaperImportService {
 
         var source = try downloadedItemFolder(itemID, in: stagingRoot)
         if let preset = presetManifest(at: source) {
-            source = try assembleDownloadedPreset(itemID, preset: preset, at: source, staging: stagingRoot, library: library)
+            // A reviewed job authorizes only the base whose own details passed the
+            // age check. A changed manifest cannot silently substitute another base.
+            if let permittedPresetBases, !permittedPresetBases.contains(preset.dependency) {
+                throw ImportError(message: String(localized: "This preset’s base changed after review. Review the download again."))
+            }
+            source = try assembleDownloadedPreset(itemID, preset: preset, at: source, staging: stagingRoot,
+                                                  library: library, requiresFreshBase: requiresFreshBase)
         }
         try validateDownloadedProject(at: source)
         try Task.checkCancellation()
@@ -658,8 +715,14 @@ actor WallpaperImportService {
             throw ImportError(message: String(localized: "Download staging must be outside the managed library."))
         }
         let destination = managedRoot.appendingPathComponent(itemID, isDirectory: true)
+        try WorkshopOrigin.markDownload(itemID, in: source)
         try Task.checkCancellation()
         if replacing, let installed = try? downloadMetadata(at: destination), installed.st_mode & S_IFMT == S_IFDIR {
+            // A local project can take this numeric ID after review and before the network
+            // transfer finishes. Never transfer the old item's authority to a different tree.
+            if requireWorkshopOriginForReplacement, !WorkshopOrigin.matches(itemID, in: managedRoot) {
+                return .skippedExisting
+            }
             // Only an installed wallpaper is replaced: the old tree ends up in staging, which the
             // caller clears, so a folder that is not one is left where it is. A damaged one, such as
             // a copy missing its entry file, still is: replacing is how it gets repaired.
@@ -675,7 +738,7 @@ actor WallpaperImportService {
                     NSLocalizedDescriptionKey: String(localized: "Could not replace Workshop item \(itemID) with its update: \(String(cString: strerror(code))). The installed version is unchanged.")
                 ])
             }
-            return
+            return .replaced
         }
         // Unlike moveItem, this cannot fall back to a cross-volume copy. RENAME_EXCL
         // atomically refuses even a destination created after our validation.
@@ -689,19 +752,22 @@ actor WallpaperImportService {
             if code == EEXIST {
                 try validateDownloadedProject(at: destination)
                 try Task.checkCancellation()
-                return
+                return .skippedExisting
             }
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [
                 NSFilePathErrorKey: destination.path,
                 NSLocalizedDescriptionKey: String(localized: "Could not publish Workshop item \(itemID): \(String(cString: strerror(code))). Download staging and the library must be on the same volume.")
             ])
         }
+        return .installed
     }
 
     /// The Workshop item a downloaded preset is built on, when neither the download's own staging
     /// nor the library already holds it; nil for an ordinary wallpaper. The downloader fetches it
     /// into the same staging before `importDownloadedItem` assembles the preset.
-    func presetBaseToDownload(_ itemID: String, in staging: URL, library: URL) throws -> String? {
+    func presetBaseToDownload(
+        _ itemID: String, in staging: URL, library: URL, requiresFreshBase: Bool = false
+    ) throws -> String? {
         try Task.checkCancellation()
         guard Self.workshopID(itemID) != nil else {
             throw ImportError(message: String(localized: "Choose a valid numeric Workshop item identifier."))
@@ -712,10 +778,23 @@ actor WallpaperImportService {
             throw ImportError(message: String(localized: "This preset names itself as the wallpaper it is based on, so it cannot be used."))
         }
         let staged = Self.downloadedContent(in: stagingRoot).appendingPathComponent(preset.dependency, isDirectory: true)
-        if (try? downloadMetadata(at: staged)) != nil { return nil }
+        if (try? downloadMetadata(at: staged)) != nil {
+            try requireRegularTree(staged)
+            // A resumed transfer may have left a directory without a usable project.
+            if !requiresFreshBase, (try? validateProject(at: staged, requireNonemptyContent: true)) != nil {
+                return nil
+            }
+            return preset.dependency
+        }
+        // On update, even a complete base needs downloader verification. On an initial
+        // install a numeric folder name alone is insufficient evidence of origin.
+        guard !requiresFreshBase, WorkshopOrigin.matches(preset.dependency, in: library) else {
+            return preset.dependency
+        }
         let installed = library.resolvingSymlinksInPath().standardizedFileURL
             .appendingPathComponent(preset.dependency, isDirectory: true)
-        if (try? requireDownloadDirectory(installed)) != nil, (try? validateProject(at: installed)) != nil { return nil }
+        if (try? requireDownloadDirectory(installed)) != nil,
+           (try? validateProject(at: installed, requireNonemptyContent: true)) != nil { return nil }
         return preset.dependency
     }
 
@@ -783,7 +862,7 @@ actor WallpaperImportService {
     /// manifest's `workshopid`, else the item its `workshopurl` points at. Only a whole positive
     /// number counts. The folder name is not consulted (a title like "2077" is not an id), and a
     /// manifest naming nothing usable leaves the folder name as the library id.
-    nonisolated private static func inferredWorkshopID(in manifest: [String: Any]?) -> String? {
+    nonisolated static func inferredWorkshopID(in manifest: [String: Any]?) -> String? {
         guard let manifest else { return nil }
         // A fraction, an exponent (`1e3`) or a number too large for 64 bits is a measurement, not an identifier.
         let isMeasurement = (manifest["workshopid"] as? NSNumber).map { ["f", "d"].contains(String(cString: $0.objCType)) } ?? false
@@ -795,10 +874,14 @@ actor WallpaperImportService {
     /// The item a Workshop link names: `steam://url/CommunityFilePage/<id>`, a Steam Community
     /// `filedetails` page (`?id=<id>`), or a `steam://openurl/` wrapper around one.
     nonisolated static func workshopItemID(inLink link: String) -> String? {
-        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = link.trimmingCharacters(in: .whitespacesAndNewlines)[...]
         let wrapper = "steam://openurl/"
-        if text.lowercased().hasPrefix(wrapper) { return workshopItemID(inLink: String(text.dropFirst(wrapper.count))) }
-        guard let components = URLComponents(string: text), let host = components.host?.lowercased() else { return nil }
+        // Manifests are inspected during scans. Consume nested Steam wrappers
+        // in a single pass without recursively copying the remaining link.
+        while text.prefix(wrapper.count).lowercased() == wrapper {
+            text = text.dropFirst(wrapper.count).drop(while: \.isWhitespace)
+        }
+        guard let components = URLComponents(string: String(text)), let host = components.host?.lowercased() else { return nil }
         switch components.scheme?.lowercased() {
         case "steam":
             let parts = components.path.split(separator: "/", omittingEmptySubsequences: true)
@@ -830,7 +913,9 @@ actor WallpaperImportService {
 
     /// Builds the downloaded preset in staging. A base downloaded alongside it is moved, one from
     /// the library is cloned, and the preset's own files are moved over it.
-    private func assembleDownloadedPreset(_ itemID: String, preset: Preset, at source: URL, staging: URL, library: URL) throws -> URL {
+    private func assembleDownloadedPreset(
+        _ itemID: String, preset: Preset, at source: URL, staging: URL, library: URL, requiresFreshBase: Bool
+    ) throws -> URL {
         guard preset.dependency != itemID else {
             throw ImportError(message: String(localized: "This preset names itself as the wallpaper it is based on, so it cannot be used."))
         }
@@ -838,7 +923,8 @@ actor WallpaperImportService {
         let staged = Self.downloadedContent(in: staging).appendingPathComponent(preset.dependency, isDirectory: true)
         let installed = library.resolvingSymlinksInPath().standardizedFileURL
             .appendingPathComponent(preset.dependency, isDirectory: true)
-        let base = try presetBase(of: preset, among: [staged, installed])
+        let mayReuse = !requiresFreshBase && WorkshopOrigin.matches(preset.dependency, in: library)
+        let base = try presetBase(of: preset, among: mayReuse ? [staged, installed] : [staged])
         try requireRegularTree(base)
         let fm = FileManager.default
         let built = staging.appendingPathComponent("preset-\(UUID().uuidString)", isDirectory: true)
@@ -972,7 +1058,7 @@ actor WallpaperImportService {
         return workshop + installed + ["myprojects", "defaultprojects"]
     }()
 
-    private func discover(_ source: URL) throws -> [URL] {
+    private func discover(_ source: URL, report: inout Report) throws -> [URL] {
         let metadata = try downloadMetadata(at: source)
         guard metadata.st_mode & S_IFMT != S_IFLNK else {
             throw ImportError(message: String(localized: "Symbolic links are not imported. Choose the original folder or file instead."))
@@ -980,23 +1066,54 @@ actor WallpaperImportService {
         guard metadata.st_mode & S_IFMT == S_IFDIR else { return [projectFolder(ofFile: source) ?? source] }
         if holdsProjectManifest(source) { return [source] }
 
-        let fm = FileManager.default
         let chosen = source.resolvingSymlinksInPath().standardizedFileURL
         var found: [URL] = []
+        let initialFailures = report.failures.count
         var known = Set<String>()
         for relative in Self.projectRoots {
             try Task.checkCancellation()
             let root = (relative.isEmpty ? source : source.appendingPathComponent(relative, isDirectory: true))
                 .resolvingSymlinksInPath().standardizedFileURL
-            guard isWithin(root, chosen),
-                  let children = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
-                                                             options: [.skipsHiddenFiles]) else { continue }
-            for child in children where holdsProjectManifest(child) && known.insert(child.path).inserted {
-                found.append(child)
+            guard isWithin(root, chosen) else { continue }
+            // A missing optional Steam subdirectory is normal. A listing failure in
+            // the selected folder is not evidence that there were no projects.
+            let children: [URL]
+            do {
+                if !relative.isEmpty {
+                    guard try downloadMetadata(at: root).st_mode & S_IFMT == S_IFDIR else { continue }
+                }
+                children = try listDirectory(root)
+            } catch {
+                if relative.isEmpty || error is CancellationError { throw error }
+                let failure = error as NSError
+                if failure.domain == NSPOSIXErrorDomain, [Int(ENOENT), Int(ENOTDIR)].contains(failure.code) { continue }
+                report.recordFailure(error, source: relative)
+                continue
+            }
+            for child in children {
+                try Task.checkCancellation()
+                guard !child.lastPathComponent.hasPrefix("."), known.insert(child.path).inserted else { continue }
+                if holdsProjectManifest(child) {
+                    found.append(child)
+                    continue
+                }
+                // Loose media belong only to the folder the user picked. Never descend into
+                // arbitrary subdirectories or import assets inside a project as extra wallpapers.
+                guard relative.isEmpty, Self.libraryID(forSourceNamed: child.lastPathComponent, isDirectory: false) != nil
+                else { continue }
+                do {
+                    guard try downloadMetadata(at: child).st_mode & S_IFMT == S_IFREG else { continue }
+                    let values = try child.resourceValues(forKeys: [.isHiddenKey, .ubiquitousItemDownloadingStatusKey])
+                    guard values.isHidden != true, values.ubiquitousItemDownloadingStatus != .notDownloaded else { continue }
+                    found.append(child)
+                } catch {
+                    report.recordFailure(error, source: child.lastPathComponent)
+                }
             }
         }
         guard !found.isEmpty else {
-            throw ImportError(message: String(localized: "No project.json found. Choose a wallpaper project, a folder containing projects, a Steam library or a Wallpaper Engine folder."))
+            if report.failures.count > initialFailures { return [] }
+            throw ImportError(message: String(localized: "No supported wallpapers found. Choose videos, images, HTML files or wallpaper project folders."))
         }
         return found.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
@@ -1026,15 +1143,8 @@ actor WallpaperImportService {
               let type = (manifest["type"] as? String)?.lowercased(),
               ["scene", "video", "web"].contains(type) else { throw ImportError(message: describe) }
 
-        var entry = ""
-        if let declared = manifest["file"] {
-            guard let text = declared as? String else { throw ImportError(message: describe) }
-            entry = text
-        }
-        if entry.isEmpty {
-            guard type == "scene" else { throw ImportError(message: describe) }
-            entry = "scene.json"
-        }
+        let declared = type == "scene" ? SceneEntryPaths.manifestEntry(in: manifest) : manifest["file"] as? String
+        guard let entry = declared, !entry.isEmpty else { throw ImportError(message: describe) }
         guard isSafeRelativePath(entry) else {
             throw ImportError(message: String(localized: "The wallpaper entry file is outside its project folder."))
         }

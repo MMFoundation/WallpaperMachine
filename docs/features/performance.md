@@ -126,7 +126,7 @@ which also remains the way to compare builds; this readout is for users.
 
 The inspector of an installed wallpaper shows, once measured, a line such as
 **Medium energy use, about 1.2 W. About 1% of a full battery charge per hour.
-Measured while it played alone on 1 display at 60 fps, 75% render scale, with this
+Measured while it played alone on 1 display at a limit of 60 fps, 75% render scale, with this
 window closed.** Installed's **Energy use** sort
 ([Filtering](control-panel.md#filtering)) orders the library by the same measured
 power, placing unrated wallpapers last in either direction. It is measured in the
@@ -159,19 +159,15 @@ delegate and reachable from the panel as `BridgeStore.wallpaperEnergyRatings`:
   counted. A sample taken within 8 s of such a change does not start an interval
   either, so a switch's shader compiling and texture decoding are not rated as
   playback.
-- **Conditions.** The context records the displays showing it, the frame-rate
-  ceiling in force (the reduced-quality one included, whichever reason holds it,
-  read from the engine's `effectiveFrameRateCap`) and the effective render scale,
-  and for a scene (or a wallpaper of unknown kind) the scene settings that change
-  what drawing it costs (`WallpaperEnergySceneSettings`): the 2D scene resolution
-  (display or canvas), the saved scene quality (MSAA, shadows, volumetrics,
-  reflections and post-processing, levels the renderer does not draw yet included)
-  and MetalFX upscaling. A video or web page leaves them out, since they change
-  nothing it draws. A measurement under other conditions replaces the rating rather
-  than being averaged in, so the line always names the settings it describes; the
-  line itself names only the displays, frame rate and render scale. A Mac that moves in and
-  out of Reduced quality therefore replaces a wallpaper's rating each time, as
-  unplugging does.
+- **Conditions.** The rating uses the active wallpaper's effective render scale,
+  including its override and any reduced-quality limit. For scenes the recorder
+  reads the renderer's quality report, the 2D scene resolution and MetalFX setting.
+  For web wallpapers it uses the scale and frame-rate limit sent to the running
+  page. The FPS value describes a limit. Actual frame delivery can be lower.
+  A scene's limit includes the committed display target and any lower global cap.
+  The recorder skips intervals where active displays disagree on a setting,
+  reports are missing or a wallpaper is still changing. A change of conditions
+  starts a fresh rating.
 - **Averaging.** Intervals combine as a time-weighted mean. History is weighted as
   at most 30 minutes, so a rating follows a wallpaper whose cost changed. A rating
   is shown after two minutes of credited time.
@@ -183,13 +179,9 @@ delegate and reachable from the panel as `BridgeStore.wallpaperEnergyRatings`:
 - **Storage.** `<support>/EnergyRatings.json`, keyed by wallpaper id. It is saved
   when a rating first appears or changes grade, at most every ten minutes
   otherwise, and on quit. An unreadable file is logged and starts empty. Each
-  rating carries `version` (`WallpaperEnergyRating.currentVersion`, 3); one from
-  another version is still read and shown, and is replaced by the next measurement,
-  not averaged with it. Ratings saved without a version (1) may have credited native
-  video playback, so a video wallpaper's is not shown. Versions 1 and 2 left the
-  scene settings out of the conditions, so a scene's rating may average measurements
-  taken at different scene resolutions, qualities and upscaling; telemetry sends only
-  ratings of the current version.
+  rating carries a format version. Version 4 records effective wallpaper settings.
+  Older ratings could combine different settings. They remain readable until
+  replaced, but are excluded from grades, sorting, playlist rules and telemetry.
 - **Cost.** One coalition sample (about 3 ms of kernel calls) every 30 seconds while
   a single wallpaper plays; only a state check otherwise.
 - **What it is not.** The figure includes everything in the app's coalition at the
@@ -1232,7 +1224,12 @@ made and whether it is a clone or a full copy.
 
 **WebM and Matroska.** AVFoundation does not open them, so the desktop plays them with
 `WebMPlayer` (`Shared/WebMPlayer.swift`) in a window of its own (`WebMVideoWallpaperWindow`,
-`MWEWebMVideoDesktopWindow`). The project's own Matroska reader (see
+`MWEWebMVideoDesktopWindow`). The format check chooses the player before the window
+opens. The player checks the file index on a background queue and reuses it only
+when the path, file identity, size and modification time still match. If the file
+changes while it is being indexed, the app discards the result and can retry.
+
+The project's own Matroska reader (see
 container readers) hands compressed samples to an
 `AVSampleBufferDisplayLayer`, and the system decodes and shows them (VP9 through
 VideoToolbox's supplemental decoder), so the process does no per-frame work beyond feeding
@@ -1321,7 +1318,8 @@ afresh; but while the first read is still blocked, that file is not read a secon
 stuck file never holds more than one blocked call. A diagnostic recording counts these as
 `nativeVideoProbeTimeout`; a count on the internal drive means the read is stuck, while on a
 share or a cloud file it may only be slow. The same bound applies to a read that fails and is retried: each of the
-three attempts gets the whole limit.
+three attempts gets the whole limit. If all three return temporary read errors,
+the app can try again on the next startup revision without a restart.
 
 A clip that never shows a picture is reported as failed too. A player can reach ready with
 its clock running and still produce no frame (an HEVC clip tagged `hev1`, handed to the player
@@ -1437,7 +1435,12 @@ an item with an audio track switched on is prepared. A clip that cannot be heard
 audio track switched off before that (above), so it starts no output and this cannot happen
 to it until it is heard again. Native playback then rebuilds the clip from its video track alone
 and keeps playing it natively without sound, logging the original failure against
-the wallpaper's load. A clip without audio, or one whose picture fails too, is reported as failed. Failure
+the wallpaper's load. The inspector reports the lost audio while retaining the
+picture. An eligible independent mirror of the same clip can take over only when
+its own player reports a working audio path. A display sharing the failed player
+cannot supply sound. A mirror whose silent audio path was released may have no
+evidence of a working output. The host leaves it muted in that case.
+A clip without audio whose picture fails is reported as failed. Failure
 reasons include each error's domain and code, so a report shows which part of playback failed.
 
 ## Experimental switches

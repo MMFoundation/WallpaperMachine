@@ -117,6 +117,26 @@ final class WorkshopUpdateStoreTests: XCTestCase {
         XCTAssertTrue(unchanged.available.isEmpty, "a base older than the preset's install is no update")
     }
 
+    func testAnIndependentlyDismissedBaseCannotClearAPresetsUpdateNotice() async throws {
+        let original = makeStore()
+        original.recordInstalled("300")
+        original.recordInstalled("400")
+        try installed("300", writtenAt: clock)
+        try Data(#"{"dependency":"400"}"#.utf8).write(to: root.appendingPathComponent("300/project.json"))
+        let newer = clock.addingTimeInterval(3600)
+        answer = [item("300", updated: clock), item("400", updated: newer)]
+        let checking = makeStore()
+        checking.check(installed: ["300", "400"], library: root)
+        try await settle(checking)
+        XCTAssertEqual(Set(checking.available.keys), ["300", "400"])
+        checking.dismissUpdate(for: "400")
+        let relaunched = makeStore()
+        relaunched.check(installed: ["300", "400"], library: root)
+        try await settle(relaunched)
+        XCTAssertEqual(Set(relaunched.available.keys), ["300"])
+        XCTAssertEqual(relaunched.remoteUpdatedDate(for: "300"), newer)
+    }
+
     func testOpeningUpdatesSavedWithoutEffectiveDatesKeepsTheOriginalItemDate() throws {
         let saved = item("301", updated: clock)
         defaults.set(try JSONEncoder().encode([saved]), forKey: "WallpaperMachine.workshopUpdates")

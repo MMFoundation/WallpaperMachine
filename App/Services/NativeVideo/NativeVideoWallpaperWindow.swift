@@ -55,6 +55,9 @@ protocol NativeVideoSurface: AnyObject {
     /// Called when the clip failed with its audio and keeps playing without
     /// it, with the failure. Not a failure of the display: the surface is still playing.
     var onAudioDropped: (@MainActor (String) -> Void)? { get set }
+    /// Positive evidence from this player's audio path for failure handover.
+    /// A picture alone or the absence of a reported error cannot establish it.
+    var hasConfirmedAudio: Bool { get }
     /// Called with what each look of a health check concluded about the
     /// pipeline, together with the step the surface takes next (a kick, a
     /// rebuild, giving up). A report for the log and the counters: the surface
@@ -102,6 +105,7 @@ protocol NativeVideoSurface: AnyObject {
 }
 
 extension NativeVideoSurface {
+    var hasConfirmedAudio: Bool { false }
     func setTrimRange(_ range: VideoTrimRange?) {}
     func setSpanDisplays(_ displays: [DisplayConfiguration.Display], displayID: UInt32) {}
     func clearSpanLayout() {}
@@ -198,6 +202,7 @@ extension NativeVideoWallpaperWindow: NativeVideoSurface {
         player.setPresentationSuspended(suspended)
     }
     var isPlaying: Bool { player.isPlaying }
+    var hasConfirmedAudio: Bool { player.hasConfirmedAudio }
     var isReadyForDisplay: Bool { player.isReadyForDisplay }
     var onReadyForDisplay: (@MainActor () -> Void)? {
         get { player.onReadyForDisplay }

@@ -7,6 +7,21 @@ import XCTest
 
 @MainActor
 final class SyncFolderTests: PanelTestCase {
+  func testExportUsesTheCurrentWorkshopOriginIndexAndKeepsNumericLocalFavorites() async throws {
+    try await withRecordingPanel { panel, _ in
+      panel.store.librarySnapshot.wallpapers = [
+        OrganizationFixtures.wallpaper("123", title: "Local"),
+        OrganizationFixtures.wallpaper("456", title: "Workshop"),
+      ]
+      panel.store.workshopOrigins.setVerifiedForTesting(["456"])
+      panel.controller.favoriteIDs = ["123", "456"]
+      let state = panel.controller.makeSyncFolderLocalState()
+      XCTAssertEqual(state.verifiedWorkshopIDs, ["456"])
+      XCTAssertEqual(state.favorites, ["123", "456"])
+      XCTAssertEqual(state.installedWallpaperIDs, ["123", "456"])
+    }
+  }
+
   // MARK: - In-place Pull Apply (Merge & Selective Replace)
 
   func testPanelPushAndPullAppliesInPlaceAcrossAllStoresAndPreservesLocalAutoApply() async throws {
@@ -33,6 +48,7 @@ final class SyncFolderTests: PanelTestCase {
         appVersion: "2.3.0",
         displays: [sourceTarget],
         libraryTitles: ["100001": "Installed Scene", "200002": "Missing Scene"],
+        verifiedWorkshopIDs: ["100001", "200002"],
         favorites: ["100001", "200002"],
         collections: [
           WallpaperCollection(id: "src-col-1", name: "Favorites Pack", wallpaperIDs: ["100001", "200002"]),
@@ -66,6 +82,7 @@ final class SyncFolderTests: PanelTestCase {
       panel.store.librarySnapshot.wallpapers = [
         OrganizationFixtures.wallpaper("100001", title: "Installed Scene")
       ]
+      panel.store.workshopOrigins.setVerifiedForTesting(["100001"])
       try PanelPreferences.saveFavorites(["100001", "900009"], in: panel.defaults)
       panel.controller.favoriteIDs = ["100001", "900009"]
       _ = try panel.collections.create(name: "Favorites Pack", wallpaperIDs: ["100001"])
@@ -358,8 +375,59 @@ final class SyncFolderTests: PanelTestCase {
 
   // MARK: - Explicit Opt-In Download Confirmation Gate
 
-  func testPullRequiresExplicitConfirmationBeforeQueueingMissingWorkshopDownloads() async throws {
+  func testOfflinePullKeepsLocalChangesAndExplainsWhyNoDownloadsWereQueued() async throws {
     try await withRecordingPanel { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      let snapshot = SyncFolderSnapshot(workshopItems: [.init(id: "111")], favorites: ["111"])
+      let incoming = try preview(snapshot, in: panel, service: service)
+      panel.dialogs.confirmAnswer = true
+      let result = try await panel.controller.applySyncFolderPull(
+        incoming, options: .init(selectedCategories: [.favorites], queueMissingDownloadsConfirmed: true), service: service)
+      XCTAssertTrue(result.favoritesApplied)
+      XCTAssertTrue(panel.controller.favoriteIDs.contains("111"))
+      XCTAssertEqual(result.queuedDownloadsCount, 0)
+      XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+      XCTAssertTrue(result.notes.contains(L("Steam couldn’t verify the missing wallpapers. No downloads were queued.")))
+    }
+  }
+
+  func testPullHonorsRequiredRatingsAndRejectsADifferentAccountAtConfirmation() async throws {
+    let steam = WorkshopDetailsStub()
+    defer { steam.invalidate() }
+    steam.rows = [
+      "111": WorkshopDetailsStub.row("111", title: "Allowed", tags: ["Video", "Everyone"]),
+      "222": WorkshopDetailsStub.row("222", title: "Unrated", tags: ["Video"]),
+    ]
+    try await withRecordingPanel(workshopService: steam.service) { panel, _ in
+      let service = SyncFolderService(supportRoot: panel.root)
+      let snapshot = SyncFolderSnapshot(workshopItems: [.init(id: "111"), .init(id: "222")])
+      let incoming = try preview(snapshot, in: panel, service: service)
+      panel.workshop.tags = ["Everyone"]
+      let options = SyncFolderPullOptions(selectedCategories: [], queueMissingDownloadsConfirmed: true)
+      panel.dialogs.confirmAnswer = true
+      panel.dialogs.onConfirm = { panel.workshop.username = "other-user" }
+      let stale = try await panel.controller.applySyncFolderPull(incoming, options: options, service: service)
+      panel.dialogs.onConfirm = nil
+      XCTAssertTrue(steam.requests.isEmpty)
+      XCTAssertEqual(stale.queuedDownloadsCount, 0)
+      XCTAssertTrue(stale.notes.contains(L("Your filters, list or Steam account changed. Refresh before queueing.")))
+
+      let current = try await panel.controller.applySyncFolderPull(incoming, options: options, service: service)
+      XCTAssertEqual(current.queuedDownloadsCount, 1)
+      XCTAssertTrue(current.notes.contains(L("Hidden by age filters") + " · 1"))
+      XCTAssertEqual(panel.workshop.downloadRequests.map(\.id), ["111"])
+      XCTAssertEqual(panel.workshop.downloadRequests.first?.ageFilter?.required, ["everyone"])
+    }
+  }
+
+  func testPullRequiresExplicitConfirmationBeforeQueueingMissingWorkshopDownloads() async throws {
+    let steam = WorkshopDetailsStub()
+    defer { steam.invalidate() }
+    steam.rows = [
+      "200002": WorkshopDetailsStub.row("200002", title: "One", tags: ["Everyone", "Video"]),
+      "300003": WorkshopDetailsStub.row("300003", title: "Two", tags: ["Video"]),
+    ]
+    try await withRecordingPanel(workshopService: steam.service) { panel, _ in
       let syncDir = panel.root.deletingLastPathComponent().appendingPathComponent(
         "sync-confirm-\(UUID().uuidString)", isDirectory: true)
       try FileManager.default.createDirectory(at: syncDir, withIntermediateDirectories: true)
@@ -369,8 +437,10 @@ final class SyncFolderTests: PanelTestCase {
       panel.store.librarySnapshot.wallpapers = [
         OrganizationFixtures.wallpaper("100001", title: "Already Installed")
       ]
+      panel.store.workshopOrigins.setVerifiedForTesting(["100001"])
       let source = SyncFolderLocalState(
         libraryTitles: ["100001": "Already Installed", "200002": "Missing One", "300003": "Missing Two"],
+        verifiedWorkshopIDs: ["100001", "200002", "300003"],
         favorites: ["100001", "200002", "300003"]
       )
       _ = try service.push(to: syncDir, state: source)
@@ -397,6 +467,7 @@ final class SyncFolderTests: PanelTestCase {
       )
       XCTAssertEqual(reportDeclined.queuedDownloadsCount, 0)
       XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+      XCTAssertTrue(steam.requests.isEmpty)
 
       // 3. Explicit confirmation granted: queues ONLY missing Workshop items (never already-installed 100001).
       panel.dialogs.confirmAnswer = true
@@ -407,6 +478,8 @@ final class SyncFolderTests: PanelTestCase {
       )
       XCTAssertEqual(reportConfirmed.queuedDownloadsCount, 2)
       XCTAssertEqual(Set(panel.workshop.downloadRequests.map(\.id)), Set(["200002", "300003"]))
+      XCTAssertEqual(Set(steam.requests.flatMap { $0 }), Set(["200002", "300003"]))
+      XCTAssertTrue(panel.workshop.downloadRequests.allSatisfy { $0.missingOnly == true && $0.ageFilter != nil })
     }
   }
 

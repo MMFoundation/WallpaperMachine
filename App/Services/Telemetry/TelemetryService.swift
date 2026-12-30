@@ -33,6 +33,8 @@ final class TelemetryService {
         var app: @MainActor () -> TelemetryReport.AppInfo = { TelemetryEnvironment.app() }
         var mac: @MainActor () -> TelemetryReport.MacInfo = { TelemetryEnvironment.mac() }
         var kind: @MainActor (String) -> BridgeWallpaperKind? = { _ in nil }
+        /// No origin evidence is the same as a local item, even for numeric folder names.
+        var workshopID: @MainActor (String) -> String? = { _ in nil }
         var energy: @MainActor () -> [String: WallpaperEnergyRating] = { [:] }
         var loadJournal: URL?
         var footprint: () -> UInt64? = { ProcessFootprint.current() }
@@ -109,14 +111,20 @@ final class TelemetryService {
         }
     }
 
+    private func publicID(_ id: String) -> String? {
+        guard inputs.workshopID(id) == id else { return nil }
+        return TelemetryWallpaper.workshopID(id)
+    }
+
     func recordActivation(
         _ kind: ActivationLog.Kind, wallpaper: String, origin: ActivationOrigin,
         outcome: ActivationLog.Outcome, milliseconds: Int?
     ) {
         guard preferences.isEnabled else { return }
+        let id = publicID(wallpaper)
         spool.append(activation: TelemetryReport.Activation(
             day: TelemetryDay.string(now()), type: kind.rawValue,
-            wallpaper: TelemetryWallpaper.workshopID(wallpaper), source: TelemetryWallpaper.source(wallpaper),
+            wallpaper: id, source: id == nil ? .local : .workshop,
             kind: TelemetryReport.Kind(inputs.kind(wallpaper)), origin: origin.rawValue,
             outcome: TelemetryVocabulary.outcome(outcome), ms: milliseconds))
     }
@@ -164,7 +172,7 @@ final class TelemetryService {
         guard preferences.isEnabled else { return }
         spool.checkpoint(at: now(), footprint: inputs.footprint())
         if let sampler, !criticalPressure {
-            let rows = await sampler.sample(day: TelemetryDay.string(now()))
+            let rows = await sampler.sample(day: TelemetryDay.string(now()), workshopID: publicID)
             if preferences.isEnabled { spool.append(frames: rows) }
         }
         await uploadIfDue()
@@ -198,7 +206,19 @@ final class TelemetryService {
 
     func makeReport() -> Built? {
         guard let install = preferences.installID else { return nil }
-        let batch = spool.batch
+        var batch = spool.batch
+        // Prior versions queued identifiers based on digits alone. Recheck saved rows
+        // for both upload and the local report preview, including after a replacement.
+        for index in batch.activations.indices {
+            let id = batch.activations[index].wallpaper.flatMap(publicID)
+            batch.activations[index].wallpaper = id
+            batch.activations[index].source = id == nil ? .local : .workshop
+        }
+        for index in batch.frames.indices {
+            let id = batch.frames[index].wallpaper.flatMap(publicID)
+            batch.frames[index].wallpaper = id
+            batch.frames[index].source = id == nil ? .local : .workshop
+        }
         let since = preferences.state.energySentThrough
         let ratings = inputs.energy()
             .filter { _, rating in
@@ -209,8 +229,9 @@ final class TelemetryService {
             .sorted { $0.value.updated < $1.value.updated }
             .suffix(TelemetryReport.Limit.energy)
         let energy = ratings.map { id, rating in
-            TelemetryReport.Energy(
-                wallpaper: TelemetryWallpaper.workshopID(id), source: TelemetryWallpaper.source(id),
+            let verified = publicID(id)
+            return TelemetryReport.Energy(
+                wallpaper: verified, source: verified == nil ? .local : .workshop,
                 kind: TelemetryReport.Kind(inputs.kind(id)),
                 milliwatts: (rating.milliwatts * 10).rounded() / 10, seconds: rating.seconds.rounded(),
                 displays: rating.conditions.displays,
@@ -243,7 +264,7 @@ final class TelemetryService {
             let after = since?.timeIntervalSince1970 ?? 0
             return (journal.strikes ?? [:])
                 .compactMap { id, strike -> TelemetryReport.LoadStrike? in
-                    guard let id = TelemetryWallpaper.workshopID(id), strike.count > 0, strike.last_at > after
+                    guard let id = publicID(id), strike.count > 0, strike.last_at > after
                     else { return nil }
                     return TelemetryReport.LoadStrike(wallpaper: id, count: min(strike.count, 1000))
                 }

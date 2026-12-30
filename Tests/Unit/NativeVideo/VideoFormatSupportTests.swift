@@ -240,8 +240,7 @@ final class VideoFormatSupportTests: XCTestCase {
         let refusal = await VideoFormatSupport.refusal(url: url)
         let preview = await NativeVideoAdmission.evaluate(url: url)
 
-        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
-        if VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) {
+        if try await WebMFixture.supportsVP9() {
             XCTAssertEqual(verdict, .supported)
             XCTAssertNil(refusal)
             XCTAssertNil(preview)
@@ -325,7 +324,12 @@ final class VideoFormatSupportTests: XCTestCase {
         XCTAssertEqual(verdict, .unsupported(Format(container: "WebM", codec: nil), .notPlayable))
     }
 
-    func testTheOpenedFilesAreKeyedByTheFileAndForgetAChangedOne() throws {
+    func testTheOpenedFilesAreKeyedByTheFileAndForgetAChangedOne() async throws {
+        let folder = try XCTUnwrap(directory)
+        try await WebMFixture.read { try Self.checkOpenedFiles(in: folder) }
+    }
+
+    private static func checkOpenedFiles(in directory: URL) throws {
         let url = directory.appendingPathComponent("a.webm")
         try WebMFixture.vp9.write(to: url)
         guard case .success(let file) = WebMOpening.open(url: url) else { return XCTFail("must open") }
@@ -341,6 +345,34 @@ final class VideoFormatSupportTests: XCTestCase {
         }
         XCTAssertNil(cache.file(for: directory.appendingPathComponent("o0.webm")), "the oldest entries go")
         XCTAssertNotNil(cache.file(for: directory.appendingPathComponent("o\(WebMOpenedFiles.capacity + 1).webm")))
+    }
+
+    func testWebMIndexCannotMoveToAReplacementWithTheSameSizeAndTimestamp() async throws {
+        let url = try XCTUnwrap(directory).appendingPathComponent("replaced.webm")
+        try await WebMFixture.read {
+            let cache = WebMOpenedFiles()
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            func replace() throws {
+                try WebMFixture.vp9.write(to: url, options: .atomic)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+            }
+            try replace()
+            let first = try cache.open(url).get()
+            let cached = try cache.open(url) { _ in
+                XCTFail("an unchanged file should reuse its index")
+                return .success(first)
+            }.get()
+            XCTAssertTrue(cached === first)
+            try replace()
+            XCTAssertNil(cache.file(for: url))
+            let changed = cache.open(url) { _ in
+                do { try replace() } catch { XCTFail("could not replace the fixture: \(error)") }
+                return .success(first)
+            }
+            guard case .failure(let failure) = changed else { return XCTFail("the file changed while indexing") }
+            XCTAssertEqual(failure.kind, .unreadable)
+            XCTAssertNil(cache.file(for: url))
+        }
     }
 
     /// A cache of retagged copies in this test's directory.

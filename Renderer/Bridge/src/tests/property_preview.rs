@@ -190,6 +190,69 @@ fn json(document: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn rotation_restores_only_saved_properties_while_live_edits_stay_in_the_inspector() {
+    let (engine, _release) = new_engine();
+    let (bridge, root) = shown_on(&engine, &[1]).await;
+    let original = engine.rendered_scenes()[0].clone();
+    let saved = std::fs::read(root.path().join("wallpapers/100.json")).unwrap();
+    bridge.select_wallpaper("100".into()).await.unwrap();
+    edit(&bridge, "label", text("pending text")).await;
+    edit(&bridge, "alpha", number(0.5)).await;
+    bridge
+        .edit_engine_option(
+            "100".into(),
+            crate::api::BridgeEngineOptionId::ColorEnabled,
+            BridgePropertyValue::Bool { value: true },
+        )
+        .await
+        .unwrap();
+    show(&bridge).await.unwrap();
+    let draft = bridge
+        .wallpaper_options_snapshot("100".into())
+        .await
+        .unwrap();
+    assert!(draft.dirty);
+    bridge
+        .assign_saved_wallpaper("primary".into(), Some(1), Some("100".into()), None)
+        .await
+        .unwrap();
+    let returned = bridge
+        .assign_saved_wallpaper("primary".into(), Some(1), None, Some("100".into()))
+        .await
+        .unwrap();
+    let inspector = returned.wallpaper_options.unwrap();
+    assert_eq!(inspector.properties, draft.properties);
+    assert_eq!(inspector.engine_options, draft.engine_options);
+    assert!(inspector.dirty);
+    let loaded = &engine.rendered_scenes()[0];
+    assert_eq!(
+        loaded.property_override_json,
+        original.property_override_json
+    );
+    assert_eq!(
+        loaded.user_options.color_enabled,
+        original.user_options.color_enabled
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("wallpapers/100.json")).unwrap(),
+        saved
+    );
+    bridge
+        .apply_wallpaper_options("100".into(), true)
+        .await
+        .unwrap();
+    let applied = &engine.rendered_scenes()[0];
+    assert!(applied.user_options.color_enabled);
+    assert!(
+        applied
+            .property_override_json
+            .as_deref()
+            .unwrap()
+            .contains("pending text")
+    );
+}
+
+#[tokio::test]
 async fn one_step_from_an_integer_slider_reaches_the_applied_scene_as_a_whole_number() {
     let (engine, _release) = new_engine();
     engine.set_snapshot(vec![identified_display(1)]);

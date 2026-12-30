@@ -215,4 +215,59 @@ final class PanelDisplayLayoutActionsTests: PanelTestCase {
       XCTAssertEqual(controller.displayLayoutsState.layouts.map(\.autoApplyOnConnect), [false, false])
     }
   }
+
+  func testBlankSecondaryIsOmittedFromAutomaticTriggerButManualApplyLeavesItAlone() async throws {
+    try await withTwoDisplayPanel { panel, bridge in
+      let controller = panel.controller
+      bridge.assignments["secondary"] = nil
+      try await panel.store.refreshAllAsync()
+      let layout = try await controller.saveDisplayLayout(name: "Primary only")
+      let state = controller.displayLayoutsState
+      XCTAssertEqual(state.omittedDisplayTitles, ["secondary"])
+      XCTAssertEqual(state.layouts.first?.matchesCurrentDisplays, false)
+      XCTAssertNil(state.layouts.first?.unavailableReason, "manual application is still possible")
+      XCTAssertEqual(layout.normalizedDisplayTopology(), ["primary"])
+      XCTAssertTrue(state.layouts.first?.triggerDescription.contains("primary") == true)
+      bridge.assignments = ["primary": "b", "secondary": "c"]
+      bridge.physicalIDs = ["primary": 7, "secondary": 9]
+      try await panel.store.refreshAllAsync()
+      XCTAssertTrue(controller.displayLayoutsState.layouts.first?.triggerDescription.contains("7 - Primary") == true)
+      try await controller.applyDisplayLayout(layout.id)
+      XCTAssertEqual(bridge.assignments, ["primary": "a", "secondary": "c"])
+      bridge.mirrors["secondary"] = "primary"
+      try await panel.store.refreshAllAsync()
+      XCTAssertEqual(controller.displayLayoutsState.layouts.first?.matchesCurrentDisplays, true)
+      XCTAssertTrue(controller.displayLayoutsState.omittedDisplayTitles.isEmpty)
+    }
+  }
+
+  func testAutomaticLayoutReplacementRequiresConfirmationForTheExactPair() async throws {
+    try await withTwoDisplayPanel { panel, _ in
+      let controller = panel.controller
+      let model = controller.displaysSettings
+      let a = try await controller.saveDisplayLayout(name: "Desk")
+      let b = try await controller.saveDisplayLayout(name: "Office")
+      let c = try await controller.saveDisplayLayout(name: "Home")
+      model.setLayoutAutoApply(a.id, enabled: true)
+      model.setLayoutAutoApply(b.id, enabled: true)
+      let pending = try XCTUnwrap(model.layoutReplacement)
+      XCTAssertEqual(pending.previous.id, a.id)
+      XCTAssertEqual(pending.target.id, b.id)
+      XCTAssertTrue(try controller.displayLayouts.layout(a.id).autoApplyOnConnect)
+      model.cancelLayoutReplacement()
+      XCTAssertNil(model.layoutReplacement)
+      XCTAssertFalse(try controller.displayLayouts.layout(b.id).autoApplyOnConnect)
+      model.setLayoutAutoApply(b.id, enabled: true)
+      try await controller.setDisplayLayoutAutoApply(c.id, enabled: true)
+      model.setLayoutAutoApply(b.id, enabled: true, confirming: pending)
+      let updated = try XCTUnwrap(model.layoutReplacement)
+      XCTAssertEqual(updated.previous.id, c.id)
+      XCTAssertTrue(try controller.displayLayouts.layout(c.id).autoApplyOnConnect)
+      model.setLayoutAutoApply(b.id, enabled: true, confirming: updated)
+      XCTAssertNil(model.layoutReplacement)
+      XCTAssertEqual(controller.displayLayoutsState.layouts.map(\.autoApplyOnConnect), [false, true, false])
+      model.setLayoutAutoApply(b.id, enabled: false)
+      XCTAssertEqual(controller.displayLayoutsState.layouts.map(\.autoApplyOnConnect), [false, false, false])
+    }
+  }
 }

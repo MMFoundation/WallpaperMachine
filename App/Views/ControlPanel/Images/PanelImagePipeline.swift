@@ -12,7 +12,7 @@ enum PanelImageSource: Hashable, Sendable {
   case libraryCover(file: URL, stamp: UInt64)
   /// The preview file itself, for the inspector and Now Playing artwork. It must lie inside the
   /// library after symlinks resolve, name an image, be a regular file and fit 32 MiB.
-  case libraryPreview(file: URL)
+  case libraryPreview(file: URL, stamp: UInt64? = nil)
   /// A Workshop preview as a 512 px still. The URL must be https.
   case steamThumbnail(URL)
   /// A pixiv thumbnail or page preview. Only `i.pximg.net` is read, with pixiv's referrer.
@@ -27,7 +27,7 @@ enum PanelImageSource: Hashable, Sendable {
   fileprivate var cacheKey: String {
     switch self {
     case .libraryCover(let file, let stamp): "cover|\(stamp)|\(file.path)"
-    case .libraryPreview(let file): "preview|\(file.path)"
+    case .libraryPreview(let file, let stamp): "preview|\(stamp.map(String.init) ?? "pending")|\(file.path)"
     case .steamThumbnail(let url): "steam|\(url.absoluteString)"
     case .pixivThumbnail(let url): "pixiv|\(url.absoluteString)"
     case .propertyImage(let url): "property|\(url.absoluteString)"
@@ -145,7 +145,7 @@ final class PanelImagePipeline {
   func animation(for source: PanelImageSource) async throws -> Data {
     let data: Data
     switch source {
-    case .libraryPreview(let file):
+    case .libraryPreview(let file, _):
       data = try await libraryPreviewData(file)
     case .steamThumbnail(let url):
       guard Self.isAllowedSteam(url) else { throw Failure.refused }
@@ -173,7 +173,7 @@ final class PanelImagePipeline {
     switch source {
     case .libraryCover(let file, _):
       return try await libraryCoverData(file, key: source.cacheKey)
-    case .libraryPreview(let file):
+    case .libraryPreview(let file, _):
       return try await libraryPreviewData(file)
     case .steamThumbnail(let url):
       guard Self.isAllowedSteam(url) else { throw Failure.refused }

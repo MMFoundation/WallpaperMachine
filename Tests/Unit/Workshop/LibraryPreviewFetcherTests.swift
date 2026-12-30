@@ -110,7 +110,19 @@ final class LibraryPreviewFetcherTests: XCTestCase {
         XCTAssertEqual(try Self.size(of: replaced), CGSize(width: 256, height: 512), "The new picture is not shown as the old cover")
     }
 
-    func testTheStampChangesWithTheFilesSizeOrModificationTimeOnly() throws {
+    func testAnAtomicReplacementWithPreservedSizeAndTimeInvalidatesBothCacheKeys() throws {
+        let file = try write(Data(count: 64), to: "same/preview.png")
+        let time = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: file.path)
+        let firstURL = try LibraryPreviewFetcher.identity(of: file, in: library)
+        let firstStamp = try XCTUnwrap(LibraryPreviewFetcher.coverStamp(of: file))
+        try Data(repeating: 17, count: 64).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: time], ofItemAtPath: file.path)
+        XCTAssertNotEqual(try LibraryPreviewFetcher.identity(of: file, in: library), firstURL)
+        XCTAssertNotEqual(try XCTUnwrap(LibraryPreviewFetcher.coverStamp(of: file)), firstStamp)
+    }
+
+    func testTheStampTracksSizeAndModificationTime() throws {
         let moment = Date(timeIntervalSince1970: 1_700_000_000)
         let file = try write(Data(count: 64), to: "12/preview.png")
         func stamp(_ bytes: Int, at date: Date) throws -> URL {
@@ -127,7 +139,7 @@ final class LibraryPreviewFetcherTests: XCTestCase {
         XCTAssertThrowsError(try LibraryPreviewFetcher.identity(of: outside.appendingPathComponent("preview.png"), in: library))
     }
 
-    func testTheCoverStampChangesWithTheFilesSizeOrModificationTimeOnlyAndFollowsSymlinks() throws {
+    func testTheCoverStampTracksSizeAndModificationTimeAndFollowsSymlinks() throws {
         let moment = Date(timeIntervalSince1970: 1_700_000_000)
         let file = try write(Data(count: 64), to: "13/preview.png")
         func stamp(_ bytes: Int, at date: Date) throws -> UInt64 {

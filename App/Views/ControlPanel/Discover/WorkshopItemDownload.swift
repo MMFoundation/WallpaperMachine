@@ -11,6 +11,8 @@ struct WorkshopItemDownload: Equatable {
   enum Action: Equatable {
     /// A collection is a list: open it to see its wallpapers.
     case openCollection
+    /// A local project already owns this ID, or its origin is still being checked.
+    case occupied
     /// A paused retained request or job: resume it.
     case resume
     /// A retained request waits for SteamCMD, the account or the consent: reopen the dialog.
@@ -55,7 +57,7 @@ struct WorkshopItemDownload: Equatable {
   /// beside **Show in downloads**.
   var hasFinishedDownload: Bool {
     guard let job else { return false }
-    return !job.isPending && !job.hasError
+    return !job.isPending && !job.needsReview && !job.skippedExisting
   }
 
   /// - Parameters:
@@ -64,7 +66,7 @@ struct WorkshopItemDownload: Equatable {
   @MainActor
   static func make(
     item: WorkshopItem, request: DownloadRequestRow?, job: DownloadRow?, isInstalled: Bool,
-    canApplyToTarget: Bool, applyNote: String?,
+    canApplyToTarget: Bool, applyNote: String?, idOccupied: Bool = false,
     locale: Locale? = nil
   ) -> WorkshopItemDownload {
     let locale = locale ?? PanelLocale.shared.locale
@@ -72,6 +74,8 @@ struct WorkshopItemDownload: Equatable {
     let action: Action
     if item.isCollection {
       action = .openCollection
+    } else if !isInstalled && idOccupied {
+      action = .occupied
     } else if request?.isQueued ?? (job?.isQueued == true) {
       action = .inProgress(label: L("Waiting to download"), isQueued: true)
     } else if let request {
@@ -105,6 +109,7 @@ struct WorkshopItemDownload: Equatable {
       action: action, request: request, job: job, isInstalled: isInstalled,
       showsProgress: showsProgress, progress: showsProgress ? job?.clampedProgress : nil,
       statusLine: statusLine, stageHint: request?.stage.hint,
-      appliesOnArrival: appliesOnArrival, applyNote: applyNote, failure: failure)
+      appliesOnArrival: action != .occupied && appliesOnArrival,
+      applyNote: action == .occupied ? nil : applyNote, failure: failure)
   }
 }

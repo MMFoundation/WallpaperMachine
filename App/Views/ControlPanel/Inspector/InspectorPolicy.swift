@@ -48,15 +48,14 @@ enum InspectorPolicy {
 
   // MARK: Reinstall
 
-  /// An installed Workshop wallpaper (its id is the Workshop's number) that can run on macOS can be
+  /// A verified Workshop wallpaper that can run on macOS can be
   /// downloaded again to repair or refresh it, unless a download for it is under way or a request
   /// for it waits for setup (the page's `canReinstall`).
-  static func canReinstall(_ row: LibraryRow, hasPendingDownload: Bool, hasRequest: Bool) -> Bool {
-    isWorkshopID(row.id) && canRun(row.kind) && !hasPendingDownload && !hasRequest
-  }
-
-  static func isWorkshopID(_ id: String) -> Bool {
-    !id.isEmpty && id.utf8.allSatisfy { (0x30...0x39).contains($0) }
+  static func canReinstall(
+    _ row: LibraryRow, hasWorkshopOrigin: Bool, hasPendingDownload: Bool, hasRequest: Bool
+  ) -> Bool {
+    hasWorkshopOrigin && WorkshopUpdateStore.isWorkshopID(row.id)
+      && canRun(row.kind) && !hasPendingDownload && !hasRequest
   }
 
   // MARK: Problem report

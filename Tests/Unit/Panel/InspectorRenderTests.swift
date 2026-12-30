@@ -94,6 +94,7 @@ final class InspectorRenderTests: InspectorTestCase {
         hosting.view.layoutSubtreeIfNeeded()
         let elements = AccessibilityElement.everything(in: hosting.view)
         let text = Set(elements.map(\.text))
+        XCTAssertTrue(elements.contains { $0.identifier == "inspector.destination" }, language)
         for tag in row.tags { XCTAssertTrue(text.contains(tag), "\(language): every original tag must be visible") }
         XCTAssertTrue(text.contains(L("Resolution")))
         XCTAssertTrue(text.contains("3840 × 2160"))

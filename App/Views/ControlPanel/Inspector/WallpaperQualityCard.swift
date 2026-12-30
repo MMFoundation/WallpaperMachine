@@ -90,7 +90,7 @@ struct WallpaperQualityCard: View {
       isDisabled: controller.isInspectorControlDisabled(options, key: key)
     ) { enabled in
       let next: BridgeSceneQuality? = enabled ? options.globalSceneQuality : nil
-      controller.launch(key, policy: .latestWins) {
+      return controller.launch(key, policy: .latestWins) {
         try await controller.setWallpaperSceneQuality(next, for: id)
       }
     }
@@ -103,9 +103,7 @@ struct WallpaperQualityCard: View {
           selection: Binding(
             get: { quality.msaa },
             set: { value in
-              var updated = quality
-              updated.msaa = value
-              updateSceneQuality(updated, id: id, key: key)
+              updateSceneQuality(id: id, key: key) { $0.msaa = value }
             })
         ) {
           ForEach(BridgeMsaa.allCases, id: \.self) { choice in
@@ -125,9 +123,7 @@ struct WallpaperQualityCard: View {
           selection: Binding(
             get: { quality.shadows },
             set: { value in
-              var updated = quality
-              updated.shadows = value
-              updateSceneQuality(updated, id: id, key: key)
+              updateSceneQuality(id: id, key: key) { $0.shadows = value }
             })
         ) {
           ForEach(BridgeQualityLevel.allCases, id: \.self) { choice in
@@ -147,9 +143,7 @@ struct WallpaperQualityCard: View {
           selection: Binding(
             get: { quality.volumetrics },
             set: { value in
-              var updated = quality
-              updated.volumetrics = value
-              updateSceneQuality(updated, id: id, key: key)
+              updateSceneQuality(id: id, key: key) { $0.volumetrics = value }
             })
         ) {
           ForEach(BridgeQualityLevel.allCases, id: \.self) { choice in
@@ -166,9 +160,7 @@ struct WallpaperQualityCard: View {
       InspectorToggleRow(
         title: "Reflections", isOn: quality.reflections, isDisabled: disabled
       ) { value in
-        var updated = quality
-        updated.reflections = value
-        updateSceneQuality(updated, id: id, key: key)
+        updateSceneQuality(id: id, key: key) { $0.reflections = value }
       }
 
       InspectorRow("Post-processing") {
@@ -177,9 +169,7 @@ struct WallpaperQualityCard: View {
           selection: Binding(
             get: { quality.postProcessing },
             set: { value in
-              var updated = quality
-              updated.postProcessing = value
-              updateSceneQuality(updated, id: id, key: key)
+              updateSceneQuality(id: id, key: key) { $0.postProcessing = value }
             })
         ) {
           ForEach(BridgePostProcessing.allCases, id: \.self) { choice in
@@ -195,9 +185,12 @@ struct WallpaperQualityCard: View {
     }
   }
 
-  private func updateSceneQuality(_ quality: BridgeSceneQuality, id: String, key: String) {
+  @discardableResult
+  private func updateSceneQuality(
+    id: String, key: String, _ edit: @escaping (inout BridgeSceneQuality) -> Void
+  ) -> Task<Void, Never> {
     controller.launch(key, policy: .latestWins) {
-      try await controller.setWallpaperSceneQuality(quality, for: id)
+      try await controller.updateWallpaperSceneQuality(for: id, edit)
     }
   }
 }

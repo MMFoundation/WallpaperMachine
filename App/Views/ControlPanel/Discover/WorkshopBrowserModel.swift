@@ -230,7 +230,7 @@ final class WorkshopBrowserModel {
   /// lookups and collections are never hidden.
   func visibleItems(in browse: WorkshopBrowseState) -> [WorkshopItem] {
     guard filters.hideInstalled, !browse.isLookup else { return browse.items }
-    return browse.items.filter { $0.isCollection || !controller.mediaLibraryContains($0.id) }
+    return browse.items.filter { $0.isCollection || !controller.hasWorkshopInstallation($0.id) }
   }
 
   /// Removable active filter chips for `ActiveFilterChipsBar`, matching every active filter
@@ -453,7 +453,7 @@ final class WorkshopBrowserModel {
       openCollection(item)
     case .apply:
       controller.launch(PanelActionCoordinator.key("activate", id: item.id)) { [controller] in
-        try await controller.activate(item.id)
+        try await controller.activateWorkshopItem(item.id)
       }
     case .select:
       select(item)
@@ -478,21 +478,21 @@ final class WorkshopBrowserModel {
     }
   }
 
-  /// **Download the ones not in your library**.
+  /// Opens the review for all pages of subscriptions.
   func downloadSubscribed() {
     controller.launch(PanelActionCoordinator.key("workshopDownloadSubscribed")) { [controller] in
       try await controller.downloadSubscribedWorkshopItems()
     }
   }
 
-  /// **Download missing** on Your favorites.
+  /// Reviews missing favorites in the chosen order.
   func downloadFavorites() {
     controller.launch(PanelActionCoordinator.key("workshopDownloadFavorites")) { [controller] in
       try await controller.downloadFavoriteWorkshopItems()
     }
   }
 
-  /// **Download missing** inside an open Workshop collection.
+  /// Reviews the members of one open Workshop collection.
   func downloadCollection(id: String) {
     controller.launch(PanelActionCoordinator.key("workshopDownloadCollection", id: id)) {
       [controller] in

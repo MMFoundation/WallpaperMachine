@@ -290,6 +290,83 @@ final class DownloaderLifecycleTests: DownloaderTestCase {
     try assertNoStaging(in: root)
   }
 
+  func testUpdatingPresetAsksSteamCMDFirstEvenWithAValidBaseAndKeepsTheOldCopyOnFailure() async throws {
+    for fails in [false, true] {
+      let root = try makePresetRuntime(base: fails ? denyBase : deliverBase)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let library = root.appendingPathComponent("Library")
+      let checkpoint = root.appendingPathComponent("Checkpoint")
+      for directory in [
+        library.appendingPathComponent("123456"),
+        library.appendingPathComponent("654321"),
+        checkpoint.appendingPathComponent("steamapps/workshop/content/431960/654321"),
+      ] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"type":"video","file":"movie.mp4","workshopid":"\#(directory.lastPathComponent)"}"#.utf8)
+          .write(to: directory.appendingPathComponent("project.json"))
+        try Data("old".utf8).write(to: directory.appendingPathComponent("movie.mp4"))
+      }
+      let downloader = WorkshopDownloader(
+        sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider(),
+        networkMonitor: FixtureNetworkMonitor(), checkpointDirectory: checkpoint,
+        itemDetails: { _ in nil }, downloadRegion: { .steamsChoice })
+      var installed = false
+      downloader.start(
+        item: item, username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+        library: library, rememberSession: false, requiresFreshBase: true
+      ) { installed = true }
+      try await waitForStop(downloader)
+      XCTAssertEqual(installed, !fails)
+      XCTAssertEqual(downloader.errorMessage != nil, fails)
+      let invocations = try String(contentsOf: root.appendingPathComponent("invocations"), encoding: .utf8)
+      XCTAssertEqual(invocations.split(separator: "\n"), ["123456", "654321"])
+      let result = try Data(contentsOf: library.appendingPathComponent("123456/movie.mp4"))
+      XCTAssertEqual(result, Data((fails ? "old" : "base-content").utf8))
+      XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("654321/movie.mp4")), Data("old".utf8))
+      try assertNoStaging(in: root)
+    }
+  }
+
+  func testSteamCMDChecksReviewedRatingsBeforeLaunchingEachPassOrCopyingTheBase() async throws {
+    for scenario in WorkshopRatingScenario.allCases {
+      for installed in [false, true] {
+        let root = try makePresetRuntime(base: deliverBase)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library")
+        let local = library.appendingPathComponent("654321")
+        if installed {
+          try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+          try Data(#"{"type":"video","workshopid":"654321","file":"movie.mp4"}"#.utf8)
+            .write(to: local.appendingPathComponent("project.json"))
+          try Data("local".utf8).write(to: local.appendingPathComponent("movie.mp4"))
+        }
+        let downloader = WorkshopDownloader(
+          sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider(),
+          networkMonitor: FixtureNetworkMonitor(),
+          itemDetails: scenario.lookup(original: item.id, base: "654321"), downloadRegion: { .steamsChoice })
+        var imported = false
+        downloader.start(item: item, username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+          library: library, rememberSession: false, missingOnly: true, ageFilter: scenario.filter) { imported = true }
+        try await waitForStop(downloader)
+        let label = "\(scenario), local base \(installed)"
+        XCTAssertEqual(imported, scenario.succeeds, label)
+        XCTAssertEqual(downloader.completedSuccessfully, scenario.succeeds, label)
+        XCTAssertEqual(downloader.errorMessage == nil, scenario.succeeds, label)
+        XCTAssertFalse(downloader.errorMessage?.contains("Private listing title") == true)
+        if scenario == .changedOriginal {
+          XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("invocations").path))
+        } else {
+          let expected = scenario.passesInitialChecks && !installed ? [item.id, "654321"] : [item.id]
+          XCTAssertEqual(try invocations(in: root), expected, label)
+        }
+        XCTAssertEqual(FileManager.default.fileExists(atPath: library.appendingPathComponent(item.id).path),
+                       scenario.succeeds, label)
+        if installed { XCTAssertEqual(try Data(contentsOf: local.appendingPathComponent("movie.mp4")), Data("local".utf8)) }
+        try assertNoStaging(in: root)
+      }
+    }
+  }
+
   /// A Workshop preset (123456) built on a base wallpaper (654321). The preset always arrives;
   /// `base` is the shell that runs when SteamCMD is asked for the base. Every request is appended
   /// to `../invocations`, and a preset found already in the staging leaves `../preset-resumed`.

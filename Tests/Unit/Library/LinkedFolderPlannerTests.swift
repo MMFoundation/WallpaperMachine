@@ -476,9 +476,19 @@ final class LinkedFolderPlannerTests: XCTestCase {
     var report = WallpaperImportService.Report()
     report.importedIDs = ["123456"]
     report.recognizedWorkshopIDs = ["Ocean": "123456"]
-    report.skipped = ["rain.mp4"]
+    report.recordSkip(rain.path)
+    XCTAssertEqual(report.outcomes, [.init(source: rain.path, kind: .skipped)])
+    XCTAssertTrue(report.linkedDestinations.isEmpty)
     XCTAssertEqual(LinkedFolderPlanner.outcome(of: project, in: report), .imported("123456"))
     XCTAssertEqual(LinkedFolderPlanner.outcome(of: rain, in: report), .imported(rain.libraryID))
+
+    var same = WallpaperImportService.Report()
+    same.recordSkip(rain.path, destinationID: rain.libraryID, identical: true)
+    XCTAssertEqual(same.outcomes.first?.kind, .identical)
+    XCTAssertEqual(LinkedFolderPlanner.outcome(of: rain, in: same), .imported(rain.libraryID))
+    XCTAssertTrue(same.linkedDestinations.isEmpty, "An import result alone cannot authorize linked removal")
+    same.changedSources.insert(rain.path)
+    XCTAssertEqual(LinkedFolderPlanner.outcome(of: rain, in: same), .notReached)
 
     let failed = item("bad.mp4")
     report.recordFailure(CocoaError(.fileReadNoPermission), source: failed.path)

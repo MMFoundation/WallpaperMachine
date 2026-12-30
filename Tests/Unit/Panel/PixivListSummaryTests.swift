@@ -227,7 +227,7 @@ final class PixivListSummaryTests: MediaPanelTestCase {
 
   func testATileWearsTheRankR18AndThePageCountAndSpeaksTheSameFactsInOrder() {
     let busy = PixivTile(
-      work: work(rank: 3, rating: .mature, pages: 2), savedPages: [0, 1], image: nil, ring: nil)
+      work: work(rank: 3, rating: .mature, pages: 2), pageCount: 2, savedPages: [0, 1], image: nil, ring: nil)
     let facts = PixivTileFacts(busy)
     XCTAssertEqual(facts.rank, 3)
     XCTAssertTrue(facts.isMature)
@@ -248,25 +248,76 @@ final class PixivListSummaryTests: MediaPanelTestCase {
       "Questionable gets no badge; the inspector says so")
   }
 
-  func testASmallTileKeepsOnlyTheSavedCheckAndR18WhileVoiceOverStillHearsEveryFact() {
+  func testAPartiallySavedWorkShowsProgressInsteadOfACompleteLibraryMark() {
     let facts = PixivFacts(work(rank: 3, rating: .mature, pages: 2), saved: [0])
     let roomy = PixivTileCorners(facts, isCompact: false)
     XCTAssertEqual(roomy.rank, 3)
     XCTAssertEqual(roomy.pageCount, 2)
-    XCTAssertTrue(roomy.showsSaved)
+    XCTAssertFalse(roomy.showsSaved)
+    XCTAssertEqual(roomy.partialCount, 1)
     XCTAssertTrue(roomy.showsMature)
 
     let small = PixivTileCorners(facts, isCompact: true)
     XCTAssertNil(small.rank, "the rank would meet the saved check on a small tile")
     XCTAssertNil(small.pageCount, "and the page count would cover the picture")
-    XCTAssertTrue(small.showsSaved)
+    XCTAssertFalse(small.showsSaved)
+    XCTAssertEqual(small.partialCount, 1)
     XCTAssertTrue(small.showsMature, "R-18 stays: it changes what the person does")
     XCTAssertEqual(
-      facts.spoken, "by Artist, Ranked #3, Mature (R-18), 2 pages, In your library",
+      facts.spoken, "by Artist, Ranked #3, Mature (R-18), 1 of 2 pages saved",
       "the label keeps what the corners leave out")
 
     XCTAssertTrue(PixivTileCorners.isCompact(side: 48), "beside the inspector of the smallest window")
     XCTAssertFalse(PixivTileCorners.isCompact(side: TileGridLayout.preferredTileWidth))
+  }
+
+  func testStalePixivPagesDoNotCountTowardACompleteWork() {
+    let partial = PixivFacts(work(pages: 6), saved: [0, 3, 8])
+    XCTAssertEqual(partial.savedCount, 2)
+    XCTAssertTrue(partial.spoken.contains("2 of 6 pages saved"))
+    let complete = PixivTileCorners(PixivFacts(work(pages: 2), saved: [0, 1]), isCompact: true)
+    XCTAssertTrue(complete.showsSaved)
+    XCTAssertNil(complete.partialCount)
+  }
+
+  func testAFetchedPageListCorrectsBothTheTileAndAnOutOfRangeSelection() async throws {
+    let transport = try ranking(entries: {
+      [
+        PixivFixtures.rankingEntry(.init(id: 301, pages: 1), rank: 1),
+        PixivFixtures.rankingEntry(.init(id: 302, pages: 5), rank: 2),
+      ]
+    })
+    try await withPanel(pixivTransport: transport) { panel in
+      try await loaded(panel)
+      let controller = panel.controller
+      let first = try XCTUnwrap(panel.pixiv.work(id: "301"))
+      let second = try XCTUnwrap(panel.pixiv.work(id: "302"))
+      panel.store.librarySnapshot.wallpapers = [
+        BridgeWallpaperEntry(
+          id: "pixiv-301-p0", title: "Saved", kind: .webpage, supported: true, active: false,
+          selected: false, previewPath: nil),
+        BridgeWallpaperEntry(
+          id: "pixiv-302-p4", title: "Removed page", kind: .webpage, supported: true, active: false,
+          selected: false, previewPath: nil),
+      ]
+      XCTAssertFalse(PixivTileFacts(controller.pixivTile(for: first)).isPartial)
+      panel.pixiv.select(first)
+      try await waitFor { panel.pixiv.selectedPageList?.count == 2 }
+      let enlarged = PixivTileFacts(controller.pixivTile(for: first))
+      XCTAssertTrue(enlarged.isPartial)
+      XCTAssertTrue(enlarged.spoken.contains("1 of 2 pages saved"))
+
+      panel.pixiv.select(second)
+      panel.pixiv.selectPage(4)
+      XCTAssertEqual(panel.pixiv.selectedPage, 4)
+      try await waitFor { panel.pixiv.selectedPageList?.count == 2 }
+      let selection = try XCTUnwrap(controller.pixivSelection)
+      XCTAssertEqual(selection.pageIndex, 1)
+      XCTAssertFalse(selection.hasAnySavedOrPendingPages)
+      XCTAssertFalse(controller.pixivTile(for: second).isSaved)
+      XCTAssertEqual(controller.pixivDoubleClick(for: second), .download(workID: "302", page: 1))
+      XCTAssertTrue(PixivTileFacts(controller.pixivTile(for: first)).isPartial)
+    }
   }
 
   func testTheCompactPillSaysOnlyTheShareOfOneSaveOrHowManySavesThereAre() {
@@ -414,5 +465,5 @@ final class PixivListSummaryTests: MediaPanelTestCase {
 /// A tile's facts for a work and the pages of it that are saved.
 @MainActor
 private func PixivFacts(_ work: PixivWork, saved: [Int]) -> PixivTileFacts {
-  PixivTileFacts(PixivTile(work: work, savedPages: saved, image: nil, ring: nil))
+  PixivTileFacts(PixivTile(work: work, pageCount: work.pageCount, savedPages: saved, image: nil, ring: nil))
 }

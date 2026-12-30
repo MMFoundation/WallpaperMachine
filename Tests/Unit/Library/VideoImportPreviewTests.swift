@@ -98,6 +98,25 @@ final class VideoImportPreviewTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent("local-old.webm/project.json")), before)
     }
 
+    func testPreviewBackfillPreservesAnEditedManifestAndUnclaimedArtwork() async throws {
+        let original = ["title": "old", "type": "video", "file": "clip.mp4"]
+        try installed("local-edited.mp4", original)
+        try installed("local-art.mp4", original, files: ["clip.mp4", StillImageWallpaper.previewFile])
+        let edited = library.appendingPathComponent("local-edited.mp4")
+        let replacement = Data(#"{"type":"video","title":"Edited","file":"clip.mp4"}"#.utf8)
+        let service = WallpaperImportService(poster: { _, _ in
+            try replacement.write(to: edited.appendingPathComponent("project.json"), options: .atomic)
+            return Data("new preview".utf8)
+        })
+        let added = await service.addMissingVideoPreviews(in: library)
+        XCTAssertEqual(added, [])
+        XCTAssertEqual(try Data(contentsOf: edited.appendingPathComponent("project.json")), replacement)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: edited.appendingPathComponent(StillImageWallpaper.previewFile).path))
+        let artwork = library.appendingPathComponent("local-art.mp4").appendingPathComponent(StillImageWallpaper.previewFile)
+        XCTAssertEqual(try Data(contentsOf: artwork), Data("video".utf8))
+        XCTAssertNil(try manifest("local-art.mp4")["preview"])
+    }
+
     func testPosterIsTakenPastTheOpeningButEarly() {
         XCTAssertEqual(VideoPoster.time(duration: .invalid), .zero)
         XCTAssertEqual(VideoPoster.time(duration: .zero), .zero)

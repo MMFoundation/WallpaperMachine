@@ -70,6 +70,19 @@ final class VideoWallpaperPreviewSurfaceTests: XCTestCase {
     }
   }
 
+  func testMatroskaPreviewStartsPausedAfterBackgroundIndexingAndReleasesTheClip() async throws {
+    let file = try SyntheticVideoFixture.writeMatroska(name: "silent", into: root)
+    let surface = try surface(entry: file.lastPathComponent)
+    defer { surface.stop() }
+    try surface.setPaused(true)
+    try await surface.start()
+    XCTAssertGreaterThan(surface.duration, 0)
+    XCTAssertTrue(surface.view.layer?.sublayers?.contains { $0 is AVSampleBufferDisplayLayer } == true)
+    surface.stop()
+    XCTAssertEqual(surface.duration, 0)
+    XCTAssertNil(surface.seek(to: 0))
+  }
+
   private func videoLayer(of surface: VideoWallpaperPreviewSurface) throws -> AVPlayerLayer {
     try XCTUnwrap(surface.view.layer?.sublayers?.compactMap { $0 as? AVPlayerLayer }.first)
   }

@@ -275,6 +275,30 @@ final class WallpaperCompatibilityTests: XCTestCase {
     XCTAssertEqual(read, 4, "and both of those were handed to the renderer")
   }
 
+  func testImplicitSceneEntryUsesPackageAndDoesNotRepairInvalidDeclarations() async throws {
+    let assets = try installSharedScene()
+    let folder = root.appendingPathComponent("one")
+    let manifest = folder.appendingPathComponent("project.json")
+    try FileManager.default.moveItem(at: folder.appendingPathComponent("scene.json"),
+                                      to: folder.appendingPathComponent("scene.pkg"))
+    let service = WallpaperCompatibilityService(libraryURL: root, assetsURL: { assets },
+      sceneProbe: { [answer = capability()] _ in answer })
+    try Data(#"{"type":"scene"}"#.utf8).write(to: manifest)
+    let checks = await service.check(context(kind: .scene))
+    XCTAssertEqual(status(checks, "project"), .ok)
+    XCTAssertEqual(status(checks, "entry"), .unknown, "the package requires the renderer's reader")
+    XCTAssertEqual(status(checks, "sceneCapability"), .ok)
+    XCTAssertEqual(status(checks, "sharedResources"), .ok)
+    try FileManager.default.removeItem(at: assets)
+    let missing = await service.check(context(kind: .scene))
+    XCTAssertEqual(status(missing, "sharedResources"), .unavailable)
+    for invalid: Any in ["", NSNull(), 1, "/file.json", "../elsewhere.json"] as [Any] {
+      try JSONSerialization.data(withJSONObject: ["type": "scene", "file": invalid]).write(to: manifest)
+      let refused = await service.check(context(kind: .scene), retry: true)
+      XCTAssertTrue(refused.contains { ["entry", "project"].contains($0.id) && $0.status == .unavailable })
+    }
+  }
+
   func testWebWallpapersHaveALockScreenRoute() async throws {
     try install(type: "web", entry: "index.html")
     let service = WallpaperCompatibilityService(libraryURL: root)
@@ -295,7 +319,8 @@ final class WallpaperCompatibilityTests: XCTestCase {
     await fulfillment(of: [entered], timeout: 2)
     store.select(context(id: "two"))
     await gate.release()
-    await request.value
+    let discarded = await request.value
+    XCTAssertNil(discarded, "an obsolete request cannot persist another selection's result")
     XCTAssertEqual(store.context?.wallpaperID, "two")
     XCTAssertFalse(store.checking)
     XCTAssertEqual(store.checks, [], "An old selection's result must never paint the new inspector")
@@ -315,6 +340,23 @@ final class WallpaperCompatibilityTests: XCTestCase {
     let result = await request.value
     XCTAssertEqual(status(result, "contentChanged"), .unknown)
     XCTAssertNil(status(result, "nativeVideo"), "The old metadata cannot certify replaced media")
+  }
+
+  func testReplacementDuringSceneCheckLeavesNoVerdictOnTheReplacement() async throws {
+    let assets = try installSharedScene()
+    let library = try XCTUnwrap(root)
+    let verdicts = SceneDrawVerdicts(
+      file: library.appendingPathComponent("verdicts.json"), library: { library }, build: "1.0 (1)")
+    let service = WallpaperCompatibilityService(
+      libraryURL: library, assetsURL: { assets }, verdicts: verdicts,
+      sceneProbe: { [answer = capability(stage: "unsupported")] _ in
+        try Data("replacement scene".utf8).write(to: library.appendingPathComponent("one/scene.json"))
+        return answer
+      })
+    let checks = await service.check(context(kind: .scene))
+    XCTAssertEqual(status(checks, "contentChanged"), .unknown)
+    let saved = await verdicts.verdict(for: "one")
+    XCTAssertNil(saved, "the earlier scene's failure must not be stamped with the replacement's files")
   }
 }
 

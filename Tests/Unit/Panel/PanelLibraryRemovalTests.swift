@@ -82,14 +82,17 @@ final class PanelLibraryRemovalTests: PanelTestCase {
     try await withApplyingPanel { panel, bridge, _ in
       let controller = panel.controller
       var recycled: [URL] = []
-      controller.recycleWallpaperFolder = { recycled.append($0) }
+      controller.recycleWallpaperFolder = {
+        recycled.append($0)
+        try FileManager.default.removeItem(at: $0)
+      }
       panel.dialogs.confirmAnswer = true
       try rememberWallpapers(panel)
       let rescans = panel.store.libraryRefreshRevision
 
       try await controller.delete("a")
       XCTAssertEqual(bridge.ejections.map { "\($0.0)/\($0.1)" }, ["primary/a"], "it stops playing first")
-      XCTAssertEqual(recycled, [panel.library.appendingPathComponent("a")])
+      XCTAssertEqual(recycled, [panel.library.appendingPathComponent("a", isDirectory: true)])
       XCTAssertEqual(panel.store.libraryRefreshRevision, rescans + 1, "one rescan for the deletion")
       XCTAssertEqual(controller.favoriteIDs, ["b"])
       XCTAssertEqual(PanelPreferences.favorites(in: panel.defaults), ["b"])
@@ -99,6 +102,65 @@ final class PanelLibraryRemovalTests: PanelTestCase {
       XCTAssertFalse(panel.store.usage.stats(for: "a").hasUsage)
       XCTAssertTrue(panel.store.usage.stats(for: "b").hasUsage)
       XCTAssertNil(controller.errors.message)
+    }
+  }
+
+  func testLibraryBatchKeepsMetadataForAReinstalledCopyAndForgetsTheAbsentSibling() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      try rememberWallpapers(panel)
+      panel.controller.recycleWallpaperFolder = { try FileManager.default.removeItem(at: $0) }
+      panel.dialogs.confirmAnswer = true
+      let fresh = panel.library.appendingPathComponent("a/project.json")
+      bridge.whileRefreshingLibrary = {
+        do {
+          try FileManager.default.createDirectory(at: fresh.deletingLastPathComponent(), withIntermediateDirectories: false)
+          try Data("replacement".utf8).write(to: fresh)
+          panel.metadata.setRating(5, for: "a")
+          panel.store.usage.recordActivations(["a"])
+        } catch { XCTFail(error.localizedDescription) }
+      }
+      defer { bridge.whileRefreshingLibrary = nil }
+      try await panel.controller.deleteMany(["a", "b"])
+      XCTAssertEqual(try Data(contentsOf: fresh), Data("replacement".utf8))
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a"])
+      XCTAssertEqual(panel.collections.collections.first?.wallpaperIDs, ["a"])
+      XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a"])
+      XCTAssertEqual(panel.metadata.entries["a"]?.rating, 5)
+      XCTAssertTrue(panel.store.usage.stats(for: "a").hasUsage)
+      XCTAssertFalse(panel.store.usage.stats(for: "b").hasUsage)
+    }
+  }
+
+  func testDiscoverPermanentRemovalKeepsTheNumericLocalReplacementDuringRescan() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let id = "7654321"
+      try await panel.controller.setSwitch(.permanentlyDeleteWallpapers, to: true)
+      let folder = panel.library.appendingPathComponent(id)
+      let manifest = folder.appendingPathComponent("project.json")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      try Data(#"{"workshopid":"7654321","type":"video","file":"movie.mp4"}"#.utf8).write(to: manifest)
+      panel.store.librarySnapshot.wallpapers.append(OrganizationFixtures.wallpaper(id))
+      panel.store.workshopOrigins.setVerifiedForTesting([id])
+      panel.dialogs.confirmAnswer = true
+      let local = Data(#"{"type":"video","file":"mine.mp4"}"#.utf8)
+      bridge.whileRefreshingLibrary = {
+        do {
+          try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+          try local.write(to: manifest)
+          panel.metadata.setRating(4, for: id)
+          panel.controller.favoriteIDs.insert(id)
+          try PanelPreferences.saveFavorites(panel.controller.favoriteIDs, in: panel.defaults)
+          panel.store.usage.recordActivations([id])
+        } catch { XCTFail(error.localizedDescription) }
+      }
+      defer { bridge.whileRefreshingLibrary = nil }
+      try await panel.controller.deleteWorkshopItem(id)
+      XCTAssertEqual(try Data(contentsOf: manifest), local)
+      XCTAssertTrue(panel.controller.favoriteIDs.contains(id))
+      XCTAssertTrue(PanelPreferences.favorites(in: panel.defaults).contains(id))
+      XCTAssertEqual(panel.metadata.entries[id]?.rating, 4)
+      XCTAssertTrue(panel.store.usage.stats(for: id).hasUsage)
+      XCTAssertFalse(panel.store.workshopOrigins.contains(id))
     }
   }
 
@@ -117,6 +179,47 @@ final class PanelLibraryRemovalTests: PanelTestCase {
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
       XCTAssertTrue(bridge.ejections.isEmpty)
       XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+    }
+  }
+
+  func testMirrorDeletionPreservesUsageForAProjectReinstalledDuringRescan() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let installation = panel.library.appendingPathComponent("a")
+      let removal = try linkedRemoval(in: panel)
+      panel.controller.recycleWallpaperFolder = { try FileManager.default.removeItem(at: $0) }
+      bridge.whileRefreshingLibrary = {
+        do {
+          try FileManager.default.createDirectory(at: installation, withIntermediateDirectories: false)
+          try Data("new".utf8).write(to: installation.appendingPathComponent("project.json"))
+          panel.store.usage.recordActivations(["a"])
+          panel.metadata.setRating(5, for: "a")
+        } catch { XCTFail(error.localizedDescription) }
+      }
+      defer { bridge.whileRefreshingLibrary = nil }
+      let result = await panel.controller.removeLinkedFolderWallpapers(["a"], removal: removal) { ["a"] }
+      XCTAssertEqual(result.retired, ["a"])
+      XCTAssertTrue(panel.store.usage.stats(for: "a").hasUsage)
+      XCTAssertEqual(panel.metadata.entries["a"]?.rating, 5)
+    }
+  }
+
+  func testPendingMirrorCleanupTreatsACloudPlaceholderAsAReinstallation() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let files = FileManager.default
+      let storage = ClientPaths.sceneStorageURL.appendingPathComponent("a")
+      try files.removeItem(at: panel.library.appendingPathComponent("a"))
+      try files.createDirectory(at: storage, withIntermediateDirectories: true)
+      let placeholder = panel.library.appendingPathComponent(".a.icloud")
+      try Data().write(to: placeholder)
+      try rememberWallpapers(panel)
+      let pending = "WallpaperMachine.linkedFolderRemovalCleanup"
+      panel.defaults.set(["sceneStorage": ["a"], "favorites": ["a"]], forKey: pending)
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertNil(panel.defaults.object(forKey: pending))
+      try files.removeItem(at: placeholder)
+      await panel.controller.retryLinkedFolderCleanup()
+      XCTAssertTrue(files.fileExists(atPath: storage.path))
+      XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
     }
   }
 
@@ -160,6 +263,84 @@ final class PanelLibraryRemovalTests: PanelTestCase {
       XCTAssertEqual(bridge.assignments["primary"], "a")
       XCTAssertEqual(panel.controller.favoriteIDs, ["a", "b"])
       XCTAssertEqual(panel.playlists.playlist(for: "primary").wallpaperIDs, ["a", "b"])
+    }
+  }
+
+  private func selectActiveDuplicate(_ panel: PanelFixture) async throws -> StorageHealthModel {
+    let model = panel.controller.storageHealth
+    await model.scanNow()
+    let group = try XCTUnwrap(model.report?.duplicateGroups.first)
+    XCTAssertEqual(Set(group.items.map(\.id)), ["a", "b", "c"])
+    model.clearDuplicateSelection()
+    XCTAssertTrue(model.toggleDuplicate("a", in: group))
+    panel.dialogs.confirmAnswer = true
+    return model
+  }
+
+  func testStorageHealthRestoresPlaybackWhenReferencesChangeDuringEjection() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let model = try await selectActiveDuplicate(panel)
+      panel.controller.recycleWallpaperFolder = { _ in XCTFail("A changed reference reached Trash") }
+      bridge.whileEjecting = {
+        panel.controller.favoriteIDs.insert("a")
+        panel.metadata.setRating(5, for: "a")
+      }
+      defer { bridge.whileEjecting = nil }
+      do { try await model.trashSelectedDuplicates(); XCTFail("Late changes require a new review") }
+      catch { XCTAssertNotNil(model.errorMessage) }
+      XCTAssertEqual(bridge.ejections.map(\.1), ["a"])
+      XCTAssertEqual(bridge.assignments["primary"], "a")
+      XCTAssertTrue(panel.controller.favoriteIDs.contains("a"))
+      XCTAssertEqual(panel.metadata.entries["a"]?.rating, 5)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: panel.library.appendingPathComponent("a").path))
+    }
+  }
+
+  func testStorageHealthRechecksANestedKeeperAssetAfterEjection() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      for id in ["a", "b", "c"] {
+        let nested = panel.library.appendingPathComponent("\(id)/assets/texture")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("original".utf8).write(to: nested.appendingPathComponent("data.bin"))
+      }
+      let model = try await selectActiveDuplicate(panel)
+      let keeper = try XCTUnwrap(model.report?.duplicateGroups.first?.items.first { $0.id != "a" })
+      let file = panel.library.appendingPathComponent("\(keeper.id)/assets/texture/data.bin")
+      panel.controller.recycleWallpaperFolder = { _ in XCTFail("The surviving copy was changed") }
+      bridge.whileEjecting = {
+        do { try Data("modified".utf8).write(to: file) }
+        catch { XCTFail(error.localizedDescription) }
+      }
+      do { try await model.trashSelectedDuplicates(); XCTFail("A changed survivor cannot authorize removal") }
+      catch { XCTAssertNotNil(model.errorMessage) }
+      XCTAssertEqual(bridge.ejections.map(\.1), ["a"])
+      XCTAssertEqual(bridge.assignments["primary"], "a")
+      XCTAssertEqual(try Data(contentsOf: file), Data("modified".utf8))
+    }
+  }
+
+  func testStorageHealthKeepsNewMetadataIfAnIDReturnsBeforeRefreshCompletes() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let model = try await selectActiveDuplicate(panel)
+      var recycled: [String] = []
+      panel.controller.recycleWallpaperFolder = { folder in
+        try FileManager.default.moveItem(at: folder, to: panel.root.appendingPathComponent("old"))
+        recycled.append(folder.lastPathComponent)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("new".utf8).write(to: folder.appendingPathComponent("index.html"))
+        panel.metadata.setRating(4, for: "a")
+        panel.store.history.recordSwitch(from: nil, to: "a", on: "primary")
+        panel.store.usage.recordActivations(["a"])
+      }
+      defer { panel.controller.recycleWallpaperFolder = { _ in } }
+      do { try await model.trashSelectedDuplicates(); XCTFail("Saved references require a new review") }
+      catch { XCTAssertNotNil(model.errorMessage) }
+      XCTAssertEqual(bridge.ejections.map(\.1), ["a"])
+      XCTAssertEqual(recycled, ["a"])
+      XCTAssertEqual(panel.metadata.entries["a"]?.rating, 4)
+      XCTAssertTrue(panel.store.usage.stats(for: "a").hasUsage)
+      XCTAssertTrue(panel.store.history.entries["primary"]?.recent.contains("a") == true)
+      XCTAssertEqual(try Data(contentsOf: panel.library.appendingPathComponent("a/index.html")), Data("new".utf8))
     }
   }
 
@@ -397,6 +578,7 @@ final class PanelLibraryRemovalTests: PanelTestCase {
       panel.dialogs.confirmAnswer = true
       controller.recycleWallpaperFolder = { url in
         if url.lastPathComponent == "b" { throw Refused() }
+        try FileManager.default.removeItem(at: url)
       }
       try rememberWallpapers(panel)
 

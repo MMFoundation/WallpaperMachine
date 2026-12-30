@@ -67,8 +67,17 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
   private var fps: UInt32
   private var renderScale: Double
   private var language: String
-  private var desiredPaused: Bool
+  private var desiredPaused: Bool {
+    didSet {
+      if oldValue != desiredPaused {
+        mediaGeneration &+= 1
+        audioGeneration &+= 1
+      }
+    }
+  }
   private(set) var isPaused = false
+  /// WebKit can stop accepting scripts before its suspension callback runs.
+  private var suspending = false
   private(set) var isReady = false
   private(set) var isStopped = false
   private var transitioning = false
@@ -98,8 +107,11 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
   private var liveAudioActive = false
   /// Prevents piling up 30 Hz JavaScript evaluations if a slow page falls behind.
   private var audioDeliveryInFlight = false
+  private var audioGeneration: UInt64 = 0
   /// Serializes media deliveries so state changes reach the page in order.
   private var mediaDeliveryChain: Task<Void, Never>?
+  private var mediaGeneration: UInt64 = 0
+  private var clearMediaOnResume = false
   var onAudioSubscriptionChanged: ((Bool) -> Void)?
   var onMediaSubscriptionChanged: ((Bool) -> Void)?
   /// Fired whenever the page finishes loading or resuming into an active (unpaused) state,
@@ -271,14 +283,26 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
   func setMediaIntegrationEnabled(_ enabled: Bool) {
     guard mediaIntegrationEnabled != enabled else { return }
     mediaIntegrationEnabled = enabled
-    if isReady, !isStopped, !isPaused, !desiredPaused {
-      deliverMediaEvents([("status", ["enabled": enabled])])
+    mediaGeneration &+= 1
+    guard isReady, !isStopped else { return }
+    if isPaused || suspending {
+      // WebKit refuses script evaluation on a suspended page. Remember the
+      // revocation even if integration is enabled again while asleep.
+      if !enabled { clearMediaOnResume = true }
+      return
     }
+    sendMediaStatus(enabled)
+  }
+
+  private func sendMediaStatus(_ enabled: Bool) {
+    webView.callAsyncJavaScript(WebWallpaperProtocol.hostCall(.deliverMedia, "'status'", "status"),
+      arguments: ["status": ["enabled": enabled]], in: nil, in: .page, completionHandler: nil)
   }
 
   func setAudioResponseEnabled(_ enabled: Bool) {
     guard audioResponseEnabled != enabled else { return }
     audioResponseEnabled = enabled
+    audioGeneration &+= 1
     if !enabled {
       setLiveAudioActive(false)
     }
@@ -346,11 +370,19 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
 
   func deliverMediaEvents(_ events: [(slot: String, payload: [String: Any])]) {
     guard isReady, !isStopped, !isPaused, !desiredPaused, !events.isEmpty else { return }
-    let encoded: [[String: Any]] = events.map { ["slot": $0.slot, "payload": $0.payload] }
+    let ticket = mediaGeneration
+    let encoded: [[String: Any]] = events.compactMap { event in
+      if event.slot == "status" {
+        guard (event.payload["enabled"] as? Bool) == mediaIntegrationEnabled else { return nil }
+      } else if !mediaIntegrationEnabled { return nil }
+      return ["slot": event.slot, "payload": event.payload]
+    }
+    guard !encoded.isEmpty else { return }
     let previous = mediaDeliveryChain
     mediaDeliveryChain = Task { @MainActor [weak self] in
       await previous?.value
-      guard let self, self.isReady, !self.isStopped, !self.isPaused, !self.desiredPaused else { return }
+      guard let self, self.mediaGeneration == ticket, self.isReady, !self.isStopped,
+        !self.isPaused, !self.desiredPaused else { return }
       _ = try? await self.webView.callAsyncJavaScript("""
         for (const item of events)
           \(WebWallpaperProtocol.hostCall(.deliverMedia, "item.slot", "item.payload"));
@@ -363,10 +395,11 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
       !audioDeliveryInFlight, bins.count == LockScreenAudioSpectrumChannel.webBinCount
     else { return }
     audioDeliveryInFlight = true
+    let ticket = audioGeneration
     Task { @MainActor [weak self] in
       guard let self else { return }
       defer { self.audioDeliveryInFlight = false }
-      guard !self.isStopped, !self.isPaused, !self.desiredPaused else { return }
+      guard self.audioGeneration == ticket, !self.isStopped, !self.isPaused, !self.desiredPaused else { return }
       _ = try? await self.webView.callAsyncJavaScript(
         WebWallpaperProtocol.deliverAudioScript,
         arguments: ["bins": bins], in: nil, contentWorld: .page)
@@ -412,6 +445,10 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
           try await self.changePageSuspension(false, within: self.suspensionWait)
           guard !self.isStopped else { return }
           self.isPaused = false
+          if self.clearMediaOnResume {
+            self.clearMediaOnResume = false
+            self.sendMediaStatus(false)
+          }
           _ = try await self.bounded(self.pageWait) {
             await self.webView.setAllMediaPlaybackSuspended(false)
           }
@@ -445,9 +482,11 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
           // A page too busy to be captured keeps the frame it was last held with.
           if let image = try? await self.capture(), !self.isStopped { try? self.onFrame?(image) }
           guard !self.isStopped else { return }
+          self.suspending = true
           try await self.changePageSuspension(true, within: self.suspensionWait)
           guard !self.isStopped else { return }
           self.isPaused = true
+          self.suspending = false
         }
         self.transitioning = false
         self.updateSilence()
@@ -494,12 +533,12 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
       if !missing.isEmpty { result[entry.key] = missing }
     }
     _ = try await webView.callAsyncJavaScript("""
+      \(WebWallpaperProtocol.hostCall(.deliverMedia, "'status'", "mediaStatus"));
       \(WebWallpaperProtocol.hostCall(.applyGeneralProperties, "general"));
       \(WebWallpaperProtocol.hostCall(.setFrameLimit, "limit"));
       \(WebWallpaperProtocol.hostCall(.setRenderScale, "renderScale"));
       \(WebWallpaperProtocol.hostCall(.applyUserProperties, "properties"));
       \(WebWallpaperProtocol.hostCall(.setPaused, "paused"));
-      \(WebWallpaperProtocol.hostCall(.deliverMedia, "'status'", "mediaStatus"));
       for (const [property, files] of Object.entries(removed))
         \(WebWallpaperProtocol.hostCall(.userDirectoryFilesRemoved, "property", "files"));
       for (const [property, files] of Object.entries(directories))
@@ -686,6 +725,7 @@ final class ScreenSaverWebSurface: NSObject, WKNavigationDelegate, WKUIDelegate 
     case .audioUnsubscribed:
       guard isAudioSubscribed else { return }
       isAudioSubscribed = false
+      audioGeneration &+= 1
       liveAudioActive = false
       updateSilence()
       onAudioSubscriptionChanged?(false)

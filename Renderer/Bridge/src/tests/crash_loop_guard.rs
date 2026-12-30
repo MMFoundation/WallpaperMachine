@@ -538,6 +538,38 @@ async fn a_hold_on_a_wallpaper_no_display_shows_is_not_reported() {
         "a banner about a wallpaper no display wants would be noise"
     );
     assert_eq!(
+        bridge.app_snapshot().await.unwrap().all_held_wallpaper_ids,
+        vec![FOREST.to_string()],
+        "Random must still exclude a wallpaper even when the notice is hidden"
+    );
+    let calls = engine.reconcile_call_count();
+    assert!(
+        bridge
+            .assign_saved_wallpaper(
+                "primary".into(),
+                Some(7),
+                Some("300".into()),
+                Some(FOREST.into()),
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        calls,
+        engine.reconcile_call_count(),
+        "do not replace a working surface with a held assignment"
+    );
+    assert!(
+        bridge
+            .all_snapshots()
+            .await
+            .unwrap()
+            .monitor_information
+            .rows
+            .iter()
+            .any(|row| row.display_id == "primary" && row.wallpaper_id == "300")
+    );
+    assert_eq!(
         setup.journal_file()["strikes"][FOREST]["count"],
         2,
         "the hold itself is not forgotten"

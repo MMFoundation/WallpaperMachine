@@ -51,13 +51,6 @@ final class VideoTrimTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    private func openWebM(_ data: Data) throws -> WebMFile {
-        switch WebMOpening.open(data: data) {
-        case .success(let file): return file
-        case .failure(let failure): throw failure
-        }
-    }
-
     // MARK: - VideoTrimRange validation & clamping
 
     func testTrimRangeValidationRejectsInvalidInputs() {
@@ -194,10 +187,10 @@ final class VideoTrimTests: XCTestCase {
 
     // MARK: - WebMFeeder A-B Loop & Keyframe Rewind
 
-    func testWebMFeederStartsAtKeyframeBeforeStartMarksPrerollAndLoopsSeamlessly() throws {
+    func testWebMFeederStartsAtKeyframeBeforeStartMarksPrerollAndLoopsSeamlessly() async throws {
         // WebMFixture.vp9 is 1.0s (30 frames @ 30fps) with keyframes at 0.0s and 0.5s.
         // Trimmed window [0.2, 0.8) has length 0.6s: pass 0 plays in [0.2, 0.8), pass 1 in [0.8, 1.4).
-        let clip = try openWebM(WebMFixture.vp9)
+        let clip = try await WebMFixture.open()
         let feeder = WebMFeeder(file: clip, audio: nil, loopRange: 0.2...0.8)
         let sink = TrimRecordingSink(room: 64)
         XCTAssertTrue(feeder.feedVideo(into: sink))
@@ -228,9 +221,9 @@ final class VideoTrimTests: XCTestCase {
         XCTAssertLessThan(pass1.max() ?? 99, 1.4 + 0.002)
     }
 
-    func testWebMFeederStartingOnKeyframeRequiresNoPrerollAndLoopsExactWindow() throws {
+    func testWebMFeederStartingOnKeyframeRequiresNoPrerollAndLoopsExactWindow() async throws {
         // Keyframe 15 is at 0.5s: pass 0 plays in [0.5, 1.0), pass 1 in [1.0, 1.5).
-        let clip = try openWebM(WebMFixture.vp9)
+        let clip = try await WebMFixture.open()
         let feeder = WebMFeeder(file: clip, audio: nil, loopRange: 0.5...1.0)
         let sink = TrimRecordingSink(room: 40)
         XCTAssertTrue(feeder.feedVideo(into: sink))
@@ -246,8 +239,8 @@ final class VideoTrimTests: XCTestCase {
         XCTAssertEqual(pass1.min() ?? -1, 1.0, accuracy: 0.04)
     }
 
-    func testWebMFeederEndOfPassAndLiveLoopRangeUpdate() throws {
-        let clip = try openWebM(WebMFixture.vp9)
+    func testWebMFeederEndOfPassAndLiveLoopRangeUpdate() async throws {
+        let clip = try await WebMFixture.open()
         let end0 = try XCTUnwrap(WebMFeeder.endOfPass(
             containing: CMTime(seconds: 0.25, preferredTimescale: 1000),
             in: clip, loopRange: 0.2...0.8))
@@ -267,8 +260,13 @@ final class VideoTrimTests: XCTestCase {
         XCTAssertEqual(sink.visibleTimes.min() ?? -1, 0.2, accuracy: 0.04)
     }
 
-    func testWebMFeederAudioRespectsLoopWindowAndSubMinimumFallback() throws {
-        let clip = try openWebM(Self.vp9Opus1200ms)
+    func testWebMFeederAudioRespectsLoopWindowAndSubMinimumFallback() async throws {
+        let clip = try await WebMFixture.open(Self.vp9Opus1200ms)
+        try await WebMFixture.read { try Self.checkAudioLoop(in: clip) }
+    }
+
+    private nonisolated static func checkAudioLoop(in clip: WebMFile) throws {
+        XCTAssertFalse(Thread.isMainThread, "The player feeds decoded audio on a worker queue")
         let clipDuration = clip.duration.seconds
         XCTAssertGreaterThan(clipDuration, 1.0)
 
@@ -321,7 +319,7 @@ final class VideoTrimTests: XCTestCase {
     }
 
     func testWebMPlayerSetLoopRangeRepositionsPreStartAndHoldsClockDuringLiveUpdate() async throws {
-        let clip = try openWebM(WebMFixture.vp9)
+        let clip = try await WebMFixture.open()
 
         // 1. Pre-start `setLoopRange` repositions both the clock and feeder to `window.start`.
         let preStartQueue = DispatchQueue(label: "test.webm.prestart")
@@ -365,8 +363,8 @@ final class VideoTrimTests: XCTestCase {
         XCTAssertEqual(live.synchronizerRateForTest, 1.0, accuracy: 0.001)
     }
 
-    func testWebMFeederClampsBFrameDTSMonotonicallyAcrossPrerollAndWraps() throws {
-        let clip = try openWebM(Self.h264BFrames1s)
+    func testWebMFeederClampsBFrameDTSMonotonicallyAcrossPrerollAndWraps() async throws {
+        let clip = try await WebMFixture.open(Self.h264BFrames1s)
         let feeder = WebMFeeder(file: clip, audio: nil, loopRange: 0.2...0.8)
         let sink = TrimRecordingSink(room: 80)
         XCTAssertTrue(feeder.feedVideo(into: sink))
@@ -399,9 +397,9 @@ final class VideoTrimTests: XCTestCase {
         }
     }
 
-    func testWebMFeederEmptyTrimWindowFallsBackToFullClipInsteadOfBlackScreen() throws {
+    func testWebMFeederEmptyTrimWindowFallsBackToFullClipInsteadOfBlackScreen() async throws {
         // 1 fps, 3-second clip (frames at 0.0s, 1.0s, 2.0s): [0.2, 0.8) contains zero visible frames.
-        let clip = try openWebM(Self.vp9OneFps3s)
+        let clip = try await WebMFixture.open(Self.vp9OneFps3s)
         let window = WebMFeeder.effectiveWindow(in: clip, loopRange: 0.2...0.8)
         XCTAssertTrue(window.isTrimmed)
 

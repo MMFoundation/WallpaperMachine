@@ -15,11 +15,32 @@ struct LibraryFilter: Codable, Equatable, Sendable {
   var excludedTags: [String] = []
   /// The collection the grid is narrowed to, if any.
   var collectionID: String?
+  /// Personal tags deliberately live outside the catalog. A user's “Favorite” must never
+  /// select the Favorites scope. Optional so older carousel preferences still decode.
+  var personalTags: [String]?
+  var minimumRating: Int?
+
+  var personalCount: Int { (personalTags?.count ?? 0) + (minimumRating == nil ? 0 : 1) }
+
+  func requiresPersonalTag(_ tag: String) -> Bool {
+    personalTags?.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } == true
+  }
+
+  mutating func setPersonalTag(_ tag: String, _ required: Bool) {
+    guard let tag = try? WallpaperMetadata.validatedTag(tag) else { return }
+    var tags = personalTags ?? []
+    if required {
+      if !requiresPersonalTag(tag) { tags.append(tag) }
+    } else {
+      tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+    personalTags = tags.isEmpty ? nil : tags
+  }
 
   /// How many filters are in effect: every required tag, every box unticked, and the collection.
   /// It reads zero right after Clear, and the Filters sidebar's header shows it.
   var activeCount: Int {
-    requiredTags.count + excludedTags.count + (collectionID == nil ? 0 : 1)
+    requiredTags.count + excludedTags.count + (collectionID == nil ? 0 : 1) + personalCount
   }
 
   /// How many filters narrow the view on show, leaving out the view's own scope: the collection
@@ -30,7 +51,7 @@ struct LibraryFilter: Codable, Equatable, Sendable {
       collectionID == nil
       ? requiredTags.filter { $0 != LibraryFilterCatalog.favoriteTag }.count
       : requiredTags.count
-    return narrowingRequired + excludedTags.count
+    return narrowingRequired + excludedTags.count + personalCount
   }
 
   /// Tags and collection only; the search text is the search field's.
@@ -43,7 +64,12 @@ struct LibraryFilter: Codable, Equatable, Sendable {
   }
 
   mutating func setChip(_ tag: String, _ selection: TagChip.Selection) {
+    let tag = LibraryFilterCatalog.canonicalTag(tag)
+    guard !tag.isEmpty else { return }
     let lowered = tag.lowercased()
+    if chipSelection(tag) == selection,
+      !(requiredTags.contains { $0.lowercased() == lowered } && excludedTags.contains { $0.lowercased() == lowered })
+    { return }
     requiredTags.removeAll { $0.lowercased() == lowered }
     excludedTags.removeAll { $0.lowercased() == lowered }
     switch selection {
@@ -55,11 +81,7 @@ struct LibraryFilter: Codable, Equatable, Sendable {
 
   /// The same filter with every tag and the collection cleared, keeping the text.
   func clearingFilters() -> LibraryFilter {
-    var copy = self
-    copy.requiredTags = []
-    copy.excludedTags = []
-    copy.collectionID = nil
-    return copy
+    LibraryFilter(text: text)
   }
 
   /// The facts a wallpaper can be filtered on, lower-cased: its type as Steam's type tag, the tags
@@ -125,11 +147,12 @@ struct LibraryFilter: Codable, Equatable, Sendable {
   /// and in the author and description the manifest names; they are not trimmed, so a lone space
   /// narrows to the wallpapers with a space in them. A link or an installed id is the wallpaper's
   /// own id, never words, so a description that links another item does not count.
-  private func matches(_ row: LibraryRow, _ query: Query) -> Bool {
+  private func matches(_ row: LibraryRow, _ query: Query, personalWords: [String: String]) -> Bool {
     switch query {
     case .item(let id): row.id == id
     case .words(let words, let collections):
       collections.contains(row.id) || LibrarySearchText.contains(row.searchText, words)
+        || (personalWords[row.id].map { LibrarySearchText.contains($0, words) } ?? false)
     }
   }
 
@@ -142,14 +165,23 @@ struct LibraryFilter: Codable, Equatable, Sendable {
   ///     that no longer exists is the caller's to drop before asking.
   ///   - named: `membersOfCollectionsNamed(in:)`'s answer, which the text matches too.
   func apply(
-    to rows: [LibraryRow], favorites: Set<String>, members: Set<String>?, named: Set<String> = []
+    to rows: [LibraryRow], favorites: Set<String>, members: Set<String>?, named: Set<String> = [],
+    metadata: [String: WallpaperMetadata] = [:], personalWords: [String: String] = [:]
   ) -> [LibraryRow] {
     let needsTags = !requiredTags.isEmpty || !excludedTags.isEmpty
+    let needsPersonal = personalCount > 0
     let query = textQuery(in: rows, named: named)
-    guard needsTags || query != nil || members != nil else { return rows }
+    guard needsTags || needsPersonal || query != nil || members != nil else { return rows }
     return rows.filter { row in
       if let members, !members.contains(row.id) { return false }
-      if let query, !matches(row, query) { return false }
+      if let query, !matches(row, query, personalWords: personalWords) { return false }
+      if needsPersonal {
+        guard let entry = metadata[row.id] else { return false }
+        if let minimumRating, (entry.rating ?? 0) < minimumRating { return false }
+        if let personalTags, !personalTags.allSatisfy({ tag in
+          entry.customTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }) { return false }
+      }
       guard needsTags else { return true }
       return accepts(tags: Self.tags(of: row, isFavorite: favorites.contains(row.id)))
     }

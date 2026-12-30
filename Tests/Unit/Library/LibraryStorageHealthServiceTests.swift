@@ -237,6 +237,56 @@ final class LibraryStorageHealthServiceTests: XCTestCase {
         XCTAssertEqual(reportNew.duplicateGroups.first?.recommendedKeepID, "w-new")
     }
 
+    func testTrashApprovalRejectsAnEditedKeeperEvenAtTheSameSizeAndRecentUseAfterScan() async throws {
+        let a = try makeVideoWallpaper(id: "a", title: "A", fileName: "clip.mp4", content: Data("original".utf8))
+        let b = try makeVideoWallpaper(id: "b", title: "B", fileName: "clip.mp4", content: Data("original".utf8))
+        var input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePostersURL,
+            now: referenceDate, wallpapers: [a, b])
+        let report = try await service.scan(input: input)
+        let approval = try await service.approveTrash(["b"], as: .duplicate, report: report, input: input)
+        XCTAssertTrue(approval.allowsMove(libraryURL.appendingPathComponent("b")))
+        let keeper = libraryURL.appendingPathComponent("a")
+        try Data("modified".utf8).write(to: keeper.appendingPathComponent("clip.mp4"))
+        do {
+            _ = try await service.approveTrash(["b"], as: .duplicate, report: report, input: input)
+            XCTFail("The remaining media no longer matches the reviewed digest")
+        } catch { XCTAssertTrue(error is LibraryStorageHealthService.StaleReport) }
+        input.lastUsedDates["b"] = referenceDate
+        do {
+            _ = try await service.approveTrash(["b"], as: .unused, report: report, input: input)
+            XCTFail("A recently played item cannot be removed as unused")
+        } catch { XCTAssertTrue(error is LibraryStorageHealthService.StaleReport) }
+        try FileManager.default.removeItem(at: keeper)
+        XCTAssertFalse(approval.allowsMove(libraryURL.appendingPathComponent("b")))
+    }
+
+    func testLateTrashCheckRejectsNestedEditsOnEitherSideOfAnApprovedMove() async throws {
+        let bytes = Data("original".utf8)
+        let files = ["scene.pkg": Data("scene".utf8), "assets/textures/sky.bin": bytes]
+        let keep = try makeSceneWallpaper(id: "keep", title: "One", files: files)
+        let extra = try makeSceneWallpaper(id: "extra", title: "Two", files: files)
+        let input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePostersURL,
+            now: referenceDate, wallpapers: [keep, extra])
+        let target = libraryURL.appendingPathComponent("extra")
+        for id in ["keep", "extra"] {
+            let folder = libraryURL.appendingPathComponent(id)
+            let asset = folder.appendingPathComponent("assets/textures/sky.bin")
+            let report = try await service.scan(input: input)
+            let approval = try await service.approveTrash(["extra"], as: .duplicate, report: report, input: input)
+            XCTAssertTrue(approval.allowsMove(target))
+            let original = try XCTUnwrap(StorageHealthVersion.Node.read(folder))
+            try Data("modified".utf8).write(to: asset)
+            XCTAssertEqual(StorageHealthVersion.Node.read(folder), original)
+            XCTAssertFalse(approval.allowsMove(target), id)
+            try FileManager.default.removeItem(at: asset)
+            XCTAssertEqual(StorageHealthVersion.Node.read(folder), original)
+            XCTAssertFalse(approval.allowsMove(target), id)
+            try bytes.write(to: asset)
+        }
+    }
+
     // MARK: - Category 2: Large, not-recently-used & full reference protection
 
     func testUnusedCandidatesExcludeAllProtectionSetsAndHonorSizeAndRecencyFilters() async throws {
@@ -362,11 +412,11 @@ final class LibraryStorageHealthServiceTests: XCTestCase {
                 .init(id: "pr2", name: "Orphan Preset", wallpaperID: "gone-preset"),
             ])
 
-        let report = try await service.scan(
-            input: .init(
-                libraryURL: libraryURL, sceneStorageURL: sceneStorageURL,
-                spacePosterCacheURL: spacePostersURL, now: referenceDate,
-                wallpapers: [installed], references: refs))
+        let input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL,
+            spacePosterCacheURL: spacePostersURL, now: referenceDate,
+            wallpapers: [installed], references: refs)
+        let report = try await service.scan(input: input)
 
         XCTAssertFalse(report.brokenReferences.contains { $0.wallpaperID == "installed-1" })
         let bySource = Dictionary(grouping: report.brokenReferences, by: \.source)
@@ -425,11 +475,11 @@ final class LibraryStorageHealthServiceTests: XCTestCase {
                     spaceWallpaperIDs: ["space-1": "installed-scene"])
             ])
 
-        let report = try await service.scan(
-            input: .init(
-                libraryURL: libraryURL, sceneStorageURL: sceneStorageURL,
-                spacePosterCacheURL: spacePostersURL, now: referenceDate,
-                wallpapers: [installed], references: refs))
+        let input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL,
+            spacePosterCacheURL: spacePostersURL, now: referenceDate,
+            wallpapers: [installed], references: refs)
+        let report = try await service.scan(input: input)
 
         XCTAssertEqual(report.orphanedStorage.count, 2)
         XCTAssertEqual(Set(report.orphanedStorage.map(\.name)), ["deleted-scene", orphanPosterName])
@@ -448,8 +498,7 @@ final class LibraryStorageHealthServiceTests: XCTestCase {
 
         let cleanup = try await service.cleanOrphanedStorage(
             report.orphanedStorage + [forgedTraversal, forgedSymlink, forgedPosterSymlink],
-            sceneStorageURL: sceneStorageURL,
-            spacePosterCacheURL: spacePostersURL)
+            in: report, input: input)
 
         XCTAssertEqual(cleanup.removedIDs.count, 2)
         XCTAssertEqual(cleanup.reclaimedBytes, 1024 + 3072)
@@ -460,6 +509,71 @@ final class LibraryStorageHealthServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: liveStorage.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: activePosterURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: victimFile.path))
+    }
+
+    func testOrphanCleanupSkipsNewReferencesAndChangedFilesButStillCleansVerifiedSiblings() async throws {
+        for name in ["changed", "referenced", "safe", "unreadable-project"] {
+            try writeFile(Data("saved".utf8), at: "\(name)/global.json", in: sceneStorageURL)
+        }
+        // The app may have skipped a project with a bad manifest. Its data is still owned.
+        try writeFile(Data("{".utf8), at: "unreadable-project/project.json", in: libraryURL)
+        try writeFile(Data("keep".utf8), at: "personal.jpg", in: spacePostersURL)
+        let poster = LibraryStorageHealthService.spacePosterFileName(display: "main", wallpaperID: "unknown")
+        try writeFile(Data("poster".utf8), at: poster, in: spacePostersURL)
+        var input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePostersURL,
+            now: referenceDate, wallpapers: [])
+        let report = try await service.scan(input: input)
+        XCTAssertEqual(Set(report.orphanedStorage.map(\.name)), ["safe", "referenced", "changed", poster])
+        let newData = Data("new state".utf8)
+        try writeFile(newData, at: "changed/global.json", in: sceneStorageURL)
+        input.references.favoriteIDs = ["referenced"]
+        input.references.activeSpacePosterKeys.insert(.init(display: "main", wallpaperID: "unknown"))
+        let result = try await service.cleanOrphanedStorage(report.orphanedStorage, in: report, input: input)
+        XCTAssertEqual(result.removedIDs, ["sceneStorage|safe"])
+        XCTAssertEqual(Set(result.failures.map(\.name)), ["referenced", "changed", poster])
+        XCTAssertEqual(try Data(contentsOf: sceneStorageURL.appendingPathComponent("changed/global.json")), newData)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sceneStorageURL.appendingPathComponent("referenced").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: spacePostersURL.appendingPathComponent(poster).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: spacePostersURL.appendingPathComponent("personal.jpg").path))
+    }
+
+    func testOrphanCleanupRejectsAnUnavailableOrReplacedLibraryEvenWithAnEmptySnapshot() async throws {
+        try writeFile(Data("keep".utf8), at: "project/global.json", in: sceneStorageURL)
+        let input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePostersURL,
+            now: referenceDate, wallpapers: [])
+        let report = try await service.scan(input: input)
+        XCTAssertEqual(report.orphanedStorage.map(\.name), ["project"])
+        try FileManager.default.moveItem(at: libraryURL, to: root.appendingPathComponent("detached"))
+        let unavailable = try await service.cleanOrphanedStorage(report.orphanedStorage, in: report, input: input)
+        XCTAssertTrue(unavailable.removedIDs.isEmpty)
+        XCTAssertEqual(unavailable.failures.count, 1)
+        try FileManager.default.createDirectory(at: libraryURL, withIntermediateDirectories: true)
+        let replaced = try await service.cleanOrphanedStorage(report.orphanedStorage, in: report, input: input)
+        XCTAssertTrue(replaced.removedIDs.isEmpty)
+        XCTAssertEqual(replaced.failures.count, 1)
+        let fresh = try await service.scan(input: input)
+        let lostReference = try await service.cleanOrphanedStorage(fresh.orphanedStorage, in: fresh, input: input) { false }
+        XCTAssertTrue(lostReference.removedIDs.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sceneStorageURL.appendingPathComponent("project").path))
+    }
+
+    func testOrphanChangedWhileAwaitingLiveReferencesIsPreserved() async throws {
+        let asset = sceneStorageURL.appendingPathComponent("project/state/local.json")
+        try writeFile(Data("before".utf8), at: "project/state/local.json", in: sceneStorageURL)
+        let input = LibraryStorageHealthService.Input(
+            libraryURL: libraryURL, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePostersURL,
+            now: referenceDate, wallpapers: [])
+        let report = try await service.scan(input: input)
+        let result = try await service.cleanOrphanedStorage(report.orphanedStorage, in: report, input: input) {
+            do { try Data("edited".utf8).write(to: asset) }
+            catch { XCTFail(error.localizedDescription) }
+            return true
+        }
+        XCTAssertTrue(result.removedIDs.isEmpty)
+        XCTAssertEqual(result.failures.map(\.name), ["project"])
+        XCTAssertEqual(try Data(contentsOf: asset), Data("edited".utf8))
     }
 
     func testCrossFeatureProtectionsBatteryAppRulesStackedSpacesAndPerDisplayLockScreen() async throws {

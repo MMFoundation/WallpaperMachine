@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the panel would otherwise lose when its window closes: Installed's search, sort, tag
-/// filters and collection, and how far each library page was scrolled.
+/// What the panel would otherwise lose when its window closes: Library's presentation,
+/// search, sort, personal and project filters, collection and each grid's scroll offset.
 ///
 /// The open window keeps it current, `ControlPanelNavigation` holds the last copy that
 /// `normalized()` accepted (memory only, so a fresh launch starts clean), and the next window
@@ -16,6 +16,9 @@ struct PanelViewState: Codable, Equatable {
     var tags: [String] = []
     var excludedTags: [String] = []
     var collectionID: String?
+    var personalTags: [String]?
+    var minimumRating: Int?
+    var viewMode: LibraryViewMode?
   }
 
   var installed = Installed()
@@ -47,6 +50,8 @@ struct PanelViewState: Codable, Equatable {
   func normalized() -> PanelViewState? {
     guard installed.text.count <= Self.maxTextLength, Self.sorts.contains(installed.sort),
       Self.isTagList(installed.tags), Self.isTagList(installed.excludedTags),
+      Self.isTagList(installed.personalTags ?? []),
+      installed.minimumRating.map(WallpaperMetadata.ratingRange.contains) ?? true,
       Self.isCollectionID(installed.collectionID)
     else { return nil }
     var kept: [String: Double] = [:]

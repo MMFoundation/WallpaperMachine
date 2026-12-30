@@ -535,11 +535,57 @@ final class ScreenSaverWebSurfaceTests: XCTestCase {
       return (current["capture"] as? [String])?.contains("sound") == true
     }
 
+    surface.deliverAudio(bins)
+    surface.setAudioResponseEnabled(false)
+    surface.setAudioResponseEnabled(true)
+    surface.deliverMediaEvents([("properties", ["title": "queued"])])
     surface.setMediaIntegrationEnabled(false)
+    surface.deliverMediaEvents([("status", ["enabled": true]), ("properties", ["title": "private"])])
     try await poll {
       let current = try await self.state(surface)
       return (current["media"] as? [String: Any])?["enabled"] as? Bool == false
     }
+    let retained = try await state(surface)
+    XCTAssertEqual((retained["capture"] as? [String])?.filter { $0 == "sound" }.count, 1,
+      "a queued spectrum cannot cross a revocation and re-enable")
+    XCTAssertEqual((retained["mediaProps"] as? [String: Any])?["title"] as? String, "PLAY DICE!")
+    let replay = try await surface.webView.callAsyncJavaScript("""
+      let replayed = false;
+      wallpaperRegisterMediaPropertiesListener(() => { replayed = true; });
+      return replayed;
+      """, arguments: [:], in: nil, contentWorld: .page)
+    XCTAssertEqual(replay as? Bool, false)
+  }
+
+  func testRevocationWhileSuspendedClearsMediaBeforeTheFirstResumeCallback() async throws {
+    let surface = try make()
+    surface.setMediaIntegrationEnabled(true)
+    try await start(surface)
+    surface.deliverMediaEvents([("properties", ["title": "Before"])])
+    try await poll {
+      let current = try await self.state(surface)
+      return (current["mediaProps"] as? [String: Any])?["title"] as? String == "Before"
+    }
+    _ = try await surface.webView.callAsyncJavaScript("""
+      wallpaperPropertyListener.setPaused = paused => {
+        state.paused = paused;
+        if (paused) state.held = true;
+        else if (state.held) {
+          state.resumed = true;
+          wallpaperRegisterMediaPropertiesListener(event => state.replayed = event.title);
+        }
+      };
+      """, arguments: [:], in: nil, contentWorld: .page)
+    surface.setPaused(true)
+    try await poll { surface.isPaused }
+    surface.setMediaIntegrationEnabled(false)
+    surface.setMediaIntegrationEnabled(true)
+    surface.setPaused(false)
+    try await poll { !surface.isPaused }
+    try await poll { try await self.state(surface)["resumed"] as? Bool == true }
+    let current = try await state(surface)
+    XCTAssertNil(current["replayed"])
+    XCTAssertEqual((current["media"] as? [String: Bool])?["enabled"], true)
   }
 
   func testGeneralPropertiesDeliverLanguageAndRenderScaleUpdatesLive() async throws {

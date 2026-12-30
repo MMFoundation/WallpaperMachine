@@ -49,6 +49,8 @@ enum StatusPanelModel {
         /// The user paused playback.
         case paused
         case held(Hold)
+        /// State reported for an individual display, including static and failed surfaces.
+        case display(DisplayPlayback)
         case playing
     }
 
@@ -90,17 +92,19 @@ enum StatusPanelModel {
         case playlist(PlaylistPlaybackAction, display: String)
         case toggleFavorite(wallpaper: String)
         /// The wallpaper's own saved volume, from 0 to 1, as the inspector's slider sets it.
-        case setVolume(wallpaper: String, volume: Double)
+        case setVolume(wallpaper: String, display: WallpaperDisplayTarget, volume: Double)
         /// The wallpaper's own saved mute, as the inspector's Mute this wallpaper sets it.
-        case setMuted(wallpaper: String, muted: Bool)
+        case setMuted(wallpaper: String, display: WallpaperDisplayTarget, muted: Bool)
         /// How `wallpaper` is scaled on `display`, saved at once as the inspector's Scaling mode is.
-        case setScalingMode(wallpaper: String, display: String, mode: BridgeScalingMode)
+        case setScalingMode(wallpaper: String, display: WallpaperDisplayTarget, mode: BridgeScalingMode)
         /// `wallpaper`'s scale factor on `display`, greater than zero, applied at once as the Scale
         /// percentage slider of Settings › Displays applies it.
-        case setScalingFactor(wallpaper: String, display: String, factor: Double)
+        case setScalingFactor(wallpaper: String, display: WallpaperDisplayTarget, factor: Double)
         /// Opens the control panel on Installed with `display` as its target and `wallpaper`
         /// selected in the inspector.
         case openWallpaperInInspector(wallpaper: String, display: String)
+        case recoverPlayback(DisplayPlayback)
+        case retryAutomation(DisplayPlayback, key: String)
         case openSettings
         case openUpdates
         case quit
@@ -148,6 +152,8 @@ enum StatusPanelModel {
         var hold: Hold? = nil
         /// Displays with a wallpaper switch waiting or running.
         var switching: Set<String> = []
+        var playbackByDisplay: [String: DisplayPlayback] = [:]
+        var changeByDisplay: [String: WallpaperChangeStatus] = [:]
         /// Each display's active playlist badge, when rotating or following Day and night.
         var playlists: [String: PlaylistBadge] = [:]
         var savedPlaylists: [PlaylistPlan] = []
@@ -178,6 +184,10 @@ enum StatusPanelModel {
         /// What the display shows, when it is installed.
         var wallpaper: Wallpaper?
         var state = State.unavailable
+        var change: WallpaperChangeStatus?
+        var playback: DisplayPlayback?
+        /// Stays with the control even if a later refresh moves the primary role.
+        var playbackTarget: WallpaperDisplayTarget?
         /// Active playlist rotation or Day and night schedule on this display, nil when off.
         var playlist: PlaylistBadge? = nil
         var savedPlaylists: [PlaylistPlan] = []
@@ -255,8 +265,15 @@ enum StatusPanelModel {
         guard let display else { return panel }
         panel.displayID = display.id
         panel.displayTitle = display.title
+        // A switch hides the outgoing surface's recovery controls but keeps
+        // the physical screen for an explicit choice made during that switch.
+        let physical = display.physicalID ?? input.playbackByDisplay[display.id]?.physicalDisplayID
+            ?? ResolvedDisplayTitles.liveDisplayID(display.id, title: display.title)
+        panel.playbackTarget = .init(id: display.id, physicalID: physical)
         panel.wallpaper = display.wallpaperID.flatMap { installed[$0] }
         panel.state = state(of: display, in: input)
+        panel.change = input.changeByDisplay[display.id]
+        panel.playback = panel.state == .switching ? nil : input.playbackByDisplay[display.id]
         panel.playlist = input.playlists[display.id]
         panel.savedPlaylists = input.savedPlaylists
         panel.isFavorite = panel.wallpaper.map { input.favorites.contains($0.id) } ?? false
@@ -325,6 +342,14 @@ enum StatusPanelModel {
     /// pause; the user's own Pause is named before a rule that also holds.
     static func state(of display: StatusMenuModel.Display, in input: Input) -> State {
         if input.switching.contains(display.id) { return .switching }
+        if let local = input.playbackByDisplay[display.id] {
+            switch local.phase {
+            case .playing: return .playing
+            case .empty: return .empty
+            case .switching: return .switching
+            default: return .display(local)
+            }
+        }
         guard display.wallpaperID != nil else { return .empty }
         if input.menu.paused { return .paused }
         if let hold = input.hold { return .held(hold) }

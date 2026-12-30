@@ -315,6 +315,56 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertTrue(controller.playlistState(for: "primary").showsResume)
   }
 
+  func testResumingATemporarilyReappliedPlanUpdatesTheInterruptedPauseWithoutPinningItsWallpaper() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let plan = try await panel.controller.createPlaylist(with: ["a", "b"])
+    try panel.playlists.applyPlan(plan, to: "primary")
+    let current = panel.playlists.playlist(for: "primary")
+    try panel.automations.rememberFocus(.init(
+      key: "focus", before: .init(playlist: current, wallpaperID: "b", wasUserPaused: true),
+      expectedPlaylist: current), on: "primary")
+    panel.automations.manualChoice = { _ in XCTFail("Pause and Resume do not pin the wallpaper") }
+    panel.playlists.resumeHandler = { panel.playlists.setHold(nil, on: $0) }
+    defer { panel.playlists.resumeHandler = nil }
+    try await panel.controller.pausePlaylist()
+    XCTAssertTrue(panel.automations.focusRestore["primary"]?.expectedUserPause == true)
+    let gate = QueueGate()
+    let switching = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+    try await panel.waitUntil { panel.store.commands.isBusy }
+    let resume = Task { try await panel.controller.resumePlaylist() }
+    try await panel.waitUntil { panel.store.commands.waiting.count == 1 }
+    XCTAssertEqual(panel.playlists.holds["primary"], .userPaused)
+    gate.open()
+    _ = await switching.value
+    try await resume.value
+    let restored = try XCTUnwrap(panel.automations.focusRestore["primary"])
+    XCTAssertNil(restored.before.wasUserPaused)
+    XCTAssertNil(restored.expectedUserPause)
+    XCTAssertFalse(restored.preserveWallpaper)
+    XCTAssertNil(panel.playlists.holds["primary"])
+  }
+
+  func testPauseQueuedForAFormerPrimaryDisplayDoesNotAffectItsReplacement() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    panel.store.settingsSnapshot.displays[0].title = "Main (7 - Primary)"
+    panel.playlists.update("primary") { $0.mode = .rotate }
+    let gate = QueueGate()
+    let running = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+    try await panel.waitUntil { panel.store.commands.isBusy }
+    let pause = Task { try await panel.controller.pausePlaylist(display: "primary") }
+    try await panel.waitUntil { panel.store.commands.waiting.count == 1 }
+    panel.store.settingsSnapshot.displays[0].title = "Main (9 - Primary)"
+    gate.open()
+    _ = await running.value
+    do {
+      try await pause.value
+      XCTFail("the physical display changed while pause was queued")
+    } catch { XCTAssertTrue(error is WallpaperDisplayLayoutError) }
+    XCTAssertNil(panel.playlists.holds["primary"])
+  }
+
   func testReorderingUsesExactMembershipAndAnEligibleDisplay() async throws {
     let panel = try makePanel()
     defer { Task { await panel.shutdown() } }
@@ -439,6 +489,62 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     XCTAssertEqual(panel.playlists.playlist(for: "primary").mode, .rotate)
     XCTAssertEqual(panel.playlists.playlist(for: "primary").interval, 60)
     XCTAssertEqual(manual, ["primary", "primary"], "each edit is a manual choice")
+  }
+
+  func testOverlappingSmartEditsKeepEachOthersFieldsAndRefuseAChangedSource() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let plan = try await controller.createPlaylist()
+    try await controller.editPlaylist(plan, by: .source(.smart))
+    try await controller.applyPlaylistPlan(plan, display: "primary")
+    let gate = QueueGate()
+    let running = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+    try await panel.waitUntil { panel.store.commands.isBusy }
+    let first = Task { try await controller.editPlaylist(.smartFilter(.favoritesOnly(true)), display: "primary") }
+    let second = Task { try await controller.editPlaylist(plan, by: .smartFilter(.toggleType(.video))) }
+    let third = Task {
+      try await controller.editPlaylist(plan, by: .smartFilter(.tag("Night", excluded: false, add: true)))
+    }
+    try await panel.waitUntil { panel.store.commands.waiting.count == 3 }
+    gate.open()
+    _ = await running.value
+    try await first.value
+    try await second.value
+    try await third.value
+    let query = SmartPlaylistQuery(requiredTags: ["Night"], types: [.video], favoritesOnly: true)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").smartQuery, query)
+    XCTAssertEqual(panel.playlists.plan(id: plan)?.playlist.smartQuery, query)
+    try await controller.editPlaylist(plan, by: .source(.all))
+    do {
+      try await controller.editPlaylist(plan, by: .smartFilter(.minimumRating(4)))
+      XCTFail("An old filter control must not switch the new source back to Smart.")
+    } catch is InvalidControlValue {}
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").source, .all)
+  }
+
+  func testAnEditForADeletedPlaylistNeverFallsThroughToTheReplacement() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let controller = panel.controller
+    let original = try await controller.createPlaylist(with: ["a"])
+    let replacement = try await controller.createPlaylist(with: ["b"])
+    try await controller.applyPlaylistPlan(original, display: "primary")
+    let gate = QueueGate()
+    let running = Task { @MainActor in await panel.store.commands.run { await gate.wait() } }
+    try await panel.waitUntil { panel.store.commands.isBusy }
+    let edit = Task { try await controller.editPlaylist(.interval(.preset(60)), display: "primary") }
+    try await panel.waitUntil { panel.store.commands.waiting.count == 1 }
+    try await controller.deletePlaylistPlan(original)
+    try panel.playlists.applyPlan(replacement, to: "primary")
+    gate.open()
+    _ = await running.value
+    do {
+      try await edit.value
+      XCTFail("The original saved playlist was deleted.")
+    } catch LibraryOrganizationError.missingPlan {}
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").planID, replacement)
+    XCTAssertEqual(panel.playlists.playlist(for: "primary").interval, 30)
   }
 
   func testAnEditQueuedBehindASwitchChangesThePlaylistItWasMadeFor() async throws {
@@ -769,7 +875,7 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     let query = SmartPlaylistQuery(requiredTags: ["Night"], minimumRating: 4)
     try await controller.editPlaylist(.smartQuery(query), display: "primary")
     XCTAssertEqual(panel.playlists.playlist(for: "primary").source, .smart)
-    XCTAssertEqual(controller.playlistState(for: "primary").smartCandidateCount, 1)
+    try await panel.waitUntil { controller.playlistState(for: "primary").smartCandidateCount == 1 }
     XCTAssertTrue(controller.canPlay(.smart))
 
     // Excluding "a" drops smart candidate count to 0 and hides it from Random Wallpaper.
@@ -791,6 +897,85 @@ final class PanelPlaylistActionsTests: PanelTestCase {
     // Deleting a wallpaper forgets its user metadata.
     try await controller.forgetLibraryMetadata(["a"])
     XCTAssertTrue(panel.metadata.metadata(for: "a").isEmpty)
+  }
+
+  func testSmartMembersMatchLocalSchedulerInputsOnlyAndWaitForManifestMeasurements() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    let entries = ["703", "704", "image-cloud", "missing", "broken", "excluded"].map {
+      OrganizationFixtures.wallpaper($0)
+    }
+    panel.store.librarySnapshot.wallpapers = entries + [OrganizationFixtures.wallpaper("app", supported: false)]
+    for id in ["703", "704", "image-cloud", "broken", "excluded"] {
+      let folder = panel.library.appendingPathComponent(id)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let contents = id == "broken" ? "not JSON" : #"{"tags":["Local"],"type":"scene"}"#
+      try Data(contents.utf8).write(to: folder.appendingPathComponent("project.json"))
+    }
+    panel.store.workshopOrigins.setVerifiedForTesting(["703"])
+    panel.workshop.updates.rememberDetails(
+      WorkshopItem(id: "703", title: "Public", creator: "Creator", summary: "", previewURL: nil,
+                   tags: ["Steam only"], size: 0, subscriptions: 0))
+    let controller = panel.controller
+    for entry in entries {
+      try await controller.setWallpaperRating(entry.id == "704" ? 2 : 5, for: entry.id)
+      try await controller.addWallpaperTag("Personal", to: entry.id)
+    }
+    try await controller.setWallpaperExcludedFromRotation(true, for: "excluded")
+    panel.playlists.recordFailure("703", on: "primary", message: "Unavailable", retryAfter: .distantFuture)
+    var list = DisplayPlaylist()
+    list.mode = .rotate
+    list.source = .smart
+    list.smartQuery = .init(requiredTags: ["Steam only"])
+    list.skipRecentDays = 7
+    controller.libraryMetrics.invalidate()
+    XCTAssertNil(controller.smartPlaylistMemberIDs(for: list))
+    XCTAssertEqual(PlaylistState.membershipNote(nil), L("Checking local wallpaper tags…"))
+    try await panel.waitUntil { controller.smartCandidateCount(for: list) != nil }
+    XCTAssertTrue(controller.libraryRow(id: "703")?.tags.contains("Steam only") == true)
+    XCTAssertEqual(controller.smartPlaylistMemberIDs(for: list), [])
+
+    let cache = SmartPlaylistManifestCache(libraryURL: panel.library)
+    let ids = entries.map(\.id)
+    await cache.refresh(ids: ids)
+    let cases: [(SmartPlaylistQuery, [String])] = [
+      (.init(requiredTags: ["Steam only"]), []),
+      (.init(requiredTags: ["Local", "Personal"], minimumRating: 4), ["703", "image-cloud"]),
+      (.init(requiredTags: ["Personal"], excludedTags: ["Local"]), ["missing", "broken"]),
+      (.init(requiredTags: ["Local"], types: [.still]), ["image-cloud"]),
+      (.init(requiredTags: ["Personal"], minimumRating: 5), ["703", "image-cloud", "missing", "broken"]),
+    ]
+    for (query, expected) in cases {
+      list.smartQuery = query
+      let facts = Dictionary(uniqueKeysWithValues: entries.map { entry in
+        (entry.id, SmartWallpaperFacts.local(
+          id: entry.id, kind: entry.kind, query: query, manifestTags: cache.cachedTags(for: entry.id), energy: nil))
+      })
+      let scheduled = PlaylistPlanner.candidates(
+        for: list, library: ids, favorites: [], collectionIDs: [], metadata: panel.metadata.entries, facts: facts)
+      XCTAssertEqual(scheduled, expected)
+      XCTAssertEqual(controller.smartPlaylistMemberIDs(for: list), scheduled)
+    }
+    panel.store.appSnapshot.allHeldWallpaperIds = ["703"]
+    XCTAssertEqual(controller.smartPlaylistMemberIDs(for: list), ["image-cloud", "missing", "broken"])
+  }
+
+  func testSharedPlaylistNoticeReflectsOnlyOtherDisplaysThatStillPlayThePlan() async throws {
+    let panel = try makePanel()
+    defer { Task { await panel.shutdown() } }
+    panel.store.settingsSnapshot.displays.append(OrganizationFixtures.display("other"))
+    let controller = panel.controller
+    let id = try await controller.createPlaylist(with: ["a", "b"])
+    try await controller.renamePlaylistPlan(id, to: "Evening")
+    try await controller.applyPlaylistPlan(id, display: "primary")
+    XCTAssertNil(controller.sharedPlaylistNotice(for: "primary"))
+    try await controller.applyPlaylistPlan(id, display: "other")
+    try await controller.pausePlaylist(display: "other")
+    XCTAssertTrue(controller.sharedPlaylistNotice(for: "primary")?.contains("Evening") == true)
+    XCTAssertEqual(controller.sharedPlaylistNotice(for: "other"), controller.sharedPlaylistNotice(for: "primary"))
+    try await controller.editPlaylist(.mode(.off), display: "other")
+    XCTAssertNil(controller.sharedPlaylistNotice(for: "primary"))
+    XCTAssertNil(controller.sharedPlaylistNotice(for: "other"))
   }
 
 }

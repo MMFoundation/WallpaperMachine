@@ -136,11 +136,12 @@ private struct WorkshopGrid: View {
   /// What the preview coordinator needs of each tile: its still, and whether it may animate.
   private func previewTiles() -> [WorkshopPreviewCoordinator.Tile] {
     items.map { item in
-      WorkshopPreviewCoordinator.Tile(
+      let installed = !item.isCollection && controller.hasWorkshopInstallation(item.id)
+      return WorkshopPreviewCoordinator.Tile(
         id: item.id,
-        still: controller.mediaLibraryContains(item.id)
+        still: installed
           ? (controller.workshopInstalledStill(for: item.id) ?? item.thumbnail) : item.thumbnail,
-        animates: item.thumbnail != nil && !controller.mediaLibraryContains(item.id))
+        animates: item.thumbnail != nil && !installed)
     }
   }
 

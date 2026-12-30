@@ -19,10 +19,12 @@ Worker (`/api/telemetry`), which lives in the website's own repository.
 
 Every field is a number, a flag or one of a fixed set of words. There is no free text:
 no title, path, display name, account, error message or exception name, so nothing has
-to be redacted afterwards. The only identifier of a wallpaper is its Steam Workshop id,
-which is public. Any id that is not all digits (an import, a pixiv save, a picture, a
-folder in the library) is sent as `null` with `source: "local"`, and
-`TelemetryWallpaper.workshopID` is the one place that rule lives.
+to be redacted afterwards. A wallpaper identifier can appear only for a
+[verified Steam Workshop item](control-panel.md#downloads-and-import). A numeric
+folder name alone is private. Activations, frame samples and energy readings for
+unverified items use `null` with `source: "local"`. Crash-guard counts for those
+items are omitted. The preview and upload recheck queued rows from earlier versions
+against the current library, including after a local project takes over a numeric ID.
 
 | Part | Contents | Where it comes from |
 |---|---|---|

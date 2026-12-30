@@ -12,6 +12,9 @@ extension InspectorOptions {
     var pathErrors: [String: String] = [:]
     /// Text typed into a property and not committed, by property id.
     var textDrafts: [String: String] = [:]
+    /// Unsent values still count when their display row temporarily disappears.
+    var scalingDrafts: Set<String> = []
+    var hasStagedDisplay = false
     /// Values just chosen that the bridge has not taken yet, by property id.
     var pendingValues: [String: BridgePropertyValue] = [:]
     /// Wallpaper Engine option values just chosen that the bridge has not taken yet.
@@ -36,8 +39,8 @@ extension InspectorOptions {
   {
     let id = value.wallpaperId
     return InspectorOptions(
-      wallpaperID: id, kind: value.kind, isSupported: value.supported, isDirty: value.dirty,
-      hasUnsentChanges: !inputs.textDrafts.isEmpty || !inputs.pendingValues.isEmpty
+      wallpaperID: id, kind: value.kind, isSupported: value.supported, isDirty: value.dirty || inputs.hasStagedDisplay,
+      hasUnsentChanges: !inputs.textDrafts.isEmpty || !inputs.scalingDrafts.isEmpty || !inputs.pendingValues.isEmpty
         || !inputs.pendingEngineValues.isEmpty,
       isLocked: inputs.isLocked, volume: Double(value.volume), isMuted: value.muted,
       audioResponseEnabled: value.audioResponseEnabled,
@@ -70,7 +73,7 @@ extension InspectorOptions {
       position: Position(x: row.framing.panX, y: row.framing.panY),
       isDrawnByNativePlayer: physicalID.map { inputs.nativePlayerDisplays.contains($0) } ?? false,
       frameRateLimit: inputs.frameRateCeiling?.limiting(saved: Int(row.targetFps)),
-      hasStagedChanges: row.staged)
+      hasStagedChanges: row.staged || inputs.scalingDrafts.contains(row.displayId))
   }
 
   @MainActor

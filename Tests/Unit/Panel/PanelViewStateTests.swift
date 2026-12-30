@@ -35,6 +35,21 @@ final class PanelViewStateTests: XCTestCase {
       state(collectionID: String(repeating: "c", count: PanelViewState.maxCollectionIDLength + 1)).normalized())
   }
 
+  func testLibraryViewFieldsAreOptionalAndBounded() throws {
+    let old = Data(#"{"installed":{"text":"","sort":"title","descending":false,"tags":[],"excludedTags":[]},"scroll":{}}"#.utf8)
+    var value = try JSONDecoder().decode(PanelViewState.self, from: old)
+    XCTAssertNil(value.installed.viewMode)
+    value.installed.viewMode = .preview
+    value.installed.minimumRating = 5
+    value.installed.personalTags = ["Favorite", "Work"]
+    XCTAssertEqual(value.normalized(), value)
+    value.installed.minimumRating = 6
+    XCTAssertNil(value.normalized())
+    value.installed.minimumRating = nil
+    value.installed.personalTags = Array(repeating: "Work", count: 33)
+    XCTAssertNil(value.normalized())
+  }
+
   func testAnEmptyStateIsTheDefaultAndIsAccepted() {
     XCTAssertEqual(PanelViewState().normalized(), PanelViewState())
   }

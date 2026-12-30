@@ -13,13 +13,14 @@ struct DownloadRequestRow: Identifiable, Equatable {
   let stage: WorkshopDownloadStage
   /// Restored after a relaunch, waiting for an explicit continue.
   let isPaused: Bool
+  let resumeMode: WorkshopResumeMode?
   let appliesOnArrival: Bool
   var isQueued: Bool { !isPaused && stage == .ready }
 
   init(
     id: String, wallpaperID: String? = nil, title: String, image: PanelImageSource? = nil,
     account: String = "", rememberSession: Bool = true, stage: WorkshopDownloadStage,
-    isPaused: Bool = false, appliesOnArrival: Bool = false
+    isPaused: Bool = false, appliesOnArrival: Bool = false, resumeMode: WorkshopResumeMode? = nil
   ) {
     self.id = id
     self.wallpaperID = wallpaperID
@@ -29,17 +30,19 @@ struct DownloadRequestRow: Identifiable, Equatable {
     self.rememberSession = rememberSession
     self.stage = stage
     self.isPaused = isPaused
+    self.resumeMode = resumeMode
     self.appliesOnArrival = appliesOnArrival
   }
 
   @MainActor
-  init(_ request: WorkshopDownloadRequest, stage: WorkshopDownloadStage, appliesOnArrival: Bool) {
+  init(_ request: WorkshopDownloadRequest, stage: WorkshopDownloadStage, appliesOnArrival: Bool,
+       resumeMode: WorkshopResumeMode? = nil) {
     self.init(
       id: request.id, wallpaperID: request.item?.id,
       title: request.item?.title ?? WorkshopDownloadStage.itemlessTitle,
       image: request.item?.thumbnail, account: request.account,
       rememberSession: request.rememberSession, stage: stage, isPaused: request.isPaused,
-      appliesOnArrival: appliesOnArrival)
+      appliesOnArrival: appliesOnArrival, resumeMode: resumeMode)
   }
 }
 

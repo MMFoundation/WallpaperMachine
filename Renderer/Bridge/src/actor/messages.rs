@@ -110,6 +110,14 @@ pub struct SelectWallpaper {
     pub id: String,
 }
 
+/// A playlist or rule changes only the desktop, never the editor.
+pub struct AssignSavedWallpaper {
+    pub display_id: String,
+    pub physical_display_id: Option<u32>,
+    pub expected_wallpaper_id: Option<String>,
+    pub wallpaper_id: Option<String>,
+}
+
 pub struct RefreshLibrary;
 
 pub struct RefreshDisplays;
@@ -219,6 +227,13 @@ pub struct SetScalingMode {
 pub struct SetScalingFactor {
     pub wallpaper_id: String,
     pub display_id: String,
+    pub factor: f64,
+}
+
+pub struct SaveDisplayScalingFactor {
+    pub wallpaper_id: String,
+    pub display_id: String,
+    pub physical_display_id: Option<u32>,
     pub factor: f64,
 }
 

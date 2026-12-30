@@ -94,6 +94,85 @@ final class WallpaperCompatibilityCacheTests: XCTestCase {
         XCTAssertNil(afterReplace, "replacing the video file must invalidate the cached verdict")
     }
 
+    func testAnImplicitSceneEntryIsNotCachedAsAnUnavailableInstallation() async throws {
+        let dir = library.appendingPathComponent("default-scene", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(#"{"type":"scene"}"#.utf8).write(to: dir.appendingPathComponent("project.json"))
+        try Data([1]).write(to: dir.appendingPathComponent("scene.pkg"))
+        let summary = await makeCache().precheck(wallpaperID: "default-scene", kind: .scene, supported: true)
+        XCTAssertEqual(summary?.status, .unknown, "internal package contents need the renderer")
+    }
+
+    func testInterruptedAndTransientChecksDoNotPreventARepeatProbe() async throws {
+        try installVideo(id: "clip")
+        let cache = makeCache(probeResult: .refused(.preparationFailed("drive busy")))
+        let failed = await cache.precheck(wallpaperID: "clip", kind: .video, supported: true)
+        XCTAssertNil(failed)
+        let changed = await cache.record(wallpaperID: "clip", kind: .video, checks: [
+            .init(id: "contentChanged", status: .unknown, title: "", detail: "replaced")
+        ])
+        XCTAssertNil(changed)
+        let retried = await makeCache().precheck(wallpaperID: "clip", kind: .video, supported: true)
+        XCTAssertEqual(retried?.status, .ok)
+    }
+
+    func testReplacementBetweenBackgroundProbeAndPersistenceIsNotCertified() async throws {
+        try installVideo(id: "clip")
+        let library = self.library
+        let assets = self.assets
+        let original = library.appendingPathComponent("clip/clip.mp4")
+        let staged = root.appendingPathComponent("replacement.mp4")
+        let replacement = Data("a different version".utf8)
+        let service = WallpaperCompatibilityService(libraryURL: library, assetsURL: { assets }, probe: { _ in
+            // Stage outside the project. The service's own final scan still sees the old file.
+            do { try replacement.write(to: staged) } catch { XCTFail(error.localizedDescription) }
+            return .probed(.init(isPlayable: true, hasVideoTrack: true))
+        })
+        let cache = WallpaperCompatibilityCache(file: cacheFile, library: {
+            // The next library lookup happens when the cache goes to save the result.
+            if FileManager.default.fileExists(atPath: staged.path) {
+                do { _ = try FileManager.default.replaceItemAt(original, withItemAt: staged) }
+                catch { XCTFail(error.localizedDescription) }
+            }
+            return library
+        }, assetsURL: { assets }, appVersion: { "1.0 (1)" }, service: service)
+        let result = await cache.precheck(wallpaperID: "clip", kind: .video, supported: true)
+        XCTAssertEqual(try Data(contentsOf: original), replacement)
+        XCTAssertNil(result)
+        let persisted = await makeCache().cachedSummary(for: "clip", kind: .video)
+        XCTAssertNil(persisted)
+    }
+
+    @MainActor
+    func testLateManualCheckCannotOverwriteTheReplacementVerdict() async throws {
+        try installVideo(id: "clip")
+        let assets = self.assets
+        let service = WallpaperCompatibilityService(libraryURL: library, assetsURL: { assets }, probe: { _ in
+            .probed(.init(isPlayable: true, hasVideoTrack: true))
+        })
+        let inspector = WallpaperCompatibilityStore(service: service)
+        let store = WallpaperCompatibilityCacheStore(cache: makeCache(
+            probeResult: .refused(.unsupportedFormat("replacement codec"))))
+        let context = WallpaperCompatibilityContext(
+            wallpaperID: "clip", displayID: "7", kind: .video, supported: true, targetFPS: 60,
+            targetAvailable: true, libraryRevision: 1, assetsConfiguration: "")
+        let result = await inspector.check(context, retry: true, cache: store.cache)
+        let checked = try XCTUnwrap(result)
+        let stamp = try XCTUnwrap(checked.stamp)
+        XCTAssertEqual(WallpaperCompatibilitySummary.summarize(checked.checks).status, .ok)
+
+        try Data("new clip".utf8).write(to: library.appendingPathComponent("clip/clip.mp4"), options: .atomic)
+        let entry = BridgeWallpaperEntry(id: "clip", title: "Clip", kind: .video, supported: true,
+            active: false, selected: true, previewPath: nil)
+        store.schedulePrecheck(wallpaperIDs: ["clip"], entries: [entry], libraryRevision: 2)
+        await store.drainForTests()
+        await store.recordManualCheck(wallpaperID: "clip", kind: .video, checks: checked.checks,
+            libraryRevision: 1, expectedStamp: stamp).value
+        XCTAssertEqual(store.summaries["clip"]?.status, .warning)
+        let persisted = await makeCache().cachedSummary(for: "clip", kind: .video)
+        XCTAssertEqual(persisted?.status, .warning)
+    }
+
     func testInvalidatesSceneVerdictWhenSharedAssetsOrProjectChange() async throws {
         try installScene(id: "scene-1", sceneBody: #"{"v":1}"#)
         let cache = makeCache()

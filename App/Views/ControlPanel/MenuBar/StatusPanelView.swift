@@ -75,25 +75,25 @@ struct StatusPanelView: View {
           .font(.system(size: 12))
           .foregroundStyle(theme.surface.onGlass.color)
           .fixedSize(horizontal: false, vertical: true)
-      } else {
+      } else if let display = panel.playbackTarget {
         StatusPanelNowPlaying()
-        StatusPanelTransport()
+        StatusPanelTransport(display: display)
         let showsSound = panel.wallpaper != nil || panel.wallpapersMuted || panel.canTogglePlayback
         let scaled = panel.offersScaling ? panel.wallpaper.map(\.id) : nil
         if showsSound || scaled != nil {
           // The wallpaper's own settings on this display, as one group.
           VStack(alignment: .leading, spacing: 8) {
             if showsSound { StatusPanelSound() }
-            if let scaled, let display = panel.displayID {
+            if let scaled {
               // A new identity for each wallpaper and display, so a choice still on its way for one
               // never shows on another.
-              StatusPanelScaling(wallpaperID: scaled, displayID: display)
-                .id("\(scaled)\u{1F}\(display)")
+              StatusPanelScaling(wallpaperID: scaled, display: display)
+                .id(scaled).id(display)
             }
           }
         }
-        StatusPanelSwitcher()
-        if !panel.recent.isEmpty { StatusPanelRecent() }
+        StatusPanelSwitcher(display: display)
+        if !panel.recent.isEmpty { StatusPanelRecent(display: display) }
         if controller.hasEnergy { StatusPanelEnergy() }
       }
       if let update = panel.update {
@@ -305,7 +305,7 @@ private struct StatusPanelNowPlaying: View {
             .accessibilityHint(Text("Open in Control Panel"))
             .accessibilityIdentifier("status-panel-title")
           } else {
-            Text("Nothing on this display")
+            Text(verbatim: panel.emptyTitle)
               .font(.system(size: 14, weight: .semibold))
               .foregroundStyle(theme.surface.text.color)
               .lineLimit(2)
@@ -316,19 +316,25 @@ private struct StatusPanelNowPlaying: View {
             .foregroundStyle(theme.surface.onGlass.color)
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
-          if let display = panel.displayID, panel.playlist != nil || !panel.savedPlaylists.isEmpty {
+            .help(panel.statusExplanation)
+            .accessibilityValue(Text(verbatim: panel.statusExplanation))
+          if let playback = panel.playback {
+            StatusPanelRecovery(playback: playback, change: panel.change)
+          }
+          if let display = panel.playbackTarget, panel.playlist != nil || !panel.savedPlaylists.isEmpty {
             StatusPanelPlaylistBadge(display: display, badge: panel.playlist, plans: panel.savedPlaylists)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        if panel.wallpaper != nil {
+        if let wallpaper = panel.wallpaper {
+          let key = controller.key("favorite", id: wallpaper.id)
           NowPlayingControl(
             systemImage: panel.isFavorite ? "heart.fill" : "heart",
             label: panel.isFavorite ? L("Remove from favorites") : L("Add to favorites"),
-            isEnabled: !controller.isBusy(controller.key("favorite")),
+            isEnabled: !controller.isBusy(key),
             tint: panel.isFavorite ? theme.surface.heart.color : nil, identifier: "status-panel-favorite"
           ) {
-            controller.launch(controller.key("favorite")) { try await controller.toggleFavorite() }
+            controller.launch(key) { try await controller.toggleFavorite(wallpaper.id) }
           }
           .frame(width: 32)
           .accessibilityAddTraits(panel.isFavorite ? .isSelected : [])
@@ -340,7 +346,7 @@ private struct StatusPanelNowPlaying: View {
 
 /// The display's playlist menu, available on an empty display as soon as a plan is saved.
 struct StatusPanelPlaylistBadge: View {
-  let display: String
+  let display: WallpaperDisplayTarget
   let badge: StatusPanelModel.PlaylistBadge?
   let plans: [PlaylistPlan]
 
@@ -404,6 +410,7 @@ struct StatusPanelPlaylistBadge: View {
 
 /// Previous, play or pause, next and a random wallpaper: the menu's commands for the display.
 private struct StatusPanelTransport: View {
+  let display: WallpaperDisplayTarget
   @Environment(StatusPanelController.self) private var controller
 
   var body: some View {
@@ -413,7 +420,7 @@ private struct StatusPanelTransport: View {
         systemImage: "backward.fill", label: L("Previous wallpaper"),
         isEnabled: panel.canPrevious && !busy("previous"), identifier: "status-panel-previous"
       ) {
-        controller.launch(controller.key("previous")) { try await controller.previous() }
+        controller.launch(controller.key("previous")) { try await controller.previous(on: display) }
       }
       NowPlayingControl(
         systemImage: panel.isPaused || !panel.canTogglePlayback ? "play.fill" : "pause.fill",
@@ -429,13 +436,13 @@ private struct StatusPanelTransport: View {
         systemImage: "forward.fill", label: L("Next wallpaper"),
         isEnabled: panel.canNext && !busy("next"), identifier: "status-panel-next"
       ) {
-        controller.launch(controller.key("next")) { try await controller.next() }
+        controller.launch(controller.key("next")) { try await controller.next(on: display) }
       }
       NowPlayingControl(
         systemImage: "dice", label: L("Random wallpaper"),
         isEnabled: panel.canRandom && !busy("random"), identifier: "status-panel-random"
       ) {
-        controller.launch(controller.key("random")) { try await controller.randomWallpaper() }
+        controller.launch(controller.key("random")) { try await controller.randomWallpaper(on: display) }
       }
     }
   }
@@ -455,7 +462,7 @@ private struct StatusPanelSound: View {
     let ownMute = volume?.muted ?? false
     let silent = panel.wallpapersMuted || ownMute
     VStack(alignment: .leading, spacing: 8) {
-      if let wallpaper = panel.wallpaper {
+      if let wallpaper = panel.wallpaper, let display = panel.playbackTarget {
         HStack(alignment: .bottom, spacing: 8) {
           NowPlayingControl(
             systemImage: silent ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -464,7 +471,7 @@ private struct StatusPanelSound: View {
             identifier: "status-panel-mute"
           ) {
             controller.launch(controller.key("mute"), policy: .latestWins) {
-              try await controller.setMuted(!ownMute)
+              try await controller.setMuted(!ownMute, for: wallpaper.id, on: display)
             }
           }
           .frame(width: 32)
@@ -472,12 +479,12 @@ private struct StatusPanelSound: View {
             DraggableSlider(
               value: volume.volume * 100, range: 0...100, step: 1,
               format: { InspectorWording.percent($0 / 100) }, accessibilityLabel: L("Volume"),
-              onRelease: { setVolume($0 / 100, for: wallpaper.id) },
-              onStep: { setVolume($0 / 100, for: wallpaper.id) }
+              onRelease: { setVolume($0 / 100, for: wallpaper.id, on: display) },
+              onStep: { setVolume($0 / 100, for: wallpaper.id, on: display) }
             ) { output in
               volumeHeader(output: output)
             }
-            .id(volume.wallpaperID)
+            .id(volume.wallpaperID).id(display)
             .disabled(silent)
           } else {
             // Keep the Volume label and row height steady while the first read is still on its way,
@@ -544,9 +551,11 @@ private struct StatusPanelSound: View {
 
   private func busy(_ action: String) -> Bool { controller.isBusy(controller.key(action)) }
 
-  private func setVolume(_ fraction: Double, for wallpaperID: String) -> Task<Void, Never> {
+  private func setVolume(
+    _ fraction: Double, for wallpaperID: String, on display: WallpaperDisplayTarget
+  ) -> Task<Void, Never> {
     controller.launch(PanelActionCoordinator.key("statusPanel.volume", id: wallpaperID), policy: .latestWins) {
-      try await controller.setVolume(fraction, for: wallpaperID)
+      try await controller.setVolume(fraction, for: wallpaperID, on: display)
     }
   }
 }
@@ -562,7 +571,7 @@ private struct StatusPanelSound: View {
 /// Until the wallpaper's options have been read, the row keeps its place without a value.
 private struct StatusPanelScaling: View {
   let wallpaperID: String
-  let displayID: String
+  let display: WallpaperDisplayTarget
 
   @Environment(StatusPanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
@@ -650,12 +659,12 @@ private struct StatusPanelScaling: View {
   private func choose(_ chosen: BridgeScalingMode) {
     guard let saved = controller.scaling?.mode, chosen != mode.shown(saved: saved) else { return }
     mode.ask(chosen)
-    let (wallpaperID, displayID) = (wallpaperID, displayID)
+    let (wallpaperID, display) = (wallpaperID, display)
     let task = controller.launch(
-      PanelActionCoordinator.key("statusPanel.scalingMode", id: wallpaperID, displayID: displayID),
+      PanelActionCoordinator.key("statusPanel.scalingMode", id: wallpaperID, displayID: display.id),
       policy: .latestWins
     ) {
-      try await controller.setScalingMode(chosen, for: wallpaperID, on: displayID)
+      try await controller.setScalingMode(chosen, for: wallpaperID, on: display)
     }
     // Saved or refused: the menu shows the saved mode again once nothing newer waits.
     Task { @MainActor in
@@ -670,12 +679,12 @@ private struct StatusPanelScaling: View {
       let chosen = ScaleSlider.factor(for: percent, current: factor.shown(saved: saved))
     else { return nil }
     factor.ask(chosen)
-    let (wallpaperID, displayID) = (wallpaperID, displayID)
+    let (wallpaperID, display) = (wallpaperID, display)
     let task = controller.launch(
-      PanelActionCoordinator.key("statusPanel.scalingFactor", id: wallpaperID, displayID: displayID),
+      PanelActionCoordinator.key("statusPanel.scalingFactor", id: wallpaperID, displayID: display.id),
       policy: .latestWins
     ) {
-      try await controller.setScalingFactor(chosen, for: wallpaperID, on: displayID)
+      try await controller.setScalingFactor(chosen, for: wallpaperID, on: display)
     }
     Task { @MainActor in
       await task.value
@@ -688,6 +697,7 @@ private struct StatusPanelScaling: View {
 /// Eight wallpapers to change to in one click, from the favorites or the whole library, and a
 /// button that draws eight others.
 private struct StatusPanelSwitcher: View {
+  let display: WallpaperDisplayTarget
   @Environment(StatusPanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
 
@@ -723,7 +733,7 @@ private struct StatusPanelSwitcher: View {
         }
         LazyVGrid(columns: columns, spacing: 6) {
           ForEach(panel.strip) { wallpaper in
-            StatusPanelThumbnail(wallpaper: wallpaper, isShown: wallpaper.id == panel.wallpaper?.id)
+            StatusPanelThumbnail(display: display, wallpaper: wallpaper, isShown: wallpaper.id == panel.wallpaper?.id)
           }
         }
       }
@@ -734,6 +744,7 @@ private struct StatusPanelSwitcher: View {
 /// One wallpaper of the quick switcher: its cover, lit on hover and ringed while the display shows
 /// it. A click applies it to the display.
 private struct StatusPanelThumbnail: View {
+  let display: WallpaperDisplayTarget
   let wallpaper: StatusPanelModel.Wallpaper
   let isShown: Bool
 
@@ -745,7 +756,7 @@ private struct StatusPanelThumbnail: View {
     let key = controller.key("apply", id: wallpaper.id)
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
     Button {
-      controller.launch(key) { try await controller.apply(wallpaper.id) }
+      controller.launch(key) { try await controller.apply(wallpaper.id, on: display) }
     } label: {
       ZStack {
         theme.surface.mediaWell.color
@@ -772,19 +783,21 @@ private struct StatusPanelThumbnail: View {
 
 /// Wallpapers used on the display before, newest first; a click applies one again.
 private struct StatusPanelRecent: View {
+  let display: WallpaperDisplayTarget
   @Environment(StatusPanelController.self) private var controller
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       StatusPanelCaption(text: Text("Recently used"))
       ForEach(controller.panel.recent) { wallpaper in
-        StatusPanelRecentRow(wallpaper: wallpaper)
+        StatusPanelRecentRow(display: display, wallpaper: wallpaper)
       }
     }
   }
 }
 
 private struct StatusPanelRecentRow: View {
+  let display: WallpaperDisplayTarget
   let wallpaper: StatusPanelModel.Wallpaper
 
   @Environment(StatusPanelController.self) private var controller
@@ -794,7 +807,7 @@ private struct StatusPanelRecentRow: View {
   var body: some View {
     let key = controller.key("apply", id: wallpaper.id)
     Button {
-      controller.launch(key) { try await controller.apply(wallpaper.id) }
+      controller.launch(key) { try await controller.apply(wallpaper.id, on: display) }
     } label: {
       HStack(spacing: 8) {
         NowPlayingCover(source: controller.cover(for: wallpaper), width: 34, height: 22, cornerRadius: 4) {
@@ -944,7 +957,65 @@ private struct StatusPanelFooter: View {
   }
 }
 
+/// Show problems inline. The tooltip and accessibility value retain long
+/// messages, while the action stays next to the problem it can resolve.
+private struct StatusPanelRecovery: View {
+  let playback: DisplayPlayback
+  let change: WallpaperChangeStatus?
+  @Environment(StatusPanelController.self) private var controller
+  @Environment(\.panelTheme) private var theme
+
+  var body: some View {
+    let recovery = controller.key("recoverPlayback")
+    let retry = controller.key("retryAutomation")
+    if let detail = playback.detail, !detail.isEmpty {
+      message(detail)
+    }
+    if let title = playback.recoveryTitle {
+      Button {
+        controller.launch(recovery) { try await controller.recoverPlayback(playback) }
+      } label: { Text(verbatim: title) }
+      .buttonStyle(.panelCardLink)
+      .disabled(controller.isBusy(recovery))
+      .accessibilityIdentifier("status-panel-recover")
+    }
+    if let failure = change?.failure {
+      message(failure)
+      if let key = change?.retryKey {
+        Button("Retry automatic change") {
+          controller.launch(retry) { try await controller.retryAutomation(playback, key: key) }
+        }
+        .buttonStyle(.panelCardLink)
+        .disabled(controller.isBusy(retry))
+        .accessibilityIdentifier("status-panel-retry-automation")
+      }
+    }
+  }
+
+  private func message(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(.panel(.footnote))
+      .foregroundStyle(theme.surface.onGlass.color)
+      .lineLimit(2)
+      .fixedSize(horizontal: false, vertical: true)
+      .help(text)
+      .accessibilityHidden(true)
+  }
+}
+
 extension StatusPanelModel.Panel {
+  @MainActor var emptyTitle: String {
+    if case .display(let local) = state, local.isMissing {
+      return local.wallpaperID ?? L("Wallpaper unavailable")
+    }
+    return L("Nothing on this display")
+  }
+
+  @MainActor var statusExplanation: String {
+    [stateLine, playback?.detail, change?.sourceLabel, change?.holdLabel, change?.nextLabel,
+     change?.maskedScheduleLabel, change?.failure].compactMap { $0 }.joined(separator: "\n")
+  }
+
   /// The line under the title: the wallpaper's kind and what holds it, or what to do with an empty
   /// display: pick from the switcher below, or, with nothing in it to pick, find one in the
   /// Control Panel, which the footer opens.
@@ -959,6 +1030,7 @@ extension StatusPanelModel.Panel {
           : L("Choose a wallpaper below to show it here.")
       case .paused: L("Playback paused")
       case .held(let hold): hold.text
+      case .display(let local): local.status
       case .playing: L("Playback running")
       }
     guard let wallpaper, state != .empty else { return status }

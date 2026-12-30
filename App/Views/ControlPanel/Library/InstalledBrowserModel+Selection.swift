@@ -15,6 +15,31 @@ extension InstalledBrowserModel {
 
   func isChecked(_ id: String) -> Bool { selection.contains(id) }
 
+  /// Visibility here means membership in the filtered result, including rows scrolled offscreen.
+  func hiddenCount(among ids: [String]) -> Int {
+    guard !ids.isEmpty else { return 0 }
+    let positions = gridIndex()
+    return ids.reduce(0) { $0 + (positions[$1] == nil ? 1 : 0) }
+  }
+
+  static func selectionSummary(count: Int, hidden: Int) -> String {
+    hidden > 0 ? L("\(count) selected, \(hidden) hidden") : L("\(count) selected")
+  }
+
+  func keepVisibleSelection() {
+    let positions = gridIndex()
+    interruptInteraction()
+    selection.prune { positions[$0] != nil }
+    if selection.isEmpty { newCollectionName = nil }
+  }
+
+  /// A new list or input context must not complete a previous gesture.
+  func interruptInteraction() {
+    lastClick = nil
+    endKeyboardRange()
+    endSweep()
+  }
+
   /// Drops members that left the library, and the anchor with them. The page runs it whenever the
   /// library changes, and as it appears.
   func pruneSelection() {
@@ -27,7 +52,10 @@ extension InstalledBrowserModel {
   /// A click on a tile, as the tile's gesture reports it: how many clicks it is is worked out here
   /// from the clicks before it, since no SwiftUI gesture says it. `modifiers` are the keys held.
   func tileClicked(_ id: String, modifiers: NSEvent.ModifierFlags) {
-    tileClicked(id, clickCount: clickCount(for: id), modifiers: modifiers)
+    let plain = modifiers.intersection([.command, .control, .shift, .option]).isEmpty
+      && !isSelecting && !swallowsClick && sweep?.isPainting != true
+    if !plain { lastClick = nil }
+    tileClicked(id, clickCount: plain ? clickCount(for: id) : 1, modifiers: modifiers)
   }
 
   /// The count of the click on `id` just made: 2 for a click that follows another on the same tile
@@ -35,7 +63,7 @@ extension InstalledBrowserModel {
   func clickCount(for id: String) -> Int {
     let now = clock()
     if let last = lastClick, last.id == id,
-      now.timeIntervalSince(last.time) <= doubleClickInterval()
+      (0...doubleClickInterval()).contains(now.timeIntervalSince(last.time))
     {
       lastClick = nil
       return 2
@@ -71,18 +99,23 @@ extension InstalledBrowserModel {
   }
 
   /// Return or Space on the focused tile: a click with no modifiers.
-  func tileActivated(_ id: String) { tileClicked(id, clickCount: 0, modifiers: []) }
+  func tileActivated(_ id: String) {
+    lastClick = nil
+    tileClicked(id, clickCount: 0, modifiers: [])
+  }
 
   /// Extends or contracts a contiguous range selection via Shift+Arrow (or Shift+Home/End) in
   /// grid order. Keeps the anchor fixed across consecutive Shift+Arrow presses so reversing
   /// direction shrinks the range cleanly without losing earlier ticks.
   func extendSelectionByKeyboard(from fromID: String?, to toID: String) {
+    lastClick = nil
     let visible = visibleIDs
     guard visible.contains(toID) else { return }
     let resolvedAnchor: String
     let base: LibrarySelection
     if let active = keyboardRange,
       active.lastSelection == selection,
+      active.order == visible,
       visible.contains(active.anchor)
     {
       resolvedAnchor = active.anchor
@@ -98,7 +131,7 @@ extension InstalledBrowserModel {
       base = selection
     }
     selection.selectRange(from: resolvedAnchor, to: toID, in: visible, over: base)
-    keyboardRange = KeyboardRange(anchor: resolvedAnchor, base: base, lastSelection: selection)
+    keyboardRange = KeyboardRange(anchor: resolvedAnchor, base: base, lastSelection: selection, order: visible)
   }
 
   /// Ends an uninterrupted keyboard range gesture (on plain focus movement or selection reset).
@@ -107,6 +140,7 @@ extension InstalledBrowserModel {
   /// The check on a tile: ticks or unticks it, never extends a range. A check held long enough to
   /// start a sweep has already ticked its tile, and the click that ends the press is swallowed.
   func toggleChecked(_ id: String) {
+    lastClick = nil
     if swallowsClick || sweep?.isPainting == true {
       swallowsClick = false
       return
@@ -117,7 +151,9 @@ extension InstalledBrowserModel {
 
   @discardableResult
   func select(_ id: String) -> Task<Void, Never> {
-    controller.launch(PanelActionCoordinator.key("select", id: id)) { [controller] in
+    // The bridge selection slot coalesces these in the order requested. Dropping duplicates
+    // by wallpaper ID here would lose the last A when reversing quickly from A to B to A.
+    controller.launch { [controller] in
       try await controller.select(id)
     }
   }
@@ -131,7 +167,8 @@ extension InstalledBrowserModel {
 
   @discardableResult
   func toggleFavorite(_ id: String) -> Task<Void, Never> {
-    controller.launch(PanelActionCoordinator.key("favorite", id: id)) { [controller] in
+    lastClick = nil
+    return controller.launch(PanelActionCoordinator.key("favorite", id: id)) { [controller] in
       try await controller.toggleFavorite(id)
     }
   }
@@ -145,10 +182,10 @@ extension InstalledBrowserModel {
   /// The Select button. Leaves selection mode and clears any ticked wallpapers in one click while
   /// either is active; otherwise enters selection mode.
   func toggleSelecting() {
+    interruptInteraction()
     if hasActiveSelectionMode {
       isSelecting = false
       selection.clear()
-      endKeyboardRange()
       newCollectionName = nil
     } else {
       isSelecting = true
@@ -157,14 +194,14 @@ extension InstalledBrowserModel {
 
   /// Select all ticks every tile on screen, not the ones a filter hides.
   func selectAllVisible() {
-    endKeyboardRange()
+    interruptInteraction()
     selection.selectAll(visible: visibleIDs)
   }
 
   /// Clear: unticks everything and stays in selection mode.
   func clearSelection() {
+    interruptInteraction()
     selection.clear()
-    endKeyboardRange()
     newCollectionName = nil
   }
 
@@ -173,6 +210,7 @@ extension InstalledBrowserModel {
   /// to do goes on to whatever else wants it.
   @discardableResult
   func escape() -> Bool {
+    lastClick = nil
     if sweep != nil {
       endSweep()
       return true
@@ -227,9 +265,11 @@ extension InstalledBrowserModel {
   /// Delete or Backspace on the grid: the ticked wallpapers if any are ticked (whether or not the
   /// focused tile is one of them), else the focused tile. Returns whether the key was taken.
   func deleteSelectionOrFocused() -> Bool {
-    let ids = selectedIDs
-    let target = ids.isEmpty ? focusedID.map { [$0] } ?? [] : ids
-    return trash(target) != nil
+    // Between a rescan and the view pruning its checks, an entire batch can have vanished.
+    // Never redirect that Delete keystroke to an unrelated focused wallpaper.
+    if !selection.isEmpty { return trashSelection() != nil }
+    guard let focusedID, gridIndex()[focusedID] != nil else { return false }
+    return trash([focusedID]) != nil
   }
 
   private func trash(_ ids: [String]) -> Task<Void, Never>? {
@@ -306,8 +346,8 @@ extension InstalledBrowserModel {
     let ids = selectedIDs
     guard !ids.isEmpty else { return nil }
     return controller.launch(PanelActionCoordinator.key("collectionAdd")) { [controller] in
-      try await controller.addToCollection(collection.id, wallpaperIDs: ids)
-      self.say(Self.addedNotice(count: ids.count, name: collection.name))
+      let count = try await controller.addToCollection(collection.id, wallpaperIDs: ids)
+      self.say(count == 0 ? L("No changes to “\(collection.name)”.") : Self.addedNotice(count: count, name: collection.name))
     }
   }
 
@@ -359,8 +399,8 @@ extension InstalledBrowserModel {
     let ids = selection.ids
     guard !ids.isEmpty else { return nil }
     return controller.launch(PanelActionCoordinator.key("collectionRemove")) { [controller] in
-      try await controller.removeFromCollection(collection.id, wallpaperIDs: ids)
-      self.say(Self.removedNotice(count: ids.count, name: collection.name))
+      let count = try await controller.removeFromCollection(collection.id, wallpaperIDs: ids)
+      self.say(count == 0 ? L("No changes to “\(collection.name)”.") : Self.removedNotice(count: count, name: collection.name))
     }
   }
 

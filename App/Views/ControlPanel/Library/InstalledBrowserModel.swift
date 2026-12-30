@@ -3,6 +3,11 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// All presentations use the same filtered rows, target display, inspector and batch checks.
+enum LibraryViewMode: String, CaseIterable, Codable, Sendable {
+  case gallery, preview, displays
+}
+
 /// The Installed page: what is searched, filtered and sorted, what is selected, and the rows the
 /// grid shows.
 ///
@@ -23,6 +28,21 @@ final class InstalledBrowserModel {
 
   /// The search text, tag filters and collection on show.
   private(set) var filter = LibraryFilter()
+  private(set) var viewMode = LibraryViewMode.gallery
+  /// Consumed by the recycled collection after its next layout. Changing the axis of a grid
+  /// makes an old scroll offset meaningless, but a wallpaper's identity still works.
+  @ObservationIgnored var pendingAnchorID: String?
+  @ObservationIgnored var lastFocusedID: String?
+
+  private struct Reveal {
+    let ids: Set<String>
+    let filter: LibraryFilter
+    let mode: LibraryViewMode
+    let scroll: CGFloat
+    let whole: Bool
+  }
+  private var reveal: Reveal?
+  var isRevealing: Bool { reveal != nil }
   /// Whether the search text arrived whole: pasted or dropped in one edit
   /// (`WorkshopSearchTrigger.isPasteOrDrop(from:to:)`), confirmed with Return, or restored from
   /// the last window. Only then may a bare number be the Workshop item that is not installed
@@ -54,13 +74,14 @@ final class InstalledBrowserModel {
     let anchor: String
     let base: LibrarySelection
     let lastSelection: LibrarySelection
+    let order: [String]
   }
   @ObservationIgnored var keyboardRange: KeyboardRange?
   /// Selection mode: every tile shows its check, and a click ticks instead of choosing.
   var isSelecting = false
   /// The press-and-sweep gesture in progress, if any. Views never read it: it changes with every
   /// move of the pointer. They read `armingID`, which changes only when the hold does.
-  var sweep: SweepSelection?
+  @ObservationIgnored var sweep: SweepSelection?
   /// The tile whose hold is in progress, which draws itself pressed in.
   var armingID: String?
   /// The name being typed for a new collection made from the selection; nil when not asked for.
@@ -136,12 +157,18 @@ final class InstalledBrowserModel {
   /// Which tiles load their animation while every tile on screen plays, and when.
   @ObservationIgnored var gridPreviews = LivePreviewScheduler()
   @ObservationIgnored var gridPreviewTasks: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var gridSources: [String: PanelImageSource] = [:]
+  /// Remember single-frame files by stamp without keeping them in the scrolling scheduler.
+  @ObservationIgnored var failedGridSources: [String: PanelImageSource] = [:]
+  @ObservationIgnored var liveSource: PanelImageSource?
+  @ObservationIgnored private var personalIndex: (revision: UInt64, words: [String: String])?
+  @ObservationIgnored private var personalTagCache: (revision: UInt64, tags: [String])?
   /// The tiles inside the grid's visible part, as they report themselves.
   @ObservationIgnored var tilesOnScreen = Set<String>()
   @ObservationIgnored var isGridHidden = false
-  /// Each visible id's place in the grid, kept with the ids it was made from, so the previews load
-  /// in grid order without walking a large library at every scroll.
-  @ObservationIgnored var gridOrder: (ids: [String], index: [String: Int])?
+  @ObservationIgnored var reducesPreviewMotion = false
+  /// The positions for the cached result. Invalidated only when that result changes order or membership.
+  @ObservationIgnored var gridOrder: [String: Int]?
   @ObservationIgnored var liveTarget = LivePreviewTarget()
   @ObservationIgnored var liveCandidate: String?
   @ObservationIgnored var liveTask: Task<Void, Never>?
@@ -171,6 +198,67 @@ final class InstalledBrowserModel {
     importLoop?.start()
   }
 
+  func setViewMode(_ mode: LibraryViewMode) {
+    guard mode != viewMode else { return }
+    interruptInteraction()
+    let order = gridIndex()
+    let preferred = [focusedID, lastFocusedID, controller.selectedWallpaperID].compactMap { $0 }
+    let first = tilesOnScreen.compactMap { id in order[id].map { (id, $0) } }.min { $0.1 < $1.1 }
+    pendingAnchorID = preferred.first { order[$0] != nil } ?? first?.0
+    releaseLivePreview()
+    releaseGridPreviews()
+    scrollOffset = 0
+    viewMode = mode
+    reportViewState()
+  }
+
+  var inspectedOutsideResults: Bool {
+    guard let id = controller.selectedWallpaperID, controller.libraryRow(id: id) != nil else { return false }
+    return gridIndex()[id] == nil
+  }
+
+  /// Show only the requested installed IDs for a moment. An import can reveal a batch without
+  /// changing the inspector, applying anything or overwriting another search on window close.
+  @discardableResult
+  func revealInGallery(_ ids: [String]) -> Bool {
+    _ = controller.libraryRows
+    let installed = ids.filter { controller.libraryRowsCache.row(id: $0) != nil }
+    guard let first = installed.first else { return false }
+    interruptInteraction()
+    let previous = reveal
+    reveal = Reveal(ids: Set(installed), filter: previous?.filter ?? filter, mode: previous?.mode ?? viewMode,
+                    scroll: previous?.scroll ?? scrollOffset, whole: previous?.whole ?? isTextWhole)
+    filter = LibraryFilter()
+    isTextWhole = false
+    setViewMode(.gallery)
+    pendingAnchorID = first
+    scrollOffset = 0
+    scrollToTopCount += 1
+    return true
+  }
+
+  func returnToResults() {
+    guard let previous = reveal else { return }
+    interruptInteraction()
+    reveal = nil
+    filter = previous.filter
+    isTextWhole = previous.whole
+    setViewMode(previous.mode)
+    pendingAnchorID = nil
+    scrollOffset = previous.scroll
+    scrollToTopCount += 1
+    reportViewState()
+  }
+
+  /// The filtered order is captured at the click. Playlist creation validates every ID in its
+  /// queue turn, refuses oversized or stale batches atomically and opens the editor without playing.
+  @discardableResult
+  func makePlaylistFromResults() -> Task<Void, Never>? {
+    let ids = visibleIDs
+    guard !ids.isEmpty else { return nil }
+    return controller.playlistsPage.create(with: ids)
+  }
+
   // MARK: Cross-area contract (the view chips and the Collections group read and set the scope)
 
   /// The part of the library on show, which the view chips light: a collection, else Favorites
@@ -193,13 +281,12 @@ final class InstalledBrowserModel {
       filter.requiredTags.removeAll { $0 == LibraryFilterCatalog.favoriteTag }
     case .favorites:
       filter.collectionID = nil
-      if !filter.requiredTags.contains(LibraryFilterCatalog.favoriteTag) {
-        filter.requiredTags.append(LibraryFilterCatalog.favoriteTag)
-      }
+      filter.setChip(LibraryFilterCatalog.favoriteTag, .required)
     case .all:
       filter.collectionID = nil
       filter.requiredTags.removeAll { $0 == LibraryFilterCatalog.favoriteTag }
     }
+    restoredTags.remove(LibraryFilterCatalog.favoriteTag)
     scrollOffset = 0
     scrollToTopCount += 1
     filtersChanged(immediately: true)
@@ -238,7 +325,7 @@ final class InstalledBrowserModel {
   /// wallpapers than the window's subtitle counts. Favorites and a collection are that view, not a
   /// narrowing of it.
   var narrowsView: Bool {
-    !effectiveFilter.text.isEmpty || narrowingFilterCount > 0
+    isRevealing || !effectiveFilter.text.isEmpty || narrowingFilterCount > 0
   }
 
   /// What VoiceOver reads after the Filter button's name: how many narrowing filters apply, and
@@ -270,7 +357,7 @@ final class InstalledBrowserModel {
   func setSort(_ sort: LibrarySort) {
     self.sort = sort
     descending = sort.startsDescending
-    filtersChanged(immediately: true)
+    filtersChanged(immediately: true, keepingReveal: true)
   }
 
   func toggleSortDirection() { setDescending(!descending) }
@@ -279,16 +366,37 @@ final class InstalledBrowserModel {
   func setDescending(_ isDescending: Bool) {
     guard isDescending != descending else { return }
     descending = isDescending
-    filtersChanged(immediately: true)
+    filtersChanged(immediately: true, keepingReveal: true)
   }
 
   /// Ticks or unticks a "Show only" box.
   func setRequired(_ tag: String, _ isOn: Bool) {
-    if isOn {
-      if !filter.requiredTags.contains(tag) { filter.requiredTags.append(tag) }
-    } else {
-      filter.requiredTags.removeAll { $0 == tag }
+    guard isOn || chipSelection(tag) == .required else { return }
+    setChip(tag, isOn ? .required : .plain)
+  }
+
+  func setPersonalTag(_ tag: String, _ isOn: Bool) {
+    filter.setPersonalTag(tag, isOn)
+    filtersChanged(immediately: true)
+  }
+
+  /// Always include active filters, so the last use of a tag can be removed without hiding
+  /// the control that clears the filter.
+  var availablePersonalTags: [String] {
+    let revision = controller.revisions.metadata
+    if personalTagCache?.revision != revision {
+      personalTagCache = (revision, controller.allCustomTags)
     }
+    var tags = personalTagCache?.tags ?? []
+    for tag in filter.personalTags ?? [] where !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+      tags.append(tag)
+    }
+    return tags
+  }
+
+  func setMinimumRating(_ value: Int?) {
+    if let value, !WallpaperMetadata.ratingRange.contains(value) { return }
+    filter.minimumRating = value
     filtersChanged(immediately: true)
   }
 
@@ -299,6 +407,8 @@ final class InstalledBrowserModel {
 
   /// Selects, hides or lets go of a chip; a tag is never both required and excluded.
   func setChip(_ tag: String, _ selection: TagChip.Selection) {
+    let canonical = LibraryFilterCatalog.canonicalTag(tag)
+    restoredTags = restoredTags.filter { $0.caseInsensitiveCompare(canonical) != .orderedSame }
     filter.setChip(tag, selection)
     filtersChanged(immediately: true)
   }
@@ -339,6 +449,16 @@ final class InstalledBrowserModel {
           self?.setIncluded(tag, true)
         }
       })
+    for tag in effective.personalTags ?? [] {
+      chips.append(ActiveFilterChip(id: "personal-\(tag)", title: L("My tag: \(tag)")) { [weak self] in
+        self?.setPersonalTag(tag, false)
+      })
+    }
+    if let rating = effective.minimumRating {
+      chips.append(ActiveFilterChip(id: "minimum-rating", title: SmartPlaylistFormatting.minimumRatingTitle(rating)) { [weak self] in
+        self?.setMinimumRating(nil)
+      })
+    }
     return chips
   }
 
@@ -365,25 +485,18 @@ final class InstalledBrowserModel {
 
   /// Ticks or unticks an exclusion box: unticked tags are the ones no shown wallpaper may carry.
   func setIncluded(_ tag: String, _ isIncluded: Bool) {
-    if isIncluded {
-      filter.excludedTags.removeAll { $0 == tag }
-    } else if !filter.excludedTags.contains(tag) {
-      filter.excludedTags.append(tag)
-    }
-    filtersChanged(immediately: true)
+    guard !isIncluded || chipSelection(tag) == .excluded else { return }
+    setChip(tag, isIncluded ? .plain : .excluded)
   }
 
-  func isIncluded(_ tag: String) -> Bool { !filter.excludedTags.contains(tag) }
+  func isIncluded(_ tag: String) -> Bool { chipSelection(tag) != .excluded }
 
   /// All and None of a section: ticks every box of it, or unticks them all.
   func setSection(_ key: String, included: Bool) {
     guard let section = LibraryFilterCatalog.section(key: key) else { return }
-    for tag in section.tags {
-      if included {
-        filter.excludedTags.removeAll { $0 == tag }
-      } else if !filter.excludedTags.contains(tag) {
-        filter.excludedTags.append(tag)
-      }
+    for tag in section.tags where !included || chipSelection(tag) == .excluded {
+      restoredTags.remove(tag)
+      filter.setChip(tag, included ? .plain : .excluded)
     }
     filtersChanged(immediately: true)
   }
@@ -410,6 +523,8 @@ final class InstalledBrowserModel {
       filter.requiredTags = []
     }
     filter.excludedTags = []
+    filter.personalTags = nil
+    filter.minimumRating = nil
     filtersChanged(immediately: true)
   }
 
@@ -449,7 +564,11 @@ final class InstalledBrowserModel {
     filtersChanged(immediately: true)
   }
 
-  private func filtersChanged(immediately: Bool) {
+  private func filtersChanged(immediately: Bool, keepingReveal: Bool = false) {
+    interruptInteraction()
+    if !keepingReveal { reveal = nil }
+    pendingAnchorID = nil
+    if !isRevealing { restoredTags.formIntersection(filter.requiredTags) }
     hasUnreportedChange = true
     if immediately {
       reportViewState()
@@ -476,9 +595,11 @@ final class InstalledBrowserModel {
     var sorted: SortedKey
     var filter: LibraryFilter
     var favorites: Set<String>?
-    var members: [String]?
-    /// The wallpapers of the collections the search text names.
-    var named: Set<String>
+    /// Store arrays share their backing storage until an edit. Looking up a cached search must
+    /// not rebuild a set of every wallpaper in a matching collection on each pointer movement.
+    var collections: [WallpaperCollection]?
+    var metadata: UInt64?
+    var revealed: Set<String>?
   }
 
   fileprivate struct Visible {
@@ -498,7 +619,7 @@ final class InstalledBrowserModel {
   private var visible: Visible {
     let rows = controller.libraryRows
     let favorites = controller.favoriteIDs
-    let filter = effectiveFilter
+    let filter = self.filter
     let usesFavorites =
       filter.requiredTags.contains { $0.lowercased() == "favorite" }
       || filter.excludedTags.contains { $0.lowercased() == "favorite" }
@@ -508,13 +629,18 @@ final class InstalledBrowserModel {
       history: sort == .lastUsed ? controller.historyRevision : nil,
       usage: sort == .mostUsed ? controller.usageRevision : nil,
       language: PanelLocale.shared.tag)
-    let members = shownCollection?.wallpaperIDs
-    let named = filter.text.isEmpty ? [] : filter.membersOfCollectionsNamed(in: controller.collectionRows)
+    let usesCollections = filter.collectionID != nil || !filter.text.isEmpty
+    if usesCollections { _ = controller.revisions.collections }
+    let collections = usesCollections ? controller.collections.collections : nil
+    let metadata = !filter.text.isEmpty || filter.personalCount > 0 ? controller.revisions.metadata : nil
     let key = VisibleKey(
       sorted: sortedKey, filter: filter, favorites: usesFavorites ? favorites : nil,
-      members: members, named: named)
+      collections: collections, metadata: metadata, revealed: reveal?.ids)
     if let visibleCache, visibleCache.key == key { return visibleCache.result }
 
+    // A removed collection has no membership restriction. A present, empty one matches nothing.
+    let members = filter.collectionID.flatMap { id in collections?.first { $0.id == id }?.wallpaperIDs }
+    let named = filter.text.isEmpty ? [] : filter.membersOfCollectionsNamed(in: controller.collectionRows)
     let sorted: [LibraryRow]
     if let sortedCache, sortedCache.key == sortedKey {
       sorted = sortedCache.rows
@@ -526,9 +652,24 @@ final class InstalledBrowserModel {
         locale: PanelLocale.shared.locale)
       sortedCache = (sortedKey, sorted)
     }
+    // Index only annotated wallpapers, and only once per metadata revision while searching.
+    if filter.text.isEmpty {
+      personalIndex = nil
+    } else if let metadata, personalIndex?.revision != metadata {
+      let words = controller.metadata.entries.compactMapValues { entry -> String? in
+        guard !entry.customTags.isEmpty || entry.note != nil else { return nil }
+        return LibrarySearchText.fold((entry.customTags + [entry.note ?? ""]).joined(separator: "\n"))
+      }
+      personalIndex = (metadata, words)
+    }
     let narrowed = filter.apply(
-      to: sorted, favorites: favorites, members: members.map(Set.init), named: named)
+      to: sorted, favorites: favorites, members: reveal?.ids ?? members.map(Set.init), named: named,
+      metadata: filter.personalCount > 0 ? controller.metadata.entries : [:],
+      personalWords: personalIndex?.words ?? [:])
     let result = Visible(rows: narrowed, ids: narrowed.map(\.id))
+    // Compare once per new result. A cover or rating can rebuild the rows without moving
+    // any of them, so comparing two distinct-but-equal arrays at every scroll would be linear.
+    if gridOrder != nil, visibleCache?.result.ids != result.ids { gridOrder = nil }
     visibleCache = (key, result)
     return result
   }
@@ -581,8 +722,8 @@ final class InstalledBrowserModel {
   /// shows. Nil while the grid stands empty, the first read of the library among them: its empty
   /// state says why.
   var summary: String? {
-    let selected = selectedIDs.count
-    if selected > 0 { return L("\(selected) selected") }
+    let ids = selectedIDs
+    if !ids.isEmpty { return Self.selectionSummary(count: ids.count, hidden: hiddenCount(among: ids)) }
     guard emptyState == nil else { return nil }
     let count = visibleRows.count
     return count == 1 ? L("\(count) wallpaper") : L("\(count) wallpapers")
@@ -617,8 +758,12 @@ final class InstalledBrowserModel {
     isTextWhole = !filter.text.isEmpty
     if let sort = LibrarySort(rawValue: saved.installed.sort) { self.sort = sort }
     descending = saved.installed.descending
-    filter.requiredTags = Self.unique(saved.installed.tags)
-    filter.excludedTags = Self.unique(saved.installed.excludedTags)
+    viewMode = saved.installed.viewMode ?? .gallery
+    // Old data may have both a required and a hidden copy. Honor the exclusion until changed.
+    for tag in saved.installed.tags { filter.setChip(tag, .required) }
+    for tag in saved.installed.excludedTags { filter.setChip(tag, .excluded) }
+    for tag in saved.installed.personalTags ?? [] { filter.setPersonalTag(tag, true) }
+    filter.minimumRating = saved.installed.minimumRating
     if let collectionID = saved.installed.collectionID,
       controller.collectionRows.contains(where: { $0.id == collectionID })
     {
@@ -628,19 +773,19 @@ final class InstalledBrowserModel {
     scrollOffset = CGFloat(saved.scroll["installed"] ?? 0)
   }
 
-  private static func unique(_ tags: [String]) -> [String] {
-    var seen = Set<String>()
-    return tags.filter { seen.insert($0).inserted }
-  }
-
   /// Drops the tags restored from the last window that no wallpaper carries any more, which would
   /// leave the grid empty. It waits for a library that has loaded and holds something, and runs
   /// once; excluded tags stay, since they only hide and a wallpaper imported later should stay
   /// hidden.
   func dropStaleRestoredTags() {
-    guard !restoredTags.isEmpty, !controller.isLibraryLoading else { return }
+    guard !restoredTags.isEmpty, !isRevealing, !controller.isLibraryLoading,
+      !controller.store.workshopOrigins.isRefreshing, controller.libraryLoadFailure == nil else { return }
     let rows = controller.libraryRows
-    guard !rows.isEmpty else { return }
+    let metrics = controller.libraryMetrics
+    guard !rows.isEmpty,
+      metrics.isSettled(for: rows.map(\.id), revision: controller.store.libraryRefreshRevision),
+      rows.allSatisfy({ metrics.measured[$0.id]?.manifestReadable == true })
+    else { return }
     let stale = Set(
       filter.staleRequiredTags(in: rows, favorites: controller.favoriteIDs)
         .filter { restoredTags.contains($0) })
@@ -666,14 +811,16 @@ final class InstalledBrowserModel {
     reportTask = nil
     hasUnreportedChange = false
     var state = controller.navigation.viewState ?? PanelViewState()
-    let collectionID = effectiveFilter.collectionID.flatMap {
+    let filter = reveal?.filter ?? effectiveFilter
+    let collectionID = filter.collectionID.flatMap {
       !$0.isEmpty && $0.count <= PanelViewState.maxCollectionIDLength ? $0 : nil
     }
     state.installed = PanelViewState.Installed(
       text: filter.text.count <= PanelViewState.maxTextLength ? filter.text : "",
       sort: sort.rawValue, descending: descending, tags: filter.requiredTags,
-      excludedTags: filter.excludedTags, collectionID: collectionID)
-    state.scroll["installed"] = Double(max(0, scrollOffset.rounded()))
+      excludedTags: filter.excludedTags, collectionID: collectionID, personalTags: filter.personalTags,
+      minimumRating: filter.minimumRating, viewMode: reveal?.mode ?? viewMode)
+    state.scroll["installed"] = Double(max(0, (reveal?.scroll ?? scrollOffset).rounded()))
     controller.storeViewState(state)
   }
 
@@ -708,7 +855,7 @@ final class InstalledBrowserModel {
   /// The window was hidden or lost focus, or the page went: a hold or a sweep ends, the animation
   /// is released, and the filters and scroll position that waited to be reported are.
   func windowWentAway() {
-    endSweep()
+    interruptInteraction()
     releaseLivePreview()
     flushViewState()
     summaryTask?.cancel()
@@ -734,6 +881,7 @@ final class InstalledBrowserModel {
     guard importAnchor != nil else { return }
     importAnchor = nil
     importPill.popoverDidClose()
+    controller.imports.markReportSeen()
     popoversChanged()
   }
 

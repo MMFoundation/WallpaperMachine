@@ -406,6 +406,8 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
     let item = try XCTUnwrap(panel.controller.workshopBrowse.items.last)
     model.scrolled(to: 640)
 
+    panel.store.librarySnapshot.wallpapers = [OrganizationFixtures.wallpaper(item.id, title: item.title)]
+    try await makeWorkshopVideo(item.id, in: panel.root.appendingPathComponent("Library"), store: panel.store)
     try await panel.controller.openInstalledWorkshopAuthor(id: item.id)
     try await waitFor { panel.workshop.source.key == "creator" && !panel.workshop.isLoading }
     await model.goBack().value
@@ -780,7 +782,12 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
     ]
 
     let requestsBefore = WorkshopBrowseProtocol.requests.count
+    panel.store.workshopOrigins.setVerifiedForTesting(["1000"])
     model.setHideInstalled(true)
+    XCTAssertEqual(
+      model.visibleItems(in: panel.controller.workshopBrowse).map(\.id), ["1001", "900"],
+      "A local project occupying a Workshop ID does not hide the remote item.")
+    panel.store.workshopOrigins.setVerifiedForTesting(["1000", "1001"])
     XCTAssertEqual(
       WorkshopBrowseProtocol.requests.count, requestsBefore,
       "Hide installed filters client-side without asking Steam again")

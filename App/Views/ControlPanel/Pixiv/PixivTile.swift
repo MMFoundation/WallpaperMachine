@@ -11,6 +11,8 @@ struct PixivTile: Identifiable, Equatable {
   }
 
   let work: PixivWork
+  /// Once fetched, the work's page list supersedes the ranking's count.
+  let pageCount: Int
   /// Page indexes of this work that are in the library, sorted.
   let savedPages: [Int]
   /// The listing's own thumbnail.
@@ -18,8 +20,8 @@ struct PixivTile: Identifiable, Equatable {
   let ring: Ring?
 
   var id: String { work.id }
-  /// Any page of the work is saved: the tile wears a check.
-  var isSaved: Bool { !savedPages.isEmpty }
+  /// Whether any page is installed. Multi-page works show their progress separately.
+  var isSaved: Bool { savedPages.contains { $0 >= 0 && $0 < pageCount } }
 }
 
 extension PixivWork {

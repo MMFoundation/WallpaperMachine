@@ -517,12 +517,12 @@ struct StorageHealthSheet: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
-      Button("Repair all") {
+      Button("Remove references…", role: .destructive) {
         controller.launch(PanelActionCoordinator.key("storageHealthRepairBroken")) {
           try await model.repairAllBrokenReferences()
         }
       }
-      .buttonStyle(.panelPrimary(size: .small))
+      .buttonStyle(.panelSecondary(size: .small))
       .disabled(model.isCleaning || count == 0)
     }
     .padding(.vertical, 4)

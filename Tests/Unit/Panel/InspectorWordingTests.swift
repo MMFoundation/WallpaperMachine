@@ -80,7 +80,7 @@ final class InspectorWordingTests: InspectorTestCase {
   func testTheEnergyLineNamesTheGradeThePowerAndTheConditionsItWasMeasuredUnder() {
     XCTAssertEqual(
       InspectorWording.energyLine(rating(), locale: english),
-      "Medium energy use, about 1.2 W. Measured while it played alone on 1 display at 60 fps, 75% render scale, with this window closed."
+      "Medium energy use, about 1.2 W. Measured while it played alone on 1 display at a limit of 60 fps, 75% render scale, with this window closed."
     )
     XCTAssertEqual(
       InspectorWording.energyLine(
@@ -92,7 +92,7 @@ final class InspectorWordingTests: InspectorTestCase {
   func testTheBatterySentenceIsInsertedOnlyForAMacWithABattery() {
     XCTAssertEqual(
       InspectorWording.energyLine(rating(battery: 3.4), locale: english),
-      "Medium energy use, about 1.2 W. About 3% of a full battery charge per hour. Measured while it played alone on 1 display at 60 fps, 75% render scale, with this window closed."
+      "Medium energy use, about 1.2 W. About 3% of a full battery charge per hour. Measured while it played alone on 1 display at a limit of 60 fps, 75% render scale, with this window closed."
     )
     XCTAssertTrue(
       InspectorWording.energyLine(rating(battery: 0.4), locale: english)
@@ -209,6 +209,31 @@ final class InspectorWordingTests: InspectorTestCase {
   }
 
   // MARK: Compatibility
+
+  func testLockScreenGuidanceDoesNotChangeTheDesktopSummary() {
+    let guidance = WallpaperCompatibilityCheck(id: "lockScreen", status: .warning, title: "Lock screen", detail: "Check separately")
+    func withGuidance(_ desktop: [WallpaperCompatibilityCheck]) -> CompatibilityState {
+      CompatibilityState(wallpaperID: "a", displayID: "primary", kind: .scene, isChecking: false,
+                         checks: desktop + [guidance], backend: nil, fallbackReason: nil, canCheck: true)
+    }
+    let state = withGuidance(compatibility([.ok]).checks)
+    XCTAssertEqual(InspectorWording.compatibilitySummary(state), "No problems found")
+    XCTAssertEqual(state.lockScreenGuidance?.status, .warning)
+    XCTAssertNil(InspectorWording.compatibilitySummary(withGuidance([])))
+  }
+
+  func testSilentVideoHasAWarningWithoutTreatingVideoAsFailed() {
+    var row = HostStateRow(id: "nativeVideo:1", wallpaperID: "a", displayID: 1, displayTitle: "Desk",
+                           kind: .nativeVideo, phase: .ready, message: "Audio failed", canRetry: false)
+    XCTAssertTrue(row.hasAudioWarning)
+    XCTAssertEqual(InspectorWording.hostStatus(row), "Desk · Video audio needs attention")
+    row.message = nil
+    XCTAssertFalse(row.hasAudioWarning)
+    XCTAssertEqual(InspectorWording.hostStatus(row), "Desk · Wallpaper content is ready")
+    row.kind = .web
+    row.message = "Advisory"
+    XCTAssertFalse(row.hasAudioWarning)
+  }
 
   private func compatibility(
     _ statuses: [WallpaperCompatibilityCheck.Status], checking: Bool = false, backend: String? = nil,

@@ -11,6 +11,7 @@ struct InspectorColumn<Content: View>: View {
   static var widths: ClosedRange<CGFloat> { 260...420 }
   static var idealWidth: CGFloat { 300 }
 
+  var maximumWidth: CGFloat = 420
   @ViewBuilder var content: Content
 
   @Environment(PanelController.self) private var controller
@@ -19,17 +20,18 @@ struct InspectorColumn<Content: View>: View {
 
   var body: some View {
     let shell = controller.shell
+    let effectiveWidth = min(maximumWidth, shell.inspectorWidth)
     HStack(spacing: 0) {
       Rectangle()
         .fill(theme.surface.line.color)
         .frame(width: 0.5)
         .overlay {
           ResizeHandle(
-            width: Binding(get: { shell.inspectorWidth }, set: { shell.inspectorWidth = $0 }))
+            width: Binding(get: { effectiveWidth }, set: { shell.inspectorWidth = $0 }))
         }
         .zIndex(1)
       content
-        .frame(width: shell.inspectorWidth)
+        .frame(width: effectiveWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(theme.surfaceFill(reduceTransparency: reduceTransparency))
     }

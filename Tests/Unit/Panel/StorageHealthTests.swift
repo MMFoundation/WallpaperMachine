@@ -7,6 +7,15 @@ import XCTest
 
 @MainActor
 final class StorageHealthTests: SettingsBTestCase {
+  private func expectStale(_ operation: () async throws -> Void) async {
+    do {
+      try await operation()
+      XCTFail("A changed report must not authorize cleanup")
+    } catch {
+      XCTAssertTrue(error is LibraryStorageHealthService.StaleReport, error.localizedDescription)
+    }
+  }
+
   // MARK: - On-demand guarantee
 
   func testStorageHealthPerformsZeroWorkAtLaunchAndSettingsOpen() async throws {
@@ -65,6 +74,8 @@ final class StorageHealthTests: SettingsBTestCase {
         try FileManager.default.removeItem(at: url)
       }
 
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
       try await controller.scanStorageHealth()
       let model = controller.storageHealth
       let report = try XCTUnwrap(model.report)
@@ -114,6 +125,46 @@ final class StorageHealthTests: SettingsBTestCase {
 
   // MARK: - Bounded history wording & unused filtering
 
+  func testConfirmationRechecksTheSurvivingCopyAndCurrentFavorites() async throws {
+    try await withRecordingPanel { panel, bridge in
+      let controller = panel.controller
+      for id in ["keep", "extra"] {
+        let folder = ClientPaths.libraryURL.appendingPathComponent(id, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"type":"video","file":"clip.mp4"}"#.utf8).write(to: folder.appendingPathComponent("project.json"))
+        try Data("identical".utf8).write(to: folder.appendingPathComponent("clip.mp4"))
+      }
+      panel.store.librarySnapshot.wallpapers = [
+        OrganizationFixtures.wallpaper("keep", title: "Original"),
+        OrganizationFixtures.wallpaper("extra", title: "Duplicate"),
+      ]
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
+      controller.favoriteIDs = ["keep"]
+      controller.recycleWallpaperFolder = { _ in XCTFail("Cleanup must not reach Trash") }
+      let model = controller.storageHealth
+      model.minimumSize = .any
+      await model.scanNow()
+      XCTAssertEqual(model.selectedDuplicateIDs, ["extra"])
+      panel.dialogs.confirmAnswer = true
+      panel.dialogs.onConfirm = {
+        do { try FileManager.default.removeItem(at: ClientPaths.libraryURL.appendingPathComponent("keep")) }
+        catch { XCTFail(error.localizedDescription) }
+      }
+      await self.expectStale { try await model.trashSelectedDuplicates() }
+      XCTAssertNotNil(model.errorMessage)
+
+      // The stale snapshot still names the missing keeper. Refresh it before reviewing unused files.
+      panel.store.librarySnapshot.wallpapers.removeAll { $0.id == "keep" }
+      await model.scanNow()
+      model.toggleUnused("extra")
+      panel.dialogs.onConfirm = { controller.favoriteIDs.insert("extra") }
+      await self.expectStale { try await model.trashSelectedUnused() }
+      XCTAssertEqual(panel.dialogs.confirmations.count, 2)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: ClientPaths.libraryURL.appendingPathComponent("extra").path))
+    }
+  }
+
   func testUnusedWallpapersUseNoRecentUseRecordedWordingNeverClaimsNeverUsed() async throws {
     let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
     let recordedDate = fixedNow.addingTimeInterval(-60 * 86_400)
@@ -125,7 +176,7 @@ final class StorageHealthTests: SettingsBTestCase {
     let recordedText = StorageHealthModel.lastUsedText(recordedDate, locale: english)
     XCTAssertTrue(recordedText.hasPrefix("Last used "))
 
-    try await withRecordingPanel { panel, _ in
+    try await withRecordingPanel { panel, bridge in
       let controller = panel.controller
       controller.storageHealth.nowProvider = { fixedNow }
 
@@ -140,6 +191,8 @@ final class StorageHealthTests: SettingsBTestCase {
       ]
       try await controller.toggleFavorite("fav-big")
 
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
       try await controller.scanStorageHealth()
       let model = controller.storageHealth
       model.minimumSize = .any
@@ -150,8 +203,43 @@ final class StorageHealthTests: SettingsBTestCase {
 
   // MARK: - Broken reference repair & orphan cleanup
 
-  func testOneClickBrokenReferenceRepairAndOrphanCleanupEndToEnd() async throws {
-    try await withRecordingPanel { panel, _ in
+  func testRestoredFoldersAndChangedReferencesInvalidateRemovalDuringConfirmation() async throws {
+    try await withRecordingPanel { panel, bridge in
+      let controller = panel.controller
+      try FileManager.default.createDirectory(at: ClientPaths.libraryURL, withIntermediateDirectories: true)
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
+      controller.favoriteIDs = ["back"]
+      panel.dialogs.confirmAnswer = true
+      let model = controller.storageHealth
+      await model.scanNow()
+      let restored = ClientPaths.libraryURL.appendingPathComponent("back", isDirectory: true)
+      panel.dialogs.onConfirm = {
+        do { try FileManager.default.createDirectory(at: restored, withIntermediateDirectories: true) }
+        catch { XCTFail(error.localizedDescription) }
+      }
+      await self.expectStale { try await model.repairAllBrokenReferences() }
+      XCTAssertTrue(controller.favoriteIDs.contains("back"))
+      XCTAssertNil(model.statusMessage)
+
+      // An unreadable or unrecognized folder is still occupied, even without a snapshot row.
+      await model.scanNow()
+      panel.dialogs.onConfirm = nil
+      XCTAssertEqual(model.report?.brokenReferences.count, 0)
+      try await model.repairAllBrokenReferences()
+      XCTAssertTrue(controller.favoriteIDs.contains("back"))
+      try FileManager.default.removeItem(at: restored)
+      panel.metadata.setRating(2, for: "back")
+      await model.scanNow()
+      panel.dialogs.onConfirm = { panel.metadata.setRating(5, for: "back") }
+      await self.expectStale { try await model.repairAllBrokenReferences() }
+      XCTAssertTrue(controller.favoriteIDs.contains("back"))
+      XCTAssertEqual(panel.metadata.entries["back"]?.rating, 5)
+    }
+  }
+
+  func testConfirmedBrokenReferenceRepairAndOrphanCleanupEndToEnd() async throws {
+    try await withRecordingPanel { panel, bridge in
       let controller = panel.controller
 
       let installedFolder = ClientPaths.libraryURL.appendingPathComponent("live-1", isDirectory: true)
@@ -195,16 +283,24 @@ final class StorageHealthTests: SettingsBTestCase {
       try Data(repeating: 9, count: 2048).write(to: orphanScene.appendingPathComponent("global.json"))
       try FileManager.default.createDirectory(
         at: ClientPaths.spacePosterCacheURL, withIntermediateDirectories: true)
-      let orphanPoster = ClientPaths.spacePosterCacheURL.appendingPathComponent("stale-poster.jpg")
+      let orphanPoster = ClientPaths.spacePosterCacheURL.appendingPathComponent(
+        LibraryStorageHealthService.spacePosterFileName(display: "primary", wallpaperID: "stale-poster"))
       try Data(repeating: 7, count: 4096).write(to: orphanPoster)
 
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
       try await controller.scanStorageHealth()
       let model = controller.storageHealth
       let report = try XCTUnwrap(model.report)
       XCTAssertFalse(report.brokenReferences.isEmpty)
       XCTAssertEqual(report.orphanedStorage.count, 2)
 
-      // One-click broken reference repair cleans every store cleanly.
+      panel.dialogs.confirmAnswer = false
+      try await model.repairAllBrokenReferences()
+      XCTAssertTrue(controller.favoriteIDs.contains("gone-fav"))
+      XCTAssertNil(model.statusMessage)
+      XCTAssertTrue(panel.dialogs.confirmations.last?.detail.contains(StorageHealthModel.brokenSourceTitle(.favorites)) == true)
+      panel.dialogs.confirmAnswer = true
       try await model.repairAllBrokenReferences()
       XCTAssertEqual(controller.favoriteIDs, ["live-1"])
       XCTAssertEqual(panel.collections.collections.first?.wallpaperIDs, ["live-1"])
@@ -232,7 +328,7 @@ final class StorageHealthTests: SettingsBTestCase {
   // MARK: - Search & sheet render
 
   func testStorageHealthIsSearchableAndSheetRendersCleanly() async throws {
-    try await withRecordingPanel { panel, _ in
+    try await withRecordingPanel { panel, bridge in
       let index = SettingsIndex(items: StorageSettingsSection.items, locale: PanelLocale.shared)
       for query in ["Storage health", "Duplicates", "Not used recently", "Broken references", "Orphaned storage"] {
         let search = SettingsSearch(query: query, index: index)
@@ -241,6 +337,9 @@ final class StorageHealthTests: SettingsBTestCase {
           "Settings search for '\(query)' should reveal Storage health")
       }
 
+      try FileManager.default.createDirectory(at: ClientPaths.libraryURL, withIntermediateDirectories: true)
+      bridge.snapshot = bridge.bundleProvider?()
+      try await panel.store.refreshAllAsync()
       try await panel.controller.scanStorageHealth()
       let hosting = NSHostingController(
         rootView: StorageHealthSheet()

@@ -190,6 +190,14 @@ struct LibraryStorageHealthService: Sendable {
         var lockScreenWallpaperIDs: Set<String> = []
         var screenSaverWallpaperIDs: Set<String> = []
         var activeSpacePosterKeys: Set<SpacePosterKey> = []
+        // Removing a reference may erase its entire record. An edit to the same
+        // metadata entry, rule or preset must invalidate an earlier approval too.
+        var metadataValues: [String: WallpaperMetadata] = [:]
+        var presetValues: [WallpaperPropertyPreset] = []
+        var automationRevisions: [String: UInt64] = [:]
+        var shortcutValues: [ApprovedUserShortcutBinding] = []
+        var videoTrims: [String: VideoTrimRange] = [:]
+        var imagePlacements: Data?
 
         /// Returns all protection reasons blocking `wallpaperID` from being flagged as an
         /// unreferenced cleanup candidate.
@@ -235,31 +243,28 @@ struct LibraryStorageHealthService: Sendable {
         }
 
         /// Expected filenames inside `ClientPaths.spacePosterCacheURL` matching active Space
-        /// wallpaper assignments (including stacked appearance/schedule rule posters, mirroring
-        /// `AppDelegate.retainSpacePosters()`) for currently installed wallpapers.
-        func expectedSpacePosterFileNames(installedIDs: Set<String>) -> Set<String> {
+        /// wallpaper assignments, including stacked appearance and schedule rules.
+        /// A missing or unreadable project may return. Protect its configured poster too.
+        func expectedSpacePosterFileNames() -> Set<String> {
             var keys = Set<SpacePosterKey>()
             for config in automations where config.usesSpaces {
-                for wallpaperID in config.spaceWallpaperIDs.values where installedIDs.contains(wallpaperID) {
+                for wallpaperID in config.spaceWallpaperIDs.values {
                     keys.insert(SpacePosterKey(display: config.displayID, wallpaperID: wallpaperID))
                 }
                 switch config.mode {
                 case .appearance:
-                    for wallpaperID in [config.lightWallpaperID, config.darkWallpaperID].compactMap({ $0 })
-                    where installedIDs.contains(wallpaperID) {
+                    for wallpaperID in [config.lightWallpaperID, config.darkWallpaperID].compactMap({ $0 }) {
                         keys.insert(SpacePosterKey(display: config.displayID, wallpaperID: wallpaperID))
                     }
                 case .schedule:
-                    for wallpaperID in config.enabledRuleWallpaperIDs where installedIDs.contains(wallpaperID) {
+                    for wallpaperID in config.enabledRuleWallpaperIDs {
                         keys.insert(SpacePosterKey(display: config.displayID, wallpaperID: wallpaperID))
                     }
                 case .off, .spaces:
                     break
                 }
             }
-            for key in activeSpacePosterKeys where installedIDs.contains(key.wallpaperID) {
-                keys.insert(key)
-            }
+            keys.formUnion(activeSpacePosterKeys)
             return Set(keys.map { LibraryStorageHealthService.spacePosterFileName(display: $0.display, wallpaperID: $0.wallpaperID) })
         }
     }
@@ -272,6 +277,7 @@ struct LibraryStorageHealthService: Sendable {
         var wallpapers: [WallpaperRecord]
         var lastUsedDates: [String: Date] = [:]
         var references: ReferenceSnapshot = ReferenceSnapshot()
+        var libraryAvailable = true
     }
 
     struct ScanProgress: Equatable, Sendable {
@@ -343,6 +349,7 @@ struct LibraryStorageHealthService: Sendable {
         let name: String
         let url: URL
         let sizeBytes: Int64
+        var version: StorageHealthVersion?
     }
 
     struct PipelineStats: Equatable, Sendable {
@@ -360,6 +367,7 @@ struct LibraryStorageHealthService: Sendable {
         var brokenReferences: [BrokenReferenceItem]
         var orphanedStorage: [OrphanedStorageItem]
         var pipelineStats: PipelineStats
+        let evidence: CleanupEvidence
 
         var duplicateReclaimableBytes: Int64 {
             duplicateGroups.reduce(0) { $0 + $1.reclaimableBytes }
@@ -458,6 +466,163 @@ struct LibraryStorageHealthService: Sendable {
         var failures: [Failure] = []
     }
 
+    /// Evidence is attached to the reviewed report. A successful bridge scan can
+    /// still omit an unreadable project, so a missing snapshot row is never proof
+    /// that the wallpaper's files are gone.
+    struct CleanupEvidence: Equatable, Sendable {
+        let library: URL
+        let root: LinkedFolderDirectoryVersion
+        let installedIDs: Set<String>
+        let references: ReferenceSnapshot
+        let versions: [String: StorageHealthVersion]
+
+        func matches(_ current: Input) -> Bool {
+            current.libraryAvailable && current.libraryURL == library
+                && Set(current.wallpapers.map(\.id)) == installedIDs
+                && current.references == references
+        }
+
+        func confirmsAbsence(of ids: Set<String>) -> Bool {
+            guard LinkedFolderDirectoryVersion.read(library) == root else { return false }
+            for id in ids {
+                guard !installedIDs.contains(id), LibraryStorageHealthService.isSafeSingleComponent(id),
+                      LinkedFolderRemoval.originalAllowsTrash(id, in: library) else { return false }
+            }
+            return LinkedFolderDirectoryVersion.read(library) == root
+        }
+    }
+
+    struct StaleReport: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "The library changed or could not be verified. Scan again before removing anything.")
+        }
+    }
+
+    enum Removal: Sendable { case duplicate, unused }
+
+    struct TrashApproval: Sendable {
+        let evidence: CleanupEvidence
+        let keepers: [String: String]
+        let selected: Set<String>
+
+        /// Repeat the complete descendant check off the UI thread after ejection.
+        /// Parent timestamps alone miss edits to files inside a nested directory.
+        /// Earlier moves in this batch may have changed the library root's date.
+        func allowsMove(_ folder: URL) -> Bool {
+            let id = folder.lastPathComponent
+            guard selected.contains(id), folder.deletingLastPathComponent().path == evidence.library.path,
+                  let root = LinkedFolderDirectoryVersion.read(evidence.library),
+                  root.device == evidence.root.device, root.inode == evidence.root.inode,
+                  let target = evidence.versions[id], StorageHealthVersion.read(folder) == target
+            else { return false }
+            if let keeper = keepers[id] {
+                let surviving = evidence.library.appendingPathComponent(keeper, isDirectory: true)
+                guard let kept = evidence.versions[keeper], kept.node != target.node,
+                      StorageHealthVersion.read(surviving) == kept else { return false }
+            }
+            return LinkedFolderDirectoryVersion.read(evidence.library) == root
+                && StorageHealthVersion.Node.read(folder) == target.node
+        }
+
+        /// Catch a directory swap while returning from the background check. Only
+        /// fixed-cost metadata reads are allowed in the synchronous recycle closure.
+        func stillOwnsDirectories(at folder: URL) -> Bool {
+            let id = folder.lastPathComponent
+            guard selected.contains(id), folder.deletingLastPathComponent().path == evidence.library.path,
+                  let target = evidence.versions[id], StorageHealthVersion.Node.read(folder) == target.node
+            else { return false }
+            guard let keeper = keepers[id] else { return true }
+            guard let kept = evidence.versions[keeper] else { return false }
+            return StorageHealthVersion.Node.read(evidence.library.appendingPathComponent(keeper)) == kept.node
+        }
+
+        /// An ejection changes only the active assignments. A newly added favorite,
+        /// preset, rule or other setting must still block the removal.
+        func permitsRecycle(_ id: String, current: Input, releasedIDs: Set<String>) -> Bool {
+            guard selected.contains(id), releasedIDs.isSubset(of: selected),
+                  releasedIDs.isSubset(of: evidence.references.activeDisplayWallpaperIDs),
+                  releasedIDs.isDisjoint(with: current.references.activeDisplayWallpaperIDs),
+                  !current.references.activeDisplayWallpaperIDs.contains(id) else { return false }
+            var restored = current
+            restored.references.activeDisplayWallpaperIDs.formUnion(releasedIDs)
+            return evidence.matches(restored)
+        }
+
+        /// Rescanning and choosing replacements can both suspend after the move.
+        /// Reconfirm absence before forgetting any records from the original copy.
+        func missingAfterMove(_ ids: Set<String>) -> LinkedFolderDirectoryVersion? {
+            guard ids.isSubset(of: selected), let root = LinkedFolderDirectoryVersion.read(evidence.library),
+                  root.device == evidence.root.device, root.inode == evidence.root.inode,
+                  ids.allSatisfy({ LinkedFolderRemoval.originalAllowsTrash($0, in: evidence.library) }),
+                  LinkedFolderDirectoryVersion.read(evidence.library) == root else { return nil }
+            return root
+        }
+
+        func permitsForgetting(_ ids: Set<String>, current: Input) -> Bool {
+            guard current.libraryAvailable, current.libraryURL == evidence.library,
+                  ids.isDisjoint(with: current.wallpapers.map(\.id)),
+                  ids.isDisjoint(with: current.references.activeDisplayWallpaperIDs) else { return false }
+            var references = current.references
+            references.activeDisplayWallpaperIDs = evidence.references.activeDisplayWallpaperIDs
+            return references == evidence.references
+        }
+    }
+
+    /// Verify only the selected items and a surviving copy per affected group. This
+    /// runs after the dialog, inside the command queue, off the UI thread.
+    func approveTrash(_ ids: Set<String>, as removal: Removal, report: Report, input: Input) async throws -> TrashApproval {
+        let worker = Task.detached(priority: .utility) { () throws -> TrashApproval in
+            let evidence = report.evidence
+            guard evidence.matches(input),
+                  LinkedFolderDirectoryVersion.read(input.libraryURL) == evidence.root else { throw StaleReport() }
+            let library = input.libraryURL.resolvingSymlinksInPath().standardizedFileURL
+            let records = Dictionary(input.wallpapers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            func verify(_ id: String, digest: String? = nil) throws {
+                try Task.checkCancellation()
+                guard let record = records[id], let version = evidence.versions[id] else { throw StaleReport() }
+                let current = Self.inspectWallpaperFolder(record: record,
+                    folder: library.appendingPathComponent(id, isDirectory: true), canonicalLibrary: library)
+                guard current.version == version else { throw StaleReport() }
+                if let digest {
+                    guard let content = current.content, try Self.computeFullDigest(content) == digest
+                    else { throw StaleReport() }
+                }
+            }
+            var keepers: [String: String] = [:]
+            var checked = Set<String>()
+            switch removal {
+            case .duplicate:
+                for group in report.duplicateGroups {
+                    let targets = group.items.filter { ids.contains($0.id) }
+                    guard !targets.isEmpty else { continue }
+                    guard let keeper = group.items.first(where: { !ids.contains($0.id) }) else { throw StaleReport() }
+                    try verify(keeper.id, digest: group.contentDigest)
+                    for target in targets {
+                        guard input.lastUsedDates[target.id] == target.lastUsedAt else { throw StaleReport() }
+                        try verify(target.id, digest: group.contentDigest)
+                        keepers[target.id] = keeper.id
+                        checked.insert(target.id)
+                    }
+                }
+            case .unused:
+                for target in report.unreferencedWallpapers where ids.contains(target.id) {
+                    guard input.references.referenceReasons(for: target.id).isEmpty,
+                          input.lastUsedDates[target.id] == target.lastUsedAt else { throw StaleReport() }
+                    try verify(target.id)
+                    checked.insert(target.id)
+                }
+            }
+            guard checked == ids, LinkedFolderDirectoryVersion.read(input.libraryURL) == evidence.root
+            else { throw StaleReport() }
+            return TrashApproval(evidence: evidence, keepers: keepers, selected: ids)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
     // MARK: - Internal content descriptors
 
     private struct AssetFile: Sendable {
@@ -521,12 +686,18 @@ struct LibraryStorageHealthService: Sendable {
     /// directory with no symlink escapes or path traversal. Never touches user wallpaper folders.
     func cleanOrphanedStorage(
         _ items: [OrphanedStorageItem],
-        sceneStorageURL: URL,
-        spacePosterCacheURL: URL
+        in report: Report,
+        input: Input,
+        stillCurrent: @escaping @MainActor @Sendable () -> Bool = { true }
     ) async throws -> OrphanCleanupReport {
         let worker = Task.detached(priority: .utility) { () throws -> OrphanCleanupReport in
-            try Self.performOrphanCleanup(
-                items: items, sceneStorageURL: sceneStorageURL, spacePosterCacheURL: spacePosterCacheURL)
+            let evidence = report.evidence
+            guard input.libraryAvailable, evidence.library == input.libraryURL,
+                  evidence.installedIDs == Set(input.wallpapers.map(\.id))
+            else { throw StaleReport() }
+            return try await Self.performOrphanCleanup(
+                items: items, reviewed: Set(report.orphanedStorage), evidence: evidence,
+                input: input, stillCurrent: stillCurrent)
         }
         return try await withTaskCancellationHandler {
             try await worker.value
@@ -551,6 +722,10 @@ struct LibraryStorageHealthService: Sendable {
         let canonicalLibrary = input.libraryURL.resolvingSymlinksInPath().standardizedFileURL
         let sortedWallpapers = input.wallpapers.sorted { $0.id < $1.id }
         let installedIDs = Set(sortedWallpapers.map(\.id))
+        try Task.checkCancellation()
+        guard input.libraryAvailable, let root = LinkedFolderDirectoryVersion.read(input.libraryURL)
+        else { throw StaleReport() }
+        var versions: [String: StorageHealthVersion] = [:]
 
         var stats = PipelineStats()
         stats.candidatesScanned = sortedWallpapers.count
@@ -563,7 +738,8 @@ struct LibraryStorageHealthService: Sendable {
             try Task.checkCancellation()
             let folder = input.libraryURL.appendingPathComponent(record.id, isDirectory: true)
             let inspection = inspectWallpaperFolder(
-                record: record, folder: folder, canonicalLibrary: canonicalLibrary, fileManager: fileManager)
+                record: record, folder: folder, canonicalLibrary: canonicalLibrary)
+            versions[record.id] = inspection.version
             let diskSize = record.cachedSizeBytes ?? inspection.measuredFolderBytes
             let addedAt = record.addedAt ?? inspection.addedAt
             let lastUsedAt = input.lastUsedDates[record.id]
@@ -573,7 +749,7 @@ struct LibraryStorageHealthService: Sendable {
                 ScannedCandidate(
                     record: record, diskSizeBytes: max(0, diskSize), addedAt: addedAt,
                     lastUsedAt: lastUsedAt, references: refs, hasMetadataOrPresets: hasMeta,
-                    content: inspection.content))
+                    content: inspection.version != nil ? inspection.content : nil))
             if (index + 1) % 8 == 0 || index + 1 == sortedWallpapers.count {
                 onProgress?(ScanProgress(phase: .measuring, completed: index + 1, total: sortedWallpapers.count))
             }
@@ -649,7 +825,7 @@ struct LibraryStorageHealthService: Sendable {
 
         // Category 2: Unreferenced wallpapers (strictly excluding active & referenced wallpapers).
         let unreferenced: [UnusedWallpaperCandidate] = scanned
-            .filter { $0.references.isEmpty }
+            .filter { $0.references.isEmpty && versions[$0.record.id] != nil }
             .map { candidate in
                 UnusedWallpaperCandidate(
                     id: candidate.record.id,
@@ -675,16 +851,21 @@ struct LibraryStorageHealthService: Sendable {
         onProgress?(ScanProgress(phase: .auditingStorage, completed: 0, total: 2))
         try Task.checkCancellation()
         let brokenReferences = findBrokenReferences(
-            references: input.references, installedIDs: installedIDs)
+            references: input.references, installedIDs: installedIDs).filter {
+                isSafeSingleComponent($0.wallpaperID)
+                    && LinkedFolderRemoval.originalAllowsTrash($0.wallpaperID, in: input.libraryURL)
+            }
         onProgress?(ScanProgress(phase: .auditingStorage, completed: 1, total: 2))
         try Task.checkCancellation()
         let orphanedStorage = findOrphanedStorage(
             installedIDs: installedIDs,
             references: input.references,
+            libraryURL: input.libraryURL,
             sceneStorageURL: input.sceneStorageURL,
             spacePosterCacheURL: input.spacePosterCacheURL,
             fileManager: fileManager)
         onProgress?(ScanProgress(phase: .auditingStorage, completed: 2, total: 2))
+        guard LinkedFolderDirectoryVersion.read(input.libraryURL) == root else { throw StaleReport() }
 
         return Report(
             scannedAt: input.now,
@@ -693,7 +874,9 @@ struct LibraryStorageHealthService: Sendable {
             unreferencedWallpapers: unreferenced,
             brokenReferences: brokenReferences,
             orphanedStorage: orphanedStorage,
-            pipelineStats: stats)
+            pipelineStats: stats,
+            evidence: CleanupEvidence(library: input.libraryURL, root: root, installedIDs: installedIDs,
+                                      references: input.references, versions: versions))
     }
 
     // MARK: - Duplicate ranking
@@ -741,6 +924,7 @@ struct LibraryStorageHealthService: Sendable {
         var measuredFolderBytes: Int64 = 0
         var addedAt: Date?
         var content: ContentTarget?
+        var version: StorageHealthVersion?
     }
 
     private static let metadataPreviewNames: Set<String> = [
@@ -754,8 +938,7 @@ struct LibraryStorageHealthService: Sendable {
     private static func inspectWallpaperFolder(
         record: WallpaperRecord,
         folder: URL,
-        canonicalLibrary: URL,
-        fileManager: FileManager
+        canonicalLibrary: URL
     ) -> FolderInspection {
         guard isSafeSingleComponent(record.id) else { return FolderInspection() }
         guard let values = try? folder.resourceValues(forKeys: [
@@ -783,34 +966,22 @@ struct LibraryStorageHealthService: Sendable {
         var assets: [AssetFile] = []
         let folderPrefix = canonicalFolder.path.hasSuffix("/") ? canonicalFolder.path : canonicalFolder.path + "/"
 
-        if let enumerator = fileManager.enumerator(
-            at: canonicalFolder,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) {
-            for case let fileURL as URL in enumerator {
-                guard let fileValues = try? fileURL.resourceValues(
-                    forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                    fileValues.isRegularFile == true,
-                    fileValues.isSymbolicLink != true
-                else { continue }
-                let resolved = fileURL.resolvingSymlinksInPath().standardizedFileURL
-                guard resolved.path.hasPrefix(folderPrefix) else { continue }
-                let size = Int64(max(0, fileValues.fileSize ?? 0))
-                measuredBytes += size
-
-                let relativePath = String(resolved.path.dropFirst(folderPrefix.count))
-                let lowerRelative = relativePath.lowercased()
-                let lowerName = resolved.lastPathComponent.lowercased()
-                if ignoredSystemNames.contains(lowerName) { continue }
-                // Exclude root-level manifest and preview thumbnails from content identity so
-                // trivial metadata/title/thumbnail differences never hide or cause duplicates.
-                if lowerRelative == "project.json" { continue }
-                if let previewName, !previewName.isEmpty, lowerRelative == previewName { continue }
-                if !lowerRelative.contains("/"), metadataPreviewNames.contains(lowerRelative) { continue }
-
-                assets.append(AssetFile(relativePath: relativePath, url: resolved, size: size))
-            }
+        inspection.version = StorageHealthVersion.read(canonicalFolder) { fileURL, node in
+            guard !node.isDirectory else { return }
+            let resolved = fileURL.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.path.hasPrefix(folderPrefix) else { return }
+            let relativePath = String(resolved.path.dropFirst(folderPrefix.count))
+            guard !relativePath.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else { return }
+            let size = max(0, node.bytes)
+            measuredBytes += size
+            let lowerRelative = relativePath.lowercased()
+            let lowerName = resolved.lastPathComponent.lowercased()
+            if ignoredSystemNames.contains(lowerName) { return }
+            // Trivial metadata, title and thumbnail differences do not change content.
+            if lowerRelative == "project.json" { return }
+            if let previewName, !previewName.isEmpty, lowerRelative == previewName { return }
+            if !lowerRelative.contains("/"), metadataPreviewNames.contains(lowerRelative) { return }
+            assets.append(AssetFile(relativePath: relativePath, url: resolved, size: size))
         }
         inspection.measuredFolderBytes = measuredBytes
 
@@ -1047,6 +1218,7 @@ struct LibraryStorageHealthService: Sendable {
     private static func findOrphanedStorage(
         installedIDs: Set<String>,
         references: ReferenceSnapshot,
+        libraryURL: URL,
         sceneStorageURL: URL,
         spacePosterCacheURL: URL,
         fileManager: FileManager
@@ -1064,22 +1236,28 @@ struct LibraryStorageHealthService: Sendable {
             let canonicalRoot = sceneStorageURL.resolvingSymlinksInPath().standardizedFileURL
             for entry in entries {
                 let name = entry.lastPathComponent
-                guard isSafeSingleComponent(name), !installedIDs.contains(name) else { continue }
+                guard isSafeSingleComponent(name), !installedIDs.contains(name),
+                      references.referenceReasons(for: name).isEmpty,
+                      !references.hasMetadataOrPresets(for: name),
+                      LinkedFolderRemoval.originalAllowsTrash(name, in: libraryURL) else { continue }
                 guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                       values.isDirectory == true, values.isSymbolicLink != true
                 else { continue }
                 let resolved = entry.resolvingSymlinksInPath().standardizedFileURL
                 guard resolved.deletingLastPathComponent().path == canonicalRoot.path else { continue }
-                let bytes = safeDirectorySize(resolved, fileManager: fileManager)
+                var bytes: Int64 = 0
+                guard let version = StorageHealthVersion.read(resolved, visit: { _, node in
+                    if !node.isDirectory { bytes += max(0, node.bytes) }
+                }) else { continue }
                 orphans.append(
                     OrphanedStorageItem(
                         id: "\(OrphanedStorageKind.sceneStorage.rawValue)|\(name)",
-                        kind: .sceneStorage, name: name, url: resolved, sizeBytes: bytes))
+                        kind: .sceneStorage, name: name, url: resolved, sizeBytes: bytes, version: version))
             }
         }
 
         // 2. Orphaned SpacePosters files (not matching any active Space poster for an installed wallpaper).
-        let expectedPosters = references.expectedSpacePosterFileNames(installedIDs: installedIDs)
+        let expectedPosters = references.expectedSpacePosterFileNames()
         if let rootValues = try? spacePosterCacheURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
            rootValues.isDirectory == true, rootValues.isSymbolicLink != true,
            let entries = try? fileManager.contentsOfDirectory(
@@ -1090,18 +1268,21 @@ struct LibraryStorageHealthService: Sendable {
             let canonicalRoot = spacePosterCacheURL.resolvingSymlinksInPath().standardizedFileURL
             for entry in entries {
                 let name = entry.lastPathComponent
-                guard isSafeSingleComponent(name), !expectedPosters.contains(name) else { continue }
+                guard name.utf8.count == 68, name.hasSuffix(".jpg"),
+                      name.prefix(64).allSatisfy({ $0.isHexDigit }),
+                      !expectedPosters.contains(name) else { continue }
                 guard let values = try? entry.resourceValues(
                     forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                     values.isRegularFile == true, values.isSymbolicLink != true
                 else { continue }
                 let resolved = entry.resolvingSymlinksInPath().standardizedFileURL
-                guard resolved.deletingLastPathComponent().path == canonicalRoot.path else { continue }
+                guard resolved.deletingLastPathComponent().path == canonicalRoot.path,
+                      let version = StorageHealthVersion.read(resolved) else { continue }
                 let bytes = Int64(max(0, values.fileSize ?? 0))
                 orphans.append(
                     OrphanedStorageItem(
                         id: "\(OrphanedStorageKind.spacePoster.rawValue)|\(name)",
-                        kind: .spacePoster, name: name, url: resolved, sizeBytes: bytes))
+                        kind: .spacePoster, name: name, url: resolved, sizeBytes: bytes, version: version))
             }
         }
 
@@ -1113,17 +1294,20 @@ struct LibraryStorageHealthService: Sendable {
 
     private static func performOrphanCleanup(
         items: [OrphanedStorageItem],
-        sceneStorageURL: URL,
-        spacePosterCacheURL: URL
-    ) throws -> OrphanCleanupReport {
+        reviewed: Set<OrphanedStorageItem>,
+        evidence: CleanupEvidence,
+        input: Input,
+        stillCurrent: @MainActor @Sendable () -> Bool
+    ) async throws -> OrphanCleanupReport {
         let fileManager = FileManager.default
         var report = OrphanCleanupReport()
         var visited = Set<String>()
+        let posters = input.references.expectedSpacePosterFileNames()
 
         for item in items where visited.insert(item.id).inserted {
             try Task.checkCancellation()
-            let root = item.kind == .sceneStorage ? sceneStorageURL : spacePosterCacheURL
-            guard isSafeSingleComponent(item.name) else {
+            let root = item.kind == .sceneStorage ? input.sceneStorageURL : input.spacePosterCacheURL
+            guard reviewed.contains(item), isSafeSingleComponent(item.name) else {
                 report.failures.append(.init(
                     id: item.id, name: item.name,
                     message: String(localized: "Refused to remove an item outside managed storage.")))
@@ -1140,11 +1324,7 @@ struct LibraryStorageHealthService: Sendable {
             let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
             let target = canonicalRoot.appendingPathComponent(
                 item.name, isDirectory: item.kind == .sceneStorage)
-            guard fileManager.fileExists(atPath: target.path) else {
-                report.removedIDs.append(item.id)
-                continue
-            }
-            guard let targetValues = try? target.resourceValues(
+            guard target.path == item.url.path, let targetValues = try? target.resourceValues(
                 forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                 targetValues.isSymbolicLink != true,
                 target.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path
@@ -1167,15 +1347,22 @@ struct LibraryStorageHealthService: Sendable {
                 continue
             }
 
-            let actualBytes: Int64 =
-                switch item.kind {
-                case .sceneStorage: safeDirectorySize(target, fileManager: fileManager)
-                case .spacePoster: Int64(max(0, targetValues.fileSize ?? 0))
-                }
+            let scene = item.kind == .sceneStorage
+            let unused = scene
+                ? input.references.referenceReasons(for: item.name).isEmpty
+                    && !input.references.hasMetadataOrPresets(for: item.name)
+                : !posters.contains(item.name)
+            guard unused, let expected = item.version, await stillCurrent(), !Task.isCancelled,
+                  StorageHealthVersion.read(target) == expected,
+                  evidence.confirmsAbsence(of: scene ? [item.name] : []),
+                  StorageHealthVersion.Node.read(target) == expected.node, !Task.isCancelled else {
+                report.failures.append(.init(id: item.id, name: item.name, message: StaleReport().localizedDescription))
+                continue
+            }
             do {
                 try fileManager.removeItem(at: target)
                 report.removedIDs.append(item.id)
-                report.reclaimedBytes += actualBytes
+                report.reclaimedBytes += item.sizeBytes
             } catch {
                 report.failures.append(.init(
                     id: item.id, name: item.name, message: error.localizedDescription))
@@ -1189,25 +1376,4 @@ struct LibraryStorageHealthService: Sendable {
             && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
     }
 
-    private static func safeDirectorySize(_ folder: URL, fileManager: FileManager) -> Int64 {
-        let canonical = folder.resolvingSymlinksInPath().standardizedFileURL
-        let prefix = canonical.path.hasSuffix("/") ? canonical.path : canonical.path + "/"
-        var total: Int64 = 0
-        guard let enumerator = fileManager.enumerator(
-            at: canonical,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
-            options: [.skipsPackageDescendants]
-        ) else { return 0 }
-        for case let file as URL in enumerator {
-            guard let values = try? file.resourceValues(
-                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                values.isRegularFile == true, values.isSymbolicLink != true
-            else { continue }
-            guard file.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(prefix) else {
-                continue
-            }
-            total += Int64(max(0, values.fileSize ?? 0))
-        }
-        return total
-    }
 }

@@ -77,14 +77,18 @@ extension PanelController {
   var setupPackExportCandidates: SetupPackExportCandidates {
     _ = revisions.presets
     _ = revisions.displayLayouts
-    let activeIDs = standaloneDisplayRows.compactMap(\.wallpaperID).compactMap(SetupPackService.validatedWorkshopID)
+    let verified = store.workshopOrigins.ids
+    let activeIDs = standaloneDisplayRows.compactMap(\.wallpaperID).filter(verified.contains)
     var seenActive = Set<String>()
     let uniqueActive = activeIDs.filter { seenActive.insert($0).inserted }
     return SetupPackExportCandidates(
       activeWorkshopIDs: uniqueActive,
-      presets: presets.items,
-      widgets: desktopWidgets.widgets,
-      layouts: displayLayouts.layouts)
+      presets: presets.items.filter { verified.contains($0.wallpaperID) },
+      widgets: desktopWidgets.widgets.filter {
+        if case .wallpapers(let ids) = $0.scope { return !verified.isDisjoint(with: ids) }
+        return true
+      },
+      layouts: displayLayouts.layouts.filter { $0.assignments.contains { verified.contains($0.wallpaperID) } })
   }
 
   /// Exports a sanitized `.wmpack` file containing the chosen components. When `destination` is nil,
@@ -114,6 +118,8 @@ extension PanelController {
 
     var report: SetupPackExportReport?
     try await run(.immediate) {
+      _ = await store.workshopOrigins.settledIDs()
+      try Task.checkCancellation()
       let input = makeSetupPackExportInput(selection: selection)
       let exporter = service ?? SetupPackService(
         supportRoot: ClientPaths.supportURL,
@@ -153,6 +159,8 @@ extension PanelController {
 
     var preview: SetupPackPreview?
     try await run(.immediate) {
+      let verified = await store.workshopOrigins.settledIDs()
+      try Task.checkCancellation()
       let installedIDs = Set(store.librarySnapshot.wallpapers.map(\.id))
       let connected = connectedSetupPackDisplays
       let reader = service ?? SetupPackService(
@@ -164,6 +172,7 @@ extension PanelController {
         try reader.preview(
           fileAt: sourceURL,
           installedWallpaperIDs: installedIDs,
+          verifiedWorkshopIDs: verified,
           connectedDisplays: connected)
       }.value
     }
@@ -183,26 +192,17 @@ extension PanelController {
     service: SetupPackService? = nil
   ) async throws -> SetupPackApplyReport {
     errors.clearAction()
+    let review = await confirmPortableDownloads(
+      preview.missingWorkshopItems, requested: options.queueMissingDownloadsConfirmed,
+      showDialog: requireDownloadConfirmationDialog)
     var effectiveOptions = options
-    if effectiveOptions.queueMissingDownloadsConfirmed, !preview.missingWorkshopItems.isEmpty,
-      requireDownloadConfirmationDialog
-    {
-      let count = preview.missingWorkshopItems.count
-      let title =
-        count == 1
-        ? L("Queue 1 missing Workshop wallpaper?")
-        : L("Queue \(count) missing Workshop wallpapers?")
-      let detail = L(
-        "WallpaperMachine will add the missing Steam Workshop wallpapers to your download queue using your configured Steam download settings. Already-installed wallpapers are skipped."
-      )
-      let confirmed = await dialogs.confirm(title, detail: detail, button: L("Queue Downloads"))
-      if !confirmed {
-        effectiveOptions.queueMissingDownloadsConfirmed = false
-      }
-    }
+    effectiveOptions.queueMissingDownloadsConfirmed = review != nil
 
     var outcome: SetupPackApplyReport?
     try await run(.immediate) {
+      let verified = await store.workshopOrigins.settledIDs()
+      try Task.checkCancellation()
+      let localProjects = Set(store.librarySnapshot.wallpapers.map(\.id)).subtracting(verified)
       let connected = connectedSetupPackDisplays
       let packService = service ?? SetupPackService(
         supportRoot: ClientPaths.supportURL,
@@ -210,7 +210,8 @@ extension PanelController {
       let plan = try packService.prepareImportPlan(
         preview: preview,
         options: effectiveOptions,
-        connectedDisplays: connected)
+        connectedDisplays: connected,
+        localProjectIDs: localProjects)
 
       var notes = plan.notes
 
@@ -259,44 +260,87 @@ extension PanelController {
       }
 
       // 4. Missing Workshop downloads (STRICTLY only when explicitly confirmed)
-      let queuedCount = queueConfirmedSetupPackDownloads(plan.confirmedDownloadWorkshopIDs)
+      let downloads = await queuePortableDownloads(plan.confirmedDownloadWorkshopIDs, review: review)
+      notes.append(contentsOf: downloads.notes)
 
       outcome = SetupPackApplyReport(
         importedPresetsCount: importedPresets.count,
         importedWidgetsCount: importedWidgetsCount,
         importedLayoutsCount: importedLayoutsCount,
-        queuedDownloadsCount: queuedCount,
+        queuedDownloadsCount: downloads.queued,
         notes: notes)
     }
     guard let outcome else { throw CancellationError() }
     return outcome
   }
 
-  /// Queues downloads for explicitly confirmed missing Workshop items. Never called unless the
-  /// user explicitly confirmed downloading missing items.
-  private func queueConfirmedSetupPackDownloads(_ items: [SetupPackWorkshopItem]) -> Int {
-    guard !items.isEmpty else { return 0 }
-    var queued = 0
-    for item in items {
-      guard let validID = SetupPackService.validatedWorkshopID(item.id) else { continue }
-      if mediaLibraryContains(validID) { continue }
-      if workshop.downloadRequests.contains(where: { $0.id == validID }) { continue }
-      if let job = workshop.downloader.download(for: validID), job.isPending { continue }
-      let resolved =
-        workshop.workshopItem(id: validID)
-        ?? WorkshopItem(
-          id: validID,
-          title: item.title ?? L("Workshop #\(validID)"),
-          creator: "",
-          summary: "",
-          previewURL: nil,
-          tags: [],
-          size: 0,
-          subscriptions: 0)
-      workshop.requestDownload(item: resolved, rememberSession: remembersSession, bridge: store)
-      queued += 1
+  /// Both portable formats show the specific IDs and ask before sending any to
+  /// Steam. The document's optional titles are never evidence of a rating.
+  func confirmPortableDownloads(
+    _ items: [SetupPackWorkshopItem], requested: Bool, showDialog: Bool
+  ) async -> WorkshopReviewModel.Context? {
+    guard requested, !items.isEmpty else { return nil }
+    let context = WorkshopReviewModel.Context(workshop)
+    if showDialog {
+      let title = items.count == 1
+        ? L("Queue 1 missing Workshop wallpaper?")
+        : L("Queue \(items.count) missing Workshop wallpapers?")
+      let detail = L(
+        "Steam will check the listed items. Only missing wallpapers allowed by your age filters will be queued. Paused downloads stay paused."
+      )
+      guard await dialogs.confirm(title, detail: detail, button: L("Queue Downloads")) else { return nil }
     }
-    return queued
+    return context
+  }
+
+  /// Settings, presets and layouts have already been applied locally. An optional
+  /// download failure is a note on their receipt and must not invite a second import.
+  func queuePortableDownloads(
+    _ items: [SetupPackWorkshopItem], review: WorkshopReviewModel.Context?
+  ) async -> (queued: Int, notes: [String]) {
+    guard let review, !items.isEmpty else { return (0, []) }
+    let stale = L("Your filters, list or Steam account changed. Refresh before queueing.")
+    func current() -> Bool {
+      !Task.isCancelled && !isStopped && !isBusy(PanelActionCoordinator.key("workshopSearch"))
+        && review == WorkshopReviewModel.Context(workshop)
+    }
+    guard current() else { return (0, [stale]) }
+    let installed = Set(store.librarySnapshot.wallpapers.map(\.id))
+    let reserved = workshop.batchReservedIDs
+    var seen = Set<String>()
+    let ids = items.compactMap { SetupPackService.validatedWorkshopID($0.id) }.filter { seen.insert($0).inserted }
+    let missing = ids.filter { !installed.contains($0) && !reserved.contains($0) }
+    let details: [WorkshopItem]
+    do {
+      details = try await workshop.service.details(ids: missing, fresh: true)
+    } catch {
+      return (0, [L("Steam couldn’t verify the missing wallpapers. No downloads were queued.")])
+    }
+    guard current() else { return (0, [stale]) }
+    let batch = await Task.detached(priority: .userInitiated) {
+      WorkshopBatch(
+        contents: WorkshopBatchContents(ids: ids, details: details), installedIDs: installed, queuedIDs: reserved,
+        tags: review.tags, excludedTags: review.excluded)
+    }.value
+
+    var notes: [String] = []
+    if batch.hiddenByAge > 0 { notes.append(L("Hidden by age filters") + " · \(batch.hiddenByAge)") }
+    if batch.unavailable > 0 { notes.append(L("Unavailable or unsupported") + " · \(batch.unavailable)") }
+    var added = 0
+    do {
+      if !batch.withinAgeFilters.isEmpty {
+        try await store.commands.run {
+          guard current() else { throw WallpaperActionError(message: stale) }
+          added = try workshop.queueReviewedMissing(
+            batch.withinAgeFilters, rememberSession: remembersSession, bridge: store)
+        }
+      }
+      let conflicts = batch.installed + batch.queued + batch.withinAgeFilters.count - added
+      if conflicts > 0 { notes.append(L("\(conflicts) skipped. Already installed or queued during review.")) }
+    } catch {
+      notes.append(error.localizedDescription)
+    }
+    return (added, notes)
   }
 
   private func makeSetupPackExportInput(selection: SetupPackExportSelection) -> SetupPackExportInput {
@@ -313,6 +357,7 @@ extension PanelController {
         ? nil : selection.name,
       displays: connectedSetupPackDisplays,
       libraryTitles: libraryTitles,
+      verifiedWorkshopIDs: store.workshopOrigins.ids,
       activeWallpaperIDs: activeIDs,
       presets: chosenPresets,
       widgets: chosenWidgets,

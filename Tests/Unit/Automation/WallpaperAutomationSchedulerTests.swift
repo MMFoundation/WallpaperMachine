@@ -30,6 +30,7 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
     private var clock = Date()
     private let queue = UserCommandQueue()
     private var failures = Set<String>()
+    private var failRestore = false
     /// Runs while a wallpaper is on its way to a display.
     private var whileApplying: (@MainActor () throws -> Void)?
     private var spaceVisits: [String: WallpaperSpaceVisit] = [:]
@@ -55,23 +56,32 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
     private func scheduler(appearanceCenter: NotificationCenter = NotificationCenter(),
                            center: NotificationCenter = .default,
                            spaceMonitor: WallpaperSpaceMonitor? = nil,
+                           playlists: PlaylistStore? = nil,
                            readDark: (@MainActor () -> Bool)? = nil) -> WallpaperAutomationScheduler {
         WallpaperAutomationScheduler(store: rules, focus: focus, displays: { Array(self.states.keys) }, targetDisplay: { self.targetDisplay },
-            canRun: { _ in self.running }, capture: { self.states[$0]! }, queue: { display, action in
+            canRun: { _ in self.running }, capture: { display in
+                guard let playlists else { return self.states[display]! }
+                return .init(playlist: playlists.playlist(for: display), wallpaperID: self.states[display]?.wallpaperID,
+                             wasUserPaused: playlists.holds[display] == .userPaused ? true : nil)
+            }, queue: { display, action in
                 try await self.queue.runReporting(slot: BridgeStore.activationSlot(displayId: display), origin: .automation, action)
             }, apply: { target, display in
                 self.changes.append((display, target))
                 try self.whileApplying?()
                 if self.failures.contains(target.id) { throw AutomationError(message: "Fixture unavailable") }
                 if target.kind == .wallpaper {
+                    playlists?.stop(display)
                     self.states[display]?.wallpaperID = target.id
                     self.states[display]?.playlist.mode = .off
                 } else {
+                    try playlists?.applyPlan(target.id, to: display)
                     self.states[display]?.playlist.mode = .rotate
                     self.states[display]?.playlist.planID = target.id
                 }
             }, restore: { original, display, preserve in
                 self.restores += 1
+                if self.failRestore { throw AutomationError(message: "Restore unavailable") }
+                playlists?.restore(original.playlist, on: display, now: self.clock, userPaused: original.wasUserPaused == true)
                 self.states[display]?.playlist = original.playlist
                 if !preserve { self.states[display]?.wallpaperID = original.wallpaperID }
             }, dark: readDark ?? { self.dark }, now: { self.clock }, calendar: calendar,
@@ -314,6 +324,228 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         XCTAssertEqual(changes.map { $0.1.id }, ["light", "dark"])
     }
 
+    func testReturningFromAnUnconfiguredAppearanceIsANewOccurrence() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light") }
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }
+        await settle()
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        XCTAssertEqual(WallpaperAutomationStore(defaults: defaults).manualSelections, ["primary"])
+        dark = true
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertNil(rules.handled["primary"])
+        XCTAssertNil(defaults.object(forKey: WallpaperAutomationStore.manualSelectionsKey))
+        dark = false
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, ["light", "light"])
+        XCTAssertEqual(states["primary"]?.wallpaperID, "light")
+    }
+
+    func testManualChoiceBeforeRelaunchSurvivesAnOverrideUntilANewRule() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light") }
+        var scheduler = self.scheduler(); scheduler.start(); await settle()
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        scheduler.stop()
+        rules = WallpaperAutomationStore(defaults: defaults)
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        scheduler = self.scheduler(); scheduler.start(); defer { scheduler.stop() }
+        await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "focus")
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertEqual(rules.manualSelections, ["primary"])
+        presentationPaused = true
+        try rules.update("primary") { $0.light = target("new") }
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+        XCTAssertNil(defaults.object(forKey: WallpaperAutomationStore.manualSelectionsKey))
+        presentationPaused = false
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "new")
+    }
+
+    func testManualChoiceDuringFocusSpendsTheCurrentMaskedRuleEvenAcrossAnotherOverride() async throws {
+        try rules.update("primary") {
+            $0.mode = .schedule
+            $0.rules = [.init(minute: 480, target: target("morning")), .init(minute: 720, target: target("noon")),
+                        .init(minute: 840, target: target("afternoon"))]
+            $0.batteryTarget = target("battery")
+        }
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        clock.addTimeInterval(3 * 3600)
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary", wallpaperID: "chosen")
+        onBattery = true
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "battery")
+        onBattery = false
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertEqual(rules.manualSelections, ["primary"])
+        clock.addTimeInterval(3600)
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "afternoon")
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+    }
+
+    func testManualChoiceAfterFailedTemporaryOverrideSpendsTheCoveredEvent() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light") }
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        failures = ["focus"]
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        XCTAssertNotNil(rules.retryKey(for: "primary"))
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertNil(rules.retryKey(for: "primary"))
+        XCTAssertTrue(rules.focusRestore.isEmpty)
+    }
+
+    func testManualChoiceBeforeFailedOverrideSurvivesRestartWithoutResettingThePlaylist() async throws {
+        let playlists = PlaylistStore(defaults: defaults)
+        let plan = try playlists.savePlan(name: "Day", playlist: states["primary"]!.playlist)
+        try rules.update("primary") {
+            $0.mode = .appearance
+            $0.light = target(plan.id, .playlist)
+            $0.dark = target("night")
+        }
+        var scheduler = self.scheduler(playlists: playlists)
+        scheduler.start(); await settle()
+        let deadline = clock.addingTimeInterval(900)
+        playlists.schedule("primary", at: deadline)
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary", wallpaperID: "chosen")
+        failures = ["focus"]
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle(); scheduler.stop()
+        let failed = try XCTUnwrap(rules.retryKey(for: "primary"))
+
+        rules = WallpaperAutomationStore(defaults: defaults)
+        scheduler = self.scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        XCTAssertEqual(rules.retryKey(for: "primary"), failed)
+        focus.set(nil); await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, [plan.id, "focus"])
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertEqual(playlists.nextChange["primary"], deadline)
+        XCTAssertEqual(restores, 0)
+        XCTAssertTrue(rules.focusRestore.isEmpty)
+        XCTAssertEqual(rules.manualSelections, ["primary"])
+        XCTAssertFalse(rules.retry("primary", expectedKey: failed))
+        dark = true; scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "night")
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+    }
+
+    func testSuccessfulRetryAfterFailedOverrideRestoresEarlierManualChoice() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light") }
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        failures = ["focus"]
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        let failed = try XCTUnwrap(rules.retryKey(for: "primary"))
+        failures = []
+        XCTAssertTrue(rules.retry("primary", expectedKey: failed))
+        await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "focus")
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertEqual(restores, 1)
+        XCTAssertTrue(rules.focusRestore.isEmpty)
+        XCTAssertEqual(rules.manualSelections, ["primary"])
+    }
+
+    func testFailedOverrideDoesNotRestartAPausedAppearancePlan() async throws {
+        let playlists = PlaylistStore(defaults: defaults)
+        let plan = try playlists.savePlan(name: "Day", playlist: states["primary"]!.playlist)
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target(plan.id, .playlist) }
+        let scheduler = scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        playlists.setHold(.userPaused, on: "primary")
+        failures = ["focus"]
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        focus.set(nil); await settle()
+        XCTAssertEqual(playlists.holds["primary"], .userPaused)
+        XCTAssertNil(playlists.nextChange["primary"])
+        XCTAssertEqual(changes.map { $0.1.id }, [plan.id, "focus"])
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+    }
+
+    func testAppearanceCycleDuringFocusExpiresTheCoveredManualChoiceAcrossRestart() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light") }
+        var scheduler = self.scheduler(); scheduler.start(); await settle()
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        dark = true; scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "focus")
+        scheduler.stop()
+        rules = WallpaperAutomationStore(defaults: defaults)
+        dark = false
+        scheduler = self.scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        focus.set(nil); await settle()
+        XCTAssertEqual(changes.map { $0.1.id }, ["light", "focus", "light"])
+        XCTAssertEqual(states["primary"]?.wallpaperID, "light")
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+        XCTAssertTrue(rules.focusRestore.isEmpty)
+    }
+
+    func testLaterManualChoiceClaimsTheNewAppearanceWhileFocusIsActive() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("light"); $0.dark = target("dark") }
+        let scheduler = scheduler(); scheduler.start(); defer { scheduler.stop() }; await settle()
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        states["primary"]?.wallpaperID = "earlier"
+        scheduler.noteManualChoice("primary")
+        dark = true; scheduler.evaluate(); await settle()
+        dark = false; scheduler.evaluate(); await settle()
+        states["primary"]?.wallpaperID = "newer"
+        scheduler.noteManualChoice("primary")
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "newer")
+        XCTAssertEqual(rules.manualSelections, ["primary"])
+        dark = true; scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "dark")
+    }
+
+    func testPlaylistChosenDuringFocusSurvivesANestedBatteryOverrideUntilTheNextRule() async throws {
+        let playlists = PlaylistStore(defaults: defaults)
+        let plan = try playlists.savePlan(name: "Chosen", playlist: states["primary"]!.playlist)
+        try rules.update("primary") {
+            $0.mode = .appearance
+            $0.light = target("light"); $0.dark = target("dark")
+            $0.batteryTarget = target("battery")
+        }
+        let scheduler = scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        await settle()
+        try playlists.applyPlan(plan.id, to: "primary")
+        states["primary"]?.wallpaperID = "chosen"
+        scheduler.noteManualChoice("primary")
+        onBattery = true
+        focus.set(nil); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "battery")
+        onBattery = false
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "chosen")
+        XCTAssertEqual(playlists.playlist(for: "primary").planID, plan.id)
+        XCTAssertEqual(playlists.playlist(for: "primary").mode, .rotate)
+        dark = true; scheduler.evaluate(); await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "dark")
+        XCTAssertEqual(playlists.playlist(for: "primary").mode, .off)
+        XCTAssertTrue(rules.manualSelections.isEmpty)
+    }
+
     func testFocusOverridesThenRestoresWallpaperAndPlaylist() async throws {
         let original = states["primary"]
         focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
@@ -325,6 +557,76 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         XCTAssertEqual(states["primary"], original)
         XCTAssertTrue(rules.focusRestore.isEmpty)
         XCTAssertEqual(restores, 1)
+    }
+
+    func testNestedOverridesAndRelaunchPreserveOnlyTheOriginalDisplaysUserPause() async throws {
+        var playlists = PlaylistStore(defaults: defaults)
+        let original = try playlists.savePlan(name: "Home", playlist: states["primary"]!.playlist)
+        let temporary = try playlists.savePlan(name: "Focus", playlist: states["primary"]!.playlist)
+        for id in ["primary", "secondary"] { try playlists.applyPlan(original.id, to: id) }
+        playlists.setHold(.userPaused, on: "primary")
+        let otherDate = clock.addingTimeInterval(600)
+        playlists.schedule("secondary", at: otherDate)
+        try rules.update("primary") { $0.batteryTarget = target("battery") }
+        onBattery = true
+        var scheduler = self.scheduler(playlists: playlists)
+        scheduler.start(); await settle()
+        XCTAssertEqual(playlists.playlist(for: "primary").mode, .off)
+        XCTAssertNil(playlists.holds["primary"])
+        focus.set(nil, selection: .init(target: target(temporary.id, .playlist), displayID: "primary"))
+        await settle()
+        XCTAssertEqual(playlists.playlist(for: "primary").planID, temporary.id)
+        XCTAssertNil(playlists.holds["primary"])
+        XCTAssertEqual(rules.focusRestore["primary"]?.before.wasUserPaused, true)
+        scheduler.stop()
+        playlists = PlaylistStore(defaults: defaults)
+        rules = WallpaperAutomationStore(defaults: defaults)
+        focus.set(nil)
+        scheduler = self.scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        XCTAssertEqual(states["primary"]?.wallpaperID, "battery")
+        onBattery = false
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(playlists.playlist(for: "primary").planID, original.id)
+        XCTAssertEqual(playlists.holds, ["primary": .userPaused])
+        XCTAssertEqual(playlists.nextChange, ["secondary": otherDate])
+        XCTAssertTrue(rules.focusRestore.isEmpty)
+    }
+
+    func testReturningToAnUnchangedAppearancePlanKeepsPauseButANewerChoiceWins() async throws {
+        let playlists = PlaylistStore(defaults: defaults)
+        let day = try playlists.savePlan(name: "Day", playlist: states["primary"]!.playlist)
+        let other = try playlists.savePlan(name: "Other", playlist: states["primary"]!.playlist)
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target(day.id, .playlist) }
+        let scheduler = self.scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        playlists.setHold(.userPaused, on: "primary")
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary")); await settle()
+        focus.set(nil); await settle()
+        XCTAssertEqual(playlists.holds["primary"], .userPaused)
+        XCTAssertNil(playlists.nextChange["primary"])
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary")); await settle()
+        try playlists.applyPlan(other.id, to: "primary")
+        scheduler.noteManualChoice("primary")
+        focus.set(nil); await settle()
+        XCTAssertEqual(playlists.playlist(for: "primary").planID, other.id)
+        XCTAssertNil(playlists.holds["primary"])
+    }
+
+    func testPausingTheTemporaryPlanIsANewerChoiceEvenWhenItsSettingsDidNotChange() async throws {
+        let playlists = PlaylistStore(defaults: defaults)
+        let original = try playlists.savePlan(name: "Original", playlist: states["primary"]!.playlist)
+        let temporary = try playlists.savePlan(name: "Temporary", playlist: states["primary"]!.playlist)
+        try playlists.applyPlan(original.id, to: "primary")
+        focus.set(nil, selection: .init(target: target(temporary.id, .playlist), displayID: "primary"))
+        let scheduler = scheduler(playlists: playlists)
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        playlists.setHold(.userPaused, on: "primary")
+        focus.set(nil); await settle()
+        XCTAssertEqual(playlists.holds["primary"], .userPaused)
+        XCTAssertEqual(playlists.playlist(for: "primary").planID, temporary.id)
+        XCTAssertNil(playlists.nextChange["primary"])
+        XCTAssertTrue(rules.focusRestore.isEmpty)
     }
 
     func testManualWallpaperDuringFocusSurvivesExitButTheOldPlaylistReturns() async throws {
@@ -446,6 +748,73 @@ final class WallpaperAutomationSchedulerTests: XCTestCase {
         failures = []; rules.retry("primary"); await settle()
         XCTAssertEqual(states["primary"]?.wallpaperID, "missing")
         XCTAssertNil(rules.errors["primary"])
+    }
+
+    func testFailedOccurrenceWaitsAcrossLaunchAndCannotRetryForANewerEvent() async throws {
+        try rules.update("primary") {
+            $0.mode = .schedule
+            $0.rules = [.init(minute: 480, target: target("morning")), .init(minute: 720, target: target("noon"))]
+        }
+        failures = ["morning", "noon"]
+        var scheduler = self.scheduler()
+        scheduler.start(); await settle(); scheduler.stop()
+        let morning = try XCTUnwrap(rules.retryKey(for: "primary"))
+        rules = WallpaperAutomationStore(defaults: defaults)
+        scheduler = self.scheduler()
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        XCTAssertEqual(changes.count, 1)
+        XCTAssertEqual(rules.retryKey(for: "primary"), morning)
+        clock.addTimeInterval(3 * 3600)
+        XCTAssertFalse(rules.retry("primary", expectedKey: morning), "a timer that has not fired yet cannot revive an old event")
+        scheduler.evaluate(); await settle()
+        let noon = try XCTUnwrap(rules.retryKey(for: "primary"))
+        XCTAssertNotEqual(morning, noon)
+        XCTAssertFalse(rules.retry("primary", expectedKey: morning))
+        XCTAssertEqual(rules.retryKey(for: "primary"), noon)
+        failures = []
+        XCTAssertTrue(rules.retry("primary", expectedKey: noon))
+        await settle()
+        XCTAssertNil(rules.retryKey(for: "primary"))
+        XCTAssertFalse(rules.retry("primary", expectedKey: noon))
+        XCTAssertEqual(changes.map { $0.1.id }, ["morning", "noon", "noon"])
+        XCTAssertTrue(WallpaperAutomationStore(defaults: defaults).errors.isEmpty)
+    }
+
+    func testFailedRestoreKeepsItsJournalAndWaitsForOneExplicitRetryAfterRestart() async throws {
+        let initial = states["primary"]
+        focus.set(nil, selection: .init(target: target("focus"), displayID: "primary"))
+        var scheduler = self.scheduler()
+        scheduler.start(); await settle()
+        failRestore = true
+        focus.set(nil); await settle(); scheduler.stop()
+        let key = try XCTUnwrap(rules.retryKey(for: "primary"))
+        XCTAssertNotNil(rules.focusRestore["primary"])
+        failRestore = false
+        rules = WallpaperAutomationStore(defaults: defaults)
+        scheduler = self.scheduler()
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        XCTAssertEqual(rules.retryKey(for: "primary"), key)
+        XCTAssertEqual(restores, 1, "no automatic retry")
+        XCTAssertTrue(rules.retry("primary", expectedKey: key))
+        await settle()
+        XCTAssertEqual(restores, 2)
+        XCTAssertEqual(states["primary"], initial)
+        let reloaded = WallpaperAutomationStore(defaults: defaults)
+        XCTAssertTrue(reloaded.focusRestore.isEmpty)
+        XCTAssertTrue(reloaded.errors.isEmpty)
+    }
+
+    func testManualChoiceAfterFailedAutomationRetiresItsRetry() async throws {
+        try rules.update("primary") { $0.mode = .appearance; $0.light = target("missing") }
+        failures = ["missing"]
+        let scheduler = self.scheduler()
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        let key = try XCTUnwrap(rules.retryKey(for: "primary"))
+        states["primary"]?.wallpaperID = "manual"
+        scheduler.noteManualChoice("primary")
+        XCTAssertFalse(rules.retry("primary", expectedKey: key))
+        XCTAssertNil(WallpaperAutomationStore(defaults: defaults).retryKey(for: "primary"))
+        XCTAssertEqual(states["primary"]?.wallpaperID, "manual")
     }
 
     func testAQueuedRuleCannotReplaceANewerManualCommand() async throws {

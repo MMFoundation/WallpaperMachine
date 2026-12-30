@@ -10,6 +10,9 @@ protocol StatusPanelSource: AnyObject {
   /// change of an observable store it reads (the bridge store, its command queue, the history)
   /// brings the next refresh.
   func statusPanelInput() -> StatusPanelModel.Input
+  /// The picker can move while an action waits. Check its original physical target
+  /// against the live displays before the menu command takes its queue turn.
+  func validateStatusPanelTarget(_ display: WallpaperDisplayTarget) throws
   /// Carries out a command through the paths the menu bar menu and the control panel use.
   func performStatusPanel(_ command: StatusPanelModel.Command) async throws
   /// The saved volume and mute of an installed wallpaper, and how it is drawn on each display.
@@ -67,6 +70,7 @@ final class StatusPanelController {
     PlaybackPreferences.didChangeNotification, SystemConditionState.didChangeNotification,
     PanelPreferences.favoritesDidChangeNotification, PanelPreferences.previewModeDidChangeNotification,
     PlaylistStore.didChangeNotification,
+    WallpaperAutomationStore.didChangeNotification, WallpaperAutomationStore.statusChangedNotification,
     WallpaperCollectionStore.didChangeNotification,
   ]
 
@@ -461,53 +465,67 @@ final class StatusPanelController {
 
   // MARK: Actions
 
-  /// The commands the menu gives the display's own items, for the display on show.
-  func previous() async throws { try await send(.menu(.previous(display: try chosenDisplay()))) }
-  func next() async throws { try await send(.menu(.next(display: try chosenDisplay()))) }
-  func randomWallpaper() async throws { try await send(.menu(.random(display: try chosenDisplay()))) }
-  func apply(_ wallpaperID: String) async throws {
-    try await send(.menu(.apply(wallpaper: wallpaperID, display: try chosenDisplay())))
+  /// Each button supplies the display it was drawn for, even if the picker has
+  /// since moved. The menu command still chooses the next item when it runs.
+  func previous(on display: WallpaperDisplayTarget) async throws {
+    try await send(.menu(.previous(display: display.id)), on: display)
   }
 
-  func controlPlaylist(_ action: PlaylistPlaybackAction, on display: String) async throws {
-    try await send(.playlist(action, display: display))
+  func next(on display: WallpaperDisplayTarget) async throws {
+    try await send(.menu(.next(display: display.id)), on: display)
+  }
+
+  func randomWallpaper(on display: WallpaperDisplayTarget) async throws {
+    try await send(.menu(.random(display: display.id)), on: display)
+  }
+
+  func apply(_ wallpaperID: String, on display: WallpaperDisplayTarget) async throws {
+    try await send(.menu(.apply(wallpaper: wallpaperID, display: display.id)), on: display)
+  }
+
+  func controlPlaylist(_ action: PlaylistPlaybackAction, on display: WallpaperDisplayTarget) async throws {
+    try await send(.playlist(action, display: display.id), on: display)
   }
 
   /// Play/Pause acts on every display, as the menu's does.
   func togglePlayback() async throws { try await send(.menu(.playPause)) }
   func setWallpapersMuted(_ muted: Bool) async throws { try await send(.setWallpapersMuted(muted)) }
 
-  func toggleFavorite() async throws {
-    try await send(.toggleFavorite(wallpaper: try shownWallpaper()))
+  /// A favorite belongs to the item the user saw, even if a rotation has since advanced.
+  func toggleFavorite(_ wallpaperID: String?) async throws {
+    guard let wallpaperID else {
+      throw WallpaperActionError(message: L("This wallpaper is no longer installed. Refresh your library."))
+    }
+    try await send(.toggleFavorite(wallpaper: wallpaperID))
   }
 
   /// The shown wallpaper's own volume, from 0 to 1.
-  func setVolume(_ fraction: Double, for wallpaperID: String) async throws {
-    try await send(.setVolume(wallpaper: wallpaperID, volume: fraction))
+  func setVolume(_ fraction: Double, for wallpaperID: String, on display: WallpaperDisplayTarget) async throws {
+    try await send(.setVolume(wallpaper: wallpaperID, display: display, volume: fraction))
     // DraggableSlider hands control back to the model when this action returns.
     displayOptions[wallpaperID]?.volume.volume = fraction
     readOptionsAgain(of: wallpaperID)
   }
 
-  func setMuted(_ muted: Bool) async throws {
-    try await send(.setMuted(wallpaper: try shownWallpaper(), muted: muted))
+  func setMuted(_ muted: Bool, for wallpaperID: String, on display: WallpaperDisplayTarget) async throws {
+    try await send(.setMuted(wallpaper: wallpaperID, display: display, muted: muted))
   }
 
   /// How `wallpaperID` is scaled on `displayID`, saved at once. The view names both as it shows
   /// them, so a choice made just before the display picker moves still lands where it was made.
-  func setScalingMode(_ mode: BridgeScalingMode, for wallpaperID: String, on displayID: String) async throws {
-    try await send(.setScalingMode(wallpaper: wallpaperID, display: displayID, mode: mode))
-    displayOptions[wallpaperID]?.scaling[displayID]?.mode = mode
+  func setScalingMode(_ mode: BridgeScalingMode, for wallpaperID: String, on display: WallpaperDisplayTarget) async throws {
+    try await send(.setScalingMode(wallpaper: wallpaperID, display: display, mode: mode))
+    displayOptions[wallpaperID]?.scaling[display.id]?.mode = mode
     readOptionsAgain(of: wallpaperID)
   }
 
   /// `wallpaperID`'s scale factor on `displayID`, applied at once (`ScaleSlider` turns the Scale
   /// percentage slider's thumb into it).
-  func setScalingFactor(_ factor: Double, for wallpaperID: String, on displayID: String) async throws {
+  func setScalingFactor(_ factor: Double, for wallpaperID: String, on display: WallpaperDisplayTarget) async throws {
     try await send(.setScalingFactor(
-      wallpaper: wallpaperID, display: displayID, factor: try PanelValueRules.scalingFactor(factor)))
+      wallpaper: wallpaperID, display: display, factor: try PanelValueRules.scalingFactor(factor)))
     // The slider hands control back to the model when this action returns.
-    displayOptions[wallpaperID]?.scaling[displayID]?.factor = factor
+    displayOptions[wallpaperID]?.scaling[display.id]?.factor = factor
     readOptionsAgain(of: wallpaperID)
   }
 
@@ -536,6 +554,24 @@ final class StatusPanelController {
     return dismissThen(.openWallpaperInInspector(wallpaper: wallpaper, display: display))
   }
 
+  /// Take the state that supplied the button, never a replacement display's
+  /// current recovery action. Only a link to Settings closes the popover.
+  func recoverPlayback(_ expected: DisplayPlayback) async throws {
+    guard expected == panel.playback, expected.displayID == panel.displayID,
+      let recovery = expected.recovery else { throw WallpaperDisplayLayoutError.changed }
+    if recovery == .displays || recovery == .playback {
+      await dismissThen(.recoverPlayback(expected)).value
+    } else {
+      try await send(.recoverPlayback(expected))
+    }
+  }
+
+  func retryAutomation(_ expected: DisplayPlayback, key: String) async throws {
+    guard expected == panel.playback, expected.displayID == panel.displayID,
+      panel.change?.retryKey == key else { throw WallpaperDisplayLayoutError.changed }
+    try await send(.retryAutomation(expected, key: key))
+  }
+
   @discardableResult
   func openSettings() -> Task<Void, Never> { dismissThen(.openSettings) }
 
@@ -548,8 +584,9 @@ final class StatusPanelController {
   @discardableResult
   func quit() -> Task<Void, Never> { dismissThen(.quit) }
 
-  private func send(_ command: StatusPanelModel.Command) async throws {
+  private func send(_ command: StatusPanelModel.Command, on display: WallpaperDisplayTarget? = nil) async throws {
     guard let source else { throw CancellationError() }
+    if let display { try source.validateStatusPanelTarget(display) }
     try await source.performStatusPanel(command)
   }
 
@@ -563,18 +600,6 @@ final class StatusPanelController {
         AppLog.warn("menu bar panel: \(String(describing: command)) failed: \(error.localizedDescription)")
       }
     }
-  }
-
-  private func chosenDisplay() throws -> String {
-    guard let displayID = panel.displayID else { throw AutomationError.notReady }
-    return displayID
-  }
-
-  private func shownWallpaper() throws -> String {
-    guard let id = panel.wallpaper?.id else {
-      throw WallpaperActionError(message: L("This wallpaper is no longer installed. Refresh your library."))
-    }
-    return id
   }
 }
 

@@ -128,7 +128,9 @@ struct SetupPackImportSheet: View {
       .font(.panel(.calloutStrong))
       .foregroundStyle(theme.surface.text.color)
 
-      if preview.installedWorkshopItems.isEmpty && preview.missingWorkshopItems.isEmpty {
+      if preview.installedWorkshopItems.isEmpty && preview.missingWorkshopItems.isEmpty
+        && preview.conflictingWorkshopItems.isEmpty
+      {
         Text("This setup pack does not reference any Workshop wallpapers.")
           .font(.panel(.footnote))
           .foregroundStyle(theme.surface.muted.color)
@@ -140,6 +142,7 @@ struct SetupPackImportSheet: View {
           ForEach(preview.missingWorkshopItems) { item in
             workshopRow(item: item, installed: false)
           }
+          PortableWorkshopConflictRows(items: preview.conflictingWorkshopItems)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,4 +319,24 @@ struct SetupPackImportSheet: View {
   }
 
   private static let skipSentinel = "__setup_pack_skip_display__"
+}
+
+/// Both import sheets list the requested public IDs without disclosing the
+/// conflicting projects' local names or offering to download over them.
+struct PortableWorkshopConflictRows: View {
+  let items: [SetupPackWorkshopItem]
+  @Environment(\.panelTheme) private var theme
+
+  var body: some View {
+    ForEach(items) { item in
+      HStack(spacing: 8) {
+        Label(L("Workshop #\(item.id)"), systemImage: "exclamationmark.triangle")
+          .font(.panel(.body))
+        Spacer(minLength: 8)
+        Text("ID conflict")
+          .font(.panel(.badge))
+      }
+      .foregroundStyle(theme.surface.warning.color)
+    }
+  }
 }

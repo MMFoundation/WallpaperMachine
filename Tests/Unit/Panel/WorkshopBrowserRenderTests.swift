@@ -175,6 +175,7 @@ final class WorkshopBrowserRenderTests: MediaPanelTestCase {
           id: items[1].id, title: "x", kind: .video, supported: true, active: false, selected: false,
           previewPath: nil)
       ]
+      panel.store.workshopOrigins.setVerifiedForTesting([items[1].id])
       controller.favoriteIDs = [items[1].id]
       try await controller.requestDownload(item: items[2])
       for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -456,6 +457,7 @@ final class WorkshopBrowserRenderTests: MediaPanelTestCase {
         id: items[1].id, title: "x", kind: .video, supported: true, active: false, selected: false,
         previewPath: nil)
     ]
+    panel.store.workshopOrigins.setVerifiedForTesting([items[1].id])
     controller.favoriteIDs = [items[1].id]
     panel.workshop.selectedItem = items[0]
     let host = PanelHost(controller: controller)
@@ -486,6 +488,7 @@ final class WorkshopBrowserRenderTests: MediaPanelTestCase {
         id: items[1].id, title: "x", kind: .video, supported: true, active: false, selected: false,
         previewPath: nil)
     ]
+    panel.store.workshopOrigins.setVerifiedForTesting([items[1].id])
     panel.workshop.selectedItem = items[1]
     let host = PanelHost(controller: controller)
     try await settle(host, size: NSSize(width: 1240, height: 800))
@@ -813,6 +816,7 @@ final class WorkshopBrowserRenderTests: MediaPanelTestCase {
         id: $0.id, title: $0.title, kind: .video, supported: true, active: false, selected: false,
         previewPath: nil)
     }
+    panel.store.workshopOrigins.setVerifiedForTesting(Set(pageRows.map(\.id)))
     WorkshopBrowseProtocol.serve(pageRows, pages: 4, count: 120)
     model.setRequired("Approved", true)
     model.setIncluded("Anime", false)

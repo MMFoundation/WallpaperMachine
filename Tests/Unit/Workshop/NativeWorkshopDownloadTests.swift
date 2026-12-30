@@ -20,6 +20,144 @@ final class NativeWorkshopDownloadTests: DownloaderTestCase {
     return root
   }
 
+  private func videoFiles(_ contents: String) -> [String: Data] {
+    [
+      "project.json": Data(#"{"type":"video","file":"movie.mp4"}"#.utf8),
+      "movie.mp4": Data(contents.utf8),
+    ]
+  }
+
+  private func installVideo(_ contents: String, in folder: URL, verified: Bool = false) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (name, bytes) in videoFiles(contents) {
+      try bytes.write(to: folder.appendingPathComponent(name))
+    }
+    if verified {
+      try Data(#"{"type":"video","file":"movie.mp4","workshopid":"\#(folder.lastPathComponent)"}"#.utf8)
+        .write(to: folder.appendingPathComponent("project.json"))
+    }
+  }
+
+  func testReviewedNativeTransferSkipsAnImportThatWinsBeforePublication() async throws {
+    try await checkNativeCollision(missingOnly: true, verified: true)
+    try await checkNativeCollision(missingOnly: true, verified: false)
+    // An explicit update still loses authority if a local project takes the ID.
+    try await checkNativeCollision(missingOnly: false, verified: false)
+  }
+
+  private func checkNativeCollision(missingOnly: Bool, verified: Bool) async throws {
+    let root = try makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let library = root.appendingPathComponent("Library")
+    let incoming = library.appendingPathComponent(String(itemID))
+    let steam = try FakeSteam(item: itemID, files: videoFiles("download"))
+    steam.holdsLogOnReply = true
+    let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()))
+    await session.restore()
+    let manager = WorkshopDownloadManager(
+      sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider())
+    manager.startNative(item: item(), session: session, library: library, missingOnly: missingOnly) {
+      XCTFail("A skipped item cannot stamp, reload or apply an installation")
+    }
+    try await waitUntil { steam.hasPendingLogOn }
+    try installVideo("user copy", in: incoming, verified: verified)
+    steam.releaseLogOn()
+    try await waitUntil { !manager.isRunning }
+    let job = try XCTUnwrap(manager.download(for: String(itemID)))
+    XCTAssertEqual(job.missingOnly, missingOnly)
+    XCTAssertTrue(job.skippedExisting)
+    XCTAssertFalse(job.worker.completedSuccessfully)
+    XCTAssertNil(job.errorMessage)
+    XCTAssertEqual(WorkshopOrigin.matches(String(itemID), in: library), verified)
+    XCTAssertEqual(try Data(contentsOf: incoming.appendingPathComponent("movie.mp4")), Data("user copy".utf8))
+    try assertNoStaging(in: root)
+  }
+
+  func testNativePresetUpdatesUseANewBasePrivatelyInEitherOrderAndKeepOldFilesOnFailure() async throws {
+    let baseID: UInt64 = 123_002
+    let preset = item()
+    let base = WorkshopItem(id: String(baseID), title: "Base", creator: "", summary: "",
+      previewURL: nil, tags: ["Video"], size: 0, subscriptions: 0)
+    enum Scenario: CaseIterable { case presetOnly, baseFirst, presetFirst, missingBase, failure }
+    for scenario in Scenario.allCases {
+      let root = try makeRoot()
+      defer { try? FileManager.default.removeItem(at: root) }
+      let library = root.appendingPathComponent("Library")
+      let presetFolder = library.appendingPathComponent(preset.id)
+      let baseFolder = library.appendingPathComponent(base.id)
+      try installVideo("previous preset", in: presetFolder, verified: true)
+      if scenario != .missingBase { try installVideo("old base", in: baseFolder, verified: true) }
+      let steam = try FakeSteam(item: itemID, files: [
+        "project.json": Data(#"{"title":"Options","dependency":"123002","preset":{}}"#.utf8),
+      ])
+      if scenario != .failure { try steam.serve(item: baseID, manifestID: 88, files: videoFiles("new base")) }
+      let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()))
+      await session.restore()
+      let manager = WorkshopDownloadManager(
+        sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider())
+      var installed = Set<String>()
+      func update(_ item: WorkshopItem) async throws {
+        manager.startNative(item: item, session: session, library: library, requiresFreshBase: true) {
+          installed.insert(item.id)
+        }
+        try await waitUntil { !manager.isRunning }
+      }
+      if scenario == .baseFirst { try await update(base) }
+      try await update(preset)
+      if scenario == .presetFirst { try await update(base) }
+      XCTAssertEqual(installed.contains(preset.id), scenario != .failure, "\(scenario)")
+      let expected = scenario == .failure ? "previous preset" : "new base"
+      XCTAssertEqual(try Data(contentsOf: presetFolder.appendingPathComponent("movie.mp4")), Data(expected.utf8))
+      if scenario == .missingBase {
+        XCTAssertFalse(FileManager.default.fileExists(atPath: baseFolder.path))
+      } else {
+        let expectedBase = (scenario == .baseFirst || scenario == .presetFirst) ? "new base" : "old base"
+        XCTAssertEqual(try Data(contentsOf: baseFolder.appendingPathComponent("movie.mp4")), Data(expectedBase.utf8))
+      }
+      try assertNoStaging(in: root)
+    }
+  }
+
+  func testNativeReviewsCheckActualPresetBaseBeforeDownloadOrLocalReuse() async throws {
+    let baseID: UInt64 = 123_002
+    for scenario in WorkshopRatingScenario.allCases {
+      for installed in [false, true] {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("Library")
+        let local = library.appendingPathComponent(String(baseID))
+        if installed { try installVideo("approved local base", in: local, verified: true) }
+        let steam = try FakeSteam(item: itemID, files: [
+          "project.json": Data(#"{"title":"Options","dependency":"123002","preset":{}}"#.utf8),
+        ])
+        try steam.serve(item: baseID, manifestID: 89, files: videoFiles("fresh base"))
+        let session = steam.session(store: MemorySteamTokenStore(SteamTestToken.token()))
+        await session.restore()
+        let manager = WorkshopDownloadManager(
+          sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider())
+        manager.itemDetails = scenario.lookup(original: String(itemID), base: String(baseID))
+        var imported = false
+        manager.startNative(item: item(), session: session, library: library, missingOnly: true,
+                            ageFilter: scenario.filter) { imported = true }
+        try await waitUntil { !manager.isRunning }
+        let job = try XCTUnwrap(manager.download(for: String(itemID)))
+        let label = "\(scenario), local base \(installed)"
+        XCTAssertEqual(imported, scenario.succeeds, label)
+        XCTAssertEqual(job.worker.completedSuccessfully, scenario.succeeds, label)
+        XCTAssertEqual(job.errorMessage == nil, scenario.succeeds, label)
+        XCTAssertFalse(job.errorMessage?.contains("Private listing title") == true)
+        let requests = scenario == .changedOriginal ? [] : [itemID] + (scenario.passesInitialChecks && !installed ? [baseID] : [])
+        XCTAssertEqual(steam.transferRequests, requests, label)
+        let destination = library.appendingPathComponent(String(itemID))
+        XCTAssertEqual(FileManager.default.fileExists(atPath: destination.path), scenario.succeeds, label)
+        if installed {
+          XCTAssertEqual(try Data(contentsOf: local.appendingPathComponent("movie.mp4")), Data("approved local base".utf8))
+        }
+        try assertNoStaging(in: root)
+      }
+    }
+  }
+
   func testAQRSignedInDownloadArrivesInTheLibraryWithoutAnyPrompt() async throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }

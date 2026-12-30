@@ -129,9 +129,16 @@ struct GeneralConfigurationCard: View {
 
 // MARK: - Displays
 
+private extension InspectorOptions.DisplayRow {
+  var target: WallpaperDisplayTarget {
+    WallpaperDisplayTarget(id: id, physicalID: ResolvedDisplayTitles.liveDisplayID(id, title: title))
+  }
+}
+
 /// Displays: one card for each display that plays the wallpaper, with its own playback settings.
 struct DisplaysCard: View {
   let options: InspectorOptions
+  @Environment(PanelController.self) private var controller
 
   var body: some View {
     InspectorSection("Displays", isOpen: InspectorPolicy.displaysOpenByDefault(options), card: false) {
@@ -144,7 +151,16 @@ struct DisplaysCard: View {
       } else {
         VStack(alignment: .leading, spacing: 12) {
           ForEach(options.displays) { display in
-            DisplayCard(options: options, display: display)
+            if controller.store.editorState.hasConflictingDisplayEdit(display.target, wallpaperID: options.wallpaperID) {
+              PanelCard {
+                InspectorCardRow {
+                  InspectorNote("A pending display setting is no longer available. Revert it before applying.")
+                }
+              }
+            } else {
+              DisplayCard(options: options, display: display)
+                .id(display.target)
+            }
           }
         }
       }
@@ -199,8 +215,8 @@ struct DisplayCard: View {
         isDisabled: controller.isInspectorControlDisabled(options, key: enabledKey)
       ) { enabled in
         editedRow?.note(enabledKey)
-        controller.launch(enabledKey, policy: .latestWins) {
-          try await controller.setDisplayEnabled(enabled, on: display.id, for: id)
+        return controller.launch(enabledKey, policy: .latestWins) {
+          try await controller.setDisplayEnabled(enabled, on: display.id, for: id, target: display.target)
         }
       }
       .id(enabledKey)
@@ -211,7 +227,7 @@ struct DisplayCard: View {
             get: { display.scalingMode },
             set: { mode in
               controller.launch(modeKey, policy: .latestWins) {
-                try await controller.setScalingMode(mode, on: display.id, for: id)
+                try await controller.setScalingMode(mode, on: display.id, for: id, target: display.target)
               }
             })
         ) {
@@ -265,6 +281,7 @@ struct DisplayCard: View {
       InspectorCardRow {
         Button(role: .destructive) {
           controller.launch(PanelActionCoordinator.key("eject", id: id, displayID: display.id)) {
+            try controller.store.validateWallpaperDisplay(display.target, wallpaperID: id)
             try await controller.eject(id, from: display.id)
           }
         } label: {
@@ -304,6 +321,22 @@ private struct ScaleFactorRow: View {
   /// The factor both controls show and compare with: the one last asked for while it is on its way.
   private var factor: Double { draft.shown(saved: display.scalingFactor) }
 
+  private var field: WallpaperEditorState.FieldKey {
+    .init(wallpaperID: options.wallpaperID, fieldID: display.id)
+  }
+
+  private var typed: WallpaperEditorState.ScalingDraft? {
+    let value = controller.store.editorState.scalingDrafts[field]
+    return value?.target == display.target ? value : nil
+  }
+
+  private func type(_ value: String) {
+    text = value
+    editedRow?.note(InspectorAction.displayConfig(options.wallpaperID, display: display.id, "scalingFactor"))
+    controller.store.editorState.setScalingText(
+      value, key: field, locale: PanelLocale.shared.locale, target: display.target)
+  }
+
   /// What the number does; Settings → Displays says it as the row's note.
   private var explanation: String {
     L(
@@ -324,7 +357,7 @@ private struct ScaleFactorRow: View {
       InspectorRow("Scale factor") {
         HStack(spacing: 4) {
           Text(verbatim: "×").font(.panel(.callout)).foregroundStyle(theme.surface.muted.color)
-          TextField("Scale factor", text: $text)
+          TextField("Scale factor", text: Binding(get: { text }, set: type))
             .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .controlSize(.small)
@@ -362,13 +395,20 @@ private struct ScaleFactorRow: View {
     .disabled(controller.isInspectorControlDisabled(options, key: key))
     .onAppear { refresh() }
     .onChange(of: display.scalingFactor) { if !isFocused { refresh() } }
-    // An answered request, also a refused one: the field shows the saved factor again.
+    .onChange(of: typed?.text) { if !isFocused || typed == nil { refresh() } }
     .onChange(of: draft) { if !isFocused { refresh() } }
     .onChange(of: isFocused) { _, focused in if !focused { commit() } }
     .id(key)
   }
 
-  private func refresh() { show(factor) }
+  private func refresh() {
+    if let typed {
+      text = typed.text
+      issue = typed.errorMessage
+    } else {
+      show(factor)
+    }
+  }
 
   private func show(_ factor: Double) {
     text = factor.formatted(WallpaperEditorState.scalingFormat(locale: PanelLocale.shared.locale))
@@ -376,12 +416,18 @@ private struct ScaleFactorRow: View {
   }
 
   private func commit() {
-    guard let value = ScaleFactorInput.parse(text, locale: PanelLocale.shared.locale) else {
-      issue = L("Enter a finite scaling factor greater than zero.")
+    // Apply sends this field itself. Losing focus to Apply or Revert must never
+    // enqueue a second edit after the user's command.
+    guard let typed, !controller.isBusy(InspectorAction.apply(options.wallpaperID)),
+      !controller.isBusy(InspectorAction.revert(options.wallpaperID)),
+      controller.store.applyingWallpaperID != options.wallpaperID,
+      controller.store.activatingWallpaperID != options.wallpaperID else { return }
+    guard let value = typed.value else { issue = typed.errorMessage; return }
+    issue = nil
+    guard value != factor else {
+      if !draft.isWaiting { controller.store.editorState.clearScaling(field) }
       return
     }
-    issue = nil
-    guard value != factor else { return }
     send(value)
   }
 
@@ -391,6 +437,7 @@ private struct ScaleFactorRow: View {
   private func slide(_ percent: Double) -> Task<Void, Never>? {
     guard let chosen = ScaleSlider.factor(for: percent, current: factor) else { return nil }
     show(chosen)
+    if typed != nil { type(text) }
     return send(chosen)
   }
 
@@ -401,7 +448,7 @@ private struct ScaleFactorRow: View {
     editedRow?.note(key)
     draft.ask(factor)
     let task = controller.launch(key, policy: .latestWins) {
-      try await controller.setScalingFactor(factor, on: display.id, for: id)
+      try await controller.setScalingFactor(factor, on: display.id, for: id, target: display.target)
     }
     // Saved, or refused: the row compares with the saved factor again once nothing newer waits.
     Task { @MainActor in
@@ -477,7 +524,7 @@ private struct FrameRateRow: View {
     let task = controller.launch(
       InspectorAction.displayConfig(id, display: display.id, "fps"), policy: .latestWins
     ) {
-      try await controller.setFrameRate(value, on: display.id, for: id)
+      try await controller.setFrameRate(value, on: display.id, for: id, target: display.target)
     }
     // Saved, replaced by a newer step or refused: the row shows the renderer's value again once
     // nothing it asked for is on its way.
@@ -579,7 +626,7 @@ private struct PositionRows: View {
       VStack(alignment: .leading, spacing: 6) {
         Button {
           controller.launch(key, policy: .latestWins) {
-            try await controller.resetDisplayPosition(id, display: display.id)
+            try await controller.resetDisplayPosition(id, display: display.id, target: display.target)
           }
         } label: {
           Label("Center", systemImage: "arrow.counterclockwise")
@@ -604,7 +651,8 @@ private struct PositionRows: View {
     let box = axis == .horizontal ? horizontal : vertical
     if let driver = box.driver { return driver }
     let driver = PumpedDrag<Double>.position(
-      controller: controller, wallpaperID: options.wallpaperID, display: display.id, axis: axis)
+      controller: controller, wallpaperID: options.wallpaperID, display: display.id, axis: axis,
+      target: display.target)
     box.driver = driver
     return driver
   }

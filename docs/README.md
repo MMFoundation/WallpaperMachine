@@ -40,6 +40,7 @@
 | [features/display-layouts.md](features/display-layouts.md) | Saved multi-display arrangements |
 | [features/first-run.md](features/first-run.md) | First-run guide and one-time prompts |
 | [features/library-location.md](features/library-location.md) | Moving the wallpaper library to another folder or volume |
+| [features/library-views.md](features/library-views.md) | Gallery, Preview and Displays, personal search, batch checks and creating a playlist from results |
 | [features/linked-folders.md](features/linked-folders.md) | Following user wallpaper folders |
 | [features/lock-screen.md](features/lock-screen.md) | Animated lock screen and screen saver |
 | [features/media-integration.md](features/media-integration.md) | Now-playing metadata and cover art |

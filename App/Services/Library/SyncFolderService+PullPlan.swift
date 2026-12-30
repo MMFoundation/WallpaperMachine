@@ -24,13 +24,31 @@ extension SyncFolderService {
         options: SyncFolderPullOptions,
         localState: SyncFolderLocalState
     ) throws -> SyncFolderPullPlan {
+        var preview = preview
+        var options = options
+        var notes: [String] = []
+        // Only IDs explicitly indexed by the sending Mac represent Workshop
+        // projects. Numeric local settings continue to sync as local settings.
+        let occupied = localState.installedWallpaperIDs.subtracting(localState.verifiedWorkshopIDs)
+        let conflicts = occupied.intersection(preview.snapshot.workshopItems.map(\.id))
+            .subtracting(preview.conflictingWorkshopItems.map(\.id))
+        if !preview.conflictingWorkshopItems.isEmpty || !conflicts.isEmpty {
+            notes.append(PortableWorkshopInventory.conflictNote)
+        }
+        let newlyAffected = preview.snapshot.excludeWorkshopConflicts(conflicts)
+        let affected = preview.categoriesWithIDConflicts.union(newlyAffected)
+        // A filtered snapshot is incomplete. Replace must not interpret those
+        // omissions as instructions to delete the recipient's own settings.
+        if options.conflictStrategy == .replace, !options.selectedCategories.isDisjoint(with: affected) {
+            options.selectedCategories.subtract(affected)
+            notes.append(Self.conflictReplacementNote)
+        }
         let snapshot = preview.snapshot
         let mapping = PortableDisplayMapping(
             sources: preview.sourceDisplays, targets: localState.displays,
             suggested: preview.suggestedDisplayMapping, chosen: options.displayMapping
         )
         let input = PullPlanInput(preview: preview, options: options, localState: localState, mapping: mapping)
-        var notes: [String] = []
         let collectionIDs = Self.collectionIDs(for: input)
         let playlists = Self.planPlaylists(input, collectionIDs: collectionIDs, notes: &notes)
         let collections = Self.planCollections(input, collectionIDs: collectionIDs, playlists: playlists, notes: &notes)
@@ -50,6 +68,10 @@ extension SyncFolderService {
             confirmedDownloadWorkshopItems: confirmedDownloads,
             notes: notes
         )
+    }
+
+    static var conflictReplacementNote: String {
+        String(localized: "Categories with wallpaper ID conflicts will stay unchanged. Choose Merge to import the other entries in those categories.")
     }
 
     private static func planFavorites(
@@ -340,5 +362,53 @@ extension SyncFolderService {
         }
         let toSet = snapshot.videoTrims.filter { localState.videoTrims[$0.key] == nil }
         return .init(keysToForget: [], rangesToSet: toSet)
+    }
+}
+
+extension SyncFolderSnapshot {
+    /// Drop settings that would bind an incoming Workshop ID to a different
+    /// local project. Remember each affected category for non-destructive Replace.
+    mutating func excludeWorkshopConflicts(_ ids: Set<String>) -> Set<SyncFolderCategory> {
+        guard !ids.isEmpty else { return [] }
+        let original = self
+        let conflicts = PortableWallpaperConflicts(ids: ids)
+        favorites.removeAll(where: ids.contains)
+        metadata = metadata.filter { !ids.contains($0.key) }
+        videoTrims = videoTrims.filter { !ids.contains($0.key) }
+        presets.removeAll { ids.contains($0.preset.wallpaperID) }
+        widgets = widgets.compactMap(conflicts.widget)
+        layouts = layouts.compactMap(conflicts.layout)
+
+        var omittedCollections = Set<String>()
+        collections = collections.compactMap { collection in
+            var filtered = collection
+            filtered.wallpaperIDs.removeAll(where: ids.contains)
+            if filtered.wallpaperIDs.isEmpty, !collection.wallpaperIDs.isEmpty {
+                omittedCollections.insert(collection.id)
+                return nil
+            }
+            return filtered
+        }
+        playlists = playlists.compactMap { plan in
+            let value = plan.playlist
+            if let day = value.dayWallpaperID, ids.contains(day) { return nil }
+            if let night = value.nightWallpaperID, ids.contains(night) { return nil }
+            if let collection = value.collectionID, omittedCollections.contains(collection) { return nil }
+            var filtered = plan
+            filtered.playlist.wallpaperIDs.removeAll(where: ids.contains)
+            if filtered.playlist.wallpaperIDs.isEmpty, !value.wallpaperIDs.isEmpty { return nil }
+            return filtered
+        }
+
+        var affected = Set<SyncFolderCategory>()
+        if favorites != original.favorites { affected.insert(.favorites) }
+        if collections != original.collections { affected.insert(.collections) }
+        if metadata != original.metadata { affected.insert(.metadata) }
+        if playlists != original.playlists { affected.insert(.playlists) }
+        if presets != original.presets { affected.insert(.presets) }
+        if widgets != original.widgets { affected.insert(.widgets) }
+        if layouts != original.layouts { affected.insert(.layouts) }
+        if videoTrims != original.videoTrims { affected.insert(.videoTrims) }
+        return affected
     }
 }

@@ -279,6 +279,23 @@ final class PlaylistStoreTests: XCTestCase {
         XCTAssertEqual(store.playlist(for: "primary").planID, plan.id)
     }
 
+    func testRestoringTheOriginalUserPauseDoesNotDateTheRotationOrReviveAnOffPlaylist() {
+        let store = PlaylistStore(defaults: defaults)
+        var list = DisplayPlaylist()
+        for mode: PlaylistMode in [.rotate, .dayNight, .off] {
+            list.mode = mode
+            store.restore(list, on: "primary", userPaused: true)
+            let loaded = PlaylistStore(defaults: defaults)
+            XCTAssertEqual(loaded.holds["primary"], mode == .off ? nil : .userPaused)
+            XCTAssertNil(loaded.nextChange["primary"])
+        }
+        list.mode = .rotate
+        store.setHold(.removedWallpaper, on: "primary")
+        store.restore(list, on: "primary")
+        XCTAssertNil(store.holds["primary"], "an old removal hold ends on restoration")
+        XCTAssertNotNil(store.nextChange["primary"])
+    }
+
     /// Before a saved playlist and its displays were kept alike, a sync could change the saved one alone.
     func testADisplayThatDiffersFromItsSavedPlaylistKeepsItsOwn() throws {
         let store = PlaylistStore(defaults: defaults)

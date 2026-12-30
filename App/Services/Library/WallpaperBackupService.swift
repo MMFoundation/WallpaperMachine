@@ -216,15 +216,15 @@ struct WallpaperBackupService: Sendable {
                              recoveryCheckpoint: ((RecoveryCheckpoint) throws -> Void)? = nil) throws -> WallpaperBackupRestoreReport? {
         let transaction = supportRoot.appendingPathComponent(Self.transactionDirectoryName)
         var recovered = false
-        if manager.fileExists(atPath: transaction.path) {
+        if try recoveryItemExists(at: transaction) {
             try recover(transaction: transaction, defaults: defaults, checkpoint: recoveryCheckpoint)
             recovered = true
         }
         let libraryTransaction = libraryTransaction(libraryRoot: storageRoot, transaction: transaction)
-        // Without the support root's transaction, one beside the library holds only prepared
-        // copies or what a committed restore replaced: it is cleared after the journal's own.
-        if let libraryTransaction, manager.fileExists(atPath: libraryTransaction.path) {
-            try manager.removeItem(at: libraryTransaction)
+        // Losing the support journal must not discard the only copy of a
+        // replaced project on the library's own volume.
+        if let libraryTransaction, try recoveryItemExists(at: libraryTransaction) {
+            try removeUnpublishedTransaction(libraryTransaction)
         }
         let pending = supportRoot.appendingPathComponent(Self.pendingDirectoryName)
         guard pendingRestore, lastStartupError == nil else {
@@ -290,10 +290,17 @@ struct WallpaperBackupService: Sendable {
             for key in transientKeys {
                 if let value = domain[key] { previousValues[key] = try WallpaperBackupPreferences.encode(value) }
             }
-            var journal = WallpaperBackupJournal(units: selected.map {
-                .init(path: $0, existed: manager.fileExists(atPath: live($0).path))
-            }, originalPreferences: previousValues.filter { changedKeys.contains($0.key) },
+            let units = try selected.map { path -> WallpaperBackupJournal.Unit in
+                try validateRecoveryParents(of: path, root: liveRoot(path))
+                let original = try recoveryIdentity(at: live(path))
+                guard original == nil || pendingState.policy == .replace,
+                      let prepared = try recoveryIdentity(at: ready(path)) else { throw files.changed() }
+                return .init(path: path, existed: original != nil, originalIdentity: original, preparedIdentity: prepared)
+            }
+            var journal = WallpaperBackupJournal(version: 3, units: units,
+                originalPreferences: previousValues.filter { changedKeys.contains($0.key) },
                 absentPreferences: changedKeys.filter { previousValues[$0] == nil },
+                rollbackComplete: false,
                 libraryRoot: libraryTransaction == nil ? nil : storageRoot.path,
                 libraryMarker: libraryTransaction == nil ? nil : StorageLocation.marker(at: storageRoot))
             try writeJSON(journal, to: transaction.appendingPathComponent("journal.json"))
@@ -304,6 +311,8 @@ struct WallpaperBackupService: Sendable {
                     let old = unitTransaction(unit.path, transaction: transaction, libraryRoot: storageRoot)
                         .appendingPathComponent("old/" + unit.path)
                     try ensureSafeParents(of: unit.path, root: liveRoot(unit.path))
+                    guard try recoveryIdentity(at: live) == unit.originalIdentity,
+                          try recoveryIdentity(at: ready(unit.path)) == unit.preparedIdentity else { throw files.changed() }
                     if unit.existed {
                         try manager.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try manager.moveItem(at: live, to: old)
@@ -313,6 +322,13 @@ struct WallpaperBackupService: Sendable {
                 }
                 // Preferences are last, after every referenced file is safely in place.
                 try beforePublish?("Preferences")
+                // Earlier units may have disappeared or been replaced while the
+                // rest were published. Keep the originals until the whole set agrees.
+                for unit in journal.units {
+                    try validateRecoveryParents(of: unit.path, root: liveRoot(unit.path))
+                    guard let prepared = unit.preparedIdentity,
+                          try recoveryIdentity(at: live(unit.path)) == prepared else { throw files.changed() }
+                }
                 for (key, data) in nextPreferences.values { defaults.set(try WallpaperBackupPreferences.decode(data), forKey: key) }
                 for key in removedKeys { defaults.removeObject(forKey: key) }
                 guard defaults.synchronize() else {
@@ -328,9 +344,9 @@ struct WallpaperBackupService: Sendable {
             try finishRecovery(transaction: transaction, libraryTransaction: libraryTransaction, committed: true, checkpoint: recoveryCheckpoint)
             return .init(restoredPaths: selected, warnings: warnings, recoveredInterruptedRestore: recovered)
         } catch {
-            if !manager.fileExists(atPath: transaction.appendingPathComponent("journal.json").path) {
-                if let libraryTransaction { try? manager.removeItem(at: libraryTransaction) }
-                try? manager.removeItem(at: transaction)
+            if (try? recoveryItemExists(at: transaction.appendingPathComponent("journal.json"))) == false {
+                if let libraryTransaction { try? removeUnpublishedTransaction(libraryTransaction) }
+                try? removeUnpublishedTransaction(transaction)
             }
             throw error
         }
@@ -563,23 +579,27 @@ struct WallpaperBackupService: Sendable {
                      birthSeconds: Int64(status.st_birthtimespec.tv_sec), birthNanoseconds: Int64(status.st_birthtimespec.tv_nsec))
     }
 
+    private func removeUnpublishedTransaction(_ transaction: URL) throws {
+        guard try files.kind(at: transaction).0 == .directory else { throw files.unsafe(transaction.lastPathComponent) }
+        guard try !recoveryItemExists(at: transaction.appendingPathComponent("old")) else {
+            throw WallpaperBackupFailure(message: String(localized: "Restore recovery found old files without its journal. Keep this support folder intact; the old files have not been deleted."))
+        }
+        try manager.removeItem(at: transaction)
+    }
+
     @MainActor
     private func recover(transaction: URL, defaults: UserDefaults,
                          checkpoint: ((RecoveryCheckpoint) throws -> Void)?) throws {
         guard try files.kind(at: transaction).0 == .directory else { throw files.unsafe(transaction.lastPathComponent) }
         let journalURL = transaction.appendingPathComponent("journal.json")
-        guard manager.fileExists(atPath: journalURL.path) else {
+        guard try recoveryItemExists(at: journalURL) else {
             // Preparation never moves live files before the journal exists.
-            guard try files.kind(at: transaction).0 == .directory else { throw files.unsafe(transaction.lastPathComponent) }
-            guard !manager.fileExists(atPath: transaction.appendingPathComponent("old").path) else {
-                throw WallpaperBackupFailure(message: String(localized: "Restore recovery found old files without its journal. Keep this support folder intact; the old files have not been deleted."))
-            }
-            try manager.removeItem(at: transaction)
+            try removeUnpublishedTransaction(transaction)
             return
         }
         var journal = try readJSON(WallpaperBackupJournal.self, at: transaction, name: "journal.json")
         let recoveryKeys = WallpaperBackupPreferences.allowedKeys.union(WallpaperBackupPreferences.localRecoveryKeys)
-        guard [1, 2].contains(journal.version),
+        guard [1, 2, 3].contains(journal.version),
               Set(journal.absentPreferences).isSubset(of: recoveryKeys),
               Set(journal.absentPreferences).isDisjoint(with: journal.originalPreferences.keys),
               journal.units.count <= limits.maximumEntries else { throw files.unsafe("journal.json") }
@@ -588,7 +608,9 @@ struct WallpaperBackupService: Sendable {
                 throw files.unsafe("journal.json")
             }
         } else {
-            guard !journal.preferencesCommitted, journal.rollbackComplete != nil,
+            guard journal.rollbackComplete != nil,
+                  !journal.preferencesCommitted || (journal.version == 3 && journal.rollbackComplete == false),
+                  journal.version != 3 || journal.units.allSatisfy({ $0.preparedIdentity != nil }),
                   journal.units.allSatisfy({ $0.existed == ($0.originalIdentity != nil) }) else { throw files.unsafe("journal.json") }
         }
         // The journal is our exact old state, including preferences an old app could
@@ -638,6 +660,17 @@ struct WallpaperBackupService: Sendable {
             let old = try recoveryIdentity(at: staging.appendingPathComponent("old/" + unit.path))
             let ready = try recoveryIdentity(at: staging.appendingPathComponent("ready/" + unit.path))
             let live = try recoveryIdentity(at: liveRoot(unit.path).appendingPathComponent(unit.path))
+            // A missing ready item alone does not prove the current occupant was
+            // published by us. Verify the whole journal before undoing any unit.
+            if let prepared = unit.preparedIdentity {
+                guard ready == nil || ready == prepared,
+                      live == nil || (old == nil && live == unit.originalIdentity)
+                        || (ready == nil && live == prepared) else { throw files.changed() }
+            } else if journal.version == 2, let live {
+                // A rollback can record an empty slot, then stop. Without a
+                // publication identity only an already-restored original is known.
+                guard old == nil, live == unit.originalIdentity else { throw files.changed() }
+            }
             if unit.existed {
                 if let expected = unit.originalIdentity {
                     guard (old ?? live) == expected else { throw missing }
@@ -647,6 +680,11 @@ struct WallpaperBackupService: Sendable {
                 }
             } else {
                 guard old == nil, ready == nil || live == nil else { throw files.unsafe(unit.path) }
+            }
+            if journal.version == 1 {
+                // Carry forward what an older journal can prove on the first
+                // rollback pass, so an interrupted retry notices replacements.
+                journal.units[index].preparedIdentity = ready ?? live
             }
         }
         if journal.version == 1 {
@@ -662,15 +700,22 @@ struct WallpaperBackupService: Sendable {
             let live = liveRoot(unit.path).appendingPathComponent(unit.path)
             let old = staged(unit.path).appendingPathComponent("old/" + unit.path)
             let ready = staged(unit.path).appendingPathComponent("ready/" + unit.path)
+            func removePublishedItem() throws {
+                guard let current = try recoveryIdentity(at: live) else { return }
+                guard let prepared = unit.preparedIdentity, current == prepared else { throw files.changed() }
+                try manager.removeItem(at: live)
+            }
             if let original = try recoveryIdentity(at: old) {
                 guard unit.existed, original == unit.originalIdentity else { throw missing }
-                if try recoveryIdentity(at: live) != nil { try manager.removeItem(at: live) }
+                try removePublishedItem()
                 try checkpoint?(.didRemoveLiveUnit(unit.path))
-                guard rename(old.path, live.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                guard renamex_np(old.path, live.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
             } else if unit.existed {
                 guard try recoveryIdentity(at: live) == unit.originalIdentity else { throw missing }
             } else if try recoveryIdentity(at: ready) == nil {
-                if try recoveryIdentity(at: live) != nil { try manager.removeItem(at: live) }
+                try removePublishedItem()
                 try checkpoint?(.didRemoveLiveUnit(unit.path))
             }
             try checkpoint?(.didRestoreUnit(unit.path))

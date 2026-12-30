@@ -128,12 +128,18 @@ final class PanelImagePipelineTests: XCTestCase {
     let pipeline = pipeline()
     let old = try await pipeline.image(for: .libraryCover(file: file, stamp: 1), maxPixelSize: 512)
     XCTAssertEqual(old.pixelSize, CGSize(width: 512, height: 288))
+    let inspector = try await pipeline.image(for: .libraryPreview(file: file, stamp: 1), maxPixelSize: 960)
+    XCTAssertEqual(inspector.pixelSize, CGSize(width: 960, height: 540))
 
     try Self.png(width: 900, height: 1600).write(to: file)
     let sameStamp = try await pipeline.image(for: .libraryCover(file: file, stamp: 1), maxPixelSize: 512)
     XCTAssertTrue(sameStamp === old, "an unchanged stamp is served from memory")
     let replaced = try await pipeline.image(for: .libraryCover(file: file, stamp: 2), maxPixelSize: 512)
     XCTAssertEqual(replaced.pixelSize, CGSize(width: 288, height: 512), "the new stamp asks the cache again, which re-stamps by modification")
+    XCTAssertNil(pipeline.cachedImage(for: .libraryPreview(file: file, stamp: 2), maxPixelSize: 960))
+    let newInspector = try await pipeline.image(for: .libraryPreview(file: file, stamp: 2), maxPixelSize: 960)
+    XCTAssertEqual(newInspector.pixelSize, CGSize(width: 540, height: 960))
+    XCTAssertFalse(inspector === newInspector)
   }
 
   func testACoverThatCannotBeMadeFallsBackToTheDownsampledPreviewAndIsNotAskedAgain() async throws {

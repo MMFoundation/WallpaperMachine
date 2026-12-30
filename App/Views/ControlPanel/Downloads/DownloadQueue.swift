@@ -44,7 +44,9 @@ struct DownloadQueue: Equatable {
   /// that is not animated while no job has a figure.
   var showsRing: Bool { !active.isEmpty }
 
-  var needsAttention: Bool { !attention.isEmpty }
+  var needsAttention: Bool {
+    !attention.isEmpty || requests.contains { !$0.isPaused && !$0.isQueued }
+  }
 
   /// The button's tooltip and accessibility label.
   @MainActor
@@ -58,15 +60,21 @@ struct DownloadQueue: Equatable {
   /// Failed, cancelled or paused jobs: unfinished business that stays visible with its recovery.
   var unresolved: [DownloadRow] { downloads.filter(\.isUnresolved) }
   /// Finished jobs, which the popover shows only on request.
-  var succeeded: [DownloadRow] { downloads.filter { !$0.isPending && !$0.needsReview } }
+  var succeeded: [DownloadRow] { downloads.filter { !$0.isPending && !$0.needsReview && !$0.skippedExisting } }
+  var skipped: [DownloadRow] { downloads.filter { !$0.isPending && $0.skippedExisting } }
   /// Clearing removes what is not under way.
-  var canClearFinished: Bool { downloads.count > pending.count }
+  var canClearFinished: Bool { downloads.contains { !$0.isPending && !$0.isPaused } }
   /// Restored requests waiting for the user to resume them.
   var pausedRequestCount: Int { requests.filter(\.isPaused).count }
   /// Paused jobs across Steam and pixiv.
   var pausedJobCount: Int { downloads.filter(\.canResume).count }
   /// Everything Resume all would restart: paused requests and paused jobs together.
   var resumableCount: Int { pausedRequestCount + pausedJobCount }
+  var restartOnResumeCount: Int {
+    requests.filter { $0.isPaused && $0.resumeMode == .startsOver }.count
+      + downloads.filter { $0.canResume && $0.resumeMode == .startsOver }.count
+  }
+  var restartAfterPauseCount: Int { active.filter(\.restartsAfterPause).count }
   /// Active and waiting jobs that Pause all would pause.
   var pausableCount: Int { queuedRequestCount + downloads.filter(\.canPause).count }
   /// Waiting jobs that Cancel queued would remove without touching active transfers.
@@ -90,11 +98,23 @@ struct DownloadQueue: Equatable {
     }
   }
 
-  /// The popover's rows in order, for one `ForEach`: the requests, the running and waiting jobs,
-  /// those that need review, then the finished ones when they are shown.
+  /// Keep running transfers and setup controls in reach. The manager's waiting
+  /// jobs take the next slots before the rest of a large review. A paused row
+  /// never claims a place in that line until the user resumes it.
   func entries(showingCompleted: Bool) -> [Entry] {
-    requests.map(Entry.request) + (pending + unresolved).map(Entry.job)
-      + (showingCompleted ? succeeded.map(Entry.job) : [])
+    var rows: [Entry] = []
+    rows.reserveCapacity(requests.count + active.count + queued.count)
+    for row in active { rows.append(.job(row)) }
+    for request in requests where !request.isPaused && !request.isQueued { rows.append(.request(request)) }
+    // Preserve the same order as Retry failed, even with mixed Steam and pixiv jobs.
+    for row in downloads where row.canRetry { rows.append(.job(row)) }
+    for row in queued { rows.append(.job(row)) }
+    for request in requests where request.isQueued { rows.append(.request(request)) }
+    for row in downloads where row.canResume { rows.append(.job(row)) }
+    for request in requests where request.isPaused { rows.append(.request(request)) }
+    for row in skipped { rows.append(.job(row)) }
+    if showingCompleted { for row in succeeded { rows.append(.job(row)) } }
+    return rows
   }
 
   /// What the popover says when it has no rows.

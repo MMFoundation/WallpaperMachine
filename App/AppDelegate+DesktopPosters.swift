@@ -501,8 +501,9 @@ extension AppDelegate {
         guard let window = Self.wallpaperWindows(on: display, excluding: keptWallpaperWindows()).first,
               let layer = window.contentView?.layer else { return nil }
         let surface = DesktopPosterSurface(layer: layer, display: String(display), window: window.windowNumber)
+        let look = store?.isShowingPropertyEdits(onDisplay: String(display)) == false ? desktopPosterLook(surface) : nil
         return .init(layer: layer, isSettled: wallpaperSettling.isSettled(display),
-                     remaining: wallpaperSettling.remaining(display), look: desktopPosterLook(surface))
+                     remaining: wallpaperSettling.remaining(display), look: look)
     }
 
     /// What `surface`'s poster would show now, for giving a wallpaper's settled poster back
