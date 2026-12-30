@@ -278,6 +278,19 @@ class RepoInvariantTests(unittest.TestCase):
         swift_in_third_party = [relative(p) for p in sorted(THIRD_PARTY.rglob("*.swift"))]
         self.assertEqual(swift_in_third_party, [], "No first-party Swift code belongs under ThirdParty/.")
 
+    def test_svg_images_space_out_their_arc_flags(self):
+        # An arc is seven numbers, the fourth and fifth flags of one digit. `0 01.5` is valid SVG, but
+        # Apple's reader takes the flags and the next number for one and draws the rest of the path wrong.
+        arc = re.compile(r"[aA]([^a-zA-Z\"]*)")
+        number = re.compile(r"[-+]?(?:\d*\.\d+|\d+)")
+        bad = [
+            relative(svg)
+            for svg in sorted((ROOT / "App/Resources/Assets.xcassets").rglob("*.svg"))
+            for path in re.findall(r' d="([^"]+)"', svg.read_text(encoding="utf-8"))
+            if any(len(number.findall(numbers)) % 7 for numbers in arc.findall(path))
+        ]
+        self.assertEqual(sorted(set(bad)), [], "Put a space after each arc flag of these images.")
+
     def test_every_renderer_cmake_test_binary_is_registered_in_check_renderer(self):
         checker = (SCRIPTS / "check_renderer.py").read_text(encoding="utf-8")
         unregistered = []
