@@ -14,6 +14,7 @@ struct WallpaperActionError: LocalizedError {
 @Observable
 final class BridgeStore {
     let bridge: WallpaperBridge
+    let workshopOrigins = WorkshopOriginIndex()
     let supportPrompt: SupportPromptStore?
     let history: WallpaperHistoryStore
     let usage: WallpaperUsageStore
@@ -89,9 +90,18 @@ final class BridgeStore {
     /// shows a picture of the desktop can retake it. Not run when the bridge refused the move.
     @ObservationIgnored var onDisplayFramingChanged: (@MainActor (_ wallpaperID: String, _ displayID: String) -> Void)?
     private(set) var hostWallpaperStates: [String: HostWallpaperState] = [:]
+    var displayPresentation = DisplayPresentation()
+    @ObservationIgnored weak var observedPlaybackPolicy: WallpaperPresentationPolicy?
+    @ObservationIgnored var presentationActive: @MainActor () -> Bool = { false }
+    @ObservationIgnored var connectedPlaybackDisplays: (@MainActor () -> Set<UInt32>)?
+    var attachedPlaybackDisplayIDs: Set<UInt32>?
     @ObservationIgnored private var hostStartupTask: Task<Void, Never>?
     @ObservationIgnored var retryHostWallpaper: (@MainActor (String, UInt32) -> Void)?
     @ObservationIgnored var invalidateHostAsset: (@MainActor (String, String) -> Void)?
+    /// Revoke access before an unrelated file staging task can delay the
+    /// next web descriptor refresh.
+    @ObservationIgnored var onMediaIntegrationChanged: (@MainActor (String, Bool) -> Void)?
+    @ObservationIgnored var onAudioResponseChanged: (@MainActor (String, Bool) -> Void)?
     /// Reads live web-wallpaper delivery state from whoever owns the web host.
     /// A closure rather than a reference because the host belongs to the app
     /// delegate and outlives no snapshot; nil while no host is running, which
@@ -196,6 +206,7 @@ final class BridgeStore {
     @ObservationIgnored var wallpaperSettleChange: (@MainActor (_ displayID: UInt32) async -> Void)?
     /// Reads a video file's format when it is about to be applied, so one nothing can play is
     /// refused with its format named before any display changes. A test stands in for the file read.
+    @ObservationIgnored var playbackPreflight = WallpaperPlaybackPreflight.Probes()
     @ObservationIgnored var videoFormatCheck: @Sendable (URL) async -> VideoFormatSupport.Verdict = {
         await VideoFormatSupport.inspect(url: $0)
     }
@@ -205,6 +216,8 @@ final class BridgeStore {
     /// is handed to it as the same facts its log line states.
     @ObservationIgnored var telemetry: TelemetryService?
     private(set) var activatingWallpaperID: String?
+    private var changingSavedAssignment = false
+    var isBackgroundPlaybackChange: Bool { changingSavedAssignment || commands.isAutomaticPlayback }
     private(set) var applyingWallpaperID: String?
     @ObservationIgnored private var activationWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var updatingPlaybackEnvironment = false
@@ -212,6 +225,8 @@ final class BridgeStore {
     private var wallpaperAppliesNeedingSave = Set<String>()
     private(set) var activationNeedsRefresh = false
     private(set) var libraryLoadState: LibraryLoadState = .loading
+    @ObservationIgnored private var libraryReadNumber: UInt64 = 0
+    @ObservationIgnored private var publishedLibraryRead: UInt64 = 0
     /// Counts library rescans (imports, downloads, the Refresh button). Unlike
     /// `snapshotRevision` it does not move with playback, so anything derived from the
     /// library's files (folder sizes, dates) can re-check only when a rescan happened.
@@ -240,6 +255,7 @@ final class BridgeStore {
         self.snapshotRevision = 0
         self.latestBridgeErrorMessage = nil
         self.latestBridgeErrorRevision = 0
+        editorState.physicalDisplayID = { [weak self] display in self?.physicalDisplayID(display) }
     }
 
     func refreshAllAsync() async throws {
@@ -257,29 +273,51 @@ final class BridgeStore {
 
     func bootstrapAsync() async throws {
         libraryLoadState = .loading
-        do {
-            let bundle = try await bridge.bootstrap()
-            apply(bundle)
-            let held = Set(appSnapshot.heldWallpaperIds)
-            usage.seedInitialActive(Set(independentAssignments().values).subtracting(held))
-            libraryLoadState = .loaded
-        } catch {
-            libraryLoadState = .failed(error.localizedDescription)
-            throw error
-        }
+        try await readLibrary(bootstrapping: true)
+        usage.seedInitialActive(Set(independentAssignments().values).subtracting(allHeldWallpaperIDs))
     }
 
     func refreshLibraryAsync() async throws {
         await waitForIdleActivation()
+        try await readLibrary(bootstrapping: false)
+    }
+
+    /// Imports, downloads and drive recovery can rescan concurrently. A later
+    /// published read owns both the visible Library and its Workshop evidence,
+    /// including when an older actor reply or disk scan finishes last.
+    private func readLibrary(bootstrapping: Bool) async throws {
+        libraryReadNumber &+= 1
+        let request = libraryReadNumber
+        let bundle: BridgeSnapshotBundle
         do {
-            let bundle = try await bridge.refreshLibrary()
+            bundle = try await (bootstrapping ? bridge.bootstrap() : bridge.refreshLibrary())
+        } catch {
+            // A local replacement may have succeeded before the scan failed.
+            // Its former owner's receipt cannot authorize future Workshop use.
+            if request > publishedLibraryRead {
+                publishedLibraryRead = request
+                workshopOrigins.invalidate()
+                libraryLoadState = .failed(error.localizedDescription)
+            }
+            throw error
+        }
+        if request > publishedLibraryRead {
+            publishedLibraryRead = request
+            workshopOrigins.invalidate()
             apply(bundle)
-            libraryLoadState = .loaded
+            await workshopOrigins.refresh(library: ClientPaths.libraryURL, ids: bundle.library.wallpapers.map(\.id))
+        }
+        guard publishedLibraryRead == request else {
+            // A successful earlier download still needs the newer origin scan
+            // to settle before it can decide whether to apply its installation.
+            _ = await workshopOrigins.settledIDs()
+            if case .failed(let reason) = libraryLoadState { throw WallpaperActionError(message: reason) }
+            return
+        }
+        libraryLoadState = .loaded
+        if !bootstrapping {
             libraryRefreshRevision &+= 1
             wallpaperContentRevision &+= 1
-        } catch {
-            libraryLoadState = .failed(error.localizedDescription)
-            throw error
         }
     }
 
@@ -295,14 +333,25 @@ final class BridgeStore {
         ids: [String],
         recycle: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     ) async throws -> WallpaperDeletionReport {
+        try await deleteWallpapersAsync(ids: ids, afterEjection: nil, recycle: recycle)
+    }
+
+    /// Ejecting an active wallpaper can suspend for renderer work. A reviewed
+    /// cleanup may need to recheck both the files and live state after that wait.
+    func deleteWallpapersAsync(
+        ids: [String],
+        afterEjection: (@MainActor (_ folder: URL, _ releasedIDs: Set<String>) async throws -> Void)?,
+        recycle: (URL) throws -> Void
+    ) async throws -> WallpaperDeletionReport {
         let requested = Set(ids)
+        let reviewedRoot = afterEjection == nil ? nil : LinkedFolderDirectoryVersion.read(ClientPaths.libraryURL)
         let libraryBefore = librarySnapshot.wallpapers.filter(\.supported).map(\.id)
         var ejected: [String: String] = [:]
         var report = WallpaperDeletionReport()
         var visited = Set<String>()
         for id in ids where visited.insert(id).inserted {
             do {
-                _ = try WallpaperDeletionService.wallpaperURL(id: id, library: ClientPaths.libraryURL)
+                let folder = try WallpaperDeletionService.wallpaperURL(id: id, library: ClientPaths.libraryURL)
                 var activeByDisplay: [String: String] = [:]
                 for row in monitorInformationSnapshot.rows where row.wallpaperId == id && row.mirrorTargetDisplayId == nil {
                     activeByDisplay[row.displayId] = row.wallpaperId
@@ -312,6 +361,9 @@ final class BridgeStore {
                     try await ejectWallpaperFromDisplayAsync(displayId: displayID, wallpaperId: activeID)
                     if shownWallpaperID(on: displayID) == nil { ejected[displayID] = activeID }
                 }
+                if let afterEjection {
+                    try await afterEjection(folder, Set(ejected.values))
+                }
                 try WallpaperDeletionService.moveToTrash(id: id, library: ClientPaths.libraryURL, recycle: recycle)
                 supportPrompt?.forgetDownload(wallpaperID: id)
                 report.deleted.append(id)
@@ -320,16 +372,23 @@ final class BridgeStore {
             }
         }
         if !report.deleted.isEmpty { try await refreshLibraryAsync() }
-        for id in report.deleted {
+        let deleted = Set(report.deleted)
+        // A reviewed removal can race a reinstall under the same local ID while
+        // the rescan is suspended. Preserve the replacement's drafts and history.
+        if afterEjection != nil {
+            report.absence = await WallpaperDeletionReport.ConfirmedAbsence.check(
+                deleted, in: ClientPaths.libraryURL, before: reviewedRoot)
+        }
+        let retired = afterEjection == nil ? deleted : report.idsStillAbsent(in: ClientPaths.libraryURL)
+        for id in report.deleted where retired.contains(id) {
             editorState.discard(wallpaperID: id)
             // Nothing draws it any more, so nothing is left to take back.
             desktopPropertyPreviews.cancel(id)
             forgetPropertyEditsOnDesktop(id)
         }
-        let deleted = Set(report.deleted)
-        history.forget(deleted)
-        usage.forget(deleted)
-        let held = Set(heldWallpaperIDs)
+        history.forget(retired)
+        usage.forget(retired)
+        let held = allHeldWallpaperIDs
         let available = librarySnapshot.wallpapers.compactMap { wallpaper -> String? in
             guard wallpaper.supported, !requested.contains(wallpaper.id), !held.contains(wallpaper.id)
             else { return nil }
@@ -382,6 +441,7 @@ final class BridgeStore {
     func refreshDisplaysAsync() async throws {
         try await updatePlaybackEnvironment {
             let bundle = try await bridge.refreshDisplays()
+            refreshPlaybackDisplays()
             apply(bundle)
         }
     }
@@ -389,6 +449,16 @@ final class BridgeStore {
     /// Wallpapers a display is assigned to that the load journal left out of this session
     /// because the app died while opening them twice in a row.
     var heldWallpaperIDs: [String] { appSnapshot.heldWallpaperIds }
+
+    /// The warning list contains only assigned wallpapers. Eligibility must
+    /// continue to exclude a held wallpaper after its last display switches.
+    var allHeldWallpaperIDs: Set<String> {
+        Set(appSnapshot.allHeldWallpaperIds).union(appSnapshot.heldWallpaperIds)
+    }
+
+    var manualPlaybackPaused: Bool {
+        appSnapshot.playbackState == .paused && !appSnapshot.autoPausedForBattery
+    }
 
     /// Opens a held wallpaper again at the user's request. The reply shows it as opened and no
     /// longer held; a failure leaves the hold in place and reaches the caller.
@@ -418,10 +488,19 @@ final class BridgeStore {
         }
         else { hostWallpaperStates[state.key] = state }
         guard state.phase == .ready || state.phase == .failed else { return }
+        // An audio warning on an otherwise ready player changes the status, not
+        // the startup result. Do not replay the first-frame handshake for it.
+        if let previousState, previousState.phase == state.phase,
+           previousState.wallpaperID == state.wallpaperID,
+           previousState.startupRevision == state.startupRevision,
+           previousState.nativeAdmissionKey == state.nativeAdmissionKey { return }
         let previous = hostStartupTask
         hostStartupTask = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, self.hostWallpaperStates[state.key] == state else { return }
+            guard let self, let current = self.hostWallpaperStates[state.key],
+                  current.wallpaperID == state.wallpaperID, current.phase == state.phase,
+                  current.startupRevision == state.startupRevision,
+                  current.nativeAdmissionKey == state.nativeAdmissionKey else { return }
             do {
                 let bundle = try await self.bridge.reportHostWallpaperStartup(
                     displayId: state.displayID, wallpaperId: self.canonicalWallpaperID(state.wallpaperID),
@@ -444,17 +523,26 @@ final class BridgeStore {
     /// wrapping around; the first one when that display shows none. Nil when there
     /// is nothing else to switch to.
     func nextWallpaperID(displayId: String) -> String? {
-        let candidates = librarySnapshot.wallpapers.filter(\.supported).map(\.id)
+        // Next and Previous choose on the user's behalf. Neither should retry a
+        // crash-held wallpaper, even after its last visible warning goes away.
+        let entries = librarySnapshot.wallpapers
         let current = monitorInformationSnapshot.rows.first { $0.displayId == displayId }?.wallpaperId
-        guard let index = current.flatMap(candidates.firstIndex(of:)) else { return candidates.first }
-        let next = candidates[(index + 1) % candidates.count]
-        return next == current ? nil : next
+        let start = entries.firstIndex { $0.id == current }.map { $0 + 1 } ?? 0
+        let held = allHeldWallpaperIDs
+        for offset in entries.indices {
+            let candidate = entries[(start + offset) % entries.count]
+            if candidate.supported && candidate.id != current && !held.contains(candidate.id) {
+                return candidate.id
+            }
+        }
+        return nil
     }
 
     func previousWallpaperID(displayId: String) -> String? {
-        history.previous(on: displayId,
+        let held = allHeldWallpaperIDs
+        return history.previous(on: displayId,
             current: monitorInformationSnapshot.rows.first { $0.displayId == displayId }?.wallpaperId,
-            available: Set(librarySnapshot.wallpapers.filter(\.supported).map(\.id)))
+            available: Set(librarySnapshot.wallpapers.lazy.filter { $0.supported && !held.contains($0.id) }.map(\.id)))
     }
 
     func activatePreviousWallpaperAsync(displayId: String) async throws {
@@ -497,7 +585,15 @@ final class BridgeStore {
     func performActivation(id: String, displayId: String, origin: ActivationOrigin,
                            returningToPrevious: Bool, recordsHistory: Bool,
                            restarting: Bool = false, releasesHold: Bool = false) async throws -> ActivationResult {
+        if origin == .playlist || origin == .automation || origin == .updateReload {
+            return try await assignSavedWallpaperAsync(
+                id: id, displayId: displayId, origin: origin, recordsHistory: recordsHistory,
+                returningToPrevious: returningToPrevious, preflighted: restarting)
+        }
+        let target = physicalDisplayID(displayId)
         await waitForIdleActivation()
+        try Task.checkCancellation()
+        try validateActivationTarget(displayId, expectedPhysicalID: target)
         guard let id = installedWallpaperID(id) else {
             throw WallpaperActionError(message: String(localized: "This wallpaper is no longer in your library. Refresh Library and choose another wallpaper."))
         }
@@ -508,7 +604,7 @@ final class BridgeStore {
         guard !activationNeedsRefresh else {
             throw WallpaperActionError(message: String(localized: "Refresh all wallpaper state before applying again."))
         }
-        try validateActivationTarget(displayId)
+        try validateActivationTarget(displayId, expectedPhysicalID: target)
         guard let options = wallpaperOptionsSnapshot, options.wallpaperId == id else {
             throw WallpaperActionError(message: String(localized: "Wallpaper settings are unavailable. Refresh Library and retry."))
         }
@@ -518,9 +614,8 @@ final class BridgeStore {
         // apply. An automatic origin still stops here, or a rotation would reopen the wallpaper
         // that crashed the app every time it came round to it.
         let userInitiated = origin.isUserChoice || releasesHold
-        let reopensHeld = userInitiated && heldWallpaperIDs.contains(id)
-        if !reopensHeld, isWallpaperActive(id: id, displayId: displayId), !options.dirty,
-           !wallpaperAppliesNeedingSave.contains(id), !editorState.hasPendingEdits(wallpaperID: id) {
+        let reopensHeld = userInitiated && allHeldWallpaperIDs.contains(id)
+        if !reopensHeld, assignmentIsCurrent(id, on: displayId, options: options) {
             if origin.isUserChoice { onUserWallpaperChoice?(id, displayId) }
             return .noOp
         }
@@ -531,23 +626,37 @@ final class BridgeStore {
             throw WallpaperActionError(message: String(localized: "No configuration is available for this display. Refresh Displays and retry."))
         }
         try validatePendingWallpaperEdits(id: id, options: options)
-        try await WallpaperPlaybackPreflight.check(wallpaperID: id, videoFormat: videoFormatCheck)
-        try await commitPendingWallpaperEditsAsync(id: id)
+        if !restarting {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: id, probes: playbackPreflight, videoFormat: videoFormatCheck)
+        }
+        try Task.checkCancellation()
+        try validateActivationTarget(displayId, expectedPhysicalID: target)
+        let submitted = try await commitPendingWallpaperEditsAsync(id: id)
         // Validation and async draft commits may outlive a display topology change.
-        try validateActivationTarget(displayId)
+        try validateActivationTarget(displayId, expectedPhysicalID: target)
         let previouslyActive = isWallpaperActive(id: id, displayId: displayId)
         let previousAssignments = independentAssignments()
         let held = switchHoldDisplays(for: displayId)
         await willSwitchWallpaper?(held)
+        do {
+            try validateActivationTarget(displayId, expectedPhysicalID: target)
+            try validateWallpaperDisplayDrafts(id)
+        } catch {
+            await didAbandonWallpaperSwitch?(held)
+            throw error
+        }
         var applyCompleted = false
         var settled = false
         do {
             try await setDisplayConfigEnabledAsync(wallpaperId: id, displayId: displayId, enabled: true)
-            try await applyValidatedWallpaperOptionsAsync(wallpaperId: id, userInitiated: userInitiated)
+            try validateActivationTarget(displayId, expectedPhysicalID: target)
+            try validateWallpaperDisplayDrafts(id)
+            try await applyValidatedWallpaperOptionsAsync(
+                wallpaperId: id, userInitiated: userInitiated, submitted: submitted)
             applyCompleted = true
             await didSettleWallpaperSwitch?(held)
             settled = true
-            try validateActivationTarget(displayId)
+            try validateActivationTarget(displayId, expectedPhysicalID: target)
             guard isWallpaperActive(id: id, displayId: displayId) else {
                 throw WallpaperActionError(message: String(localized: "The display did not report this wallpaper as active. Refresh Displays and retry."))
             }
@@ -558,6 +667,8 @@ final class BridgeStore {
             if isWallpaperActive(id: id, displayId: displayId), applyCompleted || !previouslyActive {
                 throw WallpaperActionError(message: String(localized: "The display assignment changed, but the operation could not be fully saved: \(error.localizedDescription)"))
             }
+            // Never send a compensating checkbox edit to a replacement screen.
+            try validateActivationTarget(displayId, expectedPhysicalID: target)
             do {
                 try await setDisplayConfigEnabledAsync(wallpaperId: id, displayId: displayId, enabled: row.enabled)
             } catch let restoreError {
@@ -571,12 +682,111 @@ final class BridgeStore {
                           recordsUsage: origin != .updateReload && !restarting)
         }
         reportSuccessfulApply(wallpaperID: id)
-        if origin.isUserChoice { onUserWallpaperChoice?(id, displayId) }
+        if origin.isUserChoice {
+            onUserWallpaperChoice?(id, displayId)
+            reportAdditionalDisplayChoices(before: previousAssignments, wallpaper: id, except: displayId)
+        }
         // Startup, playlist rotation and update reloads never solicit support. Wait until
         // saving and the final display check both succeed for an explicit activation.
         if origin.isUserChoice, !previouslyActive, !restarting {
             supportPrompt?.recordSuccessfulActivation(wallpaperID: id)
         }
+        return .applied
+    }
+
+    func physicalDisplayID(_ display: String) -> UInt32? {
+        settingsSnapshot.displays.first { $0.displayId == display }.flatMap {
+            ResolvedDisplayTitles.liveDisplayID(display, title: $0.title)
+        }
+    }
+
+    func assignmentIsCurrent(_ id: String, on display: String, options: BridgeWallpaperOptionsSnapshot) -> Bool {
+        options.wallpaperId == id && isWallpaperActive(id: id, displayId: display)
+            && !options.dirty && !wallpaperAppliesNeedingSave.contains(id)
+            && !editorState.hasPendingEdits(wallpaperID: id)
+    }
+
+    /// Called inside the scheduler's display slot. Loading from the committed
+    /// configuration is one bridge operation. No editor command runs, even
+    /// when a rule picks the very wallpaper whose unsaved draft is open.
+    @discardableResult
+    func assignSavedWallpaperAsync(
+        id requested: String?, displayId: String, origin: ActivationOrigin,
+        recordsHistory: Bool = true, returningToPrevious: Bool = false, preflighted: Bool = false
+    ) async throws -> ActivationResult {
+        let physical = physicalDisplayID(displayId)
+        await waitForIdleActivation()
+        try Task.checkCancellation()
+        guard !activationNeedsRefresh else {
+            throw WallpaperActionError(message: String(localized: "Refresh all wallpaper state before applying again."))
+        }
+        try validateActivationTarget(displayId, expectedPhysicalID: physical)
+        let previous = shownWallpaperID(on: displayId)
+        let id = try requested.map { value -> String in
+            guard let installed = installedWallpaperID(value) else {
+                throw WallpaperActionError(message: String(localized: "This wallpaper is no longer in your library. Refresh Library and choose another wallpaper."))
+            }
+            return installed
+        }
+        guard previous != id else { return .noOp }
+        if let id, allHeldWallpaperIDs.contains(id) {
+            throw WallpaperActionError(message: String(localized: "A wallpaper was held back after a crash"))
+        }
+        let before = independentAssignments()
+        changingSavedAssignment = true
+        activatingWallpaperID = id
+        // An empty restoration also takes the activation lane.
+        if id == nil { updatingPlaybackEnvironment = true }
+        defer {
+            changingSavedAssignment = false
+            activatingWallpaperID = nil
+            if id == nil { updatingPlaybackEnvironment = false }
+            resumeActivationWaiters()
+        }
+        if let id {
+            guard librarySnapshot.wallpapers.contains(where: { $0.id == id && $0.supported }) else {
+                throw WallpaperActionError(message: String(localized: "This wallpaper type cannot be played on macOS. You can still inspect or remove it from your library."))
+            }
+            if !preflighted {
+                try await WallpaperPlaybackPreflight.check(wallpaperID: id, probes: playbackPreflight, videoFormat: videoFormatCheck)
+            }
+        }
+        try Task.checkCancellation()
+        try validateActivationTarget(displayId)
+        guard physical == physicalDisplayID(displayId), previous == shownWallpaperID(on: displayId) else {
+            throw WallpaperDisplayLayoutError.changed
+        }
+        let displays = switchHoldDisplays(for: displayId)
+        if id != nil { await willSwitchWallpaper?(displays) }
+        if Task.isCancelled {
+            if id != nil { await didAbandonWallpaperSwitch?(displays) }
+            throw CancellationError()
+        }
+        var settled = false
+        do {
+            let result = try await bridge.assignSavedWallpaper(
+                displayId: displayId, physicalDisplayId: physical,
+                expectedWallpaperId: previous, wallpaperId: id)
+            apply(result)
+            if id != nil { await didSettleWallpaperSwitch?(displays) }
+            settled = true
+            try validateActivationTarget(displayId)
+            guard physical == physicalDisplayID(displayId), shownWallpaperID(on: displayId) == id else {
+                throw WallpaperActionError(message: String(localized: "The display did not report this wallpaper as active. Refresh Displays and retry."))
+            }
+        } catch {
+            if !settled, id != nil { await didAbandonWallpaperSwitch?(displays) }
+            try await resyncAfterFailedApplyAsync(cause: error)
+            if shownWallpaperID(on: displayId) == id, id != nil {
+                throw WallpaperActionError(message: String(localized: "The display assignment changed, but the operation could not be fully saved: \(error.localizedDescription)"))
+            }
+            throw error
+        }
+        if recordsHistory, id != nil {
+            recordHistory(before: before, returningDisplay: returningToPrevious ? displayId : nil,
+                          recordsUsage: origin != .updateReload)
+        }
+        if let id { reportSuccessfulApply(wallpaperID: id) }
         return .applied
     }
 
@@ -610,11 +820,17 @@ final class BridgeStore {
         let started = ContinuousClock.now
         do {
             try validateActivationTarget(displayId)
+            let physical = physicalDisplayID(displayId)
             try requireIdleWallpaperEdits(id: id)
             if let options = wallpaperOptionsSnapshot, options.wallpaperId == id {
                 try validatePendingWallpaperEdits(id: id, options: options)
             }
-            try await WallpaperPlaybackPreflight.check(wallpaperID: id, videoFormat: videoFormatCheck)
+            try await WallpaperPlaybackPreflight.check(wallpaperID: id, probes: playbackPreflight, videoFormat: videoFormatCheck)
+            try Task.checkCancellation()
+            try validateActivationTarget(displayId)
+            guard physicalDisplayID(displayId) == physical, isWallpaperActive(id: id, displayId: displayId) else {
+                throw WallpaperDisplayLayoutError.changed
+            }
             try await ejectWallpaperFromDisplayAsync(displayId: displayId, wallpaperId: id)
             try await activateWallpaperAsync(id: id, displayId: displayId, origin: .user,
                                              recordsHistory: false, restarting: true)
@@ -649,12 +865,24 @@ final class BridgeStore {
         }.map(\.displayId)
         for display in displays {
             let started = ContinuousClock.now
+            let physical = physicalDisplayID(display)
             do {
                 var reloaded = false
                 let ran = try await commands.run(slot: Self.activationSlot(displayId: display), subject: id, origin: .updateReload) {
-                    guard self.isWallpaperActive(id: id, displayId: display) else { return }
-                    try await self.ejectWallpaperFromDisplayAsync(displayId: display, wallpaperId: id)
-                    try await self.activateWallpaperAsync(id: id, displayId: display, origin: .updateReload)
+                    // Reload first empties this display. A blocked wallpaper
+                    // could not be reopened afterwards, so retain its assignment
+                    // and its explicit retry notice until the user chooses it.
+                    guard !self.allHeldWallpaperIDs.contains(id),
+                          self.physicalDisplayID(display) == physical,
+                          self.isWallpaperActive(id: id, displayId: display) else { return }
+                    try await WallpaperPlaybackPreflight.check(
+                        wallpaperID: id, probes: self.playbackPreflight, videoFormat: self.videoFormatCheck)
+                    try Task.checkCancellation()
+                    guard self.physicalDisplayID(display) == physical,
+                          self.isWallpaperActive(id: id, displayId: display) else { return }
+                    try await self.assignSavedWallpaperAsync(id: nil, displayId: display, origin: .updateReload)
+                    try await self.activateWallpaperAsync(
+                        id: id, displayId: display, origin: .updateReload, restarting: true)
                     reloaded = true
                 }
                 logActivation(.reload, wallpaper: id, display: display, origin: .updateReload,
@@ -710,9 +938,16 @@ final class BridgeStore {
     /// Refuses a display that cannot show its own wallpaper: gone, disabled or mirroring another.
     func validateActivationTarget(_ displayId: String) throws {
         guard let target = settingsSnapshot.displays.first(where: { $0.displayId == displayId }),
-              target.isIndependent else {
+              target.isIndependent, isAttachedPlaybackTarget(displayId, title: target.title) else {
             throw WallpaperActionError(message: String(localized: "The selected display is unavailable, disabled, or mirroring another display. Choose an enabled independent display in Settings."))
         }
+    }
+
+    /// The primary role can move while a confirmation sheet, preview or
+    /// queued command is open. A changed physical target requires a new choice.
+    func validateActivationTarget(_ displayId: String, expectedPhysicalID: UInt32?) throws {
+        try validateActivationTarget(displayId)
+        guard physicalDisplayID(displayId) == expectedPhysicalID else { throw WallpaperDisplayLayoutError.changed }
     }
 
     /// Callers outside the command queue (downloads, imports, the menu bar's refresh) can
@@ -779,26 +1014,29 @@ final class BridgeStore {
                 throw WallpaperActionError(message: draft.errorMessage ?? String(localized: "A pending display setting is no longer available. Revert it before applying."))
             }
         }
-        for key in editorState.propertyTextDrafts.keys where key.wallpaperID == id {
+        try validateWallpaperDisplayDrafts(id, options: options)
+        for (key, text) in editorState.propertyTextDrafts where key.wallpaperID == id {
+            guard text.count <= PanelValueRules.maximumTextLength else { throw InvalidControlValue() }
             guard options.properties.contains(where: { $0.id == key.fieldID && $0.kind == .textInput && $0.enabled }) else {
                 throw WallpaperActionError(message: String(localized: "A pending property is no longer editable. Revert it before applying."))
             }
         }
     }
 
-    func commitPendingWallpaperEditsAsync(id: String) async throws {
+    private func commitPendingWallpaperEditsAsync(id: String) async throws -> WallpaperEditorState.SubmittedFields {
         let options = try await wallpaperOptionsSnapshotAsync(wallpaperId: id)
         try validatePendingWallpaperEdits(id: id, options: options)
-        let scaling = editorState.scalingDrafts.filter { $0.key.wallpaperID == id }.sorted { $0.key.fieldID < $1.key.fieldID }
-        let text = editorState.propertyTextDrafts.filter { $0.key.wallpaperID == id }.sorted { $0.key.fieldID < $1.key.fieldID }
-        for (key, draft) in scaling {
+        let submitted = editorState.submittedFields(wallpaperID: id)
+        for (key, draft) in submitted.scaling.sorted(by: { $0.key.fieldID < $1.key.fieldID }) {
             if let value = draft.value {
+                try validateWallpaperDisplay(draft.target, wallpaperID: id)
                 try await editScalingFactorAsync(wallpaperId: id, displayId: key.fieldID, factor: value)
             }
         }
-        for (key, value) in text {
+        for (key, value) in submitted.text.sorted(by: { $0.key.fieldID < $1.key.fieldID }) {
             try await editPropertyAsync(wallpaperId: id, propertyId: key.fieldID, value: .string(value: value))
         }
+        return submitted
     }
 
     func wallpaperOptionsSnapshotAsync(
@@ -812,6 +1050,9 @@ final class BridgeStore {
     func wallpaperPreviewRequestAsync(id: String, displayID: String,
                                      textOverrides: [String: String] = [:]) async throws -> WallpaperPreviewRequest {
         let id = canonicalWallpaperID(id)
+        if editorState.hasConflictingDisplayEdit(wallpaperDisplayTarget(displayID), wallpaperID: id) {
+            throw WallpaperDisplayLayoutError.changed
+        }
         let options = try await wallpaperOptionsSnapshotAsync(wallpaperId: id)
         if !textOverrides.isEmpty {
             let allowed = Set(options.properties.filter { $0.kind == .textInput && $0.enabled }.map(\.id))
@@ -883,20 +1124,22 @@ final class BridgeStore {
         apply(bundle, keepingOpenOptions: keepingOpenOptions)
     }
 
-    func setDisplayVolumeAsync(wallpaperId: String, displayId: String, volume: Float) async throws {
+    func setDisplayVolumeAsync(wallpaperId: String, displayId: String, volume: Float,
+                               keepingOpenOptions: Bool = false) async throws {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
         let bundle = try await bridge.setDisplayVolume(wallpaperId: wallpaperId, displayId: displayId, volume: volume)
-        apply(bundle)
+        apply(bundle, keepingOpenOptions: keepingOpenOptions)
     }
 
-    func setDisplayMutedAsync(wallpaperId: String, displayId: String, muted: Bool) async throws {
+    func setDisplayMutedAsync(wallpaperId: String, displayId: String, muted: Bool,
+                              keepingOpenOptions: Bool = false) async throws {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
         let bundle = try await bridge.setDisplayMuted(wallpaperId: wallpaperId, displayId: displayId, muted: muted)
-        apply(bundle)
+        apply(bundle, keepingOpenOptions: keepingOpenOptions)
     }
 
     func setAudioResponseEnabledAsync(wallpaperId: String, enabled: Bool) async throws {
@@ -905,6 +1148,7 @@ final class BridgeStore {
         defer { endWallpaperEdit(wallpaperId) }
         do {
             let bundle = try await bridge.setAudioResponseEnabled(wallpaperId: wallpaperId, enabled: enabled)
+            onAudioResponseChanged?(wallpaperId, enabled)
             apply(bundle)
         } catch {
             // Capture failures roll the saved option back; discard any in-flight snapshot.
@@ -918,6 +1162,7 @@ final class BridgeStore {
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
         let bundle = try await bridge.setMediaIntegrationEnabled(wallpaperId: wallpaperId, enabled: enabled)
+        onMediaIntegrationChanged?(wallpaperId, enabled)
         apply(bundle)
     }
 
@@ -947,11 +1192,13 @@ final class BridgeStore {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
+        let target = wallpaperDisplayTarget(displayId)
         let bundle = try await bridge.setDisplayConfigEnabled(
             wallpaperId: wallpaperId,
             displayId: displayId,
             enabled: enabled
         )
+        editorState.rememberDisplayEdit(target, in: bundle.wallpaperOptions)
         apply(bundle)
     }
 
@@ -1024,16 +1271,39 @@ final class BridgeStore {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
+        let target = wallpaperDisplayTarget(displayId)
         let bundle = try await bridge.editScalingFactor(wallpaperId: wallpaperId, displayId: displayId, factor: factor)
+        editorState.rememberDisplayEdit(target, in: bundle.wallpaperOptions)
         apply(bundle, keepingOpenOptions: keepingOpenOptions)
     }
 
-    func setTargetFpsAsync(wallpaperId: String, displayId: String, fps: UInt32) async throws {
+    /// Settings and the menu bar save this slider alone. The inspector's
+    /// scaling editor still stages its value until Apply or Revert.
+    func saveDisplayScalingFactorAsync(_ factor: Double, target: DisplayEditTarget) async throws {
+        let row = try validateDisplayEditTarget(target)
+        guard row.isIndependent, let id = target.wallpaperID, let wallpaper = installedWallpaperID(id) else {
+            throw WallpaperDisplayLayoutError.changed
+        }
+        let key = WallpaperEditorState.FieldKey(wallpaperID: wallpaper, fieldID: target.displayID)
+        func conflict() -> WallpaperActionError {
+            WallpaperActionError(message: L("Apply or revert the pending scale for this display first."))
+        }
+        guard editorState.scalingDrafts[key] == nil else { throw conflict() }
+        beginWallpaperEdit(wallpaper)
+        defer { endWallpaperEdit(wallpaper) }
+        guard let bundle = try await bridge.saveDisplayScalingFactor(
+            wallpaperId: wallpaper, displayId: target.displayID, physicalDisplayId: target.physicalID,
+            factor: factor) else { throw conflict() }
+        apply(bundle, keepingOpenOptions: true)
+    }
+
+    func setTargetFpsAsync(wallpaperId: String, displayId: String, fps: UInt32,
+                           keepingOpenOptions: Bool = false) async throws {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
         beginWallpaperEdit(wallpaperId)
         defer { endWallpaperEdit(wallpaperId) }
         let bundle = try await bridge.setTargetFps(wallpaperId: wallpaperId, displayId: displayId, fps: fps)
-        apply(bundle)
+        apply(bundle, keepingOpenOptions: keepingOpenOptions)
     }
 
     func editPropertyAsync(
@@ -1201,11 +1471,13 @@ final class BridgeStore {
 
     private func canShowEditsOnDesktop(_ wallpaperId: String) -> Bool {
         guard showsPropertyEditsOnDesktop(), applyingWallpaperID != wallpaperId else { return false }
-        // A video has no properties to show and a web page gets its own delivery.
-        if let options = wallpaperOptionsSnapshot, options.wallpaperId == wallpaperId, options.kind != .projectScene {
-            return false
+        // A late edit can belong to a wallpaper other than the one open in
+        // the inspector. Web pages have their own delivery and videos have
+        // no scene properties, so neither should start the preview timer.
+        if let options = wallpaperOptionsSnapshot, options.wallpaperId == wallpaperId {
+            return options.kind == .projectScene
         }
-        return true
+        return librarySnapshot.wallpapers.first { $0.id == wallpaperId }?.kind == .projectScene
     }
 
     private func forgetPropertyEditsOnDesktop(_ wallpaperId: String) {
@@ -1507,8 +1779,8 @@ final class BridgeStore {
         apply(bundle)
     }
 
-    /// `keepingOpenOptions` as for `setVolumeAsync`: the menu bar panel applies a scale factor of
-    /// the wallpaper a display shows while the inspector may show another one.
+    /// Commits all pending edits. Quick display controls must use the individual
+    /// field setters so they cannot commit an unrelated inspector draft.
     func applyWallpaperOptionsAsync(
         wallpaperId: String, userInitiated: Bool = false, keepingOpenOptions: Bool = false
     ) async throws {
@@ -1527,11 +1799,13 @@ final class BridgeStore {
             $0.wallpaperId == wallpaperId && $0.mirrorTargetDisplayId == nil
         }.map(\.displayId))
         let previousAssignments = independentAssignments()
-        try await WallpaperPlaybackPreflight.check(wallpaperID: wallpaperId, videoFormat: videoFormatCheck)
-        try await commitPendingWallpaperEditsAsync(id: wallpaperId)
+        try await WallpaperPlaybackPreflight.check(wallpaperID: wallpaperId, probes: playbackPreflight, videoFormat: videoFormatCheck)
+        let submitted = try await commitPendingWallpaperEditsAsync(id: wallpaperId)
+        try validateWallpaperDisplayDrafts(wallpaperId)
         do {
             try await applyValidatedWallpaperOptionsAsync(
-                wallpaperId: wallpaperId, userInitiated: userInitiated, keepingOpenOptions: keepingOpenOptions)
+                wallpaperId: wallpaperId, userInitiated: userInitiated, submitted: submitted,
+                keepingOpenOptions: keepingOpenOptions)
         } catch {
             // The engine restores its previous configuration when an apply fails,
             // so re-read it instead of leaving the UI stuck behind a manual refresh.
@@ -1542,15 +1816,31 @@ final class BridgeStore {
         recordHistory(before: previousAssignments)
         reportSuccessfulApply(wallpaperID: wallpaperId)
         if userInitiated {
-            for (display, wallpaper) in independentAssignments() where previousAssignments[display] != wallpaper {
-                onUserWallpaperChoice?(wallpaper, display)
-            }
+            reportAdditionalDisplayChoices(before: previousAssignments, wallpaper: wallpaperId)
         }
         if userInitiated, monitorInformationSnapshot.rows.contains(where: {
             $0.wallpaperId == wallpaperId && $0.mirrorTargetDisplayId == nil
                 && !previousDisplays.contains($0.displayId)
         }) {
             supportPrompt?.recordSuccessfulActivation(wallpaperID: wallpaperId)
+        }
+    }
+
+    /// An explicit Apply may also commit staged display checkboxes. The
+    /// scheduler and pending downloads must see those choices on each screen.
+    private func reportAdditionalDisplayChoices(
+        before: [String: String], wallpaper: String, except primaryChoice: String? = nil
+    ) {
+        let after = independentAssignments()
+        for row in settingsSnapshot.displays where row.isIndependent && row.displayId != primaryChoice {
+            let display = row.displayId
+            guard before[display] != after[display], isAttachedPlaybackTarget(display, title: row.title) else { continue }
+            let assigned = after[display] == wallpaper
+            let removed = before[display] == wallpaper && after[display] == nil
+            guard assigned || removed else { continue }
+            commands.noteUserChoice(in: [Self.activationSlot(displayId: display)])
+            if assigned { onUserWallpaperChoice?(wallpaper, display) }
+            else { onUserWallpaperRemoved?(wallpaper, display) }
         }
     }
 
@@ -1594,7 +1884,8 @@ final class BridgeStore {
     /// repeated crashes. A playlist, a rule or a schedule coming round to it must not: it would
     /// reopen the wallpaper that crashed the app, every time the rotation reaches it.
     private func applyValidatedWallpaperOptionsAsync(
-        wallpaperId: String, userInitiated: Bool, keepingOpenOptions: Bool = false
+        wallpaperId: String, userInitiated: Bool, submitted: WallpaperEditorState.SubmittedFields,
+        keepingOpenOptions: Bool = false
     ) async throws {
         do {
             let bundle = try await bridge.applyWallpaperOptions(wallpaperId: wallpaperId, userInitiated: userInitiated)
@@ -1602,7 +1893,8 @@ final class BridgeStore {
             guard bundle.wallpaperOptions.wallpaperId == wallpaperId, !bundle.wallpaperOptions.dirty else {
                 throw WallpaperActionError(message: String(localized: "Applying was interrupted by another playback or display change. Your pending edits have been kept. Refresh and retry."))
             }
-            editorState.discard(wallpaperID: wallpaperId)
+            editorState.finish(submitted)
+            if userInitiated { editorState.onWallpaperOptionsApplied?(bundle.wallpaperOptions) }
             wallpaperAppliesNeedingSave.remove(wallpaperId)
             // The scenes were loaded from what is saved, and activating a wallpaper commits its
             // pending edits through here too, so an update scheduled by them has nothing left to show.
@@ -1631,6 +1923,7 @@ final class BridgeStore {
 
     func cancelWallpaperOptionsAsync(wallpaperId: String) async throws {
         let wallpaperId = canonicalWallpaperID(wallpaperId)
+        let submitted = editorState.submittedFields(wallpaperID: wallpaperId)
         await waitForIdleActivation()
         try requireIdleWallpaperEdits(id: wallpaperId)
         applyingWallpaperID = wallpaperId
@@ -1641,7 +1934,7 @@ final class BridgeStore {
         let bundle = try await bridge.cancelWallpaperOptions(wallpaperId: wallpaperId)
         forgetPropertyEditsOnDesktop(wallpaperId)
         apply(bundle)
-        editorState.discard(wallpaperID: wallpaperId)
+        editorState.finish(submitted)
         onPropertyDraftChanged?(wallpaperId)
     }
 
@@ -1721,7 +2014,9 @@ final class BridgeStore {
         wallpaperId: String
     ) async throws {
         let wallpaperId = activeWallpaperID(wallpaperId, on: displayId)
+        let target = physicalDisplayID(displayId)
         await waitForIdleActivation()
+        guard physicalDisplayID(displayId) == target else { throw WallpaperDisplayLayoutError.changed }
         let bundle = try await bridge.ejectWallpaperFromDisplay(displayId: displayId, wallpaperId: wallpaperId)
         apply(bundle)
     }
@@ -1740,8 +2035,9 @@ final class BridgeStore {
     /// queue, so a switch asked for before it finishes first and the wallpaper removed is the
     /// one on the display when the turn comes; a display that is empty by then stays as it is.
     func removeShownWallpaperAsync(displayId: String) async throws {
+        let target = physicalDisplayID(displayId)
         try await commands.run(slot: Self.activationSlot(displayId: displayId)) {
-            try validateActivationTarget(displayId)
+            try validateActivationTarget(displayId, expectedPhysicalID: target)
             guard let id = shownWallpaperID(on: displayId) else { return }
             try await removeWallpaperFromDisplayAsync(displayId: displayId, wallpaperId: id)
         }
@@ -1762,13 +2058,14 @@ final class BridgeStore {
         collectionID: String? = nil,
         collectionWallpaperIDs: [String]? = nil
     ) async throws {
+        let physical = physicalDisplayID(displayId)
         try await commands.run(slot: Self.activationSlot(displayId: displayId)) {
-            try validateActivationTarget(displayId)
+            try validateActivationTarget(displayId, expectedPhysicalID: physical)
             let excludedIDs = excluded ?? WallpaperMetadataStore.shared.excludedIDs
             let memberSet = collectionWallpaperIDs.map(Set.init)
             let candidates = pool.candidates(
                 library: librarySnapshot.wallpapers.filter(\.supported).map(\.id),
-                favorites: favorites, held: Set(heldWallpaperIDs),
+                favorites: favorites, held: allHeldWallpaperIDs,
                 excluded: excludedIDs, collectionIDs: memberSet)
             let current = shownWallpaperID(on: displayId)
             let id: String?
@@ -1871,14 +2168,31 @@ final class BridgeStore {
         finishSnapshotApply()
     }
 
-    /// A wallpaper edit's bundle carries the edited wallpaper's options, which take the place of the
-    /// open ones. With `keepingOpenOptions` they do only when the open ones are that wallpaper's, or
-    /// none are open: the inspector keeps showing its own wallpaper, and a drag on it goes on.
+    /// Edits carry the edited wallpaper's options, even if a newer selection is open by the
+    /// time a delayed field or colour picker settles. Only a full snapshot selects a wallpaper
+    /// (including the select step of an explicit activation). A background edit can additionally
+    /// request that we keep cached options even when there is no active selection.
     private func apply(_ bundle: BridgeWallpaperMutationBundle, keepingOpenOptions: Bool = false) {
-        self.appSnapshot = bundle.app
-        self.librarySnapshot = bundle.library
         let open = wallpaperOptionsSnapshot?.wallpaperId
-        if !keepingOpenOptions || open == nil || open == bundle.wallpaperOptions.wallpaperId {
+        let keepSelection = open != nil && open == appSnapshot.selectedWallpaperId
+            && open != bundle.wallpaperOptions.wallpaperId
+        var app = bundle.app
+        var library = bundle.library
+        if keepSelection, let open, app.selectedWallpaperId != open {
+            // This reply predates the switch. Keep the selection in both projections, including
+            // when the library did not yet contain the newly selected wallpaper.
+            app.selectedWallpaperId = open
+            if library.wallpapers.contains(where: { $0.id == open }) {
+                for index in library.wallpapers.indices {
+                    library.wallpapers[index].selected = library.wallpapers[index].id == open
+                }
+            } else {
+                library = librarySnapshot
+            }
+        }
+        self.appSnapshot = app
+        self.librarySnapshot = library
+        if !keepSelection && (!keepingOpenOptions || open == nil || open == bundle.wallpaperOptions.wallpaperId) {
             self.wallpaperOptionsSnapshot = bundle.wallpaperOptions
         }
         self.monitorInformationSnapshot = bundle.monitorInformation

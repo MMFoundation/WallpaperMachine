@@ -49,7 +49,7 @@ struct SettingsPages: View {
 
   private func pages(_ settings: SettingsModel) -> some View {
     let search = settings.search
-    let scopedSection = search.isActive ? settings.searchSection.flatMap { search.shows($0) ? $0 : nil } : nil
+    let scopedSection = search.scope(for: settings.searchSection)
     let displayedSections =
       search.isActive ? (scopedSection.map { [$0] } ?? search.sections) : [settings.selectedSection]
     return ScrollView {
@@ -68,9 +68,9 @@ struct SettingsPages: View {
           }
         }
       }
-      .frame(maxWidth: 620, alignment: .leading)
+      .frame(maxWidth: 680, alignment: .leading)
       .frame(maxWidth: .infinity)
-      .padding(.horizontal, 28)
+      .padding(.horizontal, 24)
       .padding(.vertical, 24)
     }
     .scrollPosition($position)
@@ -81,7 +81,7 @@ struct SettingsPages: View {
       epoch: settings.scrollEpoch, query: search.query), initial: true
     ) { position.scrollTo(edge: .top) }
     // Not under the title bar, which keeps the page's colour across the window.
-    .background(theme.surfaceFill(reduceTransparency: reduceTransparency), ignoresSafeAreaEdges: [])
+    .background(theme.backgroundFill(reduceTransparency: reduceTransparency), ignoresSafeAreaEdges: [])
     // A single page and a list of results have different estimated heights.
     // Reset that layout only when entering/leaving search, never while typing.
     .id(search.isActive)

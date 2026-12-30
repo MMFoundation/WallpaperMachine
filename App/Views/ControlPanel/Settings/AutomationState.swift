@@ -27,6 +27,8 @@ struct AutomationState: Equatable, Sendable {
   var activeOverride: WallpaperAutomationOverrideKind? = nil
   /// Why the last automatic change failed; Retry clears it.
   let error: String?
+  /// An older Retry cannot clear the failure of a newer event.
+  var retryKey: String? = nil
   /// Whether Different wallpaper for each desktop can be chosen: Space information is read for
   /// this display and no animated lock screen owns the desktop.
   let spacesAvailable: Bool

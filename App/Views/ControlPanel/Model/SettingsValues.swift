@@ -535,6 +535,7 @@ struct BackupPresentation: Equatable {
   /// way to choose one, in that order of precedence. The progress row is separate (`isBusy`) and
   /// shows above the Restore row while an operation runs.
   enum RestoreStage: Equatable {
+    case failedRestore
     case pendingRestore
     case preview(Preview)
     case idle
@@ -548,8 +549,10 @@ struct BackupPresentation: Equatable {
   /// The result of the last operation; shown as a notice once it is not working any more.
   var status: String?
   var error: String?
+  var restoreFailed = false
 
   var restoreStage: RestoreStage {
+    if hasPendingRestore && restoreFailed { return .failedRestore }
     if hasPendingRestore { return .pendingRestore }
     if let preview { return .preview(preview) }
     return .idle
@@ -557,6 +560,8 @@ struct BackupPresentation: Equatable {
 
   /// Export, Choose backup and Restore wait for the operation and for a pending restore.
   var canStartOperation: Bool { !isBusy && !hasPendingRestore }
+  /// An explicitly reconfirmed replacement is allowed only for failed staging.
+  var canReviewRestore: Bool { !isBusy && (!hasPendingRestore || restoreFailed) }
 
   /// What the progress row says while working.
   @MainActor var workingText: String { status ?? L("Working…") }

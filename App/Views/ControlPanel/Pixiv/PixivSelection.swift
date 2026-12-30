@@ -47,7 +47,9 @@ struct PixivSelection: Equatable {
 
   /// Whether at least one page of the work is already saved or downloading, distinguishing
   /// "Download all pages" from "Download missing pages".
-  var hasAnySavedOrPendingPages: Bool { !savedPages.isEmpty || !pendingPages.isEmpty }
+  var hasAnySavedOrPendingPages: Bool {
+    savedPages.contains { $0 >= 0 && $0 < pageCount } || pendingPages.contains { $0 >= 0 && $0 < pageCount }
+  }
 
   /// Preview image for thumbnail slot `index`, falling back to the work's cover for page 0 while
   /// the page list is still loading.

@@ -85,6 +85,9 @@ struct WallpaperBackupJournal: Codable, Sendable {
         var path: String
         var existed: Bool
         var originalIdentity: FileIdentity?
+        /// The exact item published by this restore. A different live item at
+        /// the same path must survive even if the rollback runs on a later launch.
+        var preparedIdentity: FileIdentity?
     }
     var version = 1
     var units: [Unit]
@@ -104,7 +107,8 @@ struct WallpaperBackupJournal: Codable, Sendable {
 /// what their values have to be is the table in `WallpaperBackupPreferenceCatalog`.
 struct WallpaperBackupPreferences: Sendable {
     /// Local transaction recovery may restore these, but backup packages may never supply them.
-    static let localRecoveryKeys: Set<String> = [WallpaperAutomationStore.handledKey, WallpaperAutomationStore.focusRestoreKey, WallpaperSpaceMonitor.visitsKey,
+    static let localRecoveryKeys: Set<String> = [WallpaperAutomationStore.handledKey, WallpaperAutomationStore.focusRestoreKey,
+        WallpaperAutomationStore.failuresKey, WallpaperAutomationStore.manualSelectionsKey, WallpaperSpaceMonitor.visitsKey,
         // An older backup brings lists that displays kept for themselves, so they are adopted again.
         PlaylistStore.adoptedKey]
     /// Every key the catalog has a row for.

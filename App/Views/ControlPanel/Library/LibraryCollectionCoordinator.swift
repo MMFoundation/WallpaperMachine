@@ -12,12 +12,16 @@ final class LibraryCollectionCoordinator: NSObject, NSCollectionViewDataSource, 
   var appearance = LibraryCollectionAppearance(EnvironmentValues())
   var otherDisplays = Set<String>()
   var preferredWidth = TileGridLayout.preferredTileWidth
+  private var mode = LibraryViewMode.gallery
   var pendingOffset: CGFloat?
   var lastScrollToTopCount: Int?
   var isLayingOut = false
   var isUserScrolling = false
   var hoveredID: String?
-  var lastFocusedID: String?
+  var lastFocusedID: String? {
+    get { model.lastFocusedID }
+    set { model.lastFocusedID = newValue }
+  }
   var hasPointerDown = false
   var eventMonitor: Any?
   private var observers: [NSObjectProtocol] = []
@@ -57,23 +61,44 @@ final class LibraryCollectionCoordinator: NSObject, NSCollectionViewDataSource, 
 
   func update(rows next: [LibraryRow], otherDisplays: Set<String>, environment: EnvironmentValues,
               preferredWidth: CGFloat, scrollToTopCount: Int) {
-    let identitiesChanged = rows.map(\.id) != next.map(\.id)
+    let rowsChanged = rows != next
+    let identitiesChanged = rowsChanged && !rows.elementsEqual(next, by: { $0.id == $1.id })
+    let modeChanged = mode != model.viewMode
+    // A sort can move the focused wallpaper without changing the layout's size. Only
+    // follow a visible keyboard target, leaving deliberate scrolling and scope resets alone.
+    let followFocus = identitiesChanged && !modeChanged && lastScrollToTopCount == scrollToTopCount
+      && !isUserScrolling && scrollView.window?.firstResponder === collection
+      && model.focusedID.map { model.tilesOnScreen.contains($0) } == true
     let nextAppearance = LibraryCollectionAppearance(environment)
-    let contentChanged = rows != next || self.otherDisplays != otherDisplays || appearance != nextAppearance
-    if let id = model.focusedID, !next.contains(where: { $0.id == id }) {
+    let contentChanged = rowsChanged || modeChanged || self.otherDisplays != otherDisplays || appearance != nextAppearance
+    if identitiesChanged || modeChanged {
+      clearHover()
+      hasPointerDown = false
+      model.isPointerDown = false
+      model.interruptInteraction()
+    }
+    if identitiesChanged, let id = model.focusedID, !next.contains(where: { $0.id == id }) {
       model.focusChanged(id, isFocused: false, byKeyboard: false)
     }
-    if let id = lastFocusedID, !next.contains(where: { $0.id == id }) { lastFocusedID = nil }
+    if identitiesChanged, let id = lastFocusedID, !next.contains(where: { $0.id == id }) { lastFocusedID = nil }
     rows = next
     self.otherDisplays = otherDisplays
     self.environment = environment
     appearance = nextAppearance
     self.preferredWidth = preferredWidth
-    if let previous = lastScrollToTopCount, previous != scrollToTopCount { pendingOffset = 0 }
+    if modeChanged || (lastScrollToTopCount != nil && lastScrollToTopCount != scrollToTopCount) {
+      pendingOffset = model.scrollOffset
+    }
     lastScrollToTopCount = scrollToTopCount
     scrollView.setAccessibilityLabel(L("Wallpapers"))
+    if modeChanged {
+      mode = model.viewMode
+      scrollView.hasVerticalScroller = mode != .preview
+      scrollView.hasHorizontalScroller = mode == .preview
+    }
     if identitiesChanged { collection.reloadData() }
     layoutViewport()
+    if followFocus, let id = model.focusedID { revealFocusedTile(id) }
     if contentChanged {
       for case let item as LibraryCollectionItem in collection.visibleItems() {
         guard let path = collection.indexPath(for: item), rows.indices.contains(path.item) else { continue }
@@ -89,33 +114,67 @@ final class LibraryCollectionCoordinator: NSObject, NSCollectionViewDataSource, 
     guard viewport.width > 0, viewport.height > 0 else { return }
     isLayingOut = true
     defer { isLayingOut = false }
-    let changed = gridLayout.configure(viewport: viewport, preferredWidth: preferredWidth, count: rows.count)
+    let previous = gridLayout.geometry
+    let changed = gridLayout.configure(viewport: viewport, preferredWidth: preferredWidth,
+                                       count: rows.count, mode: mode)
     let size = gridLayout.collectionViewContentSize
     if collection.frame.size != size { collection.setFrameSize(size) }
     if changed { collection.layoutSubtreeIfNeeded() }
     model.geometry = gridLayout.geometry
-    model.geometry.offsetY = scrollView.contentView.bounds.minY
-    if let target = pendingOffset, viewport.height > 100 {
+    model.geometry.offset = clipOffset
+    if mode == model.viewMode, let anchor = model.pendingAnchorID, !rows.isEmpty, viewport.width > 100 {
+      model.pendingAnchorID = nil
+      let index = model.gridIndex()[anchor]
+      pendingOffset = index.flatMap {
+        gridLayout.geometry.offsetToShow(index: $0, in: scrollView.contentView.bounds, center: true)
+      } ?? 0
+    } else if changed, previous.isMeasured, pendingOffset == nil,
+      previous.cellSize != gridLayout.geometry.cellSize || previous.viewport != viewport,
+      let id = resizeAnchor, let index = model.gridIndex()[id] {
+      pendingOffset = gridLayout.geometry.offsetToShow(index: index, in: scrollView.contentView.bounds)
+    }
+    // The monitor cards, filter chips and batch tools can leave a real viewport shorter
+    // than 100 points. A pending offset also suppresses scroll reporting, so apply it
+    // once the collection has a usable width and measured cells, regardless of height.
+    if let target = pendingOffset, viewport.width > 100, gridLayout.geometry.isMeasured {
       pendingOffset = nil
       scroll(to: target)
-    } else if model.geometry.offsetY > model.geometry.maxOffset {
+    } else if model.geometry.offset > model.geometry.maxOffset {
       scroll(to: model.geometry.maxOffset)
     }
     updateVisibility()
   }
 
+  /// Only preserve a wallpaper that was on screen before the resize. A user who scrolled
+  /// away from a selection should be able to stay where they are.
+  private var resizeAnchor: String? {
+    let visible = model.tilesOnScreen
+    if let id = model.focusedID, visible.contains(id) { return id }
+    if let id = model.controller.selectedWallpaperID, visible.contains(id) { return id }
+    if let id = lastFocusedID, visible.contains(id) { return id }
+    let target = model.controller.targetDisplayID
+    return model.controller.store.monitorInformationSnapshot.rows.first {
+      $0.displayId == target && visible.contains($0.wallpaperId)
+    }?.wallpaperId
+  }
+
+  private var clipOffset: CGFloat {
+    let clip = scrollView.contentView.bounds
+    return gridLayout.geometry.isHorizontal ? clip.minX : clip.minY
+  }
+
   func clipChanged() {
     guard !stopped else { return }
     if scrollView.contentView.bounds.size != gridLayout.geometry.viewport { layoutViewport() }
-    model.geometry.offsetY = scrollView.contentView.bounds.minY
-    if pendingOffset == nil { model.scrolled(to: model.geometry.offsetY) }
+    model.geometry.offset = clipOffset
+    if pendingOffset == nil { model.scrolled(to: model.geometry.offset) }
     updateVisibility()
   }
 
   func scroll(to offset: CGFloat) {
     guard gridLayout.geometry.viewport.height > 0 else { pendingOffset = offset; return }
-    let y = min(max(0, offset), gridLayout.geometry.maxOffset)
-    scrollView.contentView.scroll(to: CGPoint(x: 0, y: y))
+    let value = min(max(0, offset), gridLayout.geometry.maxOffset)
+    scrollView.contentView.scroll(to: gridLayout.geometry.scrollPoint(value))
     scrollView.reflectScrolledClipView(scrollView.contentView)
     clipChanged()
   }
@@ -173,7 +232,7 @@ final class LibraryCollectionCoordinator: NSObject, NSCollectionViewDataSource, 
     stopped = true
     clearHover()
     model.isPointerDown = false
-    model.endSweep()
+    model.interruptInteraction()
     model.tilesVisibilityChanged([])
     model.scrollGrid = nil
     observers.forEach { NotificationCenter.default.removeObserver($0) }

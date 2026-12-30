@@ -48,13 +48,16 @@ struct SettingsRow<Control: View>: View {
       layout {
         VStack(alignment: .leading, spacing: 2) {
           HStack(spacing: 4) {
-            Text(verbatim: title).font(.system(size: 13))
+            Text(verbatim: title).font(.panel(.body))
+              .foregroundStyle(theme.surface.text.color)
+              .fixedSize(horizontal: false, vertical: true)
             if !details.isEmpty { moreButton(title: title, details: details) }
           }
           if let lead = parts.lead {
             Text(verbatim: lead)
-              .font(.system(size: 11.5))
+              .font(.panel(.footnote))
               .foregroundStyle(theme.surface.muted.color)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,9 +66,9 @@ struct SettingsRow<Control: View>: View {
           .settingsAccessibilityHint(parts.lead)
           .environment(\.settingsRow, SettingsRowContext(title: title, hint: parts.lead))
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .frame(minHeight: 36)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 10)
+      .frame(minHeight: 42)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier(item.id)
     }
@@ -83,7 +86,7 @@ struct SettingsRow<Control: View>: View {
     Button {
       showsMore.toggle()
     } label: {
-      Image(systemName: "info.circle").font(.system(size: 12))
+      Image(systemName: "info.circle").font(.panel(.body))
     }
     .buttonStyle(.plain)
     .foregroundStyle(theme.surface.muted.color)
@@ -95,7 +98,7 @@ struct SettingsRow<Control: View>: View {
           Text(verbatim: details[index])
         }
       }
-      .font(.system(size: 12))
+      .font(.panel(.callout))
       .fixedSize(horizontal: false, vertical: true)
       .frame(width: 300, alignment: .leading)
       .padding(14)

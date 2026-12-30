@@ -461,6 +461,7 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
             }
         }
         var onAudioDropped: (@MainActor (String) -> Void)?
+        var hasConfirmedAudio = false
         var onHealthEvent: (@MainActor (NativeVideoHealthEvent) -> Void)?
         /// The generation this surface was opened with, so a test can report a
         /// failure as either this surface's or a stale one's.
@@ -694,6 +695,74 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         XCTAssertTrue(heard.muted && copy.muted, "nothing in sight, nothing heard")
     }
 
+    func testAudioLossHandsOverOnlyToAConfirmedMirrorWithoutDroppingThePicture() async throws {
+        screenFrames = [7, 9, 11].map { (UInt32($0), NSRect(x: 0, y: 0, width: 80, height: 60)) }
+        surfaceReadyAtBirth = true
+        let recorder = Recorder()
+        let host = makeHost(wallpapers: [], recorder: recorder)
+        defer { host.shutdown() }
+        let offers = [wallpaper(displayID: 7), wallpaper(displayID: 9, audioSource: 7),
+                      wallpaper(displayID: 11, volume: 0.4, audioSource: 7)]
+        await host.apply(offers)
+        let source = try XCTUnwrap(surfacesMade[7])
+        let unverified = try XCTUnwrap(surfacesMade[9])
+        let mirror = try XCTUnwrap(surfacesMade[11])
+        let stale = try XCTUnwrap(source.onAudioDropped)
+        stale("output failed")
+        let silentMessage = try XCTUnwrap(host.hostStatesForTest[7]?.message)
+        XCTAssertEqual(host.hostStatesForTest[7]?.phase, .ready)
+        XCTAssertTrue(source.isPlaying && !source.isStopped)
+        XCTAssertTrue(source.muted && unverified.muted && mirror.muted)
+        XCTAssertFalse(silentMessage.contains("output failed"), "internal failure detail belongs in the log")
+        mirror.hasConfirmedAudio = true
+        mirror.onReadyForDisplay?()
+        XCTAssertTrue(source.muted && unverified.muted)
+        XCTAssertFalse(mirror.muted)
+        XCTAssertEqual(mirror.volume, 0.4)
+        let transferred = try XCTUnwrap(host.hostStatesForTest[7]?.message)
+        XCTAssertNotEqual(transferred, silentMessage)
+        await host.apply(offers)
+        XCTAssertEqual(host.hostStatesForTest[7]?.message, transferred, "a reconcile preserves the degraded status")
+        host.setPresentationSuspended(true, forDisplay: 11)
+        XCTAssertTrue(source.muted && unverified.muted && mirror.muted)
+        XCTAssertEqual(host.hostStatesForTest[7]?.message, silentMessage)
+        host.setPresentationSuspended(false, forDisplay: 11)
+        XCTAssertFalse(mirror.muted)
+        mirror.onAudioDropped?("second failure")
+        XCTAssertTrue(source.muted && unverified.muted && mirror.muted)
+        XCTAssertEqual(host.hostStatesForTest[7]?.message, silentMessage)
+        XCTAssertEqual(host.hostStatesForTest[11]?.message, silentMessage)
+        XCTAssertTrue(recorder.rejected.isEmpty)
+        XCTAssertEqual(recorder.stopped, 0)
+
+        await host.apply([wallpaper(displayID: 7, id: "new", admissionKey: 2)])
+        stale("late failure")
+        XCTAssertEqual(host.hostStatesForTest[7]?.wallpaperID, "new")
+        XCTAssertNil(host.hostStatesForTest[7]?.message)
+        XCTAssertFalse(try XCTUnwrap(surfacesMade[7]).muted)
+    }
+
+    func testAMutedOrPausedMirrorCannotAcquireSoundAfterSourceFailure() async throws {
+        screenFrames = [7, 9].map { (UInt32($0), NSRect(x: 0, y: 0, width: 80, height: 60)) }
+        surfaceReadyAtBirth = true
+        let host = makeHost(wallpapers: [], recorder: Recorder())
+        defer { host.shutdown() }
+        let source = wallpaper(displayID: 7)
+        var mirror = wallpaper(displayID: 9, muted: true, audioSource: 7)
+        await host.apply([source, mirror])
+        let copy = try XCTUnwrap(surfacesMade[9])
+        copy.hasConfirmedAudio = true
+        surfacesMade[7]?.onAudioDropped?("failed")
+        XCTAssertTrue(copy.muted)
+        mirror.muted = false
+        mirror.paused = true
+        await host.apply([source, mirror])
+        XCTAssertTrue(copy.muted)
+        mirror.paused = false
+        await host.apply([source, mirror])
+        XCTAssertFalse(copy.muted)
+    }
+
     // MARK: Clip end
 
     func testAWatchHearsTheDisplaysOwnClipStartOverOnceAndNotItsMirror() async throws {
@@ -861,6 +930,78 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
         host.setKeptWallpapers([:])
         XCTAssertTrue(current.isStopped)
         XCTAssertFalse(prepared.isStopped)
+    }
+
+    func testLiveOfferSharesTheSpacePreloadReadAndOpensJustOnePlayer() async throws {
+        surfaceReadyAtBirth = true
+        for cancelPreload in [false, true] {
+            let recorder = Recorder()
+            let gate = stuckFile(recorder)
+            let host = makeHost(wallpapers: [], recorder: recorder)
+            defer { host.shutdown() }
+            let offer = wallpaper(id: "301", admissionKey: 2)
+            host.setKeptWallpapers([7: ["301"]])
+            let preload = Task { try await host.preload(offer) }
+            await gate.waitUntilWaiting()
+
+            let loading = expectation(description: "live offer needs the metadata")
+            host.onStateChanged = { state in
+                recorder.states.append(state)
+                if state.phase == .loading { loading.fulfill() }
+            }
+            let change = Task { await host.apply([offer]) }
+            await fulfillment(of: [loading], timeout: 2)
+            if cancelPreload {
+                host.setKeptWallpapers([:])
+                preload.cancel()
+                await Task.yield()
+            }
+            XCTAssertTrue(recorder.made.isEmpty)
+            gate.open()
+            do {
+                try await preload.value
+                XCTAssertFalse(cancelPreload)
+            } catch is CancellationError {
+                XCTAssertTrue(cancelPreload)
+            }
+            await change.value
+            XCTAssertTrue(recorder.rejected.isEmpty)
+            XCTAssertEqual(recorder.admissionProbes, [offer.mediaPath])
+            XCTAssertEqual(recorder.made, [offer.mediaPath])
+            XCTAssertEqual(host.activeDisplayIDs, [7])
+            XCTAssertTrue(host.keptWallpapers(on: 7).isEmpty)
+            XCTAssertTrue(try XCTUnwrap(surfacesMade[7]).isPlaying)
+        }
+    }
+
+    func testUnloadingAnUnclaimedSpaceCancelsTheWaitForMetadata() async {
+        let recorder = Recorder()
+        let gate = stuckFile(recorder)
+        let host = makeHost(wallpapers: [], recorder: recorder, manualLimits: true)
+        defer { host.shutdown() }
+        host.setKeptWallpapers([7: ["300"]])
+        let cancelled = expectation(description: "unloading does not wait for a blocked drive")
+        let preload = Task {
+            defer { cancelled.fulfill() }
+            do {
+                try await host.preload(wallpaper())
+                XCTFail("an unloaded Space cannot finish its preload")
+            } catch is CancellationError {
+                // The file can still be blocked when the caller is released.
+            } catch { XCTFail("unexpected preload failure: \(error)") }
+        }
+        await gate.waitUntilWaiting()
+        host.setKeptWallpapers([:])
+        preload.cancel()
+        await fulfillment(of: [cancelled], timeout: 2)
+        gate.open()
+        await preload.value
+        await letOrphanedProbesReturn(host)
+        XCTAssertTrue(recorder.made.isEmpty)
+        XCTAssertTrue(recorder.rejected.isEmpty)
+        await host.apply([wallpaper()])
+        XCTAssertEqual(recorder.admissionProbes.count, 2, "a cancelled read cannot certify the next offer")
+        XCTAssertEqual(host.activeDisplayIDs, [7])
     }
 
     func testAPromotedPreloadWithoutAFrameIsRestartedOnceThenReportedAsFailed() async throws {
@@ -1353,6 +1494,12 @@ final class NativeVideoWallpaperHostTests: XCTestCase {
                 + "offer costs no further file reads")
         XCTAssertEqual(recorder.rejected.count, 1, "the second offer restates the same failed state")
         XCTAssertTrue(host.isEmpty)
+        var retried = wallpaper(admissionKey: 6)
+        retried.startupRevision += 1
+        recorder.refusalSequence = [nil]
+        await host.apply([retried])
+        XCTAssertEqual(recorder.admissionProbes.count, NativeVideoWallpaperHost.admissionAttemptLimit + 1)
+        XCTAssertEqual(host.activeDisplayIDs, [7], "a recovered drive can play on the next revision")
         host.shutdown()
     }
 

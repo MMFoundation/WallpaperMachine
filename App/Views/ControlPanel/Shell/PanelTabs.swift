@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// The pages of the window, as tabs in the middle of the title bar: Library (Installed), Steam
-/// Workshop, pixiv and Settings. Choosing one opens its page; the library's view (All wallpapers,
-/// Favorites, a collection) is chosen on the Library page itself and survives a visit to the
-/// others.
+/// The compact toolbar shares its five destinations with the sidebar. Visiting
+/// another page preserves the Library's current scope and presentation.
 ///
 /// Each tab is as wide as its name. In a narrow window (`ShellModel.isCompact`) the tabs show their
 /// symbols alone, with the names as tooltips, so the toolbar's tools keep their places beside them

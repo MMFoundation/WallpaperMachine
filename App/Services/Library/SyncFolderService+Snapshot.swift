@@ -9,7 +9,9 @@ extension SyncFolderService {
         var sanitization = SyncFolderSanitizationSummary()
         var workshopIDs = Set<String>()
         let collect: (String) -> Void = { id in
-            if let valid = SetupPackService.validatedWorkshopID(id) { workshopIDs.insert(valid) }
+            if state.verifiedWorkshopIDs.contains(id), let valid = SetupPackService.validatedWorkshopID(id) {
+                workshopIDs.insert(valid)
+            }
         }
         state.installedWallpaperIDs.forEach(collect)
         state.libraryTitles.keys.forEach(collect)

@@ -59,9 +59,14 @@ The confirmation names the size and the destination. A move then has two halves:
    size and modification time is left alone, so this reads metadata only for what
    did not change), put in place with exclusive renames, and `StorageLocation.json`
    is written. That write is the commit. Only then is the old copy renamed aside
-   (`.WallpaperMachineMoved-…`) and deleted in the background after launch; what a
-   quit interrupts is deleted at a later launch (`.RetiredStorage.json`). On one
-   disk the folders are renamed instead.
+   (`.WallpaperMachineMoved-…`) and deleted in the background after launch. A later
+   launch can finish an interrupted cleanup using `.RetiredStorage.json`. On a
+   single disk the folders are renamed instead.
+
+A folder with the expected name alone cannot be removed. The move tracks the
+identities of the original folders, staging area and published copies. A missing
+or replaced destination keeps the surviving original safe. Older cleanup records
+that contain only paths can leave a copy on disk for manual review.
 
 Until the commit the old library is untouched and in use, so any failure leaves
 the app as it was: the copy is removed, the record of the move is dropped (a failed
@@ -87,6 +92,13 @@ A malformed `LinkedFolders.json` has no usable receipts; the move leaves its byt
 alone for normal linked-folder recovery. If the file cannot be read, the move stops
 instead: even a same-disk rename may need to preserve receipts from an earlier
 move between disks.
+
+For a [Workshop download](control-panel.md#downloads-and-import), moving the library
+between disks also transfers a valid download receipt when the drive supports extended
+attributes. During the final check the app verifies both directory identities and
+compares the two project manifests byte for byte. A replaced folder or a changed
+manifest cannot inherit the old receipt. A matching Workshop field in the manifest
+continues to identify the project independently.
 
 ## A drive that is not connected
 
@@ -169,19 +181,27 @@ The audit checks three areas:
    **No recent use recorded** rather than claiming a wallpaper was never used. Filterable by
    minimum size (`100 MB`, `250 MB`, `500 MB`, or any size) and recency (`30+ days`, `90+ days`,
    or unrecorded only).
-3. **Broken references and orphaned storage**:
-   - Detects dangling wallpaper IDs pointing to removed wallpapers across Favorites, Collections,
-     Playlists, Automation rules, Metadata, Presets, and Saved Display Layouts, with one-click
-     repair (pruning missing layout assignments and removing layouts left empty while preserving
-     the single auto-apply-per-topology rule).
-   - Detects orphaned `SceneStorage/` subdirectories (no matching installed wallpaper) and
-     orphaned `Cache/SpacePosters/` files (not matching an active Space wallpaper assignment for
-     an installed wallpaper), reports reclaimable bytes, and validates strict directory containment
-     with no symlink escapes before removing selected internal artifacts.
+3. **Broken references and orphaned storage**. Review missing wallpaper IDs in Favorites,
+   Collections, Playlists, Automation, Metadata, Presets and Display Layouts. **Remove
+   references…** names the affected stores and asks for confirmation. This permanently removes
+   the listed references, associated saved data and layouts left empty. An existing project
+   folder or cloud placeholder keeps its references even if the library could not read it.
+   Scene data in `SceneStorage/` remains protected while its wallpaper or a reference exists.
+   Only recognized cached JPEG files in `Cache/SpacePosters/` with no current Space assignment
+   qualify for removal.
 
-All wallpaper removals from Storage Health are confirmed and routed through
-`WallpaperDeletionService.moveToTrash` (moving library copies to the Trash rather than deleting
-them permanently).
+**Review…** reopens the most recent scan. After confirmation, Storage Health checks the
+library directory, current assignments and references, and the identities of the selected
+files. Before moving a duplicate to the Trash it also verifies that an unselected copy still
+has the same content. After playback releases the wallpaper, it rechecks both folders,
+including files in nested folders. If a wallpaper returns or its saved settings change
+while the library refreshes, the app keeps those references and asks for another review.
+A changed or inaccessible library can stop cleanup. Reconnect the
+drive if needed and choose **Scan again** to review fresh results. An orphaned item that
+changed since the scan is skipped, while unchanged siblings can still be cleaned.
+
+Wallpaper removals go through `WallpaperDeletionService.moveToTrash`. Original source files
+stay where they were. Removing internal scene data or cached posters is permanent.
 
 ## Backups
 

@@ -123,6 +123,8 @@ private struct AccentSwatch: View {
   let action: () -> Void
 
   @Environment(\.panelTheme) private var theme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var isHovering = false
 
   var body: some View {
@@ -142,10 +144,10 @@ private struct AccentSwatch: View {
         .padding(3)
         .overlay {
           Circle()
-            .strokeBorder(theme.surface.text.color.opacity(0.5), lineWidth: 1.5)
-            .opacity(isSelected ? 1 : 0)
+            .strokeBorder(theme.surface.text.color.opacity(contrast == .increased ? 1 : 0.65), lineWidth: 1.5)
+            .opacity(isSelected || (reduceMotion && isHovering) ? 1 : 0)
         }
-        .scaleEffect(isHovering && !isSelected ? 1.08 : 1)
+        .scaleEffect(isHovering && !isSelected && !reduceMotion ? 1.08 : 1)
         .contentShape(Circle())
     }
     .buttonStyle(.plain)

@@ -37,9 +37,9 @@ global `AppleInterfaceStyle` preference if the symbol is unavailable. The
 preference can remain stale after a Control Center switch on macOS 27.
 
 A wallpaper target turns that display's playlist off after successful activation.
-A saved playlist copies its current settings, then the existing playlist scheduler
-takes over. Editing a saved plan does not update an already applied copy. Appearance
-and time-rule targets use a searchable cover-thumbnail chooser (`WallpaperThumbnailChooser`);
+A saved playlist starts its own schedule on that display. Edits to a shared plan
+reach every display that uses it. Each display keeps its own rotation timing and pause.
+Appearance and time-rule targets use a searchable cover-thumbnail chooser (`WallpaperThumbnailChooser`);
 a saved target that no longer exists stays displayed as **Unavailable** without being
 overwritten until another choice is picked. Mirrored
 and disabled displays do not accept rules. Disconnected displays keep their settings
@@ -63,8 +63,17 @@ playlist change, replaces a rule or Focus change that was still waiting its turn
 because nothing the user chose stands in its place it stays due and is asked for again
 (`UserCommandQueue.Outcome`). A Focus wallpaper, or the restoration after a Focus, is
 therefore never lost to an update that happened to reload the display meanwhile. Saving changed rules creates a new event
-and may apply it immediately. A failed event is reported in the display's section
-and waits for **Retry automatic change** or a later event.
+and may apply it immediately. If a change or restoration fails, the display's section
+offers **Retry automatic change**. The offer survives relaunch while that same event
+is current. A later event or manual choice retires the offer. Reopening the app never
+retries a failed event by itself. If the original wallpaper is temporarily unavailable,
+restore the files, refresh the Library and use **Retry automatic change**. Removing
+the project deliberately also clears its saved return assignment.
+
+Now Playing shows the next eligible trigger for the target display. A scheduled time
+can appear separately while a desktop choice, Focus, app rule or battery setting
+takes priority. When a temporary rule ends, the app checks what applies at that point.
+Opening the details leaves the playlist order and its timers alone.
 
 **Sunrise and sunset**, at the bottom of Displays, offers three time sources. With
 **Coordinates** it accepts manual latitude and longitude: north/east positive,
@@ -109,11 +118,17 @@ All temporary overrides (Focus, app-driven switches, and battery overrides) shar
 - **Nested fall-through**: ending a higher-priority override while a lower-priority override is still active falls through directly to the highest remaining active override (for example, ending a Focus Filter while on battery switches to the battery wallpaper; plugging back into AC while an app-driven switch is active keeps the app wallpaper without reloading).
 - **Exiting all overrides**: when the last active temporary override ends, a currently due automatic rule (Space override, stacked Appearance/Schedule rule, or standalone Schedule/Appearance) takes over; otherwise the pre-override wallpaper and playlist return.
 - **Manual choices and playlist edits**: a manual wallpaper chosen during a temporary override is preserved on exit unless a newer automatic event became due (and never overwrites a Space's saved choice). Editing or applying a different playlist during an override keeps that new playlist instead of restoring the old one.
-- **Restored playlists**: restored rotations start a fresh interval; restored day/night playlists wait until their next boundary. Deleted wallpaper, plan and collection references are checked again on restoration. Actual macOS Focus delivery still requires a separate desktop test.
+- **Restored playlists** keep an explicit playlist pause when the original list returns,
+  including after nested overrides and relaunch. **Resume playlist** starts it again.
+  If a temporary rule selects the same playlist, a newer Pause or Resume applies to it
+  after the rule ends too.
+  Active rotations start a fresh interval and day/night playlists wait until their next
+  boundary. The app checks deleted wallpaper, plan and collection references again.
+  Actual macOS Focus delivery still requires a separate desktop test.
 
 Rules (including `spacesEnabled`, per-display `batteryTarget`, and the global battery override stored under the `"*"` sentinel entry) and coordinates are stored in `WallpaperMachine.automaticWallpapers` and
 `WallpaperMachine.solarLocation` and included in local backups; app-driven wallpaper switch rules live inside `WallpaperMachine.appRules`. Keep-existing restore
-merges by display. Legacy JSON records without `spacesEnabled`, `batteryTarget`, `wallpaperTarget`, or `displayID` decode cleanly with backward-compatible defaults (`mode == "spaces"` decodes with `spacesEnabled = true`). The handled-event and override recovery records are local runtime
+merges by display. Legacy JSON records without `spacesEnabled`, `batteryTarget`, `wallpaperTarget`, or `displayID` decode cleanly with backward-compatible defaults (`mode == "spaces"` decodes with `spacesEnabled = true`). The handled-event, failed-event and override recovery records are local runtime
 state, excluded from exports, cleared when restored settings replace their baseline,
 and retained if restore rolls back.
 
@@ -142,7 +157,7 @@ over 2 MiB, or holds more than 64 displays is still dropped whole.
 | Apply wallpaper property preset | Applies a saved preset to its owning wallpaper on every display using it; rejects unapplied editor drafts. |
 | Apply display layout | Restores the saved wallpaper arrangement across its named displays, with full preflight and verified failure recovery. |
 | Toggle favorite wallpaper | App Intents only (no link): adds or removes a chosen wallpaper, or the wallpaper currently shown on the target or named display, from Favorites. |
-| Set wallpaper volume | App Intents only (no link): sets the audio volume (0–100%) for the wallpaper currently shown on the target or named display. |
+| Set wallpaper volume | App Intents sets the volume (0–100%) for the wallpaper on the target or named display. A queued command stops if the physical display or assignment changes. Other inspector edits stay pending. |
 | Toggle desktop widgets | App Intents and global shortcuts only (no link): temporarily hides all desktop widgets or shows them again without altering individual widget settings. |
 | Toggle desktop icons | App Intents and global shortcuts only (never exposed to links): shows or hides Finder's desktop icons, restarting Finder to apply the change. |
 | Presentation mode | App Intents and global shortcuts only (no link): pauses playback, mutes wallpapers, and hides desktop widgets, restoring each prior state when turned off. Hiding Finder's desktop icons is strictly opt-in and off by default (`WallpaperMachine.presentationHidesDesktopIcons`), because it restarts Finder. |
@@ -188,11 +203,17 @@ kept separately in `WallpaperMachine.displayLayoutHotKeys`. Each entry keeps its
 key in the original format. An optional `additional` array holds the remaining keys in
 recording order. Backups validate every action shortcut and reject duplicate combinations.
 
-Under **Presentation mode**, **Also hide desktop icons (restarts Finder)** is off by
-default (`WallpaperMachine.presentationHidesDesktopIcons`). When left off, Presentation Mode
-pauses playback, mutes wallpapers and hides desktop widgets without touching Finder; turning
-it on also hides Finder's desktop icons when entering Presentation Mode and restores them on
-exit (only if Presentation Mode hid them), restarting Finder each time.
+**Presentation mode** temporarily pauses playback, mutes wallpapers and hides desktop
+widgets. Your own playback and mute settings survive, even if you quit during a presentation.
+**Also hide desktop icons (restarts Finder)** is off by default. If enabled, Presentation
+Mode hides visible Finder icons and brings them back when you turn it off. Quitting leaves
+Finder running. If Presentation Mode had hidden the icons, the next session offers
+**Restore desktop icons and restart Finder** or **Keep hidden** under **Settings → Keyboard
+shortcuts**. Icons you had already hidden stay hidden.
+
+Explicit **Pause** and **Play** commands from Shortcuts and links record your choice even
+when the screen already looks paused or playing. A Pause sent during an automatic battery
+pause still holds after connecting power. **Play or Pause** toggles the current state.
 
 ## Shortcuts app, Siri and Spotlight
 
@@ -210,6 +231,12 @@ Property Preset**, and **Open WallpaperMachine**. Configuration entities (collec
 saved playlists and property presets) live in `WallpaperConfigurationIntents.swift`.
 That file also supplies **Apply Display Layout** with a saved-layout picker and
 no display parameter; the layout itself identifies its target screens.
+
+**Get Current Wallpaper** reports playback on the requested screen. Use **Playing**
+to branch in a shortcut and **Playback status** for a localized explanation. A covered
+display can be paused while another keeps playing. A still can be displayed without
+playing. The mute value includes the current policy and the display's mute setting.
+The existing `status.json` playback and mute fields describe the app as a whole.
 `WallpaperMachineShortcuts` offers ten built-in actions (play/pause, mute/unmute, previous, next, random, wallpaper,
 playlist, property preset, display layout and presentation mode) to Siri and Spotlight without
 building a shortcut ("Next wallpaper in WallpaperMachine", "Random wallpaper in

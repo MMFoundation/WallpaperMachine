@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct PlaylistsPage: View {
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     let shown = controller.playlistsPage.shown
@@ -28,7 +29,7 @@ struct PlaylistsPage: View {
       }
       .frame(width: proxy.size.width, height: proxy.size.height)
     }
-    .background(theme.surface.background.color)
+    .background(theme.surfaceFill(reduceTransparency: reduceTransparency))
   }
 }
 
@@ -146,6 +147,13 @@ private struct PlaylistEditor: View {
       VStack(alignment: .leading, spacing: 20) {
         VStack(alignment: .leading, spacing: 4) {
           header
+          if plan.displayCount > 1 {
+            Text("Changes to this playlist apply on all \(plan.displayCount) displays.")
+              .font(.panel(.callout))
+              .foregroundStyle(theme.surface.muted.color)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("playlist-shared-scope")
+          }
           if controller.playlistsPage.deletingID == plan.id, plan.displayCount > 0 {
             Text("Delete “\(plan.name)”? It stops on the displays playing it, and their wallpaper stays.")
               .font(.panel(.caption))
@@ -175,9 +183,7 @@ private struct PlaylistEditor: View {
   }
 
   private var target: PlaylistEditTarget {
-    PlaylistEditTarget(id: plan.id, title: plan.name) { [controller, id = plan.id] edit in
-      try await controller.editPlaylist(id, by: edit)
-    }
+    .plan(plan.id, title: plan.name, controller: controller)
   }
 
   // MARK: Name
@@ -242,7 +248,8 @@ private struct PlaylistEditor: View {
       let plays = controller.isPlaying(plan.id, on: display.id)
       let key = PanelActionCoordinator.key("playlistPlay", id: display.id)
       let name = display.shortLabel(among: all)
-      PlaylistRow(title: name, note: plays ? nil : playing(on: display)) {
+      let note = plays ? nextChange(on: display.id) : playing(on: display)
+      PlaylistRow(title: name, note: note) {
         Toggle(
           noLabel,
           isOn: Binding(
@@ -266,9 +273,14 @@ private struct PlaylistEditor: View {
     }
   }
 
+  private func nextChange(on display: String) -> String? {
+    let status = controller.wallpaperChangeStatus(for: display)
+    return status.holdLabel ?? status.nextLabel
+  }
+
   /// What the display plays instead, which turning this playlist on replaces.
   private func playing(on display: TargetDisplayOption) -> String? {
-    let state = controller.playlistState(for: display.id)
+    let state = controller.playlistState(for: display.id, includingCandidateCount: false)
     guard state.playlist.mode != .off else { return nil }
     if let other = controller.playlistPlanRows.first(where: { $0.id == state.playlist.planID }) { return other.name }
     return state.playlist.mode == .dayNight ? L("Day and night") : state.sourceTitle(collections: controller.collectionRows)
@@ -335,11 +347,7 @@ private struct PlaylistEditor: View {
   }
 
   private func matches(_ playlist: DisplayPlaylist) -> String {
-    switch controller.smartCandidateCount(for: playlist) {
-    case 0: L("No installed wallpapers match these rules.")
-    case 1: L("Matches 1 wallpaper.")
-    case let count: L("Matches \(count) wallpapers.")
-    }
+    PlaylistState.membershipNote(controller.smartCandidateCount(for: playlist))
   }
 
   /// The chosen wallpapers the library still has, in playing order.
@@ -359,22 +367,7 @@ private struct PlaylistEditor: View {
   // MARK: Timing
 
   @ViewBuilder private func timing(_ playlist: DisplayPlaylist) -> some View {
-    let interval = IntervalChoice.current(for: playlist)
-    PlaylistRow(title: L("Change wallpaper")) {
-      // shortcut: a custom number of minutes is shown but typed in Settings › Displays; add the field
-      // here when the playlist rows leave Settings.
-      DisplaysTitleMenu(
-        selection: choice(interval, "interval") { .interval($0) }, title: interval.title, width: 220
-      ) {
-        ForEach(IntervalChoice.presets, id: \.self) {
-          Text(verbatim: IntervalChoice.title(minutes: $0)).tag(IntervalChoice.preset($0))
-        }
-        Text("Each time a video finishes").tag(IntervalChoice.clipEnd)
-        Text("Each time the Mac is unlocked").tag(IntervalChoice.unlock)
-        if case .custom = interval { Text(verbatim: interval.title).tag(interval) }
-      }
-      .accessibilityLabel(Text("Change wallpaper"))
-    }
+    PlaylistIntervalRows(target: target, playlist: playlist, off: false, forced: true)
     if playlist.trigger == .interval {
       toggle(
         L("Play videos to the end"),
@@ -458,7 +451,7 @@ private struct PlaylistAddButton: View {
 
 /// The chosen wallpapers the library still has. In order, a row is dragged to another place, by its
 /// handle or anywhere else on it; the right-click menu moves it by a place. Shuffled, the order says
-/// nothing, so there is no handle. Delete takes the selected one out.
+/// nothing, so there is no handle. Delete asks for confirmation like the trash button.
 private struct PlaylistWallpapers: View {
   static let rowHeight: CGFloat = 44
 
@@ -503,9 +496,22 @@ private struct PlaylistWallpapers: View {
     .focusEffectDisabled()
     .onKeyPress(.upArrow) { select(by: -1) }
     .onKeyPress(.downArrow) { select(by: 1) }
-    .onKeyPress(keys: KeyEquivalent.deleteKeys) { _ in
-      guard let selected = rows.first(where: { $0.id == selectedID }) else { return .ignored }
+    .onKeyPress(keys: KeyEquivalent.deleteKeys, phases: .down) { press in
+      guard press.modifiers.isDisjoint(with: [.command, .option, .control]),
+        let selectedID, rows.contains(where: { $0.id == selectedID }) else { return .ignored }
+      removingID = selectedID
+      return .handled
+    }
+    .onKeyPress(.return, phases: .down) { _ in
+      guard let removingID, removingID == selectedID,
+        let selected = rows.first(where: { $0.id == removingID }) else { return .ignored }
+      self.removingID = nil
       remove(selected)
+      return .handled
+    }
+    .onKeyPress(.escape) {
+      guard removingID != nil else { return .ignored }
+      removingID = nil
       return .handled
     }
     .onChange(of: selectedID) { removingID = nil }
@@ -661,7 +667,7 @@ private struct PlaylistRow<Control: View>: View {
   @Environment(\.panelTheme) private var theme
 
   var body: some View {
-    HStack(spacing: 10) {
+    DisplaysRowLayout(spacing: 10) {
       VStack(alignment: .leading, spacing: 2) {
         Text(verbatim: title).font(.panel(.body))
         if let note {
@@ -670,7 +676,8 @@ private struct PlaylistRow<Control: View>: View {
         }
       }
       .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-      control
+      // The adaptive row always measures two cells, including read-only membership notes.
+      ZStack { control }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 8)

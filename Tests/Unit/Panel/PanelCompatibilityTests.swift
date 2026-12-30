@@ -196,6 +196,24 @@ final class PanelCompatibilityTests: PanelTestCase {
     }
   }
 
+  func testDesktopSummarySeparatesLockScreenGuidanceAndKeepsTargetFailures() {
+    let caution = WallpaperCompatibilityCheck(id: "lockScreen", status: .warning, title: "Lock", detail: "Verify")
+    let ok = WallpaperCompatibilityCheck(id: "project", status: .ok, title: "Project", detail: "")
+    func state(_ target: WallpaperCompatibilityCheck.Status) -> CompatibilityState {
+      CompatibilityState(wallpaperID: "x", displayID: "7", kind: .video, isChecking: false,
+        checks: [.init(id: "target", status: target, title: "Target", detail: ""), caution, ok],
+        backend: nil, fallbackReason: nil, canCheck: true)
+    }
+    let clean = state(.ok)
+    XCTAssertEqual(clean.lockScreenGuidance, caution)
+    XCTAssertEqual(clean.desktopChecks.map(\.id), ["target", "project"])
+    XCTAssertTrue(clean.foundNoProblems)
+    XCTAssertEqual(clean.warningCount, 0)
+    XCTAssertEqual(WallpaperCompatibilitySummary.summarize(clean.checks).status, .ok)
+    XCTAssertEqual(state(.unavailable).unavailableCount, 1)
+    XCTAssertFalse(state(.unavailable).foundNoProblems)
+  }
+
   #if DEBUG
   func testInspectorObservationSkipsUnrelatedSnapshotMutationsAndReconcilesRelevantOnes() async throws {
     try await withFixture { panel in

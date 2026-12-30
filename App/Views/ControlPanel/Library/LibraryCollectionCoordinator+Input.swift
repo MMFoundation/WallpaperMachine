@@ -13,7 +13,7 @@ extension LibraryCollectionCoordinator {
       model.endSweep()
       return
     }
-    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
       MainActor.assumeIsolated { self?.pointerEvent(event) }
       return event
     }
@@ -21,7 +21,8 @@ extension LibraryCollectionCoordinator {
 
   func viewportPoint(_ location: CGPoint) -> CGPoint {
     let point = collection.convert(location, from: nil)
-    return CGPoint(x: point.x, y: point.y - scrollView.contentView.bounds.minY)
+    let clip = scrollView.contentView.bounds
+    return CGPoint(x: point.x - clip.minX, y: point.y - clip.minY)
   }
 
   func pointerEvent(_ event: NSEvent) {
@@ -29,15 +30,23 @@ extension LibraryCollectionCoordinator {
     let point = viewportPoint(event.locationInWindow)
     switch event.type {
     case .leftMouseDown:
-      guard !isUserScrolling else { return }
-      guard CGRect(origin: .zero, size: model.geometry.viewport).contains(point) else { return }
+      guard !isUserScrolling, CGRect(origin: .zero, size: model.geometry.viewport).contains(point) else {
+        model.lastClick = nil
+        model.endKeyboardRange()
+        return
+      }
       hasPointerDown = true
       model.isPointerDown = true
       if let index = model.geometry.index(at: point, count: rows.count) {
         focus(rows[index].id, byKeyboard: false)
         scrollView.window?.makeFirstResponder(collection)
+      } else {
+        model.lastClick = nil
       }
       model.sweepPressed(at: point, modifiers: event.modifierFlags)
+    case .rightMouseDown:
+      model.lastClick = nil
+      model.endKeyboardRange()
     case .leftMouseDragged:
       if hasPointerDown { model.sweepMoved(to: point) }
     case .leftMouseUp:
@@ -81,6 +90,7 @@ extension LibraryCollectionCoordinator {
   }
 
   func scrollWheel(_ event: NSEvent) {
+    model.lastClick = nil
     let phases = event.phase.union(event.momentumPhase)
     if !phases.isDisjoint(with: [.began, .changed]) {
       setUserScrolling(true)
@@ -89,8 +99,13 @@ extension LibraryCollectionCoordinator {
     }
   }
 
+  private func displayedIndex(for id: String) -> Int? {
+    guard let index = model.gridIndex()[id], rows.indices.contains(index), rows[index].id == id else { return nil }
+    return index
+  }
+
   func item(for id: String) -> LibraryCollectionItem? {
-    guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+    guard let index = displayedIndex(for: id) else { return nil }
     return collection.item(at: IndexPath(item: index, section: 0)) as? LibraryCollectionItem
   }
 
@@ -105,11 +120,38 @@ extension LibraryCollectionCoordinator {
   }
 
   func focusEntered() {
-    guard let id = model.focusedID ?? lastFocusedID ?? rows.first?.id else { return }
+    // Returning from the search field restores the same wallpaper. With no remembered
+    // focus, start in the current viewport instead of jumping to the top of the Library.
+    let order = model.gridIndex()
+    let remembered = (model.focusedID ?? lastFocusedID).flatMap { order[$0] }
+    let index = remembered ?? model.tilesOnScreen.compactMap { order[$0] }.min() ?? 0
+    guard rows.indices.contains(index), order[rows[index].id] == index else { return }
+    let id = rows[index].id
     focus(id, byKeyboard: NSApp.currentEvent?.type == .keyDown)
+    // Moving a partially visible tile during a click would move it out from under the pointer.
+    if !hasPointerDown { revealFocusedTile(id) }
+  }
+
+  /// Recycled cells only exist near the viewport. Scroll to the ID before restoring its ring
+  /// and announcing focus, including when an order change has moved it to another row.
+  @discardableResult
+  func revealFocusedTile(_ id: String, announce: Bool = true) -> Bool {
+    guard let index = displayedIndex(for: id), gridLayout.geometry.isMeasured else { return false }
+    if let target = gridLayout.geometry.offsetToShow(index: index, in: scrollView.contentView.bounds) {
+      scroll(to: target)
+    }
+    collection.layoutSubtreeIfNeeded()
+    guard gridLayout.geometry.frame(ofIndex: index).intersects(scrollView.contentView.bounds) else { return false }
+    if let item = item(for: id) {
+      item.tile.isFocused = true
+      if announce { NSAccessibility.post(element: item.view, notification: .focusedUIElementChanged) }
+    }
+    return true
   }
 
   func focusLeft() {
+    model.endKeyboardRange()
+    model.lastClick = nil
     guard let id = model.focusedID else { return }
     item(for: id)?.tile.isFocused = false
     model.focusChanged(id, isFocused: false, byKeyboard: false)
@@ -117,28 +159,32 @@ extension LibraryCollectionCoordinator {
 
   @discardableResult
   func keyDown(_ event: NSEvent) -> Bool {
+    model.lastClick = nil
+    // A wheel scroll need not move keyboard focus. Reveal a single target before acting
+    // on it, while a checked batch keeps its current viewport and hidden-count warning.
+    if event.keyCode == 51 || event.keyCode == 117 {
+      if model.selection.isEmpty, let id = model.focusedID, !revealFocusedTile(id, announce: false) { return false }
+      return model.deleteSelectionOrFocused()
+    }
     if event.modifierFlags.contains(.command) {
       if event.charactersIgnoringModifiers?.lowercased() == "a" {
         model.selectAllVisible()
         return true
       }
       switch event.keyCode {
-      // Command-Delete, the Finder's Move to Trash: the same confirmed delete as the plain key.
-      case 51, 117: return model.deleteSelectionOrFocused()
       // Command-Return applies the focused wallpaper, which a double click does with the pointer.
       // Return alone still chooses it for the inspector.
       case 36, 76:
-        guard let id = model.focusedID ?? lastFocusedID else { return false }
+        guard let id = model.focusedID, revealFocusedTile(id, announce: false) else { return false }
         model.activate(id)
         return true
       default: return false
       }
     }
     switch event.keyCode {
-    case 51, 117: return model.deleteSelectionOrFocused()
     case 53: return model.escape()
     case 36, 49, 76:
-      guard let id = model.focusedID ?? lastFocusedID else { return false }
+      guard let id = model.focusedID, revealFocusedTile(id, announce: false) else { return false }
       model.tileActivated(id)
       return true
     default: break
@@ -154,28 +200,42 @@ extension LibraryCollectionCoordinator {
     default: return false
     }
     guard !rows.isEmpty else { return true }
-    let current = (model.focusedID ?? lastFocusedID).flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
+    let current = model.focusedID.flatMap { displayedIndex(for: $0) }
     let extendsSelection = event.modifierFlags.contains(.shift)
-    guard let target = TileGridLayout.destination(
-      from: current, move, columns: gridLayout.geometry.columns, count: rows.count)
-    else { return true }
-    let previousID = rows[current].id
+    let target: Int
+    if let current {
+      guard let next = TileGridLayout.destination(
+        from: current, move, columns: gridLayout.geometry.columns, count: rows.count)
+      else { return true }
+      target = next
+    } else {
+      // A live filter or rescan can remove the focused row without moving first responder.
+      // Wait for explicit navigation before establishing a new target. The first arrow
+      // should land on a visible result even when there is only one left.
+      let order = model.gridIndex()
+      switch move {
+      case .first: target = 0
+      case .last: target = rows.count - 1
+      default: target = model.tilesOnScreen.compactMap { order[$0] }.min() ?? 0
+      }
+    }
+    guard rows.indices.contains(target), displayedIndex(for: rows[target].id) == target else { return true }
+    let previousID = rows[current ?? target].id
     let targetID = rows[target].id
     focus(targetID, byKeyboard: true)
     if extendsSelection {
       model.extendSelectionByKeyboard(from: previousID, to: targetID)
     } else {
       model.endKeyboardRange()
+      // In the filmstrip the fitted image follows intentional single-step navigation.
+      // A range, a modified key or explicit batch mode keeps the inspector in place.
+      if gridLayout.geometry.isHorizontal, event.keyCode == 123 || event.keyCode == 124,
+        event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+        !model.isSelecting {
+        model.select(targetID)
+      }
     }
-    let frame = gridLayout.geometry.frame(ofIndex: target)
-    let viewport = scrollView.contentView.bounds
-    if frame.minY < viewport.minY { scroll(to: frame.minY) }
-    else if frame.maxY > viewport.maxY { scroll(to: frame.maxY - viewport.height) }
-    collection.layoutSubtreeIfNeeded()
-    if let item = item(for: targetID) {
-      item.tile.isFocused = true
-      NSAccessibility.post(element: item.view, notification: .focusedUIElementChanged)
-    }
+    revealFocusedTile(targetID)
     return true
   }
 }

@@ -84,7 +84,10 @@ final class InstalledPageRenderTests: PanelTestCase {
     XCTAssertTrue(geometry.isMeasured, "a drawn tile reported its size, and the scroll view its own")
     XCTAssertGreaterThanOrEqual(geometry.columns, 3)
     XCTAssertGreaterThan(geometry.cellSize.width, 90)
-    XCTAssertGreaterThan(geometry.cellSize.height, geometry.cellSize.width, "the caption is under the square")
+    XCTAssertGreaterThanOrEqual(geometry.viewport.width, 404)
+    XCTAssertEqual(geometry.cellSize.height,
+                   geometry.cellSize.width / LibraryGridGeometry.galleryAspect + LibraryCollectionLayout.captionHeight,
+                   accuracy: 0.01, "the two-line caption is below the landscape artwork")
     XCTAssertGreaterThan(geometry.viewport.height, 300)
     XCTAssertGreaterThan(geometry.contentHeight, 0)
     XCTAssertEqual(
@@ -93,6 +96,12 @@ final class InstalledPageRenderTests: PanelTestCase {
 
     hosted.layout(at: Self.sizes[0])
     try await hosted.settle(0.8)
+    // Compact mode can give the browser more room than the wide three-column window
+    // because both side panes collapse. Compare like for like with the inspector open.
+    XCTAssertLessThanOrEqual(model.geometry.viewport.width, Self.sizes[0].width)
+    panel.controller.shell.isInspectorShown = true
+    try await hosted.settle(0.5)
+    XCTAssertGreaterThanOrEqual(model.geometry.viewport.width, 404)
     XCTAssertGreaterThanOrEqual(model.geometry.columns, 3, "never fewer than three")
     XCTAssertLessThan(model.geometry.viewport.width, geometry.viewport.width, "the page column is narrower")
     hosted.close()
@@ -314,6 +323,93 @@ final class InstalledPageRenderTests: PanelTestCase {
 
   private func element(_ identifier: String, in view: NSView) -> Element? {
     accessibilityElements(in: view).first { $0.identifier == identifier }
+  }
+
+  func testTheViewSwitcherAndHiddenSelectionControlsRemainReachableInAllLanguages() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel)
+    let controller = panel.controller
+    let model = controller.library
+    let shell = controller.shell
+    shell.windowWidthChanged(.compact)
+    shell.toggleInspector()
+    shell.inspectorWidth = InspectorColumn<EmptyView>.widths.upperBound
+    panel.store.appSnapshot.selectedWallpaperId = "item1"
+    model.toggleChecked("item2")
+    model.setText("number 3")
+    XCTAssertTrue(model.inspectedOutsideResults)
+    XCTAssertEqual(model.visibleIDs, ["item3"])
+    PanelLocale.shared.bind(to: controller.appLanguage)
+    let size = Self.sizes[0]
+    let hosted = HostedPanel(panel, size: size)
+    defer { hosted.close() }
+    for language in AppLanguage.supported.map(\.tag) {
+      try controller.appLanguage.set(language)
+      for mode in LibraryViewMode.allCases {
+        model.setViewMode(mode)
+        hosted.layout(at: size)
+        try await hosted.settle(0.15)
+        let context = "\(language), \(mode)"
+        assertFits(hosted, size, context)
+        let view = hosted.hosting.view
+        let bounds = hosted.window.convertToScreen(view.convert(view.bounds, to: nil))
+        let controls = accessibilityElements(in: view)
+        XCTAssertEqual(model.selectedIDs, ["item2"])
+        let identifiers = [
+          "library-mode-gallery", "library-mode-preview", "library-mode-displays",
+          "library-create-results-playlist", "library-reveal-inspected",
+          "installed-selection-summary", "installed-keep-visible",
+        ]
+        for identifier in identifiers {
+          let control = try XCTUnwrap(controls.first { $0.identifier == identifier },
+            "\(identifier) in \(context), visible controls: \(controls.compactMap(\.identifier))")
+          XCTAssertFalse(control.frame.isEmpty, identifier)
+          XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(control.frame), "\(identifier) in \(context)")
+        }
+        XCTAssertEqual(model.geometry.mode, mode, context)
+        XCTAssertGreaterThanOrEqual(model.geometry.viewport.width, 404, context)
+        if mode == .preview {
+          XCTAssertTrue(controls.contains { $0.identifier == "library-preview-artwork" })
+        }
+        if mode == .displays {
+          XCTAssertTrue(controls.contains { $0.identifier == "library-monitor-primary" })
+          XCTAssertTrue(controls.contains { $0.identifier == "library-monitor-secondary" })
+        }
+      }
+    }
+  }
+
+  func testEmptyFilmstripKeepsArtworkAndOffersRecoveryForTheActualRestriction() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await prepare(panel)
+    let model = panel.controller.library
+    panel.store.appSnapshot.selectedWallpaperId = "item1"
+    model.setViewMode(.preview)
+    model.toggleChecked("item2")
+    model.setRequired("Approved", true)
+    model.setText("https://steamcommunity.com/sharedfiles/filedetails/?id=3632513108")
+    let size = Self.sizes[0]
+    let hosted = HostedPanel(panel, size: size)
+    defer { hosted.close() }
+    try await hosted.settle(0.3)
+    let view = hosted.hosting.view
+    XCTAssertEqual(model.emptyState, .notInstalled(itemID: "3632513108"))
+    XCTAssertNotNil(element("library-preview-artwork", in: view))
+    XCTAssertNotNil(element("installed-keep-visible", in: view))
+    let lookup = try XCTUnwrap(accessibilityElements(in: view).first { $0.label == L("Show in Steam Workshop") })
+    XCTAssertFalse(lookup.frame.isEmpty)
+    XCTAssertTrue(hosted.window.convertToScreen(view.convert(view.bounds, to: nil)).contains(lookup.frame))
+
+    panel.controller.favoriteIDs = []
+    model.show(.favorites)
+    try await hosted.settle(0.2)
+    XCTAssertEqual(model.emptyState, .emptyFavorites)
+    XCTAssertNotNil(element("library-preview-artwork", in: view))
+    XCTAssertTrue(accessibilityElements(in: view).contains { $0.label == L("Show all wallpapers") })
+    XCTAssertEqual(model.selectedIDs, ["item2"])
+    assertFits(hosted, size, "empty filmstrip")
   }
 
   func testTheFirstReadOfTheLibraryIsSaidOnceByTheGrid() async throws {

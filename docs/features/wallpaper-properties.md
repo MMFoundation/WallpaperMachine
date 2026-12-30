@@ -184,12 +184,16 @@ and the value chosen last is the one that stays. A factor above 1 holds the thum
 the field keeps the exact number; letting the thumb go where it already was changes nothing.
 A web page always fills its window, so a web wallpaper's card has the field but no slider.
 **Settings › Displays** has the same slider under its **Scale factor** row, for every display
-whose playback can be adjusted. Like that page's other playback rows it does not wait: the
-factor is applied when the thumb is released or at each keyboard step, together with anything
-else of that wallpaper still waiting for **Apply changes**. An arrow key moves either slider
-one percent. The [menu bar panel](control-panel.md#menu-bar-panel) offers the slider and the
-**Scaling mode** menu for the display it shows, for a scene or a video, and applies them the
-same way; with no field beside it, its readout gives a factor above 1 as its own percentage.
+whose playback can be adjusted. Releasing the thumb or pressing an arrow key saves only
+the scale for that display. Each arrow key step changes the scale by one percent.
+For a scene or video, the [menu bar panel](control-panel.md#menu-bar-panel) offers the same
+slider and **Scaling mode** menu. Its readout shows the actual percentage even above 100%.
+
+Changes to sound, scaling or frame rate in these controls leave pending inspector edits
+intact. If the inspector has an unsaved scale for the same wallpaper on the same display,
+apply or revert that edit before changing the scale here. A change still waiting to run
+is refused if another wallpaper takes over, the screen changes, or its mirror mode changes.
+
 General, display and property disclosures keep their state while the same
 wallpaper stays selected; another wallpaper starts at the top with its sections at their
 defaults.
@@ -297,8 +301,8 @@ hides its property for good, as Wallpaper Engine does. A setting bound to a
 property the wallpaper never declares keeps its own authored value, with or
 without a `condition`, until a property document supplies that name.
 
-Audio, scaling mode, position and frame rate take effect immediately. Everything
-else is pending until committed:
+In the inspector, audio, scaling mode, position and frame rate take effect immediately.
+The buttons below the inspector manage the other edits.
 
 - **Apply changes** (`⌘S`) saves pending properties, Wallpaper Engine options, and a
   display's scaling factor and **Enabled** switch.
@@ -686,6 +690,11 @@ the file the manifest names. A scene that holds neither reads as missing its ent
 when the file its manifest names is there, as with an item that ships only a Windows
 program, and the renderer is not asked to read it. The project's own `project.json` is
 never that scene file, so `project.exe` resolves to `project.pkg` alone.
+
+If a scene omits `file`, both playback and the check look for `scene.pkg` or
+`scene.json`. An explicit invalid entry still fails the check. The desktop
+summary includes the chosen display. Separate lock-screen guidance explains
+what needs verification there without adding a desktop warning.
 
 For a scene, **Check compatibility** also reads the whole scene through the renderer, the
 way loading it does (its saved options, the shared resources, the parser and the Metal

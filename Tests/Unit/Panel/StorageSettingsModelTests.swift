@@ -7,6 +7,24 @@ import XCTest
 /// restoring it, and what Export, Choose backup… and Restore do with them.
 @MainActor
 final class StorageSettingsModelTests: SettingsBTestCase {
+  func testFailedRestoreCanBeReviewedEvenWhenTheTransientErrorHasBeenDismissed() {
+    var state = BackupPresentation(isBusy: false, hasPendingRestore: true, preview: nil,
+                                   status: nil, error: nil, restoreFailed: true)
+    XCTAssertEqual(state.restoreStage, .failedRestore)
+    XCTAssertFalse(state.canStartOperation)
+    XCTAssertTrue(state.canReviewRestore)
+    state.isBusy = true
+    XCTAssertFalse(state.canReviewRestore)
+    state.isBusy = false
+    state.restoreFailed = false
+    XCTAssertEqual(state.restoreStage, .pendingRestore)
+    XCTAssertFalse(state.canReviewRestore)
+    state.hasPendingRestore = false
+    XCTAssertEqual(state.restoreStage, .idle)
+    XCTAssertTrue(state.canStartOperation)
+    XCTAssertTrue(state.canReviewRestore)
+  }
+
   func testTheChoicesStartSafeAndLiveOnTheControllerNotInThePage() async throws {
     try await withPanel { panel in
       let model = panel.controller.displaysSettings.backup

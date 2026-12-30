@@ -18,6 +18,8 @@ struct ApplyOffer: Equatable {
   static let reapplySymbol = "arrow.clockwise"
 
   let wallpaperID: String
+  /// A Discover offer must never act on a local replacement with the same ID.
+  let requiresWorkshopOrigin: Bool
   /// The target display shows this wallpaper now: the button restarts it instead of applying it.
   let reapplies: Bool
   /// The wallpaper and the target display can take it and its action is not already pending.
@@ -34,9 +36,10 @@ struct ApplyOffer: Equatable {
   ///   - isBusy: whether an action key is pending (`PanelController.isBusy`).
   init(
     wallpaperID: String, shownID: String?, canApply: Bool, targetName: String? = nil,
-    isBusy: (String) -> Bool
+    requiresWorkshopOrigin: Bool = false, isBusy: (String) -> Bool
   ) {
     self.wallpaperID = wallpaperID
+    self.requiresWorkshopOrigin = requiresWorkshopOrigin
     reapplies = shownID == wallpaperID
     isEnabled = canApply && !isBusy(Self.key(wallpaperID, reapplies: reapplies))
     self.targetName = targetName
@@ -46,11 +49,12 @@ struct ApplyOffer: Equatable {
   /// own (not a mirror, not disabled); `canRun` is whether the wallpaper's type can play here.
   init(
     wallpaperID: String, target: MediaApplyTarget, canRun: Bool = true, targetName: String? = nil,
-    isBusy: (String) -> Bool
+    requiresWorkshopOrigin: Bool = false, isBusy: (String) -> Bool
   ) {
     self.init(
       wallpaperID: wallpaperID, shownID: target.wallpaperID,
-      canApply: canRun && target.canShowWallpaper, targetName: targetName, isBusy: isBusy)
+      canApply: canRun && target.canShowWallpaper, targetName: targetName,
+      requiresWorkshopOrigin: requiresWorkshopOrigin, isBusy: isBusy)
   }
 
   /// The key the button's action runs under.

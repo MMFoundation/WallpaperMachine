@@ -14,9 +14,10 @@ struct InspectorNotices: View {
     let failure = controller.activationFailures[id]
     let hosts = controller.hostStates(for: id)
     let updateNotice = controller.workshopUpdateNotice(for: id)
-    let note = controller.workshopApplyNote(for: id)
-    let request = controller.downloadRequestRow(for: id)
-    let job = controller.steamDownloadRow(for: id)
+    let workshopCopy = controller.hasWorkshopInstallation(id)
+    let note = workshopCopy ? controller.workshopApplyNote(for: id) : nil
+    let request = workshopCopy ? controller.downloadRequestRow(for: id) : nil
+    let job = workshopCopy ? controller.steamDownloadRow(for: id) : nil
     // An update or a reinstall that will take the wallpaper's place says where it waits and whether
     // it applies itself when it arrives.
     let appliesOnArrival =
@@ -193,8 +194,9 @@ struct HostStatusView: View {
     let retryKey = PanelActionCoordinator.key(
       "retryHostWallpaper", id: row.wallpaperID, displayID: String(row.displayID))
     InspectorNotice(
-      tone: row.phase == .failed ? .error : .info,
-      systemImage: row.phase == .ready ? "checkmark.circle.fill" : row.phase == .failed ? nil : "hourglass"
+      tone: row.phase == .failed ? .error : row.hasAudioWarning ? .warning : .info,
+      systemImage: row.hasAudioWarning ? "speaker.slash.fill" :
+        row.phase == .ready ? "checkmark.circle.fill" : row.phase == .failed ? nil : "hourglass"
     ) {
       Text(verbatim: headline).fontWeight(.semibold).textSelection(.enabled)
       if let message = row.message, !message.isEmpty {
@@ -229,7 +231,7 @@ struct TypeNoteView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       note
-      if InspectorPolicy.isWorkshopID(row.id), let page = ExternalLink.workshopItem(id: row.id) {
+      if controller.store.workshopOrigins.contains(row.id), let page = ExternalLink.workshopItem(id: row.id) {
         Button {
           ExternalLink.open(page)
         } label: {

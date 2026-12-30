@@ -182,6 +182,9 @@ final class UserCommandQueueTests: XCTestCase {
         await until { queue.waiting.count == 1 }
         XCTAssertEqual(["activate:1", "activate:2", "activate:3"].map(queue.userRevision(for:)), [1, 1, 0],
                        "it is the user's choice in the slots it names from the moment it is asked for")
+        XCTAssertTrue(queue.isActive(slot: "activate:1"))
+        XCTAssertTrue(queue.isActive(slot: "activate:2"))
+        XCTAssertFalse(queue.isActive(slot: "activate:3"))
 
         for slot in ["activate:1", "activate:2"] {
             let waitingRan = try await queue.run(slot: slot, origin: .playlist) { log.add("rotation \(slot)") }

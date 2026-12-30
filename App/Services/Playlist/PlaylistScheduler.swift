@@ -77,6 +77,9 @@ final class PlaylistScheduler {
     private var injectedManifestTags: [String: [String]] = [:]
     private var injectedManifestLoaded = false
     private var inFlight = Set<String>()
+    /// A manual choice can finish while a rotation is still reading metadata,
+    /// before that rotation even acquires a command slot.
+    private var supersededChanges = Set<String>()
     private var recoveringDeletions = Set<String>()
     /// Displays someone asked to move along while the timer's own change was waiting its turn:
     /// that change then runs as asked for, even if the display paused meanwhile.
@@ -97,7 +100,7 @@ final class PlaylistScheduler {
     /// last, and when its window closes. A display that cannot play yet (covered, re-enumerating
     /// after wake, presentation still settling) is retried by the evaluations the app delegate
     /// runs on every presentation change until then, and is never changed minutes later.
-    private var unlock: (id: UInt64, expires: Date)?
+    private var unlock: (id: UInt64, expires: Date, revisions: [String: UInt64])?
     private var unlockCount: UInt64 = 0
     /// The unlock each display has been dealt with for, so it changes once per unlock.
     private var handledUnlock: [String: UInt64] = [:]
@@ -227,7 +230,13 @@ final class PlaylistScheduler {
         ]
         for (name, object) in names {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.evaluate() }
+                MainActor.assumeIsolated {
+                    if name == .NSSystemClockDidChange {
+                        self?.timer?.cancel()
+                        self?.armedFor = nil
+                    }
+                    self?.evaluate()
+                }
             })
         }
         observers.append(
@@ -256,6 +265,9 @@ final class PlaylistScheduler {
         handledUnlock.removeAll()
         lastUnlock = nil
         changedUnseen.removeAll()
+        supersededChanges.formUnion(inFlight)
+        requestedWhileInFlight.removeAll()
+        for display in Array(store.availability.keys) { store.setAvailability(nil, on: display) }
         for display in Array(clipWaits.keys) { endClipWait(display) }
         for display in Array(upcoming.keys) { dropUpcoming(display) }
         brokenClips.removeAll()
@@ -266,14 +278,19 @@ final class PlaylistScheduler {
     /// A second report within `unlockDebounce` is the same unlock. Without such a display
     /// nothing is kept, so choosing the setting later never acts on an unlock that is over.
     func noteUnlock() {
-        guard !observers.isEmpty,
-              store.playlists.values.contains(where: { $0.mode == .rotate && $0.trigger == .unlock })
-        else { return }
+        guard !observers.isEmpty else { return }
         let date = now()
-        if let lastUnlock, date.timeIntervalSince(lastUnlock) < Self.unlockDebounce { return }
+        if let lastUnlock, (0..<Self.unlockDebounce).contains(date.timeIntervalSince(lastUnlock)) { return }
+        // Include configured displays that have yet to reconnect, but never a
+        // playlist the user starts after this unlock on another display.
+        var revisions: [String: UInt64] = [:]
+        for (display, playlist) in store.playlists where playlist.mode == .rotate && playlist.trigger == .unlock {
+            revisions[display] = store.revisions[display] ?? 0
+        }
+        guard !revisions.isEmpty else { return }
         lastUnlock = date
         unlockCount &+= 1
-        unlock = (unlockCount, date.addingTimeInterval(Self.unlockGrace))
+        unlock = (unlockCount, date.addingTimeInterval(Self.unlockGrace), revisions)
         AppLog.info("playlist: the Mac was unlocked, so rotations that wait for it change within \(Int(Self.unlockGrace)) s")
         evaluate()
     }
@@ -315,10 +332,21 @@ final class PlaylistScheduler {
     /// back too, so it does not swap the moment playback resumes. Day and night already keeps a
     /// hand-picked wallpaper until its next boundary, and an Off display has nothing to hold.
     func noteManualChoice(_ display: String) {
+        if inFlight.contains(display) {
+            supersededChanges.insert(display)
+            requestedWhileInFlight.remove(display)
+        }
+        changedUnseen[display] = nil
         // The clip a due change waited for is not on screen any more, and the change itself is
         // held back below.
         endClipWait(display)
         let playlist = store.playlist(for: display)
+        if playlist.mode == .dayNight {
+            // The period might have begun during a global pause, before the
+            // scheduler got a chance to settle it.
+            holdCurrentPeriod(display)
+            return
+        }
         if playlist.mode == .rotate, playlist.trigger == .unlock {
             answerUnlock(display)
             return
@@ -409,6 +437,10 @@ final class PlaylistScheduler {
             guard !recoveringDeletions.contains(display) else { continue }
             let playlist = store.playlist(for: display)
             let running = isRunning(display)
+            let hiddenChange = changedUnseen[display] == (store.revisions[display] ?? 0)
+            store.setAvailability(
+                running || playlist.mode == .off ? nil : (hiddenChange ? .changedOutOfSight : .waitingForPlayback),
+                on: display)
             if shouldHold(display, playlist: playlist, at: date) { continue }
             switch playlist.mode {
             case .off:
@@ -418,7 +450,8 @@ final class PlaylistScheduler {
                 settle(display, nil)
                 // No timer: a rotation that waits for the unlock has nothing dated.
                 store.schedule(display, at: nil)
-                if let unlock, handledUnlock[display] != unlock.id, running, !inFlight.contains(display) {
+                if let unlock, unlock.revisions[display] == (store.revisions[display] ?? 0),
+                   handledUnlock[display] != unlock.id, running, !inFlight.contains(display) {
                     handledUnlock[display] = unlock.id
                     rotate(display, playlist: playlist, reason: .unlock(unlock.id))
                 }
@@ -641,8 +674,15 @@ final class PlaylistScheduler {
     func canSkip(_ display: String) -> Bool {
         let playlist = store.playlist(for: display)
         guard playlist.mode == .rotate else { return false }
+        let shown = current(display)
+        // Selecting Next is what requests a cold Smart Playlist's first
+        // off-main manifest scan. Keep the control reachable until then.
+        if playlist.source == .smart && playlist.effectiveSmartQuery.needsManifestMetadata {
+            let ids = library()
+            if hasUncachedManifest(for: ids) { return ids.contains { $0 != shown } }
+        }
         let candidates = availableCandidates(for: playlist, on: display)
-        return candidates.contains { $0 != current(display) }
+        return candidates.contains { $0 != shown }
     }
 
     private func scheduleAfterDeletion(_ display: String, playlist: DisplayPlaylist, revision: UInt64) {
@@ -738,13 +778,7 @@ final class PlaylistScheduler {
             requestedWhileInFlight.insert(display)
             return true
         }
-        // When a smart playlist needs manifest tags that have not been cached yet (e.g. menu-bar-only
-        // launch before the first pick), let `rotate` load them off-main-actor instead of falsely
-        // reporting no candidates.
-        let needsWarm = playlist.source == .smart
-            && playlist.effectiveSmartQuery.needsManifestMetadata
-            && hasUncachedManifest(for: library())
-        guard needsWarm || canSkip(display) else { return false }
+        guard canSkip(display) else { return false }
         // Asking for a change fills a display the user emptied, while keeping an explicit pause held.
         clearRemovedWallpaperHold(on: display)
         rotate(display, playlist: playlist, reason: .requested)
@@ -807,17 +841,21 @@ final class PlaylistScheduler {
             var attempted = false
             defer {
                 inFlight.remove(display)
+                let superseded = supersededChanges.remove(display) != nil
                 // A change asked for while this one waited rode on it. If this one was dropped
                 // unmade (the playlist changed meanwhile), the asked-for change is made on its own.
-                let unanswered = requestedWhileInFlight.remove(display) != nil && !attempted
+                let unanswered = requestedWhileInFlight.remove(display) != nil && (!attempted || superseded)
                 let remade = unanswered && skip(display)
                 // A change for an unlock that never got its turn because the display stopped
                 // playing meanwhile is made when it plays again, if the unlock is still recent.
                 // One that is not playing gives no evaluation a reason to start it again at once.
-                if case .unlock(let unlockID) = reason, !attempted, handledUnlock[display] == unlockID, !isRunning(display) {
+                if case .unlock(let unlockID) = reason, !superseded, !attempted,
+                   handledUnlock[display] == unlockID, !isRunning(display) {
                     handledUnlock[display] = nil
                 }
-                if !remade {
+                if superseded {
+                    evaluate()
+                } else if !remade {
                     scheduleAfterRotation(display, playlist: playlist, revision: revision,
                                           justApplied: justApplied, attempted: attempted)
                 }
@@ -829,12 +867,17 @@ final class PlaylistScheduler {
             }
             var tried = Set<String>()
             for _ in 0..<Self.maximumAttempts {
+                guard !supersededChanges.contains(display) else { break }
                 var selected: String?
                 var selectedOutOfSight = false
                 var command: UInt64?
                 do {
                     let applied = try await activate(display) { [self] in
-                        guard !observers.isEmpty, (store.revisions[display] ?? 0) == revision,
+                        if case .unlock(let id) = reason, !requestedWhileInFlight.contains(display) {
+                            guard let unlock, unlock.id == id, unlock.expires > now() else { return nil }
+                        }
+                        guard !observers.isEmpty, !supersededChanges.contains(display),
+                            (store.revisions[display] ?? 0) == revision,
                             displays().contains(display),
                             reason.mayRun(askedMeanwhile: requestedWhileInFlight.contains(display),
                                 isPlaying: { isRunning(display) }, isOutOfSight: { isUnseen(display) }),
@@ -847,7 +890,7 @@ final class PlaylistScheduler {
                         attempted = attempted || selected != nil
                         return selected
                     }
-                    if let applied, (store.revisions[display] ?? 0) == revision {
+                    if let applied, !supersededChanges.contains(display), (store.revisions[display] ?? 0) == revision {
                         // Only a completed switch counts as the change made out of sight.
                         // A global pause during activation makes isUnseen false without
                         // showing the desktop, so keep the state from selection as well.
@@ -893,16 +936,20 @@ final class PlaylistScheduler {
             var attempted = false
             defer {
                 inFlight.remove(display)
+                let superseded = supersededChanges.remove(display) != nil
                 // A day or night switch never answers a rotation someone asked for meanwhile.
                 if requestedWhileInFlight.remove(display) != nil { skip(display) }
-                if (attempted || isRunning(display) || isUnseen(display)), (store.revisions[display] ?? 0) == revision {
+                if !superseded, (attempted || isRunning(display) || isUnseen(display)),
+                    (store.revisions[display] ?? 0) == revision {
                     settle(display, (period, revision))
                 }
                 evaluate()
             }
+            guard !supersededChanges.contains(display) else { return }
             do {
                 let applied = try await activate(display) { [self] in
-                    guard (store.revisions[display] ?? 0) == revision,
+                    guard !observers.isEmpty, !supersededChanges.contains(display),
+                        (store.revisions[display] ?? 0) == revision,
                         displays().contains(display), isRunning(display) || isUnseen(display), library().contains(target),
                         store.holds[display] == nil,
                         PlaylistPlanner.phase(at: now(), dayStart: playlist.dayStart,
@@ -954,17 +1001,9 @@ final class PlaylistScheduler {
         result.reserveCapacity(ids.count)
         for id in ids {
             let kind = kinds[id] ?? .unknown
-            let type = SmartWallpaperType.of(id: id, kind: kind)
-            let energy = query.maximumEnergy != nil ? energyLevel(id, kind) : nil
-            let tags: [String]
-            if query.needsManifestMetadata {
-                tags = manifestTagsProvider != nil
-                    ? (injectedManifestTags[id] ?? [])
-                    : (manifestCache.cachedTags(for: id) ?? [])
-            } else {
-                tags = []
-            }
-            result[id] = SmartWallpaperFacts(type: type, manifestTags: tags, energyLevel: energy)
+            result[id] = .local(id: id, kind: kind, query: query,
+                manifestTags: manifestTagsProvider == nil ? manifestCache.cachedTags(for: id) : injectedManifestTags[id],
+                energy: energyLevel(id, kind))
         }
         return result
     }

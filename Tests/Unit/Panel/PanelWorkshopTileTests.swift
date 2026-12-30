@@ -76,6 +76,7 @@ final class PanelWorkshopTileTests: MediaPanelTestCase {
       XCTAssertNil(tile.download)
 
       panel.store.librarySnapshot.wallpapers = [library("222")]
+      try await makeWorkshopVideo("222", in: panel.library, store: panel.store)
       controller.favoriteIDs = ["222"]
       tile = controller.workshopTile(for: wanted)
       XCTAssertTrue(tile.isInstalled)
@@ -83,12 +84,102 @@ final class PanelWorkshopTileTests: MediaPanelTestCase {
       XCTAssertEqual(tile.id, "222")
 
       try await controller.requestDownload(item: wanted)
+      XCTAssertNotNil(controller.downloadRequestRow(for: wanted.id))
       tile = controller.workshopTile(for: wanted)
       XCTAssertEqual(tile.download?.kind, .attention, "a request waiting for setup marks the tile")
       XCTAssertEqual(tile.download?.action, .continueSetup)
 
       let collection = item("900", collection: 3)
       XCTAssertNil(controller.workshopTile(for: collection).download)
+    }
+  }
+
+  func testALocalNumericProjectReservesThePathWithoutBecomingTheDiscoverItem() async throws {
+    try await withPanel { panel in
+      let controller = panel.controller
+      let wanted = item()
+      let folder = panel.library.appendingPathComponent(wanted.id)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let local = Data(#"{"title":"My own movie","type":"video","file":"private.mp4"}"#.utf8)
+      let manifest = folder.appendingPathComponent("project.json")
+      try local.write(to: manifest)
+      try Data("local".utf8).write(to: folder.appendingPathComponent("private.mp4"))
+      panel.store.librarySnapshot.wallpapers = [library(wanted.id)]
+      await panel.store.workshopOrigins.refresh(library: panel.library, ids: [wanted.id])
+      panel.workshop.selectedItem = wanted
+      controller.favoriteIDs = [wanted.id]
+
+      XCTAssertTrue(controller.mediaLibraryContains(wanted.id))
+      let tile = controller.workshopTile(for: wanted)
+      XCTAssertFalse(tile.isInstalled)
+      XCTAssertFalse(tile.isFavorite)
+      XCTAssertNil(controller.workshopInstalledStill(for: wanted.id))
+      XCTAssertEqual(controller.workshopDoubleClick(for: wanted), .select)
+      XCTAssertFalse(controller.workshopApplyOffer(for: wanted).isEnabled)
+      XCTAssertFalse(controller.canReinstallWorkshopItem(wanted))
+      let download = controller.workshopItemDownload(for: wanted)
+      XCTAssertEqual(download.action, .occupied)
+      XCTAssertFalse(download.offersDownloadAndApply)
+      XCTAssertTrue(WorkshopInspectorButton.buttons(for: download).isEmpty)
+      XCTAssertTrue(WorkshopInspectorButton.trailingButtons(for: download).isEmpty)
+
+      XCTAssertEqual(try panel.workshop.queueReviewedMissing([wanted], rememberSession: false, bridge: panel.store), 0)
+      try await controller.requestDownload(item: wanted, apply: true)
+      XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+      XCTAssertFalse(panel.workshop.appliesOnArrival(wanted.id))
+      XCTAssertEqual(panel.workshop.downloader.download(for: wanted.id)?.skippedExisting, true)
+      XCTAssertFalse(controller.offersShowInDownloads(for: wanted.id))
+      XCTAssertNil(controller.workshopUpdateNotice(for: wanted.id))
+      XCTAssertEqual(try Data(contentsOf: manifest), local)
+    }
+  }
+
+  func testDiscoverCannotDeletePreviewOrApplyALocalReplacementBeforeTheOriginRescan() async throws {
+    try await withPanel { panel in
+      let controller = panel.controller
+      let wanted = item()
+      panel.store.librarySnapshot.wallpapers = [library(wanted.id)]
+      let folder = try await makeWorkshopVideo(wanted.id, in: panel.library, store: panel.store)
+      let manifest = folder.appendingPathComponent("project.json")
+      let local = Data(#"{"title":"Private movie","type":"video","file":"clip.mp4"}"#.utf8)
+      var previews: [String] = []
+      panel.store.openPreview = { previews.append($0.wallpaperID) }
+      try await controller.previewWallpaper(wanted.id, requiresWorkshopOrigin: true)
+      XCTAssertEqual(previews, [wanted.id])
+      let offer = controller.workshopApplyOffer(for: wanted)
+      XCTAssertTrue(offer.isEnabled)
+      XCTAssertTrue(offer.requiresWorkshopOrigin)
+      try await controller.setSwitch(.permanentlyDeleteWallpapers, to: true)
+      panel.dialogs.confirmAnswer = true
+      panel.dialogs.onConfirm = {
+        do { try local.write(to: manifest, options: .atomic) }
+        catch { XCTFail("Could not replace fixture during confirmation: \(error)") }
+      }
+      do {
+        try await controller.deleteWorkshopItem(wanted.id)
+        XCTFail("A confirmation cannot transfer to a replacement project.")
+      } catch is WallpaperActionError {}
+      XCTAssertEqual(panel.dialogs.confirmations.count, 1)
+      XCTAssertEqual(try Data(contentsOf: manifest), local)
+      XCTAssertTrue(panel.store.workshopOrigins.contains(wanted.id), "The old index still permits this item.")
+      do {
+        try await controller.previewWallpaper(wanted.id, requiresWorkshopOrigin: true)
+        XCTFail("A stale Workshop preview must not open a private project.")
+      } catch is WallpaperActionError {}
+      do {
+        try await controller.apply(offer)
+        XCTFail("A stale Workshop button must not activate a private project.")
+      } catch is WallpaperActionError {}
+      XCTAssertEqual(previews, [wanted.id])
+
+      await panel.store.workshopOrigins.refresh(library: panel.library, ids: [wanted.id])
+      XCTAssertFalse(controller.hasWorkshopInstallation(wanted.id))
+      try await controller.previewWallpaper(wanted.id)
+      XCTAssertEqual(previews, [wanted.id, wanted.id], "Library preview remains available.")
+      panel.dialogs.confirmAnswer = false
+      panel.dialogs.onConfirm = nil
+      try await controller.delete(wanted.id)
+      XCTAssertEqual(panel.dialogs.confirmations.count, 2, "Library removal still reaches confirmation.")
     }
   }
 
@@ -106,6 +197,7 @@ final class PanelWorkshopTileTests: MediaPanelTestCase {
 
       panel.workshop.selectedItem = wanted
       panel.store.librarySnapshot.wallpapers = [library("222")]
+      try await makeWorkshopVideo("222", in: panel.library, store: panel.store)
       XCTAssertEqual(controller.workshopDoubleClick(for: wanted), .apply, "in the library, the target can show it")
       panel.store.librarySnapshot.wallpapers = [library("222", kind: .unknown)]
       XCTAssertEqual(controller.workshopDoubleClick(for: wanted), .select, "a type this version cannot run is only selected")
@@ -127,6 +219,7 @@ final class PanelWorkshopTileTests: MediaPanelTestCase {
       XCTAssertFalse(controller.workshopApplyOffer(for: wanted).isEnabled, "not in the library yet")
 
       panel.store.librarySnapshot.wallpapers = [library("222")]
+      try await makeWorkshopVideo("222", in: panel.library, store: panel.store)
       var offer = controller.workshopApplyOffer(for: wanted)
       XCTAssertTrue(offer.isEnabled)
       XCTAssertFalse(offer.reapplies)
@@ -165,6 +258,7 @@ final class PanelWorkshopTileTests: MediaPanelTestCase {
       let wanted = item()
       panel.configureDisplays()
       panel.store.librarySnapshot.wallpapers = [library("222")]
+      try await makeWorkshopVideo("222", in: panel.library, store: panel.store)
       let named = controller.workshopApplyOffer(for: wanted)
       let name = try XCTUnwrap(named.targetName)
       XCTAssertEqual(name, controller.applyTargetName)

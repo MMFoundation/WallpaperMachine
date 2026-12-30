@@ -169,6 +169,6 @@ extension PanelController {
     BackupPresentation(
       isBusy: backup.busy, hasPendingRestore: backup.pendingRestore,
       preview: backup.preview.map(BackupPresentation.Preview.init), status: backup.status,
-      error: backup.error)
+      error: backup.error, restoreFailed: backup.restoreFailed)
   }
 }

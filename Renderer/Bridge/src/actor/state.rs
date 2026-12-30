@@ -435,6 +435,11 @@ impl BridgeActorState {
                 .filter(|id| self.is_web_wallpaper(id))
                 .map(String::as_str),
         );
+        for id in &self.active_wallpaper_ids {
+            if let Some(draft) = self.wallpaper_drafts.get_mut(id) {
+                draft.note_scene_reconciled();
+            }
+        }
     }
 
     pub fn is_web_wallpaper(&self, wallpaper_id: &str) -> bool {
@@ -516,8 +521,18 @@ impl BridgeActorState {
         );
     }
 
-    pub fn rebase_drafts(&mut self) {
-        state_values::rebase_existing_drafts(&self.app_config, &mut self.wallpaper_drafts);
+    pub(crate) fn publish_display_config(
+        &mut self,
+        next: AppConfig,
+        displays: &[wallpaper_core::DisplaySnapshotEntry],
+    ) {
+        state_values::rebase_existing_drafts(
+            &self.app_config,
+            &next,
+            displays,
+            &mut self.wallpaper_drafts,
+        );
+        self.app_config = next;
     }
 
 }

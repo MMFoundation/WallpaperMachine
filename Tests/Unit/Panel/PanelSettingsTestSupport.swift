@@ -166,7 +166,7 @@ extension PanelTestCase {
   /// A panel whose engine is a `SettingsRecordingBridge` that answers with the store's own snapshots
   /// and whatever setting was just changed.
   func makeRecordingPanel(
-    welcomeSeen: Bool = true, supportPrompt: SupportPromptStore? = nil
+    welcomeSeen: Bool = true, supportPrompt: SupportPromptStore? = nil, workshopService: WorkshopService? = nil
   ) throws -> (panel: PanelFixture, bridge: SettingsRecordingBridge) {
     let bridge = SettingsRecordingBridge(noPointer: .init())
     let store = BridgeStore(bridge: bridge, supportPrompt: supportPrompt)
@@ -182,16 +182,18 @@ extension PanelTestCase {
         monitorInformation: store.monitorInformationSnapshot, settings: store.settingsSnapshot)
     }
     let panel = try PanelFixture(
-      store: store, bridge: bridge, displayTitles: .renderer, welcomeSeen: welcomeSeen)
+      store: store, bridge: bridge, displayTitles: .renderer, welcomeSeen: welcomeSeen, workshopService: workshopService)
     return (panel, bridge)
   }
 
   /// `makeRecordingPanel`, started, handed to `body` and always shut down afterwards.
   func withRecordingPanel(
     welcomeSeen: Bool = true, supportPrompt: SupportPromptStore? = nil,
+    workshopService: WorkshopService? = nil,
     _ body: (PanelFixture, SettingsRecordingBridge) async throws -> Void
   ) async throws {
-    let (panel, bridge) = try makeRecordingPanel(welcomeSeen: welcomeSeen, supportPrompt: supportPrompt)
+    let (panel, bridge) = try makeRecordingPanel(
+      welcomeSeen: welcomeSeen, supportPrompt: supportPrompt, workshopService: workshopService)
     do {
       try await panel.start()
       try await body(panel, bridge)

@@ -334,11 +334,9 @@ Back restores the list with its pages. Refresh reads the collection again so
 changes to its membership or order appear. Closing the panel releases the lists
 for both the current collection and those in Back history.
 
-While viewing an
-opened collection, the header bar offers **Download missing**
-(`WorkshopStore.missingCollectionItems`), which drops wallpapers already in the
-library, nested collections and Application items, and queues the rest through the
-same download pipeline and rate-limit handling as Subscriptions. Right-clicking any
+Inside a collection, **Review downloads…** opens a
+[review of missing items](#reviewing-missing-wallpapers) in collection order.
+Right-clicking any
 Discover tile opens a context menu with the tile's primary action (open collection,
 apply or download), **Subscribe/Unsubscribe on Steam** when signed in, **More by
 this author**, **View on Steam Workshop** and **Copy link**.
@@ -469,16 +467,11 @@ false` or SSR `UserConfig.logged_in == false`) instead, the session is
 forgotten and any personal list on show is emptied, so the panel offers **Sign in to
 Steam…** and says it is separate from SteamCMD's sign-in.
 
-Signed in, the line above the grid says so, counts the subscriptions, and leads
-with **Download the ones not in your library** as the list's main action beside
-**Sign out of Steam**; a list with no subscriptions offers **Browse Workshop**.
-**Download the ones not in your library** reads every page of subscriptions (at
-most 1,000 pages of 30), drops what is installed, collections and Application
-items, and queues the rest as ordinary downloads, which need SteamCMD's own
-sign-in as any download does. The
-one-time offer **Import my subscriptions**
-([first run](first-run.md#star-prompt-the-performance-data-question-and-the-subscriptions-offer))
-does the same, signing in first when needed.
+The header shows the browsing account, the subscription count, **Review downloads…**
+and **Sign out of Steam**. A list with no subscriptions offers **Browse Workshop**.
+The one-time [subscription import offer](first-run.md#star-prompt-the-performance-data-question-and-the-subscriptions-offer)
+opens the same review after Steam Community sign-in. It uses the saved Workshop
+filters, or the defaults if you have never browsed the Workshop.
 
 Signed in, the Workshop changes the account's subscriptions on Steam too. The inspector
 of an item that is not a collection offers **Subscribe on Steam** or **Unsubscribe on
@@ -515,12 +508,58 @@ there are, and its order menu offers Steam's four orders, **Date favorited** (St
 **Alphabetical**, **Date updated** and **Date created** (`WorkshopFavoritesOrder`, Steam's
 `sortmethod` values `subscriptiondate`, `alpha`, `lastupdated` and `creationorder`, read off
 Steam's own favorites page). Choosing one lists the favorites again from page 1; the order is
-kept for the rest of the app's run. **Download missing** in the favorites bar reads
-every page of favorites (`WorkshopStore.missingFavorites`), drops wallpapers already
-in the library, collections and Application items, and queues the rest just like
-Subscriptions. Nothing is favorited or unfavorited on Steam from here. A signed-in
+kept for the rest of the app's run. **Review downloads…** covers the full favorites list in the
+selected order. Nothing is favorited or unfavorited on Steam from here. A signed-in
 subscriptions page was not available to check its sort menu, so Your subscriptions
 keeps its own order.
+
+### Reviewing missing wallpapers
+
+From subscriptions, favorites or an open collection, choose **Review downloads…**.
+The app checks the whole list across the pages Steam makes available, up to 1,000
+pages of 30 for personal lists. Installed items and existing queued or paused work
+are counted separately. Nested collections, unsupported Application items and IDs
+without usable public details are skipped. A failed read offers **Refresh review**.
+
+Start with **Match current filters**. Choose **All within my age filters** to
+include items outside your other preferences, such as genre and resolution.
+Both choices apply your required and excluded rating tags to each item, including
+collection members beyond the three sampled when browsing. The review counts
+items hidden by age without showing their artwork. Each visible row names its
+rating or says **Unrated** when Steam supplies none. Unrated items can pass
+exclusion-only filters but cannot satisfy a required rating such as Everyone.
+Unspecified is a genre. These filters use Steam's tags and cannot verify content
+or change what Steam allows your account to access.
+
+Both download methods keep the reviewed rating choices through setup, retry,
+pause and relaunch. They recheck the selected item's public details before
+downloading. If a preset names a base wallpaper, they check that base's own
+listing before downloading or reusing it, even when you have a local copy.
+They check the ratings again when the transfer finishes, before adding the
+wallpaper to your library. Missing details or an excluded rating stop that item and leave existing files
+untouched. **Try again** uses the same rating choices. These checks apply to
+reviewed batches, independently of direct lookups and explicit updates.
+
+You can clear individual checks or select every item in the chosen scope.
+The review compares the selected items' listed sizes and unknown-size count
+with space available on the library drive. Estimates can grow with extra files,
+preset dependencies and unpacking. Each transfer still checks disk space.
+Changing filters, lists or accounts requires a fresh review. **Cancel** or
+Escape adds nothing. Pasting a specific Workshop link still follows the
+[individual lookup rules](#opening-an-item-from-a-link-or-id).
+
+**Queue** adds only checked items that are still missing. The receipt counts
+new requests and late conflicts. Review leaves paused work paused, never
+subscribes you on Steam and never applies a wallpaper. The missing-only choice
+survives setup, retry, sign-in changes and relaunch. At the last file operation,
+both SteamCMD and the native client skip an existing installation instead of
+replacing it. Downloads shows that skip separately. Updating or reinstalling
+an existing Workshop wallpaper is a separate action.
+
+Large reviews keep additional requests waiting until the downloader has room
+for them. Downloads shows active jobs and items that need attention first,
+followed by the waiting jobs in queue order. **Download next** moves a waiting
+item ahead of other waiting jobs.
 
 ### Comments
 
@@ -558,7 +597,8 @@ panel's error state, without losing the account or request.
 The app-owned `WorkshopStore` observes setup, account and resource readiness even
 when no control panel exists. Completing a prerequisite continues a retained
 request without reopening the panel. After relaunch, retained requests appear
-paused and require **Resume download** before starting another session.
+paused and require an explicit **Resume download** or **Restart download**
+before starting another session.
 
 ### Download state on the tile
 
@@ -571,7 +611,7 @@ Wallpaper Engine's own library does:
 | Spinning arc | Signing in, requesting the item, or transferring before any bytes can be measured | Cancel |
 | Dimmed download arrow | Waiting for the download ahead of it to finish | Remove from the queue |
 | Pulsing shield | Steam or setup needs you | Open the dialog |
-| Dimmed arrow down to a line | Paused, including work restored after relaunch | Resume download |
+| Dimmed arrow down to a line | Paused, including work restored after relaunch | Resume download or Restart download |
 | Retry mark | Failed or cancelled | Try again |
 | The Library tab's grid symbol in the corner | Already in your library | — |
 
@@ -650,6 +690,10 @@ is narrow:
 - It lives in memory only (`WorkshopStore.applyIntents`), never in
   `workshop-requests.json` or `queue.json`: after a relaunch the downloads are
   restored paused and apply nothing.
+- A display role such as Primary must still refer to the same physical screen
+  when the download finishes and when the apply command runs. If the screen
+  changes, or a different local project takes the downloaded item's ID while
+  shared resources are loading, the desktop stays as it was.
 - It is bound to the display, to that display's count of **your own** choices
   (`UserCommandQueue.userRevision`, which a playlist, an automatic rule or an
   update reload does not advance) and to an hour (`applyIntentLifetime`).
@@ -882,9 +926,8 @@ work.
   their own. New downloads and retries also wait for at least one minute, even after
   relaunch. This local delay does not predict when Steam will lift the limit.
   It never retries a sign-in automatically. Once Steam's limit has passed,
-  **Resume download** starts a paused row again, and **Download the ones not in
-  your library** on the Subscriptions page asks for all of them at once. The paused
-  jobs are saved with the queue like any other.
+  resume or restart a paused row, or choose **Resume all** in Downloads.
+  The paused jobs are saved with the queue like any other.
 - **Order.** Waiting jobs start in the order they were asked for. **Download next** on a
   waiting row moves that job to the front of its line, ahead of every other waiting job and
   behind those that run, so it takes the next free slot; it works for both Steam jobs
@@ -962,10 +1005,14 @@ work.
   shared resources download first), offers **Done** and **Show downloads**, and
   closes by itself six seconds later. The transfer is already running on the tile
   and on the downloads button throughout.
-- **Pause, resume, cancel.** **Pause download** releases the transfer's slot and
-  retains its downloaded content. **Resume download** starts a fresh private
-  SteamCMD runtime and lets Steam validate and reuse its partial content and
-  manifests. Resuming a scene asks for shared-resource consent again when those
+- **Pause, resume, cancel.** **Pause download** releases the transfer's slot.
+  SteamCMD can preserve partial wallpaper files. On resume SteamCMD checks which
+  files it can reuse. Shared resources, QR-based native downloads and transfers
+  without saved files start from the beginning. Their buttons say **Restart
+  download**. The Downloads list uses the
+  current sign-in method and saved files to explain this, including after
+  relaunch. **Pause all** and **Resume all** show how many Steam transfers will
+  restart. Resuming a scene asks for shared-resource consent again when those
   assets are missing and no shared-resource job is running. Cancelling discards
   this job's partial data; removing a waiting request prevents it from starting.
   The popover header also offers dynamic batch controls across both Steam and pixiv
@@ -1068,7 +1115,10 @@ of a download: Steam's password and Steam Guard prompts arrive on the job and ar
 through `submitDownloadInput`.
 
 **Keep me signed in on this Mac** is enabled by default for Workshop downloads and
-for scene-asset installation. The app only reuses a sign-in made in WallpaperMachine.
+for scene-asset installation. Turning it off when supplying an account for a
+batch also keeps it off for the waiting items that inherit that account. Pausing
+a download or switching methods preserves that choice. The app only reuses a
+sign-in made in WallpaperMachine.
 It does not import the Steam desktop client's account or authentication files.
 After a successful authentication the app preserves
 the Steam-issued cached credentials and machine-authentication files of the last
@@ -1502,8 +1552,8 @@ partial data is kept and **Try again** checks again. Nothing blocks a download
 whose size Steam does not list, or a disk whose free space
 cannot be read. A preset's base wallpaper is checked before its pass at the size
 Steam lists for it ([Workshop presets](#workshop-presets)), and
-parallel jobs are checked one by one, not added together, so a bulk **Download the
-ones not in your library** or **Update N wallpapers** can report a shortfall on
+parallel jobs are checked one by one, not added together, so a reviewed batch or
+**Update All** can report a shortfall on
 some jobs and not on others.
 
 ### Workshop presets
@@ -1511,10 +1561,11 @@ some jobs and not on others.
 A Workshop preset (category **Preset**, "Required items" on its page) is not a
 wallpaper by itself: its `project.json` has no `type`, only `"dependency": "<base
 id>"` and, under `preset`, values for the base's properties, plus any files those
-values point at. After the preset arrives,
-`WallpaperImportService.presetBaseToDownload` names the base unless the same
-staging or the library already holds it, and `WorkshopDownloader` fetches it in a
-second SteamCMD pass of the same job, staging and sign-in. Before that pass the base's
+values point at. A first installation can reuse a valid base with a matching
+Workshop origin. A local project that merely shares its number stays separate.
+An update or reinstall fetches the current base into its own staging folder,
+even if it has a partial download or the library contains a separate copy.
+SteamCMD uses a second pass with the same job and sign-in. Before that pass the base's
 listing is read from Steam's public details endpoint (`WorkshopDownloader.ItemDetails`):
 the status names it and its size ("Downloading “Title” (120 MB), the wallpaper this preset
 is based on…", or without the size when Steam lists none, and "Downloading the wallpaper
@@ -1559,8 +1610,8 @@ base found next to it or in the library.
 
 ## Updates
 
-`WorkshopUpdateStore` finds installed Workshop wallpapers (numeric ids) whose
-authors changed them since they were installed. It sends their ids to Steam's
+`WorkshopUpdateStore` checks wallpapers with verified Workshop origin.
+A numeric local folder name alone does not qualify for a Steam lookup. It sends their ids to Steam's
 public details endpoint (`ISteamRemoteStorage/GetPublishedFileDetails`, POST, no
 key and no sign-in, up to 100 ids a request) and compares each item's
 `time_updated` with when it was installed here: the moment this app finished
@@ -1570,9 +1621,10 @@ import copies files, so an item that was already out of date when imported is no
 caught. A difference of a minute or less counts as the same version. An installed
 preset carries its base's content, so the base its `project.json` names (`dependency`)
 is asked about with the installed items, and a base changed after the preset was
-installed offers the preset as an update, with the preset's own details; updating it
-fetches the current base again unless the library holds the base as a wallpaper of its
-own, which then has to be updated first.
+installed offers the preset as an update with its own details. You can update
+the preset alone or use **Update All** in any order. A separate base installation
+changes only when you also request its update. A failed base fetch leaves the
+old preset and update notice intact.
 
 It checks at most once a day on its own, after the library loads and from the same
 six-hourly loop as app updates, unless **Settings → Library & Steam → Workshop

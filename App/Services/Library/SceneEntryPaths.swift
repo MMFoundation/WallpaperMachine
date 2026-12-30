@@ -13,6 +13,15 @@ import Foundation
 enum SceneEntryPaths {
   static let defaultEntry = "scene.json"
 
+  /// Only a missing field opts into the renderer's default. Do not disguise an
+  /// invalid explicit declaration as a different file that happens to exist.
+  static func manifestEntry(in project: [String: Any]) -> String? {
+    guard let raw = project["file"] else { return defaultEntry }
+    guard let entry = raw as? String, !entry.isEmpty, !entry.hasPrefix("/"),
+      !entry.contains("\0") else { return nil }
+    return entry
+  }
+
   /// The entry's package and scene description, relative to the project folder.
   ///
   /// The extension is whatever follows the last dot of the entry's file name, unless that dot

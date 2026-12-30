@@ -157,6 +157,10 @@ final class DesktopWallpaperFramesTests: XCTestCase {
     let frames = frames(surface: { current })
     let settledAnswer = await frames.frame(display: 7, maxPixelSize: 100)
     let first = try XCTUnwrap(image(settledAnswer))
+    XCTAssertTrue(frames.confirmedFrame(display: 7, wallpaperID: "lake") === first)
+    XCTAssertNil(frames.confirmedFrame(display: 7, wallpaperID: "other"))
+    XCTAssertNil(frames.confirmedFrame(display: 8, wallpaperID: "lake"))
+    XCTAssertEqual(requests.count, 1, "a suspension fallback never requests another frame")
 
     current = surface(settled: false, remaining: .seconds(5), look: calm)
     let replay = await frames.frame(display: 7, maxPixelSize: 100)
@@ -164,13 +168,30 @@ final class DesktopWallpaperFramesTests: XCTestCase {
     XCTAssertEqual(requests.count, 1, "not asked while it replays")
 
     current = surface(settled: false, remaining: .seconds(5), look: stormy)
+    XCTAssertNil(frames.confirmedFrame(display: 7, wallpaperID: "lake"))
     guard case .unsettled = await frames.frame(display: 7, maxPixelSize: 100) else {
       return XCTFail("a frame of another look is not shown as settled")
     }
     current = surface(settled: false, remaining: .seconds(5), look: nil)
+    XCTAssertNil(frames.confirmedFrame(display: 7, wallpaperID: "lake"))
     guard case .unsettled = await frames.frame(display: 7, maxPixelSize: 100) else {
       return XCTFail("nor one whose look cannot be told")
     }
+  }
+
+  func testASurfaceThatChangedDuringReadbackCannotBecomeASuspensionFallback() async throws {
+    answer(width: 40, height: 20)
+    let before = surface(settled: true, look: calm)
+    let after = surface(settled: true, look: stormy)
+    var current = before
+    let frames = frames(surface: {
+      defer { current = after }
+      return current
+    })
+    _ = await frames.frame(display: 7, maxPixelSize: 100)
+    current = before
+    XCTAssertNil(frames.confirmedFrame(display: 7, wallpaperID: "lake"))
+    XCTAssertEqual(requests.count, 1)
   }
 
   /// A black or flat frame (an intro that has not faded in yet) is never shown: the settled

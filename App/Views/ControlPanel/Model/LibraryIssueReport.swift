@@ -17,16 +17,20 @@ enum LibraryIssueReport {
   ///     flip, mouse parallax, playback rate), when the panel has them; the ones in effect that
   ///     change the picture are listed (see `engineOptionLines(_:)`).
   ///   - missingFiles: The files the scene names and lacks, from the last compatibility check of it.
+  ///   - workshopOrigin: Whether the installed project has evidence of a public Workshop identity.
   ///   - version: The running app's version; "unknown" when the bundle has none.
   static func url(
     for row: LibraryRow, failure: String? = nil, renderers: [String] = [], paused: Bool = false,
     properties: [BridgePropertyDescriptor] = [], engineOptions: [BridgeEngineOptionRow] = [],
-    missingFiles: [MissingSceneFile] = [],
+    missingFiles: [MissingSceneFile] = [], workshopOrigin: Bool = false,
     version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
       as? String
   ) -> URL? {
-    let workshop = ExternalLink.workshopItem(id: row.id)?.absoluteString ?? row.id
-    var facts = ["**Wallpaper:** \(row.title)", "**Type:** \(row.kind.rawValue)"]
+    let link = workshopOrigin ? ExternalLink.workshopItem(id: row.id)?.absoluteString : nil
+    let privateNumber = link == nil && !row.id.isEmpty && row.id.utf8.allSatisfy { (48...57).contains($0) }
+    let wallpaper = link ?? (privateNumber ? "Local wallpaper" : row.id)
+    let title = privateNumber && row.title == row.id ? wallpaper : row.title
+    var facts = ["**Wallpaper:** \(title)", "**Type:** \(row.kind.rawValue)"]
     if !renderers.isEmpty { facts.append("**Renderer:** \(renderers.joined(separator: "; "))") }
     if paused { facts.append("**Playback:** paused") }
     if let failure { facts.append("**Error:** \(failure)") }
@@ -43,7 +47,7 @@ enum LibraryIssueReport {
       facts.append(contentsOf: ["**Missing files:**"] + listed + rest)
     }
     return ExternalLink.newIssue(
-      title: "[\(row.kind.rawValue)] \(row.title)", wallpaper: workshop, version: version ?? "unknown",
+      title: "[\(row.kind.rawValue)] \(title)", wallpaper: wallpaper, version: version ?? "unknown",
       details: facts.joined(separator: "\n"))
   }
 

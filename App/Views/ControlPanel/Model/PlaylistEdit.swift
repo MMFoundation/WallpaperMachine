@@ -10,6 +10,7 @@ enum PlaylistEdit: Equatable, Sendable {
   case collection(id: String)
   /// Updates the Smart Dynamic Playlist filter query.
   case smartQuery(SmartPlaylistQuery)
+  case smartFilter(SmartFilterEdit)
   case order(PlaylistOrder)
   case interval(IntervalChoice)
   /// Whether a timed change waits for the video on screen to finish.
@@ -23,6 +24,37 @@ enum PlaylistEdit: Equatable, Sendable {
   case nightWallpaper(String?)
   case dayStart(ClockMinute)
   case nightStart(ClockMinute)
+}
+
+/// Apply individual filter changes to the query that exists when the command
+/// runs. A second edit can be made before the first one reaches the store.
+enum SmartFilterEdit: Equatable, Sendable {
+  case toggleType(SmartWallpaperType)
+  case tag(String, excluded: Bool, add: Bool)
+  case minimumRating(Int?)
+  case maximumEnergy(EnergyLevel?)
+  case favoritesOnly(Bool)
+  case excludeMature(Bool)
+
+  func apply(to query: inout SmartPlaylistQuery) {
+    switch self {
+    case .toggleType(let type):
+      if let index = query.types.firstIndex(of: type) { query.types.remove(at: index) }
+      else { query.types.append(type) }
+    case .tag(let tag, let excluded, let add):
+      var tags = excluded ? query.excludedTags : query.requiredTags
+      if add {
+        if !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { tags.append(tag) }
+      } else {
+        tags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+      }
+      if excluded { query.excludedTags = tags } else { query.requiredTags = tags }
+    case .minimumRating(let rating): query.minimumRating = rating
+    case .maximumEnergy(let energy): query.maximumEnergy = energy
+    case .favoritesOnly(let value): query.favoritesOnly = value
+    case .excludeMature(let value): query.excludeMature = value
+    }
+  }
 }
 
 /// What the Change wallpaper menu can choose: a time, a number of minutes, the unlock or the end of a video.

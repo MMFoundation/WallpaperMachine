@@ -399,6 +399,30 @@ final class ShellModelTests: PanelTestCase {
 
   // MARK: Inspector and window width
 
+  func testPanelColumnsKeepGridRoomForEveryZoomAndInspectorPreference() {
+    for width in [760.0, 960, 1059, 1060, 1061, 1240, 1440] {
+      for inspector in [260.0, 300, 420] {
+        for prefersFilters in [true, false] {
+          let compact = width < ShellLayout.compactWidth
+          let layout = ShellLayout.Columns(
+            width: width, compact: compact, filters: true, inspector: true,
+            preferredInspector: inspector, prefersFilters: prefersFilters)
+          let filters = layout.showsFilters ? FilterSidebar.width + FilterSidebar.inset : 0
+          let details = layout.showsInspector ? min(layout.maximumInspectorWidth, inspector) + 0.5 : 0
+          XCTAssertGreaterThanOrEqual(width - layout.navigationWidth - filters - details, ShellLayout.Columns.browserMinimum)
+          if compact {
+            XCTAssertEqual(layout.navigationWidth, 0)
+            XCTAssertEqual(layout.showsFilters, prefersFilters)
+            XCTAssertEqual(layout.showsInspector, !prefersFilters)
+          } else {
+            XCTAssertGreaterThan(layout.navigationWidth, 0)
+            XCTAssertTrue(layout.showsFilters && layout.showsInspector)
+          }
+        }
+      }
+    }
+  }
+
   func testTheInspectorStartsOpenWhenThereIsRoomAndClosedInANarrowWindowAndAChoiceHolds() async throws {
     try await withPanel { panel in
       let shell = panel.controller.shell

@@ -25,13 +25,15 @@ extension SyncFolderService {
         let downgraded = try validateSnapshotWidgets(&snapshot.widgets)
         try validateSnapshotLayouts(snapshot.layouts)
         try validateSnapshotVideoTrims(snapshot.videoTrims)
+        // Keep the existing limit on all numeric references, including identifiers
+        // outside the index. Only the explicit index describes Workshop origins.
         let items = Self.allReferencedWorkshopItems(in: snapshot)
         let displays = Self.allReferencedDisplays(in: snapshot)
         guard items.count <= limits.maximumWorkshopItems, displays.count <= limits.maximumDisplays
         else { throw oversizedError() }
         return ValidatedPortableSetup(
             document: snapshot, importWarnings: Self.spaceWidgetWarnings(downgradedCount: downgraded),
-            workshopItems: items, displays: displays
+            workshopItems: snapshot.workshopItems.sorted { $0.id < $1.id }, displays: displays
         )
     }
 

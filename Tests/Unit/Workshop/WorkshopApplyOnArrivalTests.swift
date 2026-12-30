@@ -184,6 +184,42 @@ final class WorkshopApplyOnArrivalTests: XCTestCase {
     XCTAssertNil(fixture.workshop.applyNotes["c"])
   }
 
+  func testAQueuedApplyStillHonorsLaterChoicesCancellationAndExpiry() async throws {
+    enum Change: CaseIterable { case otherRequest, layout, cancel, expire }
+    for change in Change.allCases {
+      let fixture = try await makeFixture()
+      let wanted = item("c")
+      fixture.workshop.requestDownload(item: wanted, rememberSession: false, bridge: fixture.store, applyTo: "primary")
+      let gate = Gate()
+      defer { gate.open() }
+      let busy = Task { await fixture.store.commands.run { await gate.wait() } }
+      await until { fixture.store.commands.isBusy }
+      try await fixture.workshop.finishInstall(item: wanted, replacing: false, bridge: fixture.store)
+      let applying = try XCTUnwrap(fixture.workshop.applyInFlight(wanted.id))
+      await until { fixture.store.commands.waiting.map(\.subject) == ["c"] }
+      switch change {
+      case .otherRequest:
+        fixture.workshop.requestDownload(item: item("b"), rememberSession: false, bridge: fixture.store, applyTo: "primary")
+      case .layout:
+        fixture.store.commands.noteUserChoice(in: [BridgeStore.activationSlot(displayId: "primary")])
+      case .cancel:
+        fixture.workshop.cancelDownload(id: wanted.id)
+      case .expire:
+        clock.date.addTimeInterval(WorkshopStore.applyIntentLifetime + 1)
+      }
+      gate.open()
+      _ = await busy.value
+      await applying.value
+      XCTAssertTrue(fixture.bridge.applications.isEmpty, "\(change)")
+      XCTAssertEqual(fixture.workshop.applyNotes[wanted.id] == nil, change == .cancel, "\(change)")
+      XCTAssertNil(fixture.workshop.applyInFlight(wanted.id))
+      if change == .otherRequest {
+        try await arrive(item("b"), fixture)
+        XCTAssertEqual(fixture.bridge.assignments["primary"], "b")
+      }
+    }
+  }
+
   /// Two asks for one display are two choices, and the person's last one stands. The first
   /// wallpaper to arrive must not count as a choice that takes the display from the other.
   func testTheLatestAskForADisplayWinsWhenItArrivesFirst() async throws {
@@ -270,6 +306,44 @@ final class WorkshopApplyOnArrivalTests: XCTestCase {
     XCTAssertNotNil(fixture.workshop.applyNotes["c"])
   }
 
+  func testPrimaryRoleMovingDuringDownloadCannotRedirectApplyOnArrival() async throws {
+    let fixture = try await makeFixture()
+    fixture.bridge.physicalIDs = ["primary": 7, "secondary": 8]
+    try await fixture.store.refreshAllAsync()
+    XCTAssertEqual(fixture.store.physicalDisplayID("primary"), 7)
+    let wanted = item("c")
+    fixture.workshop.requestDownload(item: wanted, rememberSession: false, bridge: fixture.store, applyTo: "primary")
+    fixture.bridge.physicalIDs = ["primary": 8, "secondary": 7]
+    try await arrive(wanted, fixture)
+    XCTAssertEqual(fixture.store.physicalDisplayID("primary"), 8)
+    XCTAssertTrue(fixture.bridge.applications.isEmpty)
+    XCTAssertFalse(fixture.workshop.appliesOnArrival(wanted.id))
+    XCTAssertNotNil(fixture.workshop.applyNotes[wanted.id])
+  }
+
+  func testPhysicalDisplayIsRecheckedWhenTheApplyCommandActuallyRuns() async throws {
+    let fixture = try await makeFixture()
+    fixture.bridge.physicalIDs = ["primary": 7, "secondary": 8]
+    try await fixture.store.refreshAllAsync()
+    let wanted = item("c")
+    fixture.workshop.requestDownload(item: wanted, rememberSession: false, bridge: fixture.store, applyTo: "primary")
+    let gate = Gate()
+    defer { gate.open() }
+    let busy = Task { try await fixture.store.commands.run(slot: "other") { await gate.wait() } }
+    await until { fixture.store.commands.isBusy }
+    try await fixture.workshop.finishInstall(item: wanted, replacing: false, bridge: fixture.store)
+    let waiting = try XCTUnwrap(fixture.workshop.applyInFlight(wanted.id))
+    await until { fixture.store.commands.waiting.map(\.subject) == ["c"] }
+    fixture.bridge.physicalIDs = ["primary": 8, "secondary": 7]
+    try await fixture.store.refreshAllAsync()
+    gate.open()
+    _ = try await busy.value
+    await waiting.value
+    XCTAssertTrue(fixture.bridge.applications.isEmpty)
+    XCTAssertEqual(fixture.bridge.assignments, ["primary": "a", "secondary": "b"])
+    XCTAssertNotNil(fixture.workshop.applyNotes[wanted.id])
+  }
+
   func testWhatNeverReachedTheLibraryIsNotApplied() async throws {
     let fixture = try await makeFixture()
     let wanted = item("c")
@@ -349,6 +423,34 @@ final class WorkshopApplyOnArrivalTests: XCTestCase {
     XCTAssertFalse(fixture.workshop.appliesOnArrival("c"), "It does not wait for assets that are not coming")
     XCTAssertNotNil(fixture.workshop.applyNotes["c"])
     XCTAssertTrue(fixture.bridge.applications.isEmpty)
+  }
+
+  func testAReplacementLocalProjectCannotInheritAnApplyWaitingOnSharedAssets() async throws {
+    let assets = AssetsProbe()
+    let fixture = try await makeFixture(assets: assets)
+    let scene = item("777", tags: ["Scene"])
+    fixture.workshop.requestDownload(item: scene, rememberSession: false, bridge: fixture.store, applyTo: "primary")
+    startSharedAssetsJob(fixture)
+    try await arrive(scene, fixture)
+    XCTAssertTrue(fixture.workshop.appliesOnArrival(scene.id))
+
+    // Model the short window between the replacement and the next library
+    // scan. Cached origin is still positive but the disk belongs to a local copy.
+    fixture.store.librarySnapshot.wallpapers.append(
+      BridgeWallpaperEntry(id: scene.id, title: "Local", kind: .video, supported: true,
+                           active: false, selected: false, previewPath: nil))
+    fixture.store.workshopOrigins.setVerifiedForTesting([scene.id])
+    let local = ClientPaths.libraryURL.appendingPathComponent(scene.id)
+    try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+    try Data(#"{"type":"video","file":"new.mp4"}"#.utf8).write(to: local.appendingPathComponent("project.json"))
+    try Data("local".utf8).write(to: local.appendingPathComponent("new.mp4"))
+    assets.ready = true
+    fixture.workshop.refreshSceneAssetsReadiness()
+    fixture.workshop.settleApplyIntentsAwaitingAssets(bridge: fixture.store)
+    await fixture.workshop.applyInFlight(scene.id)?.value
+    XCTAssertTrue(fixture.bridge.applications.isEmpty)
+    XCTAssertEqual(fixture.workshop.applyNotes[scene.id],
+                   String(localized: "Downloaded, but not applied because the installed copy could not be verified."))
   }
 
   // MARK: Not applying what was never downloaded

@@ -10,7 +10,6 @@ final class WebAlphaMovieTests: XCTestCase {
     private var clip: URL!
 
     override func setUpWithError() throws {
-        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         project = root.appendingPathComponent("web project", isDirectory: true)
         let folder = project.appendingPathComponent("movies", isDirectory: true)
@@ -50,7 +49,12 @@ final class WebAlphaMovieTests: XCTestCase {
         XCTAssertEqual(retry.map(\.url), [clip])
     }
 
-    func testAlphaIsPairedWithEachColourSample() throws {
+    func testAlphaIsPairedWithEachColourSample() async throws {
+        let file = try XCTUnwrap(clip)
+        try await WebMFixture.read { try Self.checkAlphaSamples(in: file) }
+    }
+
+    private static func checkAlphaSamples(in clip: URL) throws {
         let color = try WebMFile.open(at: clip)
         let mask = try color.alphaVideo()
         XCTAssertEqual(color.frameCount, 3)
@@ -93,7 +97,7 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     private func checkBands() async throws {
-        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        guard try await WebMFixture.supportsVP9() else { throw XCTSkip("VP9 decoding unavailable") }
         let movie = root.appendingPathComponent("sample.mov")
         try await WebVP9AlphaMovie.write(from: clip, to: movie)
         let asset = AVURLAsset(url: movie)
@@ -150,7 +154,7 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     private func checkNonOverlappingTracks(delaying track: UInt8) async throws {
-        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        guard try await WebMFixture.supportsVP9() else { throw XCTSkip("VP9 decoding unavailable") }
         var data = try XCTUnwrap(Data(base64Encoded: Self.bandsWithSound, options: .ignoreUnknownCharacters))
         // All Block and SimpleBlock headers in this fixture have one-byte
         // sizes and track IDs. Shift one track by 10 × 256 milliseconds.
@@ -173,7 +177,7 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     private func checkTrackDurations(_ data: Data, expected: Double) async throws {
-        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        guard try await WebMFixture.supportsVP9() else { throw XCTSkip("VP9 decoding unavailable") }
         try data.write(to: clip, options: .atomic)
         let movie = root.appendingPathComponent("overlay.mov")
         try await WebVP9AlphaMovie.write(from: clip, to: movie)
@@ -505,7 +509,7 @@ final class WebAlphaMovieTests: XCTestCase {
     }
 
     func testAnInvisibleBlockSuppliesReferencesWithoutAPresentedFrame() async throws {
-        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9) else { throw XCTSkip("VP9 decoding unavailable") }
+        guard try await WebMFixture.supportsVP9() else { throw XCTSkip("VP9 decoding unavailable") }
         var bytes = try Data(contentsOf: clip)
         // The second Block in the three-frame fixture, at 167 ms. Set
         // its invisible bit, leaving the following inter frame in place.

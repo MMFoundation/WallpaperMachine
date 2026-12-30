@@ -1249,11 +1249,43 @@ final class WorkshopDownloadIntentTests: XCTestCase {
     restored.store.startDownloadLifecycle(bridge: restored.bridge)
     XCTAssertEqual(restored.store.downloadRequests.map(\.id), [video.id])
     XCTAssertTrue(restored.store.downloadRequests[0].isPaused)
+    XCTAssertNil(restored.store.downloadRequests[0].missingOnly, "legacy intents still decode")
+    XCTAssertNil(restored.store.downloadRequests[0].ageFilter)
     try await makeSetupReady(restored)
     XCTAssertTrue(restored.store.downloader.downloads.isEmpty)
     XCTAssertTrue(restored.store.resumeDownloadRequest(id: video.id, bridge: restored.bridge))
     try await waitUntil { restored.store.downloader.download(for: self.video.id)?.isPending == true }
     XCTAssertTrue(restored.store.downloadRequests.isEmpty)
+  }
+
+  func testReviewedIntentStaysMissingOnlyAcrossSetupRelaunchAndExplicitResume() async throws {
+    let original = try makeFixture()
+    original.store.username = "localtest"
+    original.store.excludedTags = ["Mature", "Unspecified", "Video game"]
+    let added = try original.store.queueReviewedMissing([video, video], rememberSession: false, bridge: original.bridge)
+    XCTAssertEqual(added, 1)
+    XCTAssertEqual(try stage(original.store), .setup)
+    let restored = try makeFixture()
+    let request = try XCTUnwrap(restored.store.downloadRequests.first)
+    XCTAssertTrue(request.isPaused)
+    XCTAssertEqual(request.missingOnly, true)
+    XCTAssertEqual(request.ageFilter?.excluded, ["mature"])
+    restored.store.excludedTags = []
+    try await makeSetupReady(restored)
+    XCTAssertTrue(restored.store.downloader.downloads.isEmpty)
+    restored.bridge.librarySnapshot.wallpapers = [
+      BridgeWallpaperEntry(id: video.id, title: "Imported", kind: .video, supported: true,
+        active: false, selected: false, previewPath: nil)
+    ]
+    restored.bridge.workshopOrigins.setVerifiedForTesting([video.id])
+    XCTAssertTrue(restored.store.resumeDownloadRequest(id: video.id, bridge: restored.bridge))
+    XCTAssertTrue(restored.store.downloadRequests.isEmpty)
+    let job = try XCTUnwrap(restored.store.downloader.download(for: video.id))
+    XCTAssertTrue(job.missingOnly && job.skippedExisting)
+    XCTAssertEqual(job.ageFilter, request.ageFilter)
+    XCTAssertFalse(job.isPending)
+    XCTAssertNil(restored.store.updates.details[video.id])
+    XCTAssertFalse(restored.store.appliesOnArrival(video.id))
   }
 
   /// Only the shared assets are requested without an item. Any other item-less request in the
@@ -1273,6 +1305,27 @@ final class WorkshopDownloadIntentTests: XCTestCase {
 
     let restored = try makeFixture()
     XCTAssertEqual(restored.store.downloadRequests.map(\.id), [video.id])
+  }
+
+  func testRestoringDeduplicatesRequestsAndRejectsMismatchedIDsOrIncompleteReviews() throws {
+    let original = try makeFixture()
+    XCTAssertEqual(try original.store.queueReviewedMissing([video], rememberSession: false, bridge: original.bridge), 1)
+    let valid = try XCTUnwrap(original.store.downloadRequests.first)
+    var mismatched = valid
+    mismatched.item = scene
+    var incomplete = valid
+    incomplete.ageFilter = nil
+    var unrestricted = valid
+    unrestricted.missingOnly = nil
+    let file = home.appendingPathComponent("Downloads/workshop-requests.json")
+    try JSONEncoder().encode([mismatched, incomplete, unrestricted, valid, valid]).write(to: file)
+    let restored = try makeFixture()
+    let requests = restored.store.downloadRequests
+    XCTAssertEqual(requests.map(\.id), [video.id])
+    XCTAssertEqual(requests.first?.item, video)
+    XCTAssertEqual(requests.first?.missingOnly, true)
+    XCTAssertEqual(requests.first?.ageFilter, valid.ageFilter)
+    XCTAssertTrue(try XCTUnwrap(requests.first).isPaused)
   }
 
   func testCancellingARestoredJobWaitingForSetupCannotRestartItLater() async throws {

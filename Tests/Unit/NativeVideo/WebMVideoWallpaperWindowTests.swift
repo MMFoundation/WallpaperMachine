@@ -18,13 +18,6 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
     try await super.tearDown()
   }
 
-  private func openClip(_ data: Data = WebMFixture.vp9) throws -> WebMFile {
-    switch WebMOpening.open(data: data) {
-    case .success(let file): return file
-    case .failure(let failure): throw failure
-    }
-  }
-
   private func makeWindow(file: WebMFile?, url: URL = URL(fileURLWithPath: "/nonexistent.webm"), paused: Bool = false)
     -> WebMVideoWallpaperWindow
   {
@@ -45,7 +38,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testAWindowWithItsFileBecomesReadyAndPlays() async throws {
-    let window = makeWindow(file: try openClip())
+    let window = makeWindow(file: try await WebMFixture.open())
     var ready = false
     window.onReadyForDisplay = { ready = true }
     let shown = await waitUntil { ready }
@@ -56,7 +49,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testUserPauseAndPresentationSuspensionAreSeparateReasons() async throws {
-    let window = makeWindow(file: try openClip())
+    let window = makeWindow(file: try await WebMFixture.open())
     var ready = false
     window.onReadyForDisplay = { ready = true }
     _ = await waitUntil { ready }
@@ -70,7 +63,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testAWindowStartedPausedHoldsItsFirstPicture() async throws {
-    let window = makeWindow(file: try openClip(), paused: true)
+    let window = makeWindow(file: try await WebMFixture.open(), paused: true)
     var ready = false
     window.onReadyForDisplay = { ready = true }
     let shown = await waitUntil { ready }
@@ -79,7 +72,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testTheScalingChoiceMovesThePicture() async throws {
-    let window = makeWindow(file: try openClip())
+    let window = makeWindow(file: try await WebMFixture.open())
     let layer = try XCTUnwrap(window.playerForTest).layer
     window.setScaling(.match, factor: 1, pan: .centered)
     XCTAssertEqual(layer.videoGravity, .resizeAspect)
@@ -128,7 +121,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testThePosterIsComposedAtTheDisplaysSize() async throws {
-    let window = makeWindow(file: try openClip())
+    let window = makeWindow(file: try await WebMFixture.open())
     let poster = await window.posterImage()
     let image = try XCTUnwrap(poster)
     XCTAssertEqual(CGFloat(image.width), frame.width * window.backingScaleFactor, accuracy: 1)
@@ -136,7 +129,7 @@ final class WebMVideoWallpaperWindowTests: XCTestCase {
   }
 
   func testStoppingTheWindowStopsThePlayer() async throws {
-    let window = makeWindow(file: try openClip())
+    let window = makeWindow(file: try await WebMFixture.open())
     var ready = false
     window.onReadyForDisplay = { ready = true }
     _ = await waitUntil { ready }

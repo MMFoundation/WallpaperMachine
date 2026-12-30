@@ -516,6 +516,8 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
             active_wallpaper_ids: self.state.active_wallpaper_ids.clone(),
             errors: self.state.errors.clone(),
             held_wallpaper_ids: self.state.held_assigned_ids(),
+            all_held_wallpaper_ids: self.state.held_wallpapers.iter().cloned().collect(),
+            auto_paused_for_battery: self.state.auto_paused_for_battery,
         }
     }
 
@@ -1249,8 +1251,7 @@ impl<E: EngineFacade + Clone> BridgeActor<E> {
         }
 
         self.save_app_config(&next)?;
-        self.state.app_config = next;
-        self.state.rebase_drafts();
+        self.state.publish_display_config(next, &displays);
         Ok(())
     }
 
@@ -4242,7 +4243,7 @@ impl<E: EngineFacade + Clone> Message<SetScalingFactor> for BridgeActor<E> {
         // Validation happens in the draft, before the engine hears anything.
         self.state
             .wallpaper_draft_mut(&wallpaper_id)?
-            .set_scaling_factor(selector.clone(), factor)?;
+            .set_display_scaling_factor(&selector, factor, &displays)?;
         if let Some(handle) = self.display_handle(&wallpaper_id, &selector) {
             self.engine
                 .set_scaling_factor(handle, factor)
@@ -4251,6 +4252,50 @@ impl<E: EngineFacade + Clone> Message<SetScalingFactor> for BridgeActor<E> {
         }
         self.invalidate_operations();
         self.wallpaper_bundle(wallpaper_id)
+    }
+}
+
+impl<E: EngineFacade + Clone> Message<messages::SaveDisplayScalingFactor> for BridgeActor<E> {
+    type Reply = Result<Option<BridgeWallpaperMutationBundle>, BridgeError>;
+
+    async fn handle(
+        &mut self,
+        msg: messages::SaveDisplayScalingFactor,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let displays = self.engine.display_snapshot();
+        let (selector, _) = self
+            .state
+            .app_config
+            .normalized(&displays)
+            .assignment_target(
+                &displays,
+                &msg.display_id,
+                msg.physical_display_id,
+                Some(&msg.wallpaper_id),
+            )?;
+        self.ensure_wallpaper_config_loaded(&msg.wallpaper_id)?;
+        // Work on a copy so a failed disk write leaves both halves of the
+        // editor's draft unchanged and the same request remains retryable.
+        let mut draft = self.state.wallpaper_draft(&msg.wallpaper_id)?;
+        let Some(saved) = draft.prepare_immediate_scale(&selector, &displays) else {
+            return Ok(None);
+        };
+        if saved.to_bits() != msg.factor.to_bits() {
+            let config = draft.set_scaling_factor_immediate(selector.clone(), msg.factor)?;
+            self.save_wallpaper(msg.wallpaper_id.clone(), config)?;
+            self.state
+                .wallpaper_drafts
+                .insert(msg.wallpaper_id.clone(), draft);
+            self.invalidate_operations();
+            if let Some(handle) = self.display_handle(&msg.wallpaper_id, &selector) {
+                self.engine
+                    .set_scaling_factor(handle, msg.factor)
+                    .await
+                    .map_err(engine_error)?;
+            }
+        }
+        self.wallpaper_bundle(msg.wallpaper_id).map(Some)
     }
 }
 

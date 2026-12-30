@@ -21,6 +21,10 @@ extension PanelController {
   /// setup instead (`getsSceneResourcesInstead(of:)`), as `reapply` and `activateAll` do.
   func activate(_ id: String) async throws { try await apply(id, to: nil, restarts: false) }
 
+  func activateWorkshopItem(_ id: String) async throws {
+    try await apply(id, to: nil, restarts: false, requiresWorkshopOrigin: true)
+  }
+
   /// Applies `id` directly to an enabled independent display without changing `targetDisplayID`.
   func activate(_ id: String, on displayID: String) async throws {
     let displayID = try standaloneDisplayID(displayID)
@@ -33,11 +37,8 @@ extension PanelController {
 
   /// An inspector's Apply wallpaper or Reapply wallpaper, as the offer decided it.
   func apply(_ offer: ApplyOffer) async throws {
-    if offer.reapplies {
-      try await reapply(offer.wallpaperID)
-    } else {
-      try await activate(offer.wallpaperID)
-    }
+    try await apply(offer.wallpaperID, to: nil, restarts: offer.reapplies,
+                    requiresWorkshopOrigin: offer.requiresWorkshopOrigin)
   }
 
   /// `activateAll`: one wallpaper on every enabled independent display. The transfer takes its
@@ -46,6 +47,7 @@ extension PanelController {
   func activateAll(_ id: String) async throws {
     if try await getsSceneResourcesInstead(of: id) { return }
     guard await confirmsUndrawableScene(id) else { return }
+    try await store.finishInspectorDragsBeforeActivation(id)
     do {
       try await run(.direct) {
         let id = try installedWallpaperID(id)
@@ -67,7 +69,9 @@ extension PanelController {
   /// Repeated presses continue backward. `displayID` is the target display when it names none.
   func previousWallpaper(displayID: String? = nil) async throws {
     let displayID = try standaloneDisplayID(displayID)
+    let physical = store.physicalDisplayID(displayID)
     try await run(.queued, slot: BridgeStore.activationSlot(displayId: displayID)) {
+      try store.validateActivationTarget(displayID, expectedPhysicalID: physical)
       try await store.activatePreviousWallpaperAsync(displayId: displayID)
     }
   }
@@ -77,8 +81,10 @@ extension PanelController {
   /// what the display shows when the switch gets its turn.
   func nextWallpaper(displayID: String? = nil) async throws {
     let displayID = try standaloneDisplayID(displayID)
+    let physical = store.physicalDisplayID(displayID)
     guard playlists.playlist(for: displayID).mode == .rotate else {
       try await run(.queued, slot: BridgeStore.activationSlot(displayId: displayID)) {
+        try store.validateActivationTarget(displayID, expectedPhysicalID: physical)
         // Said, as a rotating playlist with nothing else to show says it below: a button or a
         // shortcut that does nothing looks broken.
         guard let id = store.nextWallpaperID(displayId: displayID) else {
@@ -116,8 +122,12 @@ extension PanelController {
   /// in the meantime. It is read before anything here waits (the shared resources, reading a
   /// refused scene again), so the display that is checked and the one applied to are the one the
   /// user had chosen.
-  private func apply(_ id: String, to explicitDisplayID: String?, restarts: Bool) async throws {
+  private func apply(
+    _ id: String, to explicitDisplayID: String?, restarts: Bool, requiresWorkshopOrigin: Bool = false
+  ) async throws {
     let displayID = explicitDisplayID ?? navigation.targetDisplayID
+    let physical = store.physicalDisplayID(displayID)
+    if requiresWorkshopOrigin && !hasWorkshopInstallation(id) { throw InvalidControlValue() }
     if try await getsSceneResourcesInstead(of: id) { return }
     // Restarting a scene, or choosing the one the display shows, puts up nothing new.
     if !restarts, !store.isWallpaperActive(id: id, displayId: displayID) {
@@ -126,7 +136,10 @@ extension PanelController {
     do {
       let id = try installedWallpaperID(id)
       let slot = BridgeStore.activationSlot(displayId: displayID)
+      try await store.finishInspectorDragsBeforeActivation(id, displays: [displayID])
       let ran = try await run(.queued, slot: slot, subject: id) {
+        if requiresWorkshopOrigin { try await verifyWorkshopInstallation(id) }
+        try store.validateActivationTarget(displayID, expectedPhysicalID: physical)
         if restarts {
           try await store.reapplyWallpaperAsync(id: id, displayId: displayID)
         } else {
@@ -267,8 +280,11 @@ extension PanelController {
   /// inspector act on. Only an enabled display that shows its own wallpaper is accepted, checked
   /// when the command's turn comes. A view sends it with `.latestWins` under the key "target".
   func setTargetDisplay(_ displayID: String) async throws {
+    let physical = store.physicalDisplayID(displayID)
     try await run(.queued) {
-      navigation.targetDisplayID = try standaloneDisplayID(displayID)
+      let target = try standaloneDisplayID(displayID)
+      try store.validateActivationTarget(target, expectedPhysicalID: physical)
+      navigation.targetDisplayID = target
     }
   }
 
@@ -278,15 +294,19 @@ extension PanelController {
   /// user typed and did not send yet, changing nothing on the desktop. Browsing, so it leaves an
   /// older banner showing; it waits in the "preview" slot, where a newer request replaces one still
   /// waiting. `textOverrides` is limited to 1,000 entries and 1 MiB of text.
-  func previewWallpaper(_ id: String, textOverrides: [String: String] = [:]) async throws {
+  func previewWallpaper(
+    _ id: String, textOverrides: [String: String] = [:], requiresWorkshopOrigin: Bool = false
+  ) async throws {
     let id = try installedWallpaperID(id)
     guard let preview = store.openPreview, isSupportedWallpaper(id),
       textOverrides.count <= 1_000,
       textOverrides.values.reduce(0, { $0 + $1.utf8.count }) <= 1024 * 1024
     else { throw InvalidControlValue() }
     let selection = WallpaperPreviewSession.Selection(
-      wallpaperID: id, displayID: navigation.targetDisplayID, textOverrides: textOverrides)
+      wallpaperID: id, displayID: navigation.targetDisplayID, textOverrides: textOverrides,
+      physicalDisplayID: store.physicalDisplayID(navigation.targetDisplayID))
     try await run(.immediateQueued, slot: "preview", subject: id) {
+      if requiresWorkshopOrigin { try await verifyWorkshopInstallation(id) }
       guard isSupportedWallpaper(id) else { throw InvalidControlValue() }
       preview(selection)
     }

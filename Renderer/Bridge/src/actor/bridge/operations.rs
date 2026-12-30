@@ -1,3 +1,5 @@
+mod saved_assignment;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use kameo::actor::ActorRef;
@@ -97,13 +99,13 @@ impl<E: EngineFacade> ReconcileWork<E> {
         &self,
         displays: &[DisplaySnapshotEntry],
         windows: &[wallpaper_core::SceneWindowEntry],
-        library_refresh: bool,
+        retain_missing: bool,
     ) -> Result<(Vec<SceneDesc>, Vec<String>), BridgeError> {
         if self.unloaded {
             return Ok((Vec::new(), Vec::new()));
         }
         let inputs = self.activation_inputs(displays);
-        if library_refresh {
+        if retain_missing {
             // Existing windows already include transient gain and frame limits.
             let scenes = inputs.including_running_scenes(windows, |scene| self.overlay.scene(scene))?;
             return Ok(scenes.into_iter().unzip());
@@ -137,8 +139,26 @@ impl<E: EngineFacade> ReconcileWork<E> {
         // independently from Apply's earlier, always-required prediction.
         let displays = self.engine.display_snapshot();
         let windows = self.engine.scene_windows();
-        let (scenes, owners) = self.planned_scenes(&displays, &windows, library_refresh)?;
-        let retain = if library_refresh {
+        // A rescan may have preserved a scene after its source disappeared.
+        // Keep that same live scene (and its mirrors) across later switches
+        // on other displays, including failure repair. The inventory path
+        // requires a matching, unparked live window and never opens a missing
+        // scene from scratch. Normal projects take the usual fast path.
+        let retain_missing = library_refresh
+            || (!windows.is_empty()
+                && self.library.as_ref().is_some_and(|entries| {
+                    self.app
+                        .monitors
+                        .iter()
+                        .filter(|row| row.enabled && !row.is_mirror())
+                        .filter_map(|row| row.wallpaper.as_ref())
+                        .any(|id| {
+                            !self.models.contains_key(id)
+                                && !entries.iter().any(|entry| &entry.id == id)
+                        })
+                }));
+        let (scenes, owners) = self.planned_scenes(&displays, &windows, retain_missing)?;
+        let retain = if retain_missing {
             self.retained_windows(&scenes, &owners, &windows)
         } else {
             Vec::new()
@@ -698,10 +718,11 @@ impl<E: EngineFacade + Clone> Message<DisplayFinished> for BridgeActor<E> {
         self.refresh_mouse_polling_policy();
         self.align_live_pause_with_policy().await;
         self.save_app_config(&msg.candidate)?;
-        *self.operation_app_slot() = msg.candidate;
+        let displays = self.operation_engine().display_snapshot();
+        self.operation_values_mut()
+            .publish_display_config(msg.candidate, &displays);
         *self.operation_rows_slot() = msg.rows;
         let audio_result = self.publish_operation_scenes(&msg.scenes).await;
-        self.operation_values_mut().rebase_drafts();
         self.complete_inline_operation(msg.ticket, ctx.actor_ref().clone());
         audio_result?;
         Ok(self.display_bundle())
@@ -795,15 +816,21 @@ impl<E: EngineFacade + Clone> Message<CancelWallpaperOptions> for BridgeActor<E>
         let draft = self.operation_values().wallpaper_draft(&msg.wallpaper_id)?;
         self.show_wallpaper_properties(&msg.wallpaper_id, false, Vec::new(), Vec::new())
             .await?;
-        let mut cancelled = draft.clone();
-        cancelled.cancel();
         let mut attempted: Vec<(SceneHandle, f64)> = Vec::new();
+        let displays = self.operation_engine().display_snapshot();
         for preview in &draft.current().monitors {
-            let committed = cancelled
-                .current()
-                .monitors
-                .iter()
-                .find(|entry| entry.selector == preview.selector)
+            let committed = preview
+                .selector
+                .to_selector()
+                .resolve_display(&displays)
+                .and_then(|display| {
+                    crate::engine::select_render_setting(
+                        &draft.committed().monitors,
+                        &preview.selector,
+                        &display.desc,
+                        &displays,
+                    )
+                })
                 .map_or_else(
                     || MonitorRender::default().scaling_factor,
                     |entry| entry.scaling_factor,

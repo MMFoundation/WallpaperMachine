@@ -71,7 +71,7 @@ final class SupportPromptPresenter {
       windowIsVisible: controller.presentation.isVisible,
       welcomeIsOpen: controller.shell.isWelcomeOpen,
       popoverIsOpen: controller.shell.isPopoverOpen,
-      downloadDialogIsOpen: downloads.isDialogOpen,
+      downloadDialogIsOpen: downloads.isDialogOpen || controller.downloads.isWorkshopReviewOpen,
       switchIsInProgress: controller.supportPromptDeferredBySwitch,
       pixivIsSigningIn: controller.pixivAccount.isSigningIn,
       downloadAwaitsSteam: controller.steamDownloadRows.contains {

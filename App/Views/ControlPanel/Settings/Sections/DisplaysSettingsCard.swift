@@ -77,7 +77,7 @@ struct DisplaysBasicRows: View {
         isOn: model.binding(
           PanelActionCoordinator.key("displaySetting", id: display.id, detail: "enabled"),
           current: display.enabled
-        ) { enabled in try await controller.setDisplay(display.id, .enabled(enabled)) }
+        ) { enabled in try await controller.setDisplay(display, .enabled(enabled)) }
       )
       .toggleStyle(.switch)
       .labelsHidden()
@@ -91,7 +91,7 @@ struct DisplaysBasicRows: View {
       let mode = model.binding(
         PanelActionCoordinator.key("displaySetting", id: display.id, detail: "mode"),
         current: display.mode
-      ) { mode in try await controller.setDisplay(display.id, .mode(mode)) }
+      ) { mode in try await controller.setDisplay(display, .mode(mode)) }
       DisplaysTitleMenu(
         selection: mode, title: mode.wrappedValue == .mirror ? L("Mirror another display") : L("Independent"),
         width: 190
@@ -115,7 +115,7 @@ struct DisplaysBasicRows: View {
           ) { target in
             // The empty entry is a prompt, not a choice: it sends nothing.
             guard !target.isEmpty else { return }
-            try await controller.setDisplay(display.id, .mirrorTarget(target))
+            try await controller.setDisplay(display, .mirrorTarget(target))
           },
           title: display.mirrorTargets.first { $0.id == display.mirrorTarget }?.title
             ?? L("Choose display")
@@ -187,7 +187,7 @@ struct DisplaysPlaybackDisclosure: View {
         let scaling = model.binding(
           PanelActionCoordinator.key("displaySetting", id: display.id, detail: "scalingMode"),
           current: display.scalingMode
-        ) { mode in try await controller.setDisplay(display.id, .scalingMode(mode)) }
+        ) { mode in try await controller.setDisplay(display, .scalingMode(mode)) }
         DisplaysTitleMenu(
           selection: scaling,
           title: {
@@ -226,8 +226,9 @@ struct DisplaysPlaybackDisclosure: View {
           controller.launch(
             PanelActionCoordinator.key("displaySetting", id: display.id, detail: "scalingFactor"),
             policy: .latestWins
-          ) { try await controller.setDisplay(display.id, .scalingFactor(factor)) }
+          ) { try await controller.setDisplay(display, .scalingFactor(factor)) }
         }
+        .id(display.playbackTarget)
         .disabled(playbackOff)
       }
 
@@ -242,9 +243,10 @@ struct DisplaysPlaybackDisclosure: View {
           commit: { fps in
             await controller.launch(
               PanelActionCoordinator.key("displaySetting", id: display.id, detail: "fps")
-            ) { try await controller.setDisplay(display.id, .fps(Int(fps))) }.value
+            ) { try await controller.setDisplay(display, .fps(Int(fps))) }.value
           }
         )
+        .id(display.playbackTarget)
         .disabled(playbackOff)
       }
 
@@ -275,7 +277,7 @@ struct DisplaysPlaybackDisclosure: View {
           isOn: model.binding(
             PanelActionCoordinator.key("displaySetting", id: display.id, detail: "muted"),
             current: display.muted
-          ) { muted in try await controller.setDisplay(display.id, .muted(muted)) }
+          ) { muted in try await controller.setDisplay(display, .muted(muted)) }
         )
         .toggleStyle(.switch)
         .labelsHidden()
@@ -291,9 +293,10 @@ struct DisplaysPlaybackDisclosure: View {
           commit: { volume in
             await controller.launch(
               PanelActionCoordinator.key("displaySetting", id: display.id, detail: "volume")
-            ) { try await controller.setDisplay(display.id, .volume(Float(volume))) }.value
+            ) { try await controller.setDisplay(display, .volume(Float(volume))) }.value
           }
         )
+        .id(display.playbackTarget)
         .disabled(playbackOff || display.muted)
       }
     }

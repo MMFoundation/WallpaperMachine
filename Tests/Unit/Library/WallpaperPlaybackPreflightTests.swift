@@ -46,6 +46,42 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         try await check()
     }
 
+    func testEntryMustBeANonemptyRegularFileInsideTheProject() async throws {
+        let external = library.appendingPathComponent("external")
+        try Data([1]).write(to: external)
+        try write(["type": "web", "file": "folder"])
+        let folder = library.appendingPathComponent("item", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("link"), withDestinationURL: external)
+        try Data().write(to: folder.appendingPathComponent("empty"))
+        try Data([1]).write(to: folder.appendingPathComponent("present"))
+        for entry in ["folder", "empty", "../external", "link", "/present", "present\0ignored"] {
+            try write(["type": "web", "file": entry])
+            await assertFailure(.missingWebEntry, entry)
+            try write(["type": "video", "file": entry])
+            await assertFailure(.undecodableVideo, entry)
+        }
+        try write(["type": "scene", "file": "custom"])
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("custom.pkg"), withDestinationURL: external)
+        await assertFailure(.missingSceneEntry)
+    }
+
+    func testRedirectedManifestAndUnsafeProjectIDsAreRefusedBeforeInspection() async throws {
+        try write(["type": "web", "file": "index.html"])
+        let manifest = library.appendingPathComponent("item/project.json")
+        let outside = library.appendingPathComponent("project.json")
+        try Data("{}".utf8).write(to: outside)
+        try FileManager.default.removeItem(at: manifest)
+        try FileManager.default.createSymbolicLink(at: manifest, withDestinationURL: outside)
+        await assertThrows("the manifest must be a regular file in this project")
+        do {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: "item/..", library: library) { _ in .supported }
+            XCTFail("the library itself is not an installed wallpaper")
+        } catch {
+            XCTAssertEqual((error as? CocoaError)?.code, .fileReadInvalidFileName)
+        }
+    }
+
     func testASceneWithoutAPackageOrSceneFileIsRefusedBeforeItsResourcesAreRead() async throws {
         try write(["type": "scene", "file": "app_wallpaper.exe"])
         try Data("MZ".utf8).write(to: library.appendingPathComponent("item/app_wallpaper.exe"))
@@ -116,6 +152,132 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
         }
     }
 
+    func testImplicitEntryDoesNotOverrideAnInvalidExplicitPath() async throws {
+        try write(["type": "scene"])
+        try Data([1]).write(to: library.appendingPathComponent("item/scene.pkg"))
+        for entry in ["", "../scene.json", "/scene.json", "scene\0.json"] {
+            try write(["type": "scene", "file": entry])
+            await assertFailure(.missingSceneEntry, entry)
+        }
+    }
+
+    func testBlockedManifestDoesNotHoldMainActorOrAllowUnlimitedRetries() async throws {
+        let entered = AsyncGate()
+        let release = DispatchSemaphore(value: 0)
+        let sleeper = ManualSleeper()
+        let probes = WallpaperPlaybackPreflight.Probes(sleep: sleeper.closure) { folder in
+            XCTAssertFalse(Thread.isMainThread)
+            if folder.lastPathComponent == "item" {
+                entered.open()
+                release.wait()
+            }
+            return try .init(data: Data("{}".utf8))
+        }
+        let library = try XCTUnwrap(library)
+        let blocked = Task {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, probes: probes) { _ in .supported }
+        }
+        defer { release.signal() }
+        await entered.wait()
+        await sleeper.waitUntilPending()
+        XCTAssertTrue(sleeper.fireNext())
+        do { try await blocked.value; XCTFail("a timed out read was accepted") }
+        catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        for _ in 0..<3 {
+            do {
+                try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, probes: probes) { _ in .supported }
+                XCTFail("an overlapping read was started")
+            } catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        }
+        XCTAssertEqual(probes.outstanding.count, 1)
+        try await WallpaperPlaybackPreflight.check(wallpaperID: "other", library: library, probes: probes) { _ in .supported }
+        XCTAssertEqual(probes.outstanding.count, 1)
+    }
+
+    func testTimedOutVideoProbeIsFencedUntilTheReadFinishesAndThenRetried() async throws {
+        try write(["type": "video", "file": "clip.mp4"])
+        try Data([1]).write(to: library.appendingPathComponent("item/clip.mp4"))
+        let library = try XCTUnwrap(library)
+        let sleeper = ManualSleeper()
+        let gate = AsyncGate()
+        let probes = WallpaperPlaybackPreflight.Probes(sleep: sleeper.closure)
+        let task = Task {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, probes: probes) { _ in
+                await gate.wait()
+                return .supported
+            }
+        }
+        defer { gate.open() }
+        await gate.waitUntilWaiting()
+        await sleeper.waitUntilPending()
+        XCTAssertTrue(sleeper.fireNext())
+        do { try await task.value; XCTFail("a timed out video was accepted") }
+        catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        XCTAssertEqual(probes.outstanding.count, 1)
+        gate.open()
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        while !probes.outstanding.isEmpty && ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertTrue(probes.outstanding.isEmpty)
+        try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, probes: probes) { _ in
+            .unreadable("volume busy")
+        }
+        XCTAssertEqual(sleeper.pendingCount, 0)
+    }
+
+    func testDifferentStuckFilesCannotGrowTheNumberOfOutstandingProbesWithoutBound() async throws {
+        let library = try XCTUnwrap(library)
+        let gate = AsyncGate()
+        let sleeper = ManualSleeper()
+        let probes = WallpaperPlaybackPreflight.Probes(sleep: sleeper.closure)
+        defer { gate.open() }
+        for n in 1...WallpaperPlaybackPreflight.Probes.maximumOutstanding {
+            let folder = library.appendingPathComponent(String(n), isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"type":"video","file":"clip.mp4"}"#.utf8).write(to: folder.appendingPathComponent("project.json"))
+            try Data([1]).write(to: folder.appendingPathComponent("clip.mp4"))
+            let task = Task {
+                try await WallpaperPlaybackPreflight.check(wallpaperID: String(n), library: library, probes: probes) { _ in
+                    await gate.wait()
+                    return .supported
+                }
+            }
+            await gate.waitUntilWaiting(n)
+            await sleeper.waitUntilPending()
+            sleeper.fireNext()
+            do { try await task.value; XCTFail("a blocked file should time out") }
+            catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        }
+        do {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: "further", library: library, probes: probes) { _ in .supported }
+            XCTFail("the saturated pool must refuse more work")
+        } catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        XCTAssertEqual(probes.outstanding.count, WallpaperPlaybackPreflight.Probes.maximumOutstanding)
+        gate.open()
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        while !probes.outstanding.isEmpty && ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertTrue(probes.outstanding.isEmpty)
+    }
+
+    func testCancellingAFormatCheckReleasesTheCallerBeforeTheFileResponds() async throws {
+        try write(["type": "video", "file": "clip.mp4"])
+        try Data([1]).write(to: library.appendingPathComponent("item/clip.mp4"))
+        let library = try XCTUnwrap(library)
+        let gate = AsyncGate()
+        let probes = WallpaperPlaybackPreflight.Probes()
+        let task = Task {
+            try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, probes: probes) { _ in
+                await gate.wait()
+                return .supported
+            }
+        }
+        defer { gate.open() }
+        await gate.waitUntilWaiting()
+        task.cancel()
+        do { try await task.value; XCTFail("a cancelled video was accepted") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(gate.waitingCount, 1)
+    }
+
     // MARK: - helpers
 
     /// Stands in for the shared scene resources under a home and preferences of this test's own,
@@ -153,7 +315,7 @@ final class WallpaperPlaybackPreflightTests: XCTestCase {
     }
 
     private func check(
-        videoFormat: (URL) async -> VideoFormatSupport.Verdict = { _ in .unreadable("not inspected") }
+        videoFormat: @escaping @Sendable (URL) async -> VideoFormatSupport.Verdict = { _ in .unreadable("not inspected") }
     ) async throws {
         try await WallpaperPlaybackPreflight.check(wallpaperID: "item", library: library, videoFormat: videoFormat)
     }

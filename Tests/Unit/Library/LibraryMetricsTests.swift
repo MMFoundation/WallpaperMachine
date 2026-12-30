@@ -147,6 +147,33 @@ final class LibraryMetricsTests: XCTestCase {
         XCTAssertEqual(metrics["none"]?.size, 1, "…and the folder still measures")
     }
 
+    func testALateManifestReadCannotSettleANewerScanOrProveThatATagIsGone() async throws {
+        let folder = try wallpaper("one", bytes: [10])
+        let manifest = folder.appendingPathComponent("project.json")
+        try Data(#"{"tags":["Before"]}"#.utf8).write(to: manifest)
+        let gate = AsyncGate()
+        let service = LibraryMetricsService(libraryURL: root) { url in
+            let value = await LibraryMetricsService.measure(folder: url)
+            if value?.tags == ["Before"] { await gate.wait() }
+            return value
+        }
+        defer { gate.open() }
+        service.onChange = { [weak self] in self?.changes += 1 }
+        let ids = ["one", "gone"]
+        _ = service.metrics(for: ids, revision: 1)
+        await gate.waitUntilWaiting()
+        XCTAssertFalse(service.isSettled(for: ids, revision: 1))
+        try Data(#"{"tags":["After"]}"#.utf8).write(to: manifest, options: .atomic)
+        _ = service.metrics(for: ids, revision: 2)
+        XCTAssertFalse(service.isSettled(for: ids, revision: 2))
+        gate.open()
+        let result = try await reported(service, ids: ids, revision: 2, count: 1)
+        XCTAssertTrue(service.isSettled(for: ids, revision: 2), "unmeasurable folders settle too")
+        XCTAssertFalse(service.isSettled(for: ids, revision: 1))
+        XCTAssertEqual(result["one"]?.tags, ["After"])
+        XCTAssertNil(result["gone"])
+    }
+
     func testReloadRemeasuresOnlyFoldersWhoseContentsMoved() async throws {
         let one = try wallpaper("one", bytes: [10])
         try wallpaper("two", bytes: [20])

@@ -130,6 +130,50 @@ final class StatusPanelModelTests: XCTestCase {
 
     // MARK: The state line
 
+    @MainActor
+    func testOnlyThePlayingMonitorReportsRunningAndOffersLiveReadouts() {
+        let displays = [display("primary", shows: "a"), display("secondary", shows: "b")]
+        var model = input(displays: displays, library: ["a", "b"])
+        func sample(_ id: String, _ wallpaper: String, _ phase: DisplayPlayback.Phase, _ text: String) -> DisplayPlayback {
+            .init(displayID: id, physicalDisplayID: nil, wallpaperID: wallpaper, isSelectable: true,
+                  isMissing: phase == .missing, phase: phase, status: text, detail: nil,
+                  recovery: nil, startupRevision: nil)
+        }
+        let held = sample("secondary", "b", .suspended, "Inactive screen")
+        model.playbackByDisplay = [
+            "primary": sample("primary", "a", .playing, "Playing"),
+            "secondary": held,
+        ]
+        model.changeByDisplay["secondary"] = .init(sourceLabel: "Focus", nextLabel: "On unlock")
+        let first = Model.make(model, display: "primary", strip: [])
+        let second = Model.make(model, display: "secondary", strip: [])
+        XCTAssertEqual(first.state, .playing)
+        XCTAssertEqual(second.state, .display(held))
+        XCTAssertTrue(second.stateLine.contains("Inactive screen"))
+        XCTAssertTrue(second.statusExplanation.contains("On unlock"))
+        XCTAssertFalse(first.statusExplanation.contains("On unlock"))
+        XCTAssertTrue(second.canTogglePlayback, "Pause remains a global action.")
+        model.playbackByDisplay["secondary"] = sample("secondary", "b", .displayed, "Still image")
+        XCTAssertNotEqual(Model.make(model, display: "secondary", strip: []).state, .playing)
+        model.switching.insert("secondary")
+        XCTAssertEqual(Model.make(model, display: "secondary", strip: []).state, .switching)
+        XCTAssertNil(Model.make(model, display: "secondary", strip: []).playback)
+    }
+
+    @MainActor
+    func testMissingAssignmentKeepsItsIdentifierInsteadOfSuggestingAnEmptyScreen() {
+        var model = input(displays: [display("main", shows: "gone")], library: ["a"])
+        model.playbackByDisplay["main"] = .init(
+            displayID: "main", physicalDisplayID: 1, wallpaperID: "gone", isSelectable: true,
+            isMissing: true, phase: .missing, status: "Unavailable", detail: "Refresh Library",
+            recovery: .refresh, startupRevision: nil)
+        let panel = Model.make(model, display: "main", strip: [])
+        XCTAssertNil(panel.wallpaper)
+        XCTAssertEqual(panel.emptyTitle, "gone")
+        XCTAssertEqual(panel.stateLine, "Unavailable")
+        XCTAssertTrue(panel.statusExplanation.contains("Refresh Library"))
+    }
+
     func testARuleThatHoldsWallpapersIsNamedUnlessTheUserPausedThem() {
         let heat = EngagedSystemCondition(condition: .heat, effect: .pause)
         let shows = [display("primary", shows: "a")]

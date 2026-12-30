@@ -49,7 +49,7 @@ struct NowPlayingRotation {
 
   @MainActor init?(controller: PanelController) {
     guard controller.targetDisplay?.isSelectable == true else { return nil }
-    let state = controller.playlistState(for: controller.targetDisplayID)
+    let state = controller.playlistState(for: controller.targetDisplayID, includingCandidateCount: false)
     switch state.playlist.mode {
     case .rotate:
       self.state = state
@@ -127,6 +127,7 @@ struct NowPlayingPlaylistDetails: View {
   static func startSource(for state: PlaylistState, controller: PanelController)
     -> PlaylistSourceChoice
   {
+    if state.source == .smart && state.smartCandidateCount == nil { return .smart }
     if state.source != .missingCollection, controller.canPlay(state.source) {
       return state.source
     }
@@ -158,6 +159,17 @@ struct NowPlayingPlaylistDetails: View {
           .foregroundStyle(theme.surface.text.color)
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
+      }
+      if let notice = controller.sharedPlaylistNotice(for: display) {
+        Label {
+          Text(verbatim: notice)
+            .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+          Image(systemName: "display.2")
+        }
+        .font(.panel(.callout))
+        .foregroundStyle(theme.surface.text.color)
+        .accessibilityIdentifier("now-playing-shared-playlist")
       }
       if state.playlist.mode != .dayNight {
         rotationControls(display: display, state: state, isDisabled: isDisabled)
@@ -403,7 +415,14 @@ struct NowPlayingPlaylistDetails: View {
   }
 
   private func note(_ state: PlaylistState) -> String {
-    switch state.playlist.mode {
+    if state.source == .smart, state.smartCandidateCount == nil, !state.showsResume {
+      return PlaylistState.membershipNote(nil)
+    }
+    if let next = controller.wallpaperChangeStatus(for: state.display).nextLabel,
+       state.playlist.mode != .off, !state.showsResume {
+      return next
+    }
+    return switch state.playlist.mode {
     case .rotate: state.showsResume ? L("Playlist paused") : state.nextNote
     case .dayNight: state.showsResume ? L("Playlist paused") : L("Changes between the day and night wallpapers.")
     case .off:

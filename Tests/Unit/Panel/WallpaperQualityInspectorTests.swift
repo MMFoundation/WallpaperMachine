@@ -91,6 +91,45 @@ final class WallpaperQualityInspectorTests: PanelTestCase {
     }
   }
 
+  func testRapidQualityChoicesMergeAtTheirTurnAndCannotUndoAReset() async throws {
+    try await withPanel { panel in
+      let store = panel.store
+      let controller = panel.controller
+      let id = "scene"
+      let options = BridgeSnapshotFixtures.options(
+        wallpaperId: id, kind: .projectScene, sceneQualityOverride: .wallpaperEngineDefault)
+      store.appSnapshot.selectedWallpaperId = id
+      store.librarySnapshot.wallpapers = [
+        .init(id: id, title: id, kind: .projectScene, supported: true, active: true,
+              selected: true, previewPath: nil)
+      ]
+      store.wallpaperOptionsSnapshot = options
+      panel.bridge.options[id] = options
+      panel.bridge.snapshot = BridgeSnapshotBundle(
+        app: store.appSnapshot, library: store.librarySnapshot, wallpaperOptions: options,
+        monitorInformation: store.monitorInformationSnapshot, settings: store.settingsSnapshot)
+      let key = InspectorAction.wallpaperSetting(id, "sceneQuality")
+      let first = controller.launch(key, policy: .latestWins) {
+        try await controller.updateWallpaperSceneQuality(for: id) { $0.msaa = .x4 }
+      }
+      let second = controller.launch(key, policy: .latestWins) {
+        try await controller.updateWallpaperSceneQuality(for: id) { $0.shadows = .off }
+      }
+      await first.value
+      await second.value
+      let saved = try XCTUnwrap(store.wallpaperOptionsSnapshot?.sceneQualityOverride)
+      XCTAssertEqual(saved.msaa, .x4)
+      XCTAssertEqual(saved.shadows, .off)
+      XCTAssertEqual(saved.volumetrics, BridgeSceneQuality.wallpaperEngineDefault.volumetrics)
+      try await controller.resetWallpaperQuality(for: id)
+      do {
+        try await controller.updateWallpaperSceneQuality(for: id) { $0.reflections = false }
+        XCTFail("a stale quality control cannot re-enable a cleared override")
+      } catch is InvalidControlValue {}
+      XCTAssertNil(store.wallpaperOptionsSnapshot?.sceneQualityOverride)
+    }
+  }
+
   func testCompatibilityCardShowsCachedBadgeWithoutRunningManualCheck() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("panel-compat-badge-\(UUID().uuidString)", isDirectory: true)

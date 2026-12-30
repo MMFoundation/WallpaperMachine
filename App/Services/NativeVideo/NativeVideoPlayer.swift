@@ -166,7 +166,20 @@ final class NativeVideoPlayer {
     static let holdLimit: Duration = .seconds(2)
     /// Reported when the clip keeps playing without its audio, with the
     /// failure that caused it, so the host can log it against its load.
-    var onAudioDropped: (@MainActor (String) -> Void)?
+    private var droppedAudioDetail: String?
+    var onAudioDropped: (@MainActor (String) -> Void)? {
+        didSet {
+            // A prepared or parked surface can have fallen back before adoption.
+            if let droppedAudioDetail { onAudioDropped?(droppedAudioDetail) }
+        }
+    }
+    /// Never start an output merely to test it. The platform may have no
+    /// active audio track on a muted mirror, in which case its health is unknown.
+    var hasConfirmedAudio: Bool {
+        guard !stopped, !failureReported, !audioDropped, player.status == .readyToPlay,
+              let item = player.currentItem, item.status == .readyToPlay else { return false }
+        return item.tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .audio }
+    }
     /// What each look of a health check concluded, and what the check does
     /// next. Reported for the host's log; the repair itself is the player's.
     var onHealthEvent: (@MainActor (NativeVideoHealthEvent) -> Void)?
@@ -909,6 +922,7 @@ final class NativeVideoPlayer {
                 return
             }
             self.releaseItem()
+            self.droppedAudioDetail = detail
             self.onAudioDropped?(detail)
             self.start(silent, looping: range)
             if self.pendingTrimReload || self.trimRange != requestedTrim {
@@ -1311,6 +1325,7 @@ final class NativeVideoPlayer {
         pendingFailure = nil
         onPreparationFailure = nil
         onReadyForDisplay = nil
+        droppedAudioDetail = nil
         onAudioDropped = nil
         onHealthEvent = nil
         loopWatches.removeAll()

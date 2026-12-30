@@ -3,13 +3,14 @@ import Foundation
 /// What the Installed inspector's views ask of the controller that no other group serves.
 extension PanelController {
   /// Whether **Reinstall from Workshop…** is offered for an installed wallpaper: it is a Workshop
-  /// item (its id is the Workshop's number) that can run on macOS, with no download under way and
+  /// item with verified origin that can run on macOS, with no download under way and
   /// no request waiting for setup. The Compatibility check offers it too, for what a fresh copy
   /// repairs. A wallpaper that is not installed has nothing to reinstall.
   func canReinstall(_ id: String) -> Bool {
     guard let row = libraryRow(id: id) else { return false }
     return InspectorPolicy.canReinstall(
-      row, hasPendingDownload: steamDownloadRow(for: id)?.isPending == true,
+      row, hasWorkshopOrigin: store.workshopOrigins.contains(id),
+      hasPendingDownload: steamDownloadRow(for: id)?.isPending == true,
       hasRequest: downloadRequestRow(for: id) != nil)
   }
 
@@ -35,7 +36,7 @@ extension PanelController {
   /// Whether the inspector offers **Show in downloads** under the wallpaper: a download of it is in
   /// the list, under way, waiting or finished, or a request for one waits for a prerequisite.
   func offersShowInDownloads(for id: String) -> Bool {
-    steamDownloadRow(for: id) != nil || downloadRequestRow(for: id) != nil
+    hasWorkshopInstallation(id) && (steamDownloadRow(for: id) != nil || downloadRequestRow(for: id) != nil)
   }
 
   /// Whether **Move wallpaper to Trash** can be chosen. Only its own delete under way holds it:

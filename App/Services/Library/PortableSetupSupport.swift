@@ -166,6 +166,51 @@ struct ValidatedPortableSetup<Document> {
     let displays: [SetupPackDisplayDescriptor]
 }
 
+/// A local project may reserve a numeric library path without being the
+/// Workshop wallpaper named by an incoming pack or sync snapshot.
+struct PortableWorkshopInventory {
+    private(set) var installed: [SetupPackWorkshopItem] = []
+    private(set) var missing: [SetupPackWorkshopItem] = []
+    private(set) var conflicts: [SetupPackWorkshopItem] = []
+
+    init(_ items: [SetupPackWorkshopItem], occupied: Set<String>, verified: Set<String>) {
+        for item in items {
+            if !occupied.contains(item.id) {
+                missing.append(item)
+            } else if verified.contains(item.id) {
+                installed.append(item)
+            } else {
+                conflicts.append(item)
+            }
+        }
+    }
+
+    static var conflictNote: String {
+        String(localized: "Local wallpapers use some of these Workshop IDs. Their downloads and settings are skipped.")
+    }
+}
+
+/// Filter before display remapping. Dropping the last wallpaper from a scope
+/// must drop that widget, never widen its scope to every wallpaper.
+struct PortableWallpaperConflicts {
+    let ids: Set<String>
+
+    func widget(_ widget: DesktopWidget) -> DesktopWidget? {
+        guard case .wallpapers(let scope) = widget.scope else { return widget }
+        let remaining = scope.filter { !ids.contains($0) }
+        guard !remaining.isEmpty else { return nil }
+        var result = widget
+        result.scope = .wallpapers(remaining)
+        return result
+    }
+
+    func layout(_ layout: WallpaperDisplayLayout) -> WallpaperDisplayLayout? {
+        var result = layout
+        result.assignments.removeAll { ids.contains($0.wallpaperID) }
+        return result.assignments.isEmpty ? nil : result
+    }
+}
+
 /// Ordered deduplicating collector of Workshop item descriptors referenced across setup records.
 struct PortableWorkshopCollector {
     enum ValidationMode {

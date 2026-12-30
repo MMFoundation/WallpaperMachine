@@ -100,6 +100,7 @@ extension PanelController {
       displays: connectedSetupPackDisplays,
       libraryTitles: libraryTitles,
       installedWallpaperIDs: installedIDs,
+      verifiedWorkshopIDs: store.workshopOrigins.ids,
       favorites: favoriteIDs,
       collections: collections.collections,
       metadata: metadata.entries,
@@ -122,6 +123,11 @@ extension PanelController {
   ) async throws -> SyncFolderPushReport {
     errors.clearAction()
     let targetSource = try syncFolderTargetSource(override: folderURL)
+    _ = await store.workshopOrigins.settledIDs()
+    try Task.checkCancellation()
+    if let binding = targetSource.binding, syncFolderBinding()?.folderPath != binding.folderPath {
+      throw CancellationError()
+    }
     let localState = makeSyncFolderLocalState()
     let syncService = service ?? makeDefaultSyncFolderService()
 
@@ -141,7 +147,8 @@ extension PanelController {
       if let refreshed = resolved.refreshedBookmarkData {
         SyncFolderBindingStore.persistRefreshedBookmark(refreshed, for: resolved.url, in: defaults)
       }
-      if syncFolderBinding() != nil {
+      let folder = targetSource.binding?.folderPath ?? report.snapshotURL.deletingLastPathComponent().path
+      if syncFolderBinding()?.folderPath == folder {
         SyncFolderBindingStore.recordPush(at: report.exportedAt, in: defaults)
       }
       outcome = report
@@ -158,6 +165,11 @@ extension PanelController {
   ) async throws -> SyncFolderPullPreview {
     errors.clearAction()
     let targetSource = try syncFolderTargetSource(override: folderURL)
+    _ = await store.workshopOrigins.settledIDs()
+    try Task.checkCancellation()
+    if let binding = targetSource.binding, syncFolderBinding()?.folderPath != binding.folderPath {
+      throw CancellationError()
+    }
     let localState = makeSyncFolderLocalState()
     let syncService = service ?? makeDefaultSyncFolderService()
 
@@ -199,26 +211,17 @@ extension PanelController {
     service: SyncFolderService? = nil
   ) async throws -> SyncFolderPullApplyReport {
     errors.clearAction()
+    let review = await confirmPortableDownloads(
+      preview.missingWorkshopItems, requested: options.queueMissingDownloadsConfirmed,
+      showDialog: requireDownloadConfirmationDialog)
     var effectiveOptions = options
-    if effectiveOptions.queueMissingDownloadsConfirmed, !preview.missingWorkshopItems.isEmpty,
-      requireDownloadConfirmationDialog
-    {
-      let count = preview.missingWorkshopItems.count
-      let title =
-        count == 1
-        ? L("Queue 1 missing Workshop wallpaper?")
-        : L("Queue \(count) missing Workshop wallpapers?")
-      let detail = L(
-        "WallpaperMachine will add the missing Steam Workshop wallpapers to your download queue using your configured Steam download settings. Already-installed wallpapers are skipped."
-      )
-      let confirmed = await dialogs.confirm(title, detail: detail, button: L("Queue Downloads"))
-      if !confirmed {
-        effectiveOptions.queueMissingDownloadsConfirmed = false
-      }
-    }
+    effectiveOptions.queueMissingDownloadsConfirmed = review != nil
 
     var outcome: SyncFolderPullApplyReport?
     try await run(.immediate) {
+      _ = await store.workshopOrigins.settledIDs()
+      try Task.checkCancellation()
+      let binding = syncFolderBinding()
       let localState = makeSyncFolderLocalState()
       let syncService = service ?? makeDefaultSyncFolderService()
       let plan = try syncService.preparePullPlan(
@@ -339,10 +342,13 @@ extension PanelController {
       }
 
       // 9. Missing Workshop Downloads (STRICTLY only when explicitly confirmed)
-      let queuedCount = queueConfirmedSyncDownloads(plan.confirmedDownloadWorkshopItems)
+      let downloads = await queuePortableDownloads(plan.confirmedDownloadWorkshopItems, review: review)
+      notes.append(contentsOf: downloads.notes)
 
       let appliedAt = Date()
-      if syncFolderBinding() != nil {
+      if let binding, binding.folderURL.standardizedFileURL.path == preview.folderURL.standardizedFileURL.path,
+        syncFolderBinding()?.folderPath == binding.folderPath
+      {
         SyncFolderBindingStore.recordPull(at: appliedAt, in: defaults)
       }
 
@@ -359,7 +365,7 @@ extension PanelController {
         widgetsAppliedCount: widgetsAppliedCount,
         layoutsAppliedCount: layoutsAppliedCount,
         videoTrimsAppliedCount: videoTrimsAppliedCount,
-        queuedDownloadsCount: queuedCount,
+        queuedDownloadsCount: downloads.queued,
         notes: notes
       )
     }
@@ -438,31 +444,5 @@ extension PanelController {
       throw SyncFolderFailure.invalidFolder(L("Choose a sync folder first."))
     }
     return (nil, binding)
-  }
-
-  private func queueConfirmedSyncDownloads(_ items: [SetupPackWorkshopItem]) -> Int {
-    guard !items.isEmpty else { return 0 }
-    var queued = 0
-    for item in items {
-      guard let validID = SetupPackService.validatedWorkshopID(item.id) else { continue }
-      if mediaLibraryContains(validID) { continue }
-      if workshop.downloadRequests.contains(where: { $0.id == validID }) { continue }
-      if let job = workshop.downloader.download(for: validID), job.isPending { continue }
-      let resolved =
-        workshop.workshopItem(id: validID)
-        ?? WorkshopItem(
-          id: validID,
-          title: item.title ?? L("Workshop #\(validID)"),
-          creator: "",
-          summary: "",
-          previewURL: nil,
-          tags: [],
-          size: 0,
-          subscriptions: 0
-        )
-      workshop.requestDownload(item: resolved, rememberSession: remembersSession, bridge: store)
-      queued += 1
-    }
-    return queued
   }
 }

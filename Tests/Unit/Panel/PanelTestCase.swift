@@ -91,6 +91,31 @@ class PanelTestCase: XCTestCase {
   }
 }
 class LayoutSnapshotBridge: WallpaperBridge {
+  override func assignSavedWallpaper(
+    displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?, wallpaperId: String?
+  ) async throws -> BridgeSnapshotBundle {
+    throw WallpaperActionError(message: "This panel fixture has no display assignment engine.")
+  }
+
+  override func saveDisplayScalingFactor(
+    wallpaperId: String, displayId: String, physicalDisplayId: UInt32?, factor: Double
+  ) async throws -> BridgeWallpaperMutationBundle? {
+    try await MainActor.run {
+      guard var bundle = self.bundleProvider?() ?? self.snapshot,
+        let index = bundle.settings.displays.firstIndex(where: { $0.displayId == displayId }),
+        bundle.monitorInformation.rows.contains(where: { $0.displayId == displayId && $0.wallpaperId == wallpaperId })
+      else { throw WallpaperDisplayLayoutError.changed }
+      self.savedScaleCalls.append((wallpaperId, displayId, physicalDisplayId, factor))
+      bundle.settings.displays[index].scalingFactor = factor
+      let options = self.options[wallpaperId] ?? BridgeSnapshotFixtures.options(wallpaperId: wallpaperId)
+      return BridgeWallpaperMutationBundle(
+        app: bundle.app, library: bundle.library, wallpaperOptions: options,
+        monitorInformation: bundle.monitorInformation, settings: bundle.settings)
+    }
+  }
+
+  /// Settings saves one field immediately. The inspector stages a separate editable value.
+  @MainActor var savedScaleCalls: [(wallpaperId: String, displayId: String, physicalID: UInt32?, factor: Double)] = []
   var snapshot: BridgeSnapshotBundle?
   @MainActor var options: [String: BridgeWallpaperOptionsSnapshot] = [:]
   @MainActor var optionRequests: [String] = []
@@ -307,6 +332,8 @@ final class RecordingDialogs: PanelDialogs {
   private(set) var confirmations: [(title: String, detail: String, button: String)] = []
   /// What every confirmation answers. Off by default: a window-less panel refuses.
   var confirmAnswer = false
+  /// Simulates a change while the user is deciding, before the action resumes.
+  var onConfirm: (() -> Void)?
   /// What the next picker answers; nil is Cancel.
   var chosenURL: URL?
   var chosenURLs: [URL] = []
@@ -314,6 +341,7 @@ final class RecordingDialogs: PanelDialogs {
 
   func confirm(_ title: String, detail: String, button: String) async -> Bool {
     confirmations.append((title, detail, button))
+    onConfirm?()
     return confirmAnswer
   }
 
@@ -384,7 +412,7 @@ final class PanelFixture {
   init(store: BridgeStore, bridge: LayoutSnapshotBridge, displayTitles: DisplayTitleResolver,
     pixivTransport: (any PixivTransport)? = nil, spaces: WallpaperSpaceMonitor? = nil,
     welcomeSeen: Bool = true, letterbox: VideoLetterboxStore? = nil,
-    nativeSession: SteamNativeSession? = nil) throws {
+    nativeSession: SteamNativeSession? = nil, workshopService: WorkshopService? = nil) throws {
     self.store = store
     self.bridge = bridge
     self.displayTitles = displayTitles
@@ -418,7 +446,7 @@ final class PanelFixture {
     // Steam never answers: a page that opens Steam Workshop searches offline, as pixiv does above,
     // and an update check finds nothing.
     workshop = WorkshopStore(
-      service: WorkshopService(session: OfflineSteamProtocol.session()),
+      service: workshopService ?? WorkshopService(session: OfflineSteamProtocol.session()),
       downloader: downloader, supportDirectory: root, defaults: defaults,
       runtimeProvider: PanelRuntime(), updates: OfflineSteamProtocol.updates(defaults: defaults),
       sceneAssetsAvailable: { [sceneAssets] _ in sceneAssets.available }, nativeSession: nativeSession)

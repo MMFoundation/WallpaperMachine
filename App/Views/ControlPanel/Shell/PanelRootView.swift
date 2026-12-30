@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The whole panel: the page under the title bar's tabs, the Now Playing bar along the bottom, and
-/// the guide and the dialogs over them.
+/// The whole panel, including navigation, the page above Now Playing and any guide or dialog.
 ///
 /// It applies the panel's theme and language to everything below it and publishes whether the
 /// window is on screen. It expects the `PanelController` in the environment, which
@@ -25,9 +24,8 @@ struct PanelRootView: View {
   }
 }
 
-/// The page with its inspector, the Now Playing bar, and what sits over them. There is no sidebar:
-/// the pages are tabs in the title bar (`PanelTabs`), and Settings lists its sections in its own
-/// page. While a season is on, its horizon stands on the Now Playing bar across the window.
+/// The page and its inspector sit above Now Playing. Navigation moves between the sidebar and
+/// the compact toolbar. A seasonal horizon still spans the window above the playback controls.
 private struct PanelWindowContent: View {
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme

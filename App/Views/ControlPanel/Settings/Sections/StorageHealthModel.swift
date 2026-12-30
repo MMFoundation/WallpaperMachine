@@ -208,12 +208,9 @@ final class StorageHealthModel {
 
   func openAndScan() {
     isSheetPresented = true
-    switch state {
-    case .idle, .failed:
-      startScan()
-    case .scanning, .ready:
-      break
-    }
+    // Review a completed on-demand scan without immediately hashing the library
+    // a second time. Every cleanup still verifies the evidence after confirmation.
+    if !isScanning && report == nil { startScan() }
   }
 
   func openSheet() {
@@ -226,6 +223,7 @@ final class StorageHealthModel {
   }
 
   func startScan() {
+    guard !isCleaning else { return }
     scanTask?.cancel()
     scanGeneration &+= 1
     let generation = scanGeneration
@@ -407,7 +405,7 @@ final class StorageHealthModel {
     errorMessage = nil
     defer { isCleaning = false }
     do {
-      guard let deletion = try await controller.trashStorageHealthWallpapers(ids) else { return }
+      guard let deletion = try await controller.trashStorageHealthWallpapers(ids, as: .duplicate) else { return }
       let count = deletion.deleted.count
       statusMessage =
         count == 1
@@ -428,7 +426,7 @@ final class StorageHealthModel {
     errorMessage = nil
     defer { isCleaning = false }
     do {
-      guard let deletion = try await controller.trashStorageHealthWallpapers(ids) else { return }
+      guard let deletion = try await controller.trashStorageHealthWallpapers(ids, as: .unused) else { return }
       let count = deletion.deleted.count
       statusMessage =
         count == 1
@@ -448,10 +446,11 @@ final class StorageHealthModel {
     defer { isCleaning = false }
     do {
       let repaired = try await controller.repairBrokenReferences(report.brokenReferences)
+      guard repaired > 0 else { return }
       statusMessage =
         repaired == 1
-        ? L("Repaired 1 broken reference.")
-        : L("Repaired \(repaired) broken references.")
+        ? L("Removed 1 broken reference.")
+        : L("Removed \(repaired) broken references.")
     } catch {
       errorMessage = error.localizedDescription
       throw error

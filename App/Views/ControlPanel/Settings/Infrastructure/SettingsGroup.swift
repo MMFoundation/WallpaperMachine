@@ -26,7 +26,7 @@ struct SettingsGroup<Content: View, Accessory: View>: View {
   var body: some View {
     let settings = controller.settings
     if settings.search.shows(group, in: section) {
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: .leading, spacing: 7) {
         if let title = group.title {
           HStack(spacing: 8) {
             Text(verbatim: settings.text(title))
@@ -35,11 +35,34 @@ struct SettingsGroup<Content: View, Accessory: View>: View {
             Spacer(minLength: 8)
             accessory
           }
-          .padding(.leading, 12)
+          .padding(.leading, 3)
         }
-        PanelCard { content }
+        SettingsRows { content }
       }
     }
+  }
+}
+
+/// Groups switches and form rows on one muted surface. Preserve the theme and
+/// window material rather than embedding a second scrolling form inside Settings.
+struct SettingsRows<Content: View>: View {
+  @ViewBuilder var content: Content
+  @Environment(\.panelTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    DividedRows(separatorInset: 14) { content }
+      .background(
+        theme.surface.well.color.opacity(theme.cardSurfaceOpacity(reduceTransparency: reduceTransparency)),
+        in: shape)
+      .overlay {
+        if contrast == .increased {
+          shape.strokeBorder(theme.surface.text.color, lineWidth: 1)
+            .allowsHitTesting(false)
+        }
+      }
   }
 }
 

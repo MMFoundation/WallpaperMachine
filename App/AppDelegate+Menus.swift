@@ -347,10 +347,10 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
             // The menu's Random Wallpaper draws from every wallpaper that can play and is not held
             // back, so it acts on a display when something other than what it shows is among them.
             let randomPool = AutomationCommand.RandomPool.all.candidates(
-                library: Array(available), favorites: [], held: Set(store.heldWallpaperIDs),
+                library: Array(available), favorites: [], held: store.allHeldWallpaperIDs,
                 excluded: WallpaperMetadataStore.shared.excludedIDs)
             // The carousel shows them all, the ones left out of rotation too: picking is a choice.
-            let canBrowse = !available.isSubset(of: store.heldWallpaperIDs)
+            let canBrowse = !available.isSubset(of: store.allHeldWallpaperIDs)
             displays = StatusMenuModel.orderedDisplays(candidates, mainDisplay: screens.first?.id).map { candidate in
                 let shown = store.shownWallpaperID(on: candidate.id)
                 return StatusMenuModel.Display(
@@ -376,7 +376,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
         }
         return StatusMenuModel.Input(
             playbackIsCurrent: playbackSnapshotCurrent,
-            hasActiveWallpapers: !(store?.appSnapshot.activeWallpaperIds.isEmpty ?? true),
+            hasActiveWallpapers: store?.hasControllablePlayback() == true,
             paused: store?.appSnapshot.playbackState == .paused,
             wallpapersMuted: PlaybackPreferences.shared.wallpapersMuted,
             downloads: downloads, battery: battery,
@@ -426,7 +426,7 @@ extension AppDelegate: NSMenuDelegate, NSMenuItemValidation {
         switch command {
         case .playPause:
             guard let store, !shutdownInProgress, !shutdownComplete, playbackSnapshotCurrent else { return false }
-            return !store.appSnapshot.activeWallpaperIds.isEmpty
+            return store.hasControllablePlayback()
         case .next(let display):
             guard let store, !shutdownInProgress, !shutdownComplete else { return false }
             return canActivateNextWallpaper(store: store, displayId: display)

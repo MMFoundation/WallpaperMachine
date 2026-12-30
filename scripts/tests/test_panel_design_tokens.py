@@ -127,11 +127,7 @@ TYPE_ALLOWLIST = {
         "the R-18 capsule and page-count glyph",
     "App/Views/ControlPanel/Pixiv/PixivTileRing.swift":
         "ring glyph and text sizes fixed to its 52-point disc",
-    "App/Views/ControlPanel/Settings/Infrastructure/SettingsDisclosureHeader.swift":
-        "backlog: Settings",
     "App/Views/ControlPanel/Settings/Infrastructure/SettingsEntryControls.swift":
-        "backlog: Settings",
-    "App/Views/ControlPanel/Settings/Infrastructure/SettingsRow.swift":
         "backlog: Settings",
     "App/Views/ControlPanel/Settings/Infrastructure/SettingsStatusViews.swift":
         "backlog: Settings",
@@ -172,10 +168,6 @@ TYPE_ALLOWLIST = {
     "App/Views/ControlPanel/Settings/Sections/PlaybackAppRuleRows.swift":
         "backlog: Settings",
     "App/Views/ControlPanel/Settings/Sections/PlaybackSettingsSection.swift":
-        "backlog: Settings",
-    "App/Views/ControlPanel/Settings/Sections/QuickSettingsSection.swift":
-        "backlog: Settings",
-    "App/Views/ControlPanel/Settings/Sections/QuickSettingsTile.swift":
         "backlog: Settings",
     "App/Views/ControlPanel/Settings/Sections/ShortcutsSettingsSection.swift":
         "backlog: Settings",

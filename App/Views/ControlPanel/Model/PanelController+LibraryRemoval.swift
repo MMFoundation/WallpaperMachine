@@ -9,16 +9,17 @@ extension PanelController {
 
   /// The mode belongs to the confirmation, even if the preference changes while the
   /// dialog or the command waits. Automated cleanup always calls trashLibraryWallpaper.
-  private func confirmLibraryRemoval(name: String, count: Int, permanently: Bool) async -> Bool {
+  private func confirmLibraryRemoval(name: String, count: Int, permanently: Bool, hidden: Int) async -> Bool {
+    let warning = hidden == 0 ? "" : InstalledBrowserModel.selectionSummary(count: count, hidden: hidden) + "\n\n"
     if permanently {
       return await dialogs.confirm(
         count == 1 ? L("Permanently delete \(name)?") : L("Permanently delete \(count) wallpapers?"),
-        detail: L("This cannot be undone. Only the library copies are deleted. Your original files are kept."),
+        detail: warning + L("This cannot be undone. Only the library copies are deleted. Your original files are kept."),
         button: L("Delete Permanently"))
     }
     return await dialogs.confirm(
       count == 1 ? L("Move \(name) to Trash?") : L("Move \(count) wallpapers to Trash?"),
-      detail: L("Affected displays switch to another available wallpaper when possible. The original files you imported are not affected."),
+      detail: warning + L("Affected displays switch to another available wallpaper when possible. The original files you imported are not affected."),
       button: L("Move to Trash"))
   }
 
@@ -26,18 +27,45 @@ extension PanelController {
     try await removeFromLibrary([id], single: true)
   }
 
+  func deleteWorkshopItem(_ id: String) async throws {
+    let copy = try await verifyWorkshopInstallation(id)
+    try await removeFromLibrary([id], single: true, workshopCopy: copy)
+  }
+
   func deleteMany(_ ids: [String]) async throws {
     try await removeFromLibrary(ids, single: false)
   }
 
-  private func removeFromLibrary(_ requested: [String], single: Bool) async throws {
+  private func removeFromLibrary(
+    _ requested: [String], single: Bool,
+    workshopCopy: WorkshopOrigin.Installation? = nil
+  ) async throws {
     try await run(.direct) {
       let ids = try single ? [installedWallpaperID(requested[0])] : installedWallpaperIDs(requested)
       let name = store.librarySnapshot.wallpapers.first { $0.id == ids[0] }?.title ?? ids[0]
       let permanently = permanentlyDeletesWallpapers
-      guard await confirmLibraryRemoval(name: name, count: ids.count, permanently: permanently) else { return }
+      let library = ClientPaths.libraryURL
+      let reviewed = await Task.detached(priority: .utility) {
+        var folders: [String: LinkedFolderDirectoryVersion] = [:]
+        for id in ids {
+          guard let folder = try? WallpaperDeletionService.wallpaperURL(id: id, library: library) else { continue }
+          folders[id] = LinkedFolderDirectoryVersion.read(folder)
+        }
+        return folders
+      }.value
+      // The requested IDs stay fixed. Filters and even the result order can change while
+      // reading the folders, so disclose what is hidden when the sheet actually opens.
+      let hidden = single ? 0 : self.library.hiddenCount(among: ids)
+      guard await confirmLibraryRemoval(name: name, count: ids.count, permanently: permanently, hidden: hidden) else { return }
       try await store.commands.run(choosing: deletionDisplaySlots) {
-        let report = try await store.deleteWallpapersAsync(ids: ids) { folder in
+        if let workshopCopy { try await verifyWorkshopInstallation(ids[0], matching: workshopCopy) }
+        let recheck: @MainActor (URL, Set<String>) async throws -> Void = { [self] folder, _ in
+          if let workshopCopy { try await verifyWorkshopInstallation(folder.lastPathComponent, matching: workshopCopy) }
+          guard !Task.isCancelled, ClientPaths.libraryURL == library, let original = reviewed[folder.lastPathComponent],
+            LinkedFolderDirectoryVersion.read(folder) == original
+          else { throw WallpaperActionError(message: L("This wallpaper is no longer installed. Refresh your library.")) }
+        }
+        let report = try await store.deleteWallpapersAsync(ids: ids, afterEjection: recheck) { folder in
           if permanently {
             try FileManager.default.removeItem(at: folder)
             workshop.removeDownloadRequest(id: folder.lastPathComponent)
@@ -45,7 +73,9 @@ extension PanelController {
             try trashLibraryWallpaper(at: folder)
           }
         }
-        try await forgetLibraryMetadata(report.deleted)
+        let absent = report.idsStillAbsent(in: ClientPaths.libraryURL)
+        let retired = report.deleted.filter(absent.contains)
+        if !retired.isEmpty { try await forgetLibraryMetadata(retired) }
         if let first = report.failures.first {
           if single { throw deletionError(first.error, playback: report.playbackError) }
           let titles = Dictionary(
@@ -88,7 +118,11 @@ extension PanelController {
       var moved: [String] = []
       var sceneStorage: [String]
       do {
-        let report = try await store.deleteWallpapersAsync(ids: due) { url in
+        // Use the reviewed removal path so a reinstall during the bridge rescan
+        // keeps the new copy's history and drafts as well as its settings.
+        let report = try await store.deleteWallpapersAsync(ids: due, afterEjection: { _, _ in
+          guard !Task.isCancelled, ClientPaths.libraryURL == library else { throw CancellationError() }
+        }) { url in
           let id = url.lastPathComponent
           guard stillDue().contains(id), let expected = removal.destinations[id],
                 LinkedFolderDestinationIdentity.read(url) == expected,

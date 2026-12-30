@@ -66,7 +66,7 @@ enum InspectorWording {
     let power = EnergyReadout.milliwatts(rating.milliwatts, locale: locale)
     let displays = rating.displays == 1 ? L("1 display") : L("\(rating.displays) displays")
     let rate =
-      rating.frameRateCap.map { L("\($0) fps") } ?? L("each display’s own frame rate")
+      rating.frameRateCap.map { L("a limit of \($0) fps") } ?? L("each display’s own frame rate")
     let scale = "\(Int((rating.renderScale * 100).rounded()))%"
     if let share = rating.batteryPercentPerHour.flatMap(EnergyReadout.batteryShareNote(percentPerHour:)) {
       return L(
@@ -86,7 +86,7 @@ enum InspectorWording {
     let words: String
     switch row.phase {
     case .failed: words = L("Wallpaper could not load")
-    case .ready: words = L("Wallpaper content is ready")
+    case .ready: words = row.hasAudioWarning ? L("Video audio needs attention") : L("Wallpaper content is ready")
     default: words = L("Loading wallpaper content…")
     }
     return "\(row.displayTitle) · \(words)"
@@ -208,7 +208,7 @@ enum InspectorWording {
     if warnings > 0 { parts.append(warnings == 1 ? L("1 warning") : L("\(warnings) warnings")) }
     if unknown > 0 { parts.append(unknown == 1 ? L("1 unknown") : L("\(unknown) unknown")) }
     if !parts.isEmpty { return parts.joined(separator: " · ") }
-    if state.checks.isEmpty {
+    if state.desktopChecks.isEmpty {
       return state.cachedSummary.map { cachedCompatibilityTitle($0.status) }
     }
     return L("No problems found")

@@ -9,14 +9,34 @@ struct LibraryImportState: Equatable, Sendable {
     /// One reason for each source that could not be imported.
     var failures: [String]
     var cancelled: Bool
+    var outcomes: [WallpaperImportOutcome] = []
+    var awaitingRefresh = false
+
+    /// Reveal only IDs we actually installed. Skipped rows can point to their
+    /// own existing copies separately. Never guess a destination from the name.
+    var importedIDs: [String] {
+      guard !awaitingRefresh else { return [] }
+      var seen = Set<String>()
+      return outcomes.compactMap { row in
+        guard row.kind == .added || row.kind == .replaced,
+          let id = row.destinationID, seen.insert(id).inserted else { return nil }
+        return id
+      }
+    }
 
     /// A failure or a cancellation: the pill asks for a look.
-    var needsAttention: Bool { !failures.isEmpty || cancelled }
+    var needsAttention: Bool {
+      !failures.isEmpty || cancelled || awaitingRefresh || outcomes.contains { $0.kind == .changed }
+    }
 
     /// How many were imported and skipped, and that the import was cancelled when it was.
     @MainActor
     var summary: String {
-      cancelled
+      if awaitingRefresh && imported > 0 { return L("Copied · waiting for refresh") }
+      if !failures.isEmpty {
+        return L("\(imported) imported · \(skipped) skipped · \(failures.count) failed")
+      }
+      return cancelled
         ? L("\(imported) imported · \(skipped) skipped · Cancelled")
         : L("\(imported) imported · \(skipped) skipped")
     }
@@ -27,6 +47,7 @@ struct LibraryImportState: Equatable, Sendable {
   var status: String
   /// The last finished import's outcome, until the next one starts.
   var report: Report?
+  var hasUnseenReport = false
 
   static let idle = LibraryImportState(isBusy: false, status: "", report: nil)
 }

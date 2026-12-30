@@ -24,6 +24,7 @@ extension InstalledBrowserModel {
     holdTask = Task { [weak self] in
       guard let sleep = self?.sleep else { return }
       do { try await sleep(SweepSelection.holdDuration) } catch { return }
+      guard !Task.isCancelled else { return }
       self?.holdElapsed()
     }
   }
@@ -62,6 +63,8 @@ extension InstalledBrowserModel {
     sweep = nil
     refreshArming()
     if ended.isPainting {
+      lastClick = nil
+      endKeyboardRange()
       swallowsClick = true
       swallowReset?.cancel()
       // One turn of the run loop: as long as the click that ends the press takes to arrive.
@@ -77,41 +80,54 @@ extension InstalledBrowserModel {
     if armingID != arming { armingID = arming }
   }
 
-  /// Scrolls the grid while the pointer rests in the band at its top or bottom, faster the deeper
-  /// it is. Runs only while a sweep is painting and the pointer is in a band.
+  /// Scroll while a sweep rests in a leading or trailing edge band and there is room to move.
   private func updateAutoscroll() {
     guard autoscrollTask == nil, let sweep, sweep.isPainting,
-      SweepSelection.scrollStep(pointerY: sweep.point.y, viewportHeight: geometry.viewport.height)
-        != 0
+      scrollStep(at: sweep.point) != 0
     else { return }
     autoscrollTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let sleep = self?.sleep, self?.autoscrollStep() == true else { break }
         do { try await sleep(Self.autoscrollInterval) } catch { break }
       }
-      self?.autoscrollTask = nil
+      // A cancelled drag may already have been replaced by another one.
+      if !Task.isCancelled { self?.autoscrollTask = nil }
     }
+  }
+
+  private func scrollStep(at point: CGPoint) -> CGFloat {
+    let step = SweepSelection.scrollStep(pointerY: geometry.isHorizontal ? point.x : point.y,
+      viewportHeight: geometry.isHorizontal ? geometry.viewport.width : geometry.viewport.height)
+    if step < 0 { return geometry.offset > 0 ? step : 0 }
+    return geometry.offset < geometry.maxOffset ? step : 0
   }
 
   /// One frame of the autoscroll: false once there is nothing left to scroll for.
   private func autoscrollStep() -> Bool {
     guard let sweep, sweep.isPainting else { return false }
-    let step = SweepSelection.scrollStep(
-      pointerY: sweep.point.y, viewportHeight: geometry.viewport.height)
+    let step = scrollStep(at: sweep.point)
     guard step != 0 else { return false }
+    let previous = geometry.offset
     scroll(by: step)
-    return true
+    return previous != geometry.offset && scrollStep(at: sweep.point) != 0
   }
 
   /// Scrolls the grid by `step` points and lets the tile that arrives under the pointer join.
   private func scroll(by step: CGFloat) {
-    let target = min(max(0, geometry.offsetY + step), geometry.maxOffset)
-    guard target != geometry.offsetY else { return }
-    geometry.offsetY = target
+    let target = min(max(0, geometry.offset + step), geometry.maxOffset)
+    guard target != geometry.offset else { return }
+    geometry.offset = target
     scrollGrid?(target)
     guard let sweep else { return }
     let ids = visibleIDs
-    let point = SweepSelection.clamped(sweep.point, in: geometry.viewport)
+    // The filmstrip's outer margin exceeds the generic pointer inset. At the very
+    // end of a sweep the last wallpaper must still be under the sample point.
+    var point = SweepSelection.clamped(sweep.point, in: geometry.viewport)
+    let insets = LibraryGridGeometry.insets
+    point.x = max(insets.leading, min(point.x, geometry.viewport.width - insets.trailing - 1))
+    if !geometry.isHorizontal {
+      point.y = max(geometry.topInset, min(point.y, geometry.viewport.height - insets.bottom - 1))
+    }
     if let index = geometry.index(at: point, count: ids.count) {
       self.sweep?.paint(ids[index], selection: &selection)
     }

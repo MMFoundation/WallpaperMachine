@@ -39,10 +39,58 @@ struct InstalledTile: View {
       isFocused: collectionTile?.isFocused ?? false, isArming: isArming, isSelecting: model.isSelecting,
       hasSelection: !model.selection.isEmpty)
     let kind = row.kind.label
-    // The tile reads as selected only while the inspector shows it, as the web panel's tile did;
-    // ticked is its check's own state.
-    WallpaperTile(title: row.title, subtitle: kind, kind: kind, isSelected: isChosen) {
-      artwork(model)
+    let isStrip = model.viewMode == .preview
+    let rating = controller.wallpaperMetadata(for: row.id).rating
+    let detail = detailLine(kind: kind, rating: rating)
+    Group {
+      if model.viewMode == .displays {
+        compactRow(model, chrome: chrome, checked: isChecked, chosen: isChosen,
+                   favorite: isFavorite, arming: isArming, marks: marks, detail: detail)
+      } else {
+        artTile(model, chrome: chrome, checked: isChecked, chosen: isChosen, favorite: isFavorite,
+                arming: isArming, marks: marks, subtitle: isStrip ? nil : detail)
+      }
+    }
+    .scaleEffect(isArming ? 0.97 : 1)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isArming)
+    .onTapGesture { click(model) }
+    .contextMenu {
+      WallpaperActionItems(row: row, placement: .tile)
+        .environment(controller)
+        .environment(\.locale, locale)
+    }
+    .accessibilityValue(Text(verbatim: accessibilityValue(marks: marks, checked: isChecked, rating: rating)))
+    .accessibilityAddTraits(.isButton)
+    .accessibilityAction { model.tileActivated(row.id) }
+    .accessibilityAction(named: Text("Apply wallpaper")) { model.activate(row.id) }
+    .accessibilityIdentifier("installed-tile-\(row.id)")
+  }
+
+  private func detailLine(kind: String, rating: Int?) -> String {
+    var detail = kind
+    if let rating { detail += " · \(rating) ★" }
+    if let resolution = row.resolution { detail += " · " + PanelLocale.shared.catalogString(resolution) }
+    return detail
+  }
+
+  private func accessibilityValue(marks: LibraryTileMarks, checked: Bool, rating: Int?) -> String {
+    var words = marks.names
+    if checked { words.append(L("Checked")) }
+    if let rating { words.append(rating == 1 ? L("1 star") : L("\(rating) stars")) }
+    if row.cover == .none { words.append(L("No preview image")) }
+    if row.isActive { words.append(L("Active on target display")) }
+    else if otherDisplayIDs.contains(row.id) { words.append(L("Other display")) }
+    return words.joined(separator: ", ")
+  }
+
+  private func artTile(
+    _ model: InstalledBrowserModel, chrome: LibraryTileChrome, checked isChecked: Bool, chosen isChosen: Bool,
+    favorite isFavorite: Bool, arming isArming: Bool, marks: LibraryTileMarks, subtitle: String?
+  ) -> some View {
+    let isStrip = subtitle == nil
+    return WallpaperTile(title: row.title, subtitle: subtitle, kind: row.kind.label, isSelected: isChosen,
+                         artworkAspect: isStrip ? LibraryGridGeometry.stripAspect : LibraryGridGeometry.galleryAspect) {
+      artwork(model, size: isStrip ? 140 : 240)
     }
     .emphasis(chrome.emphasis)
     .topLeadingBadge {
@@ -79,32 +127,76 @@ struct InstalledTile: View {
         .allowsHitTesting(chrome.showsHeart)
       }
     }
-    .bottomTrailingBadge { markBadges(marks) }
-    .scaleEffect(isArming ? 0.97 : 1)
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isArming)
-    .onTapGesture { click(model) }
-    // A right click offers what the inspector's More menu does, for this tile, without choosing
-    // it first. The items are one view, built when the menu opens: a tile that scrolls by pays
-    // for none of them.
-    .contextMenu {
-      WallpaperActionItems(row: row, placement: .tile)
-        .environment(controller)
-        .environment(\.locale, locale)
+    .bottomTrailingBadge { if !isStrip { markBadges(marks) } }
+  }
+
+  private func compactRow(
+    _ model: InstalledBrowserModel, chrome: LibraryTileChrome, checked: Bool, chosen: Bool, favorite: Bool,
+    arming: Bool, marks: LibraryTileMarks, detail: String
+  ) -> some View {
+    let palette = theme.surface
+    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+    let focused = collectionTile?.isFocused == true
+    let hovered = collectionTile?.isHovering == true
+    return HStack(spacing: 9) {
+      ZStack {
+        artwork(model, size: 64)
+          .frame(width: 62, height: 36)
+          .background(palette.mediaWell.color)
+          .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+      }
+      .overlay(alignment: .leading) {
+        if chrome.showsCheck || keepsHiddenControls {
+          TileCheck(isOn: checked, isArming: arming, title: row.title) { model.toggleChecked(row.id) }
+            .opacity(chrome.showsCheck ? 1 : 0)
+            .allowsHitTesting(chrome.showsCheck)
+        }
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: row.title)
+          .font(.panel(.sectionHeader))
+          .foregroundStyle(chosen ? theme.accent.accent.color : palette.text.color)
+          .help(Text(verbatim: row.title))
+        Text(verbatim: detail)
+          .font(.panel(.caption))
+          .foregroundStyle(palette.muted.color)
+      }
+      .lineLimit(1)
+      .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+      markBadges(marks)
+      activityPill
+      Color.clear
+        .frame(width: LibraryGridGeometry.controlSize, height: LibraryGridGeometry.controlSize)
+        .overlay {
+          if chrome.showsHeart || keepsHiddenControls {
+            TileHeart(isOn: favorite, title: row.title, isBusy: isFavoriteBusy) { model.toggleFavorite(row.id) }
+              .opacity(chrome.showsHeart ? 1 : 0)
+              .allowsHitTesting(chrome.showsHeart)
+          }
+        }
     }
-    .accessibilityValue(Text(verbatim: marks.names.joined(separator: ", ")))
-    .accessibilityAddTraits(.isButton)
-    .accessibilityAction { model.tileActivated(row.id) }
-    .accessibilityAction(named: Text("Apply wallpaper")) { model.activate(row.id) }
-    .accessibilityIdentifier("installed-tile-\(row.id)")
+    .padding(.horizontal, LibraryGridGeometry.controlInset)
+    .frame(maxHeight: .infinity)
+    .background(chosen || checked ? palette.selected.color : hovered ? palette.hover.color : .clear, in: shape)
+    .overlay {
+      if checked || focused {
+        shape.strokeBorder(checked ? theme.accent.primaryLine.color : theme.accent.focus.color,
+                           lineWidth: checked ? 2 : 1)
+      }
+    }
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(Text(verbatim: "\(row.title), \(row.kind.label)"))
+    .accessibilityAddTraits(chosen ? .isSelected : [])
   }
 
   // MARK: Artwork
 
   /// The cover once its stamp is known, and the quiet placeholder until then and for a wallpaper
   /// with no preview; a tile that plays its animation draws it over the cover.
-  private func artwork(_ model: InstalledBrowserModel) -> some View {
+  private func artwork(_ model: InstalledBrowserModel, size: CGFloat) -> some View {
     ZStack {
-      PanelImage(source: row.coverSource, pointSize: 190)
+      PanelImage(source: row.coverSource, pointSize: size, contentMode: .fit)
       if LibraryTileChrome.showsPlaceholder(
         hasCover: row.coverSource != nil, hasApplyState: hasApplyState)
       {
@@ -113,7 +205,7 @@ struct InstalledTile: View {
           .foregroundStyle(theme.surface.faint.color)
       }
       if let animation = model.playingAnimation(for: row.id) {
-        AnimatedPreview(data: animation, isPlaying: true)
+        AnimatedPreview(data: animation, isPlaying: true, contentMode: .fit)
       }
       applyState
     }
@@ -160,23 +252,21 @@ struct InstalledTile: View {
 
   // MARK: Pills and marks
 
-  /// Active on the target display, with the equalizer while it plays; Other display when another
-  /// display shows it. A tile too narrow for the word keeps the equalizer or the display glyph
-  /// alone.
+  /// Assignment is independent of playback. Displays and Now Playing show the actual state.
   @ViewBuilder
   private var activityPill: some View {
     if row.isActive {
       ViewThatFits(in: .horizontal) {
         CapsuleBadge(style: .accent) {
-          Equalizer(isPlaying: !controller.isPlaybackPaused, barWidth: 1.8, height: 9)
-          Text("Active")
+          Image(systemName: "display").font(.panel(.mark))
+          Text("Assigned")
         }
         CapsuleBadge(style: .accent) {
-          Equalizer(isPlaying: !controller.isPlaybackPaused, barWidth: 1.8, height: 9)
+          Image(systemName: "display").font(.panel(.mark))
         }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text("Active"))
+      .accessibilityLabel(Text("Active on target display"))
       .accessibilityIdentifier("installed-tile-active")
     } else if otherDisplayIDs.contains(row.id) {
       ViewThatFits(in: .horizontal) {

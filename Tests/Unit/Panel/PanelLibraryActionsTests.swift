@@ -473,6 +473,116 @@ final class PanelLibraryActionsTests: PanelTestCase {
     }
   }
 
+  func testApplyingAnUnchangedPreviewKeepsTheOtherInspectorAndItsDraft() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      try await panel.controller.select("c")
+      let key = WallpaperEditorState.FieldKey(wallpaperID: "c", fieldID: "primary")
+      panel.store.editorState.setScalingText("1.25", key: key, locale: Locale(identifier: "en_US"))
+      try await panel.store.applyPreviewSelection(.init(wallpaperID: "a", displayID: "primary"))
+      XCTAssertEqual(panel.controller.selectedWallpaperID, "c")
+      XCTAssertEqual(panel.store.editorState.scalingDrafts[key]?.value, 1.25)
+      XCTAssertTrue(bridge.events.isEmpty)
+    }
+  }
+
+  func testPreviewApplyReportsEachCommittedDisplayChoiceExactlyOnce() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let store = panel.store
+      let secondary = BridgeStore.activationSlot(displayId: "secondary")
+      let revision = store.commands.userRevision(for: secondary)
+      var choices: [String] = []
+      store.onUserWallpaperChoice = { id, display in choices.append("\(display)=\(id)") }
+      try await panel.controller.setDisplayEnabled(true, on: "secondary", for: "c")
+      try await store.applyPreviewSelection(.init(wallpaperID: "c", displayID: "primary"))
+      XCTAssertEqual(bridge.assignments, ["primary": "c", "secondary": "c"])
+      XCTAssertEqual(choices.sorted(), ["primary=c", "secondary=c"])
+      XCTAssertEqual(store.commands.userRevision(for: secondary), revision + 1)
+    }
+  }
+
+  func testPreviewApplyOwnsItsSlotAndAStaleVolumeEditCannotReplaceIt() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let store = panel.store
+      let slot = BridgeStore.activationSlot(displayId: "primary")
+      let gate = AsyncGate()
+      defer { gate.open() }
+      let busy = Task { await store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      let choice = Task { try await store.applyPreviewSelection(.init(wallpaperID: "c", displayID: "primary")) }
+      try await panel.waitUntil { store.commands.hasWaiting(slot: slot) }
+      let revision = store.commands.userRevision(for: slot)
+      let volume = Task { try await store.setAutomationVolume(0.4, displayID: "primary") }
+      try await panel.waitUntil { store.commands.waiting.count == 2 }
+      XCTAssertEqual(store.commands.userRevision(for: slot), revision)
+      let automatic = await store.commands.runReporting(slot: slot, origin: .playlist) {
+        XCTFail("A rotation cannot supersede an explicit Apply")
+      }
+      XCTAssertEqual(automatic, .yieldedToUser)
+      gate.open()
+      _ = await busy.value
+      try await choice.value
+      do { try await volume.value; XCTFail("A stale volume edit was accepted") }
+      catch { XCTAssertTrue(error is WallpaperActionError) }
+      XCTAssertEqual(bridge.assignments["primary"], "c")
+      XCTAssertTrue(bridge.volumeEdits.isEmpty)
+      try await store.setAutomationVolume(0.25, displayID: "primary")
+      XCTAssertEqual(bridge.volumeEdits.map(\.0), ["c"])
+      XCTAssertEqual(store.commands.userRevision(for: slot), revision)
+    }
+  }
+
+  func testNewerManualSelectionCancelsPreviewWithoutReportingItAsApplied() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let store = panel.store
+      let slot = BridgeStore.activationSlot(displayId: "primary")
+      let gate = AsyncGate()
+      defer { gate.open() }
+      let busy = Task { await store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      let preview = Task { try await store.applyPreviewSelection(.init(wallpaperID: "b", displayID: "primary")) }
+      try await panel.waitUntil { store.commands.hasWaiting(slot: slot) }
+      let newer = Task { try await panel.controller.activate("c") }
+      try await panel.waitUntil { store.commands.waiting.first?.subject == "c" }
+      gate.open()
+      _ = await busy.value
+      do { try await preview.value; XCTFail("Superseded preview reported success") }
+      catch is CancellationError {}
+      try await newer.value
+      XCTAssertEqual(bridge.applications.map(\.1), ["c"])
+    }
+  }
+
+  func testNeitherNextNorPreviousRetriesAHiddenCrashHold() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      let controller = panel.controller
+      try await controller.activate("b")
+      bridge.held = ["a"]
+      bridge.unsupported = ["c"]
+      try await panel.store.refreshAllAsync()
+      XCTAssertTrue(panel.store.heldWallpaperIDs.isEmpty, "A is no longer assigned, so its warning is hidden")
+      XCTAssertEqual(panel.store.allHeldWallpaperIDs, ["a"])
+      XCTAssertFalse(controller.nowPlaying.canGoPrevious)
+      XCTAssertFalse(controller.nowPlaying.canGoNext)
+      let previous = await banner(panel) { try await controller.previousWallpaper() }
+      let next = await banner(panel) { try await controller.nextWallpaper() }
+      XCTAssertNotNil(previous)
+      XCTAssertNotNil(next)
+      XCTAssertEqual(bridge.assignments["primary"], "b")
+      XCTAssertEqual(bridge.held, ["a"])
+
+      bridge.unsupported = []
+      try await panel.store.refreshAllAsync()
+      try await controller.nextWallpaper()
+      XCTAssertEqual(bridge.assignments["primary"], "c")
+      try await controller.previousWallpaper()
+      XCTAssertEqual(bridge.assignments["primary"], "b")
+      XCTAssertFalse(controller.nowPlaying.canGoPrevious)
+      XCTAssertEqual(bridge.held, ["a"])
+      try await controller.activate("a")
+      XCTAssertTrue(bridge.held.isEmpty, "Explicitly naming A can still retry it")
+    }
+  }
+
   func testNextMovesARotatingPlaylistAlongAndOtherwiseTakesTheLibrarysNextWallpaper() async throws {
     try await withApplyingPanel { panel, bridge, _ in
       let controller = panel.controller
@@ -554,6 +664,32 @@ final class PanelLibraryActionsTests: PanelTestCase {
     try await controller.togglePlayback()
     XCTAssertFalse(controller.isPlaybackPaused)
     XCTAssertEqual(bridge.calls, ["pause", "play"])
+  }
+
+  func testExplicitPlayAndPauseReachBridgeEvenWhenTheDisplayedStateAlreadyMatches() async throws {
+    let bridge = PlaybackProbeBridge(noPointer: .init())
+    let panel = try PanelFixture(store: BridgeStore(bridge: bridge), bridge: bridge, displayTitles: .renderer)
+    defer { Task { await panel.shutdown() } }
+    let store = panel.store
+    defer { bridge.bundleProvider = nil }
+    bridge.bundleProvider = {
+      return BridgeSnapshotBundle(
+        app: store.appSnapshot, library: store.librarySnapshot, wallpaperOptions: nil,
+        monitorInformation: store.monitorInformationSnapshot, settings: store.settingsSnapshot)
+    }
+    let automation = AppAutomation()
+    automation.handler = { command in
+      try await store.commands.run {
+        try await AppAutomation.performPlayback(command, store: store)
+      }
+    }
+    // A battery pause can already be in effect. The manual Pause must still supersede it.
+    store.appSnapshot.playbackState = .paused
+    try await automation.perform(.pause)
+    try await automation.perform(.togglePlayback)
+    try await automation.perform(.play)  // Cancels a saved pause before first frame.
+    try await automation.perform(.togglePlayback)
+    XCTAssertEqual(bridge.calls, ["pause", "play", "play", "pause"])
   }
 
   func testRefreshReadsEverySnapshotAgainThenRescansAndAFailedRescanReachesTheBanner() async throws {

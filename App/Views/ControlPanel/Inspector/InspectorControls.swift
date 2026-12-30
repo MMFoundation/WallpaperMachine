@@ -38,16 +38,27 @@ struct InspectorToggleRow: View {
   let title: LocalizedStringKey
   let isOn: Bool
   var isDisabled = false
-  let onChange: (Bool) -> Void
+  let onChange: (Bool) -> Task<Void, Never>?
+  @State private var pending = RequestedValue<Bool>()
 
   var body: some View {
     InspectorRow(title) {
-      Toggle(title, isOn: Binding(get: { isOn }, set: { onChange($0) }))
+      Toggle(title, isOn: Binding(get: { isDisabled ? isOn : pending.shown(saved: isOn) }, set: change))
         .labelsHidden()
         .toggleStyle(.switch)
         .controlSize(.small)
+        .accessibilityLabel(title)
     }
     .disabled(isDisabled)
+  }
+
+  private func change(_ value: Bool) {
+    guard let task = onChange(value) else { return }
+    pending.ask(value)
+    Task { @MainActor in
+      await task.value
+      pending.answered(value)
+    }
   }
 }
 

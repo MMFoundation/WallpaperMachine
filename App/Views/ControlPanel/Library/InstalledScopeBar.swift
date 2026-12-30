@@ -177,7 +177,7 @@ private struct ScopePlayButtons: View {
       isEnabled =
         controller.targetDisplay?.isSelectable == true && !controller.isBusy(ScopePlayButtons.key)
         && controller.canPlay(scope.playlistSource)
-      order = controller.playlistState(for: controller.targetDisplayID).playlist.order
+      order = controller.playlistState(for: controller.targetDisplayID, includingCandidateCount: false).playlist.order
     }
   }
 
@@ -190,6 +190,14 @@ private struct ScopePlayButtons: View {
   @Environment(PanelController.self) private var controller
   @Environment(\.panelTheme) private var theme
 
+  private var playTitle: String {
+    switch scope {
+    case .all: L("Play all wallpapers")
+    case .favorites: L("Play all favorites")
+    case .collection: L("Play collection “\(controller.library.shownCollection?.name ?? "")”")
+    }
+  }
+
   var body: some View {
     let key = Self.key
     let isEnabled = reading.isEnabled
@@ -200,17 +208,15 @@ private struct ScopePlayButtons: View {
         play(order: order, key: key)
       } label: {
         if showsWords {
-          Label("Play", systemImage: "play.fill")
+          Label { Text(verbatim: playTitle).lineLimit(1) } icon: { Image(systemName: "play.fill") }
+            .frame(maxWidth: 205)
         } else {
           Label("Play", systemImage: "play.fill").labelStyle(.iconOnly)
         }
       }
       .buttonStyle(PlaySegmentStyle(leading: 10, trailing: 8))
-      .help(
-        order == .shuffle
-          ? L("Plays these wallpapers in a random order on this display")
-          : L("Plays these wallpapers in order on this display")
-      )
+      .help([playTitle, orderName].joined(separator: " · "))
+      .accessibilityLabel(Text(verbatim: playTitle))
       .accessibilityValue(Text(verbatim: orderName))
       .accessibilityIdentifier("scope-play")
       Rectangle()
@@ -247,7 +253,7 @@ private struct ScopePlayButtons: View {
       .buttonStyle(PlaySegmentStyle(leading: 8, trailing: 10))
       // Without words the menu is only the order's symbol (`repeat` alone reads as "loop"), so the
       // tooltip names the order, as a chip without its name puts it first in its tooltip.
-      .help(showsWords ? L("Order") : [L("Order"), orderName].joined(separator: " · "))
+      .help([playTitle, orderName].joined(separator: " · "))
       .accessibilityLabel(Text("Order"))
       .accessibilityValue(Text(verbatim: orderName))
       .accessibilityIdentifier("scope-play-order")

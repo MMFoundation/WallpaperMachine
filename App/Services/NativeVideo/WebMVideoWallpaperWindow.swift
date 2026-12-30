@@ -65,7 +65,9 @@ final class WebMVideoWallpaperWindow: NSWindow {
             makePlayer(file)
         } else {
             opening = Task { @MainActor [weak self] in
-                let result = await Task.detached(priority: .userInitiated) { WebMOpening.open(url: url) }.value
+                guard let result = try? await NativeVideoDeadline.readBlocking({
+                    WebMOpenedFiles.shared.open(url)
+                }) else { return }
                 guard let self, !self.closed, !Task.isCancelled else { return }
                 self.opening = nil
                 switch result {
@@ -220,6 +222,7 @@ extension WebMVideoWallpaperWindow: NativeVideoSurface {
     }
 
     var isPlaying: Bool { player?.isPlaying ?? false }
+    var hasConfirmedAudio: Bool { player?.hasConfirmedAudio == true }
     var isReadyForDisplay: Bool { player?.isReadyForDisplay ?? false }
 
     func frameCount() async -> WallpaperFrameCount? {
@@ -267,7 +270,7 @@ extension WebMVideoWallpaperWindow: NativeVideoSurface {
         get { audioDroppedHandler }
         set {
             audioDroppedHandler = newValue
-            guard let newValue, let pending = pendingAudioDrop else { return }
+            guard let newValue, let pending = pendingAudioDrop ?? player?.audioUnavailableReason else { return }
             pendingAudioDrop = nil
             newValue(pending)
         }

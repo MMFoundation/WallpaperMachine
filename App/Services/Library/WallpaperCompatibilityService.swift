@@ -76,6 +76,7 @@ actor WallpaperCompatibilityService {
   {
     var checks: [WallpaperCompatibilityCheck] = []
     var cacheable = true
+    var checkedScene: SceneDrawVerdict?
     func append(_ id: String, _ status: WallpaperCompatibilityCheck.Status,
                 _ title: String, _ detail: String) {
       checks.append(.init(id: id, status: status, title: title, detail: detail))
@@ -120,7 +121,8 @@ actor WallpaperCompatibilityService {
       guard Self.readableRegular(manifest), let size = try manifest.resourceValues(forKeys: [.fileSizeKey]).fileSize,
             size <= Self.manifestLimit,
             let project = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any],
-            let entry = project["file"] as? String, !entry.isEmpty,
+            let entry = (context.kind == .scene ? SceneEntryPaths.manifestEntry(in: project) : project["file"] as? String),
+            !entry.isEmpty,
             !entry.hasPrefix("/"), !entry.contains("\0") else {
         append("project", .unavailable, String(localized: "Installed project"),
                String(localized: "project.json is missing, unreadable, too large or has no valid entry file. Reinstall this wallpaper."))
@@ -137,8 +139,11 @@ actor WallpaperCompatibilityService {
                String(localized: "The declared entry resolves outside this wallpaper folder."))
         return checks
       }
+      let entryDetail = project["file"] == nil
+        ? String(localized: "This scene uses the default entry file.")
+        : String(localized: "The installed manifest has a declared entry file.")
       append("project", context.supported ? .ok : .unavailable, String(localized: "Installed project"),
-             context.supported ? String(localized: "The installed manifest has a declared entry file.")
+             context.supported ? entryDetail
              : String(localized: "The library reports this project type as unsupported."))
       let scenePaths = SceneEntryPaths.resolved(for: entry, in: root)
       let sceneDescription = context.kind == .scene
@@ -184,9 +189,10 @@ actor WallpaperCompatibilityService {
         if let sceneProbe, sharedReady, entryReadable || packedScene, context.supported {
           let probed = await readScene(context.wallpaperID, with: sceneProbe)
           if let checked = probed.verdict {
-            await verdicts?.record(
-              context.wallpaperID, outcome: checked.outcome, stage: checked.stage, reason: checked.reason)
-            verdict = await verdicts?.verdict(for: context.wallpaperID) ?? checked
+            // Only save this result once the final fingerprint confirms that
+            // the renderer checked the installation still on disk.
+            checkedScene = checked
+            if checked.outcome != .passedCheck || verdict?.outcome != .drawn { verdict = checked }
           }
           read = probed.checks
         }
@@ -208,6 +214,10 @@ actor WallpaperCompatibilityService {
         return checks.filter { $0.id == "target" || $0.id == "lockScreen" } + [
           .init(id: "contentChanged", status: .unknown, title: String(localized: "Content changed"),
                 detail: String(localized: "Wallpaper files changed during this check. Retry against the new content."))]
+      }
+      if let checkedScene {
+        await verdicts?.record(context.wallpaperID, outcome: checkedScene.outcome,
+                               stage: checkedScene.stage, reason: checkedScene.reason)
       }
       guard cacheable else { return checks }
       cache[key] = checks
@@ -352,17 +362,30 @@ final class WallpaperCompatibilityStore {
     checks = []
   }
 
-  func check(_ value: WallpaperCompatibilityContext, retry: Bool = false) async {
+  @discardableResult
+  func check(_ value: WallpaperCompatibilityContext, retry: Bool = false) async -> [WallpaperCompatibilityCheck]? {
+    await check(value, retry: retry, cache: nil)?.checks
+  }
+
+  /// Keep the stamp and result under one selection ticket, including while waiting for
+  /// the cache actor to read the project. An unavailable stamp only prevents persistence.
+  func check(_ value: WallpaperCompatibilityContext, retry: Bool, cache: WallpaperCompatibilityCache?) async
+    -> (checks: [WallpaperCompatibilityCheck], stamp: WallpaperCompatibilityCache.InvalidationStamp?)?
+  {
     select(value)
     generation &+= 1
     let ticket = generation
     checking = true
     checks = []
     onChange?()
+    let stamp = await cache?.computeStamp(
+      for: value.wallpaperID, kind: value.kind, libraryRevision: value.libraryRevision)
+    guard generation == ticket, context == value else { return nil }
     let result = await service.check(value, retry: retry)
-    guard generation == ticket, context == value else { return }
+    guard generation == ticket, context == value else { return nil }
     checks = result
     checking = false
     onChange?()
+    return (result, stamp)
   }
 }

@@ -408,6 +408,12 @@ final class PanelStorageActionsTests: PanelTestCase {
       XCTAssertTrue(controller.backupPresentation.hasPendingRestore)
       XCTAssertEqual(controller.backupPresentation.restoreStage, .pendingRestore)
       XCTAssertFalse(controller.backupPresentation.canStartOperation, "A pending restore waits for its launch or its cancel")
+      XCTAssertFalse(controller.backupPresentation.canReviewRestore)
+      do {
+        try await controller.previewBackup()
+        XCTFail("An already staged restore cannot be replaced without cancellation")
+      } catch { XCTAssertTrue(error is WallpaperBackupFailure) }
+      XCTAssertEqual(controller.backupPresentation.restoreStage, .pendingRestore)
 
       try await controller.cancelPendingRestore()
       XCTAssertFalse(controller.backupPresentation.hasPendingRestore)

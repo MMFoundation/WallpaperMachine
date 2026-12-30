@@ -85,14 +85,14 @@ use crate::{
     actor::{
         BridgeActorHandle,
         messages::{
-            ApplyWallpaperOptions, Bootstrap, CancelWallpaperOptions, ClearShaderCache,
+            ApplyWallpaperOptions, AssignSavedWallpaper, Bootstrap, CancelWallpaperOptions, ClearShaderCache,
             EditEngineOption, EditProperty, EjectWallpaperFromDisplay, GetAllSnapshots, GetAppSnapshot,
             GetLibrarySnapshot, GetLockScreenScenes, GetNativeWallpaperScenes, GetWallpaperPreview, GetMonitorInformationSnapshot,
             GetSceneProbeRequest, GetSettingsSnapshot, GetWallpaperOptionsSnapshot, GetWebWallpapers,
             GetNativeVideoWallpapers, PollMousePosition, RendererCounters,
             RefreshDisplays, RefreshLibrary, ReleaseHeldWallpaper, RestoreAllEngineOptionDefaults,
             RestoreAllPropertyDefaults, RestoreEngineOptionDefault, RestorePropertyDefault,
-            SelectWallpaper,
+            SaveDisplayScalingFactor, SelectWallpaper,
             SetAudioResponseEnabled, SetAudioResponseTargetApp, SetAudioResponseTuning,
             SetDisplayConfigEnabled, SetDisplayEnabled, SetDisplayMode,
             SetDisplayVolume, SetDisplayMuted,
@@ -1524,6 +1524,29 @@ impl WallpaperBridge {
             .await
     }
 
+    /// Saves just the scale slider in Displays or the menu bar. A pending
+    /// inspector edit to the same field returns `None` and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid factors, a changed target, or a failed save or delivery.
+    pub async fn save_display_scaling_factor(
+        &self,
+        wallpaper_id: String,
+        display_id: String,
+        physical_display_id: Option<u32>,
+        factor: f64,
+    ) -> Result<Option<BridgeWallpaperMutationBundle>, BridgeError> {
+        self.actor
+            .ask(SaveDisplayScalingFactor {
+                wallpaper_id,
+                display_id,
+                physical_display_id,
+                factor,
+            })
+            .await
+    }
+
     /// Moves a wallpaper on one display: `pan_x` and `pan_y` are fractions from
     /// 0 (left, top) to 1 (right, bottom) of the room the display leaves around
     /// the wallpaper, and an axis passed as `None` keeps its saved value. The
@@ -2843,6 +2866,30 @@ impl WallpaperBridge {
     ) -> Result<BridgeWallpaperMutationBundle, BridgeError> {
         self.actor
             .ask(RestoreAllEngineOptionDefaults { wallpaper_id })
+            .await
+    }
+
+    /// Assigns a wallpaper using its committed options, or restores a previously
+    /// empty display. The response includes the current editor's own options.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing or changed display/assignment, an unsupported project,
+    /// or an operation that could not be rendered or saved.
+    pub async fn assign_saved_wallpaper(
+        &self,
+        display_id: String,
+        physical_display_id: Option<u32>,
+        expected_wallpaper_id: Option<String>,
+        wallpaper_id: Option<String>,
+    ) -> Result<BridgeSnapshotBundle, BridgeError> {
+        self.actor
+            .ask(AssignSavedWallpaper {
+                display_id,
+                physical_display_id,
+                expected_wallpaper_id,
+                wallpaper_id,
+            })
             .await
     }
 

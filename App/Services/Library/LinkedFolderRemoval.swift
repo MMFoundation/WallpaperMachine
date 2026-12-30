@@ -112,10 +112,14 @@ actor LinkedFolderRemovalPreflight {
         var result = Cleanup(version: LinkedFolderDirectoryVersion.read(library))
         guard let version = result.version else { return result }
         for id in ids {
-            guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), id != ".", id != ".." else {
+            guard !id.isEmpty, !id.contains("/"), !id.contains("\\"), !id.utf8.contains(0), id != ".", id != ".." else {
                 result.occupied.insert(id)
                 continue
             }
+            // A project waiting for iCloud to download again still owns its
+            // scene data and preferences. An unreadable path waits for retry.
+            guard let noPlaceholder = LinkedFolderRemoval.isAbsent(library.appendingPathComponent(".\(id).icloud")) else { continue }
+            guard noPlaceholder else { result.occupied.insert(id); continue }
             switch LinkedFolderRemoval.isAbsent(library.appendingPathComponent(id)) {
             case true:
                 result.absent.insert(id)

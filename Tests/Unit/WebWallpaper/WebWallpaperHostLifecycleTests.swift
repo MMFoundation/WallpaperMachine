@@ -68,7 +68,8 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
     let defaults: UserDefaults
     let center = NotificationCenter()
     init(attachedSurfaces: Bool = false, pageTiming: WebWallpaperPage.Timing = .init(),
-         switchHold: WallpaperSwitchHold? = nil) throws {
+         switchHold: WallpaperSwitchHold? = nil, displays: [UInt32] = [7],
+         mediaRelay: WebWallpaperMediaRelay? = nil) throws {
       root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
       try "<!doctype html><script>window.contentVersion = 1</script>".write(
@@ -79,13 +80,13 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
       self.defaults = defaults
       let model = model
       host = WebWallpaperHost(fetch: { model.served },
-        screens: { [(UInt32(7), NSRect(x: 0, y: 0, width: 320, height: 200))] },
+        screens: { displays.map { ($0, NSRect(x: 0, y: 0, width: 320, height: 200)) } },
         refreshRate: { _ in model.refreshRate },
         frameCenter: center,
         audioPump: pump, setAudioSubscribed: { _, _, subscribed in
           model.subscriptions.append(subscribed)
           if model.refuseAudio && subscribed { throw CancellationError() }
-        }, imagePlacement: StillImagePlacementStore(defaults: defaults, library: root),
+        }, mediaRelay: mediaRelay, imagePlacement: StillImagePlacementStore(defaults: defaults, library: root),
         pointerMonitor: PointerMonitor(), pageTiming: pageTiming,
         inspectionEnabled: { WebWallpaperInspection.isEnabled(defaults: defaults) },
         audioClock: { model.clock },
@@ -130,6 +131,139 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
     _ = try await page.webView.callAsyncJavaScript(
       "window.wallpaperRegisterAudioListener(bins => { window.lastAudio = bins[0]; });",
       arguments: [:], in: nil, contentWorld: .page)
+  }
+
+  private final class MusicWidget: DesktopWidgetSurface {
+    var isOnScreen = true
+    var title = ""
+    func show(_ drawing: DesktopWidgetRendering.Drawing, look: DesktopWidgetRendering.Look,
+              padding: CGFloat, frame: NSRect) {
+      if case .nowPlaying(let card) = drawing { title = card.title.string }
+    }
+    func raise() {}
+    func remove() {}
+  }
+
+  func testDisabledWallpaperStaysPrivateWithAnotherPageAndWidgetUsingTheSameRelay() async throws {
+    let provider = FakeSystemMediaProvider()
+    provider.properties = .init(title: "First")
+    provider.playback = .playing
+    provider.timeline = .init(position: 1, duration: 5)
+    var cover = SystemMediaThumbnail.empty
+    cover.pngBase64DataURL = "data:image/png;base64,iVBORw0KGgo="
+    provider.thumbnail = cover
+    let session = DesktopMediaSession(provider: provider)
+    let fixture = try Fixture(displays: [7, 9], mediaRelay: session.relay)
+    defer { fixture.close() }
+    let widget = MusicWidget()
+    let widgets = DesktopWidgetController(
+      defaults: fixture.defaults, center: fixture.center, workspaceCenter: NotificationCenter(),
+      screens: { [.init(displayID: 7, uuid: "fake", name: "Main",
+                         frame: NSRect(x: 0, y: 0, width: 1024, height: 800), isMain: true)] },
+      makeSurface: { widget }, mediaSession: session, spaceTopology: { nil }, makeSpaceMover: { nil })
+    widgets.start()
+    defer { widgets.stop() }
+    _ = try DesktopWidgetStore(defaults: fixture.defaults, center: fixture.center).add(.nowPlaying)
+    XCTAssertTrue(widgets.isConsumingMediaSession)
+    let script = """
+      <!doctype html><script>
+        window.received = [];
+        wallpaperRegisterMediaStatusListener(e => received.push(e.enabled ? "on" : "off"));
+        wallpaperRegisterMediaPropertiesListener(e => received.push(e.title));
+        wallpaperRegisterMediaThumbnailListener(e => received.push("cover"));
+        wallpaperRegisterMediaTimelineListener(e => received.push("time"));
+        wallpaperRegisterMediaPlaybackListener(e => received.push("playback"));
+      </script>
+      """
+    for name in ["index.html", "other.html"] {
+      try script.write(to: fixture.root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    var first = fixture.descriptor
+    var other = fixture.replacement()
+    other.displayId = 9
+    other.displayKey = "9"
+    other.mediaIntegrationEnabled = true
+    await fixture.host.apply([first, other])
+    let pages = fixture.model.surfaces.map(\.page)
+    let disabled = try XCTUnwrap(pages.first { $0.entryURL.lastPathComponent == "index.html" })
+    let enabled = try XCTUnwrap(pages.first { $0 !== disabled })
+    func events(_ page: WebWallpaperPage, through value: String) async throws -> [String] {
+      let end = Date().addingTimeInterval(5)
+      while Date() < end {
+        if page.isLoaded, let list = try? await page.webView.evaluateJavaScript("window.received") as? [String],
+          list.contains(value) { return list }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      throw CocoaError(.fileReadUnknown)
+    }
+    _ = try await events(enabled, through: "First")
+    let initial = try await events(disabled, through: "off")
+    XCTAssertEqual(initial, ["off"])
+    XCTAssertEqual(provider.consumers, 2)
+
+    first.mediaIntegrationEnabled = true
+    await fixture.host.apply([first, other])
+    _ = try await events(disabled, through: "cover")
+    XCTAssertEqual(provider.consumers, 3)
+    // Disabling while the previous descriptor is still on the way must take
+    // effect before a different display's slow property import completes.
+    provider.onPropertiesChanged?(.init(title: "Queued"))
+    fixture.host.mediaIntegrationChanged(wallpaperID: first.wallpaperId, enabled: false)
+    XCTAssertEqual(provider.consumers, 2)
+    await fixture.host.applyFetched([first, other])
+    XCTAssertEqual(provider.consumers, 2, "a stale enabled descriptor cannot undo the revocation")
+    first.mediaIntegrationEnabled = false
+    await fixture.host.apply([first, other])
+    XCTAssertEqual(provider.consumers, 2)
+    disabled.setPresentationSuspended(true)
+    provider.properties = .init(title: "Second")
+    provider.onPropertiesChanged?(provider.properties)
+    provider.onTimelineChanged?(.init(position: 2, duration: 5))
+    disabled.setPresentationSuspended(false)
+    _ = try await events(enabled, through: "Second")
+    XCTAssertEqual(widget.title, "Second")
+    let after = try await events(disabled, through: "cover")
+    XCTAssertEqual(after.last, "off")
+    XCTAssertFalse(after.contains("Queued"))
+    XCTAssertFalse(after.contains("Second"))
+    disabled.load()
+    let reloaded = try await events(disabled, through: "off")
+    XCTAssertEqual(reloaded, ["off"])
+    fixture.host.mediaIntegrationChanged(wallpaperID: first.wallpaperId, enabled: true)
+    first.mediaIntegrationEnabled = true
+    await fixture.host.apply([first, other])
+    _ = try await events(disabled, through: "Second")
+    XCTAssertEqual(provider.consumers, 3)
+    fixture.host.shutdown()
+    XCTAssertEqual(provider.consumers, 1, "closing the web host leaves the widget's own subscription intact")
+  }
+
+  func testEnergyAttributionFollowsTheLivePageAndSkipsPausedOrMismatchedAssignments() async throws {
+    let fixture = try Fixture()
+    defer { fixture.close() }
+    var descriptor = fixture.descriptor
+    descriptor.renderScale = 0.5
+    descriptor.fps = 24
+    let settings = BridgeSnapshotFixtures.settings(renderScale: 1, effectiveFrameRateCap: 60)
+    func profile(_ id: String = "wallpaper") -> WallpaperEnergyContext? {
+      let row = BridgeMonitorInfoRow(displayId: "primary", title: "", wallpaperId: id, wallpaperTitle: "",
+        mirrorTargetDisplayId: nil, mirrorTargetTitle: nil, scalingMode: "Fill", targetFps: "60", audioResponse: false)
+      return WallpaperEnergyContext.active(assignments: [row], suspendedDisplays: [], nativeVideoDisplays: [],
+        settings: settings, web: fixture.host, resolveDisplay: { _ in 7 })
+    }
+    XCTAssertNil(profile())
+    await fixture.host.apply([descriptor])
+    try await wait { fixture.model.states.last?.phase == .ready }
+    XCTAssertEqual(profile()?.conditions.renderScale, 0.5)
+    XCTAssertEqual(profile()?.conditions.frameRateCap, 24)
+    XCTAssertNil(profile()?.conditions.scene)
+    XCTAssertNil(profile("other"))
+    fixture.host.setPresentationSuspended(true)
+    XCTAssertNil(profile())
+    fixture.host.setPresentationSuspended(false)
+    descriptor.renderScale = 0.75
+    await fixture.host.apply([descriptor])
+    XCTAssertEqual(profile()?.conditions.renderScale, 0.75)
   }
 
   func testStartupFailureRetryAndLateCallbacksKeepSurfaceIdentity() async throws {
@@ -472,6 +606,32 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
     XCTAssertTrue(fixture.host.audioSubscribedDisplayIDs.isEmpty)
   }
 
+  func testAudioRevocationDiscardsQueuedFramesAndWaitsForAFreshDescriptorToSubscribe() async throws {
+    let fixture = try Fixture()
+    defer { fixture.close() }
+    let descriptor = fixture.descriptor
+    await fixture.host.apply([descriptor])
+    let page = try XCTUnwrap(fixture.model.surfaces.last?.page)
+    try await wait { page.isLoaded }
+    try await registerAudio(page)
+    try await wait { fixture.host.audioSubscribedDisplayIDs == [7] }
+    var delivered: Bool?
+    page.deliverAudio(Array(repeating: 0.5, count: 128)) { delivered = $0 }
+    fixture.host.audioResponseChanged(wallpaperID: descriptor.wallpaperId, enabled: false)
+    XCTAssertTrue(fixture.host.audioSubscribedDisplayIDs.isEmpty)
+    XCTAssertFalse(fixture.pump.isPolling)
+    await fixture.host.applyFetched([descriptor])
+    try await wait { fixture.model.subscriptions == [true, false] && delivered != nil }
+    XCTAssertEqual(delivered, false)
+    XCTAssertTrue(fixture.host.audioSubscribedDisplayIDs.isEmpty, "an obsolete descriptor cannot resubscribe")
+
+    fixture.host.audioResponseChanged(wallpaperID: descriptor.wallpaperId, enabled: true)
+    XCTAssertEqual(fixture.host.deliveryStatus.audioStates["wallpaper"], .idle)
+    await fixture.host.apply([descriptor])
+    try await wait { fixture.host.audioSubscribedDisplayIDs == [7] }
+    XCTAssertEqual(fixture.model.subscriptions, [true, false, true])
+  }
+
   func testFailedSubscriptionNeverDeliversEvenWhenASpectrumExists() async throws {
     let fixture = try Fixture()
     defer { fixture.close() }
@@ -725,6 +885,46 @@ final class WebWallpaperHostLifecycleTests: XCTestCase {
     let second = try XCTUnwrap(fixture.model.surfaces.last?.page)
     XCTAssertFalse(second === first)
     XCTAssertFalse(second.isInspectable)
+  }
+
+  func testPauseFallbackRequestsThisWallpaperAndDoesNotFilterAnAlreadyComposedPoster() async throws {
+    let fixture = try Fixture(attachedSurfaces: true, pageTiming: .init(firstFrameGrace: .zero))
+    defer { fixture.close() }
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+      bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    let bytes = try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [:]))
+    var requests: [String] = []
+    fixture.host.suspensionPoster = { display, id in
+      requests.append("\(display)/\(id)")
+      return bytes
+    }
+    let scaledFrame = try XCTUnwrap(bitmap.cgImage)
+    fixture.host.suspensionFrame = { display, id in
+      requests.append("scaled/\(display)/\(id)")
+      return scaledFrame
+    }
+    var wallpaper = fixture.descriptor
+    wallpaper.engineOptions = BridgeSnapshotFixtures.engineOptionValues(colorEnabled: true, brightness: 25)
+    await fixture.host.apply([wallpaper])
+    let page = try XCTUnwrap(fixture.model.surfaces.first?.page)
+    let container = try XCTUnwrap(page.webView.superview)
+    try await wait { page.isLoaded }
+    XCTAssertTrue(requests.isEmpty)
+    page.requestSuspensionSnapshot = { _, reply in reply(nil) }
+    page.setPaused(true)
+    XCTAssertEqual(requests, ["7/wallpaper"])
+    XCTAssertNotNil(page.suspensionPoster)
+    XCTAssertEqual(page.suspensionPosterColors, .identity)
+    let image = try XCTUnwrap(container.subviews.compactMap { $0 as? NSImageView }.first)
+    XCTAssertTrue(image.layer?.filters?.isEmpty ?? true)
+    page.setPaused(false)
+    XCTAssertEqual(page.suspensionPosterColors, wallpaper.webColors)
+    fixture.host.suspensionPoster = nil
+    page.setPaused(true)
+    XCTAssertEqual(requests, ["7/wallpaper", "scaled/7/wallpaper"])
+    XCTAssertEqual(page.suspensionPoster?.size, NSSize(width: 2, height: 2))
+    XCTAssertEqual(page.suspensionPosterColors, .identity)
   }
 
   func testASuspendedPageAnswersPosterRequestsFromItsSuspensionPoster() async throws {

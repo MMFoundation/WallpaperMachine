@@ -99,6 +99,16 @@ extension PanelController {
     return PresentationModeController.hidesDesktopIcons(in: defaults)
   }
 
+  var hasPendingIconRecovery: Bool {
+    _ = revisions.hotKeys
+    return PresentationModeController.hasPendingIconRecovery(in: defaults)
+  }
+
+  func resolveIconRecovery(restore: Bool) throws {
+    defer { revisions.bump(.hotKeys) }
+    try PresentationModeController.resolveIconRecovery(restore: restore, in: defaults)
+  }
+
   /// What `action` does, in the panel's language.
   private func title(of action: HotKeyAction) -> String {
     switch action {

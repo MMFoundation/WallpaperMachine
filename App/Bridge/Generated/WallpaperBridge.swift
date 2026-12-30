@@ -633,6 +633,17 @@ public protocol WallpaperBridgeProtocol : AnyObject {
     func applyWallpaperOptions(wallpaperId: String, userInitiated: Bool) async throws  -> BridgeWallpaperMutationBundle
 
     /**
+     * Assigns a wallpaper using its committed options, or restores a previously
+     * empty display. The response includes the current editor's own options.
+     *
+     * # Errors
+     *
+     * Refuses a missing or changed display/assignment, an unsupported project,
+     * or an operation that could not be rendered or saved.
+     */
+    func assignSavedWallpaper(displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?, wallpaperId: String?) async throws  -> BridgeSnapshotBundle
+
+    /**
      * Starts the log of a wallpaper load the host performs itself (web
      * pages, native video): allocates its `load#N` and writes the header
      * naming the project at `project_path` and the host's `detail`.
@@ -1038,6 +1049,16 @@ public protocol WallpaperBridgeProtocol : AnyObject {
      * failed.
      */
     func revalidateScenePresentation(reason: String) async throws  -> [BridgeSurfaceCheck]
+
+    /**
+     * Saves just the scale slider in Displays or the menu bar. A pending
+     * inspector edit to the same field returns `None` and changes nothing.
+     *
+     * # Errors
+     *
+     * Refuses invalid factors, a changed target, or a failed save or delivery.
+     */
+    func saveDisplayScalingFactor(wallpaperId: String, displayId: String, physicalDisplayId: UInt32?, factor: Double) async throws  -> BridgeWallpaperMutationBundle?
 
     /**
      * Reads an installed scene without drawing it, with its saved property choices: whether
@@ -1972,6 +1993,32 @@ open func applyWallpaperOptions(wallpaperId: String, userInitiated: Bool)async t
 }
 
     /**
+     * Assigns a wallpaper using its committed options, or restores a previously
+     * empty display. The response includes the current editor's own options.
+     *
+     * # Errors
+     *
+     * Refuses a missing or changed display/assignment, an unsupported project,
+     * or an operation that could not be rendered or saved.
+     */
+open func assignSavedWallpaper(displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?, wallpaperId: String?)async throws  -> BridgeSnapshotBundle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_wallpaper_bridge_fn_method_wallpaperbridge_assign_saved_wallpaper(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(displayId),FfiConverterOptionUInt32.lower(physicalDisplayId),FfiConverterOptionString.lower(expectedWallpaperId),FfiConverterOptionString.lower(wallpaperId)
+                )
+            },
+            pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeBridgeSnapshotBundle.lift,
+            errorHandler: FfiConverterTypeBridgeError.lift
+        )
+}
+
+    /**
      * Starts the log of a wallpaper load the host performs itself (web
      * pages, native video): allocates its `load#N` and writes the header
      * naming the project at `project_path` and the host's `detail`.
@@ -2881,6 +2928,31 @@ open func revalidateScenePresentation(reason: String)async throws  -> [BridgeSur
             completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
             freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeBridgeSurfaceCheck.lift,
+            errorHandler: FfiConverterTypeBridgeError.lift
+        )
+}
+
+    /**
+     * Saves just the scale slider in Displays or the menu bar. A pending
+     * inspector edit to the same field returns `None` and changes nothing.
+     *
+     * # Errors
+     *
+     * Refuses invalid factors, a changed target, or a failed save or delivery.
+     */
+open func saveDisplayScalingFactor(wallpaperId: String, displayId: String, physicalDisplayId: UInt32?, factor: Double)async throws  -> BridgeWallpaperMutationBundle? {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_wallpaper_bridge_fn_method_wallpaperbridge_save_display_scaling_factor(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(wallpaperId),FfiConverterString.lower(displayId),FfiConverterOptionUInt32.lower(physicalDisplayId),FfiConverterDouble.lower(factor)
+                )
+            },
+            pollFunc: ffi_wallpaper_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_wallpaper_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_wallpaper_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeBridgeWallpaperMutationBundle.lift,
             errorHandler: FfiConverterTypeBridgeError.lift
         )
 }
@@ -4719,6 +4791,16 @@ public struct BridgeAppSnapshot {
      * sorted. `BridgeStore` offers each one a retry; Apply clears them too.
      */
     public var heldWallpaperIds: [String]
+    /**
+     * All active journal holds, including wallpapers no display is assigned.
+     * A random choice may never release a hold hidden from the warning list.
+     */
+    public var allHeldWallpaperIds: [String]
+    /**
+     * True only while the battery rule owns the effective Pause. An explicit
+     * Play on battery overrides it, and an explicit Pause takes ownership.
+     */
+    public var autoPausedForBattery: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4727,12 +4809,22 @@ public struct BridgeAppSnapshot {
          * Wallpapers assigned to a display that were left out of this session
          * because the app died while opening them in two sessions in a row,
          * sorted. `BridgeStore` offers each one a retry; Apply clears them too.
-         */heldWallpaperIds: [String]) {
+         */heldWallpaperIds: [String],
+        /**
+         * All active journal holds, including wallpapers no display is assigned.
+         * A random choice may never release a hold hidden from the warning list.
+         */allHeldWallpaperIds: [String] = [],
+        /**
+         * True only while the battery rule owns the effective Pause. An explicit
+         * Play on battery overrides it, and an explicit Pause takes ownership.
+         */autoPausedForBattery: Bool = false) {
         self.playbackState = playbackState
         self.selectedWallpaperId = selectedWallpaperId
         self.activeWallpaperIds = activeWallpaperIds
         self.errors = errors
         self.heldWallpaperIds = heldWallpaperIds
+        self.allHeldWallpaperIds = allHeldWallpaperIds
+        self.autoPausedForBattery = autoPausedForBattery
     }
 }
 
@@ -4755,6 +4847,12 @@ extension BridgeAppSnapshot: Equatable, Hashable {
         if lhs.heldWallpaperIds != rhs.heldWallpaperIds {
             return false
         }
+        if lhs.allHeldWallpaperIds != rhs.allHeldWallpaperIds {
+            return false
+        }
+        if lhs.autoPausedForBattery != rhs.autoPausedForBattery {
+            return false
+        }
         return true
     }
 
@@ -4764,6 +4862,8 @@ extension BridgeAppSnapshot: Equatable, Hashable {
         hasher.combine(activeWallpaperIds)
         hasher.combine(errors)
         hasher.combine(heldWallpaperIds)
+        hasher.combine(allHeldWallpaperIds)
+        hasher.combine(autoPausedForBattery)
     }
 }
 
@@ -4779,7 +4879,9 @@ public struct FfiConverterTypeBridgeAppSnapshot: FfiConverterRustBuffer {
                 selectedWallpaperId: FfiConverterOptionString.read(from: &buf),
                 activeWallpaperIds: FfiConverterSequenceString.read(from: &buf),
                 errors: FfiConverterSequenceString.read(from: &buf),
-                heldWallpaperIds: FfiConverterSequenceString.read(from: &buf)
+                heldWallpaperIds: FfiConverterSequenceString.read(from: &buf),
+                allHeldWallpaperIds: FfiConverterSequenceString.read(from: &buf),
+                autoPausedForBattery: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4789,6 +4891,8 @@ public struct FfiConverterTypeBridgeAppSnapshot: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.activeWallpaperIds, into: &buf)
         FfiConverterSequenceString.write(value.errors, into: &buf)
         FfiConverterSequenceString.write(value.heldWallpaperIds, into: &buf)
+        FfiConverterSequenceString.write(value.allHeldWallpaperIds, into: &buf)
+        FfiConverterBool.write(value.autoPausedForBattery, into: &buf)
     }
 }
 
@@ -8415,6 +8519,11 @@ public struct BridgeSceneBackendReport {
      * loaded or when the renderer could not say.
      */
     public var qualityInForce: BridgeSceneQuality?
+    /**
+     * Scale sent to this wallpaper after its own override and power limits.
+     * An unmatched report has no attributable scale.
+     */
+    public var effectiveRenderScale: Float?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8446,7 +8555,11 @@ public struct BridgeSceneBackendReport {
          * The scene quality the renderer actually draws: features it does not
          * draw yet (MSAA, shadows, volumetrics) read off. `None` before the scene
          * loaded or when the renderer could not say.
-         */qualityInForce: BridgeSceneQuality?) {
+         */qualityInForce: BridgeSceneQuality?,
+        /**
+         * Scale sent to this wallpaper after its own override and power limits.
+         * An unmatched report has no attributable scale.
+         */effectiveRenderScale: Float? = nil) {
         self.displayId = displayId
         self.displayName = displayName
         self.wallpaperId = wallpaperId
@@ -8457,6 +8570,7 @@ public struct BridgeSceneBackendReport {
         self.videoPath = videoPath
         self.optimizationApplied = optimizationApplied
         self.qualityInForce = qualityInForce
+        self.effectiveRenderScale = effectiveRenderScale
     }
 }
 
@@ -8494,6 +8608,9 @@ extension BridgeSceneBackendReport: Equatable, Hashable {
         if lhs.qualityInForce != rhs.qualityInForce {
             return false
         }
+        if lhs.effectiveRenderScale != rhs.effectiveRenderScale {
+            return false
+        }
         return true
     }
 
@@ -8508,6 +8625,7 @@ extension BridgeSceneBackendReport: Equatable, Hashable {
         hasher.combine(videoPath)
         hasher.combine(optimizationApplied)
         hasher.combine(qualityInForce)
+        hasher.combine(effectiveRenderScale)
     }
 }
 
@@ -8528,7 +8646,8 @@ public struct FfiConverterTypeBridgeSceneBackendReport: FfiConverterRustBuffer {
                 failureReason: FfiConverterOptionString.read(from: &buf),
                 videoPath: FfiConverterString.read(from: &buf),
                 optimizationApplied: FfiConverterOptionBool.read(from: &buf),
-                qualityInForce: FfiConverterOptionTypeBridgeSceneQuality.read(from: &buf)
+                qualityInForce: FfiConverterOptionTypeBridgeSceneQuality.read(from: &buf),
+                effectiveRenderScale: FfiConverterOptionFloat.read(from: &buf)
         )
     }
 
@@ -8543,6 +8662,7 @@ public struct FfiConverterTypeBridgeSceneBackendReport: FfiConverterRustBuffer {
         FfiConverterString.write(value.videoPath, into: &buf)
         FfiConverterOptionBool.write(value.optimizationApplied, into: &buf)
         FfiConverterOptionTypeBridgeSceneQuality.write(value.qualityInForce, into: &buf)
+        FfiConverterOptionFloat.write(value.effectiveRenderScale, into: &buf)
     }
 }
 
@@ -13174,6 +13294,30 @@ fileprivate struct FfiConverterOptionTypeBridgeSliderMetadata: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeBridgeWallpaperMutationBundle: FfiConverterRustBuffer {
+    typealias SwiftType = BridgeWallpaperMutationBundle?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBridgeWallpaperMutationBundle.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBridgeWallpaperMutationBundle.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeBridgeWallpaperOptionsSnapshot: FfiConverterRustBuffer {
     typealias SwiftType = BridgeWallpaperOptionsSnapshot?
 
@@ -14022,6 +14166,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_apply_wallpaper_options() != 44420) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_assign_saved_wallpaper() != 63890) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_begin_host_load_log() != 7518) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -14134,6 +14281,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_revalidate_scene_presentation() != 55430) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_save_display_scaling_factor() != 23433) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wallpaper_bridge_checksum_method_wallpaperbridge_scene_capability() != 18649) {

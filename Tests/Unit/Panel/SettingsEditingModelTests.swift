@@ -292,6 +292,33 @@ final class SettingsEditingModelTests: PanelTestCase {
     }
   }
 
+  func testShortcutSearchOnlyFindsRecoveryActionsWhileTheOfferIsAvailable() async throws {
+    try await withPanel { panel in
+      let settings = panel.controller.settings
+      let recovery = ShortcutsSettingsSection.iconRecovery
+      let key = PresentationModeController.iconRecoveryKey
+      for language in AppLanguage.supported {
+        settings.locale = PanelLocale(language: language, region: nil)
+        for button in recovery.keywords {
+          settings.query = settings.text(button)
+          XCTAssertFalse(settings.search.shows(recovery))
+          panel.defaults.set(true, forKey: key)
+          XCTAssertTrue(settings.search.shows(recovery), "\(language.tag) · \(settings.query)")
+          XCTAssertTrue(settings.search.shows(.shortcuts))
+          settings.chooseFromList(.shortcuts)
+          XCTAssertEqual(settings.search.scope(for: settings.searchSection), .shortcuts)
+          panel.defaults.removeObject(forKey: key)
+          XCTAssertFalse(settings.search.shows(recovery))
+          XCTAssertNil(settings.search.scope(for: settings.searchSection))
+        }
+      }
+      let layouts = ShortcutsSettingsSection.layoutShortcutsItem
+      settings.query = settings.text(layouts.title)
+      XCTAssertTrue(panel.controller.displayLayoutHotKeyRows.isEmpty)
+      XCTAssertFalse(settings.search.shows(layouts))
+    }
+  }
+
   func testGlobalColorAdjustmentsAreSearchableAndRestoreTheProfileWhenReenabled() async throws {
     try pinPanelLanguageToEnglish()
     try await withRecordingPanel { panel, bridge in

@@ -88,7 +88,13 @@ final class WallpaperBackupTests: XCTestCase {
         }
         try incoming.setLocation(.init(latitude: 1.35, longitude: 103.82))
         incoming.markHandled("source event", on: "primary")
+        original.set(Data("previous failure".utf8), forKey: WallpaperAutomationStore.failuresKey)
+        original.set(Data("manual choice".utf8), forKey: WallpaperAutomationStore.manualSelectionsKey)
+        original.set(true, forKey: PresentationModeController.iconRecoveryKey)
         let export = try WallpaperBackupPreferences(defaults: original, domainName: domainName(for: original))
+        XCTAssertTrue(WallpaperBackupPreferences.localRecoveryKeys.contains(WallpaperAutomationStore.failuresKey))
+        XCTAssertTrue(WallpaperBackupPreferences.localRecoveryKeys.contains(WallpaperAutomationStore.manualSelectionsKey))
+        XCTAssertNil(export.values[PresentationModeController.iconRecoveryKey])
         for key in WallpaperBackupPreferences.localRecoveryKeys { XCTAssertNil(export.values[key]) }
         try WallpaperBackupService(supportRoot: source).export(to: package, includeLibrary: true, preferences: export)
         let live = try defaults()
@@ -96,6 +102,7 @@ final class WallpaperBackupTests: XCTestCase {
         try existing.update("primary") { $0.mode = .schedule; $0.rules = [.init(target: .init(kind: .wallpaper, id: "own"))] }
         let primary = existing.configuration(for: "primary")
         for key in WallpaperBackupPreferences.localRecoveryKeys { live.set(Data("local state".utf8), forKey: key) }
+        live.set(true, forKey: PresentationModeController.iconRecoveryKey)
         let service = WallpaperBackupService(supportRoot: destination)
         let preview = try service.preview(package: package, preferences: .init(defaults: live, domainName: domainName(for: live)))
         try service.stageRestore(package: package, preview: preview, policy: .keepExisting)
@@ -106,6 +113,7 @@ final class WallpaperBackupTests: XCTestCase {
         XCTAssertEqual(restored.configuration(for: "secondary").spaces["desktop-uuid"]?.id, "101")
         XCTAssertEqual(restored.location, incoming.location)
         for key in WallpaperBackupPreferences.localRecoveryKeys { XCTAssertNil(live.object(forKey: key)) }
+        XCTAssertTrue(live.bool(forKey: PresentationModeController.iconRecoveryKey))
     }
 
     func testFailedPublicationRestoresTheExactLocalAutomationRecoveryValues() async throws {
@@ -127,6 +135,7 @@ final class WallpaperBackupTests: XCTestCase {
             throw CocoaError(.fileWriteUnknown)
         }))
         for key in WallpaperBackupPreferences.localRecoveryKeys { XCTAssertEqual(live.data(forKey: key), prior) }
+        XCTAssertEqual(live.data(forKey: WallpaperAutomationStore.failuresKey), prior)
         XCTAssertNil(live.object(forKey: WallpaperAutomationStore.configurationsKey))
     }
 
@@ -471,6 +480,109 @@ final class WallpaperBackupTests: XCTestCase {
         _ = try importer.applyPendingRestore(defaults: targetDefaults, domainName: domainName(for: targetDefaults))
         XCTAssertFalse(FileManager.default.fileExists(atPath: transaction.path))
         XCTAssertEqual(try json("Library/101/project.json", in: drive)["title"] as? String, "Original")
+    }
+
+    func testMovedLibraryTransactionWithoutItsJournalKeepsOldProjects() throws {
+        let drive = root.appendingPathComponent("drive")
+        let transaction = drive.appendingPathComponent(WallpaperBackupService.transactionDirectoryName)
+        try put("only surviving copy", "old/Library/101/project.json", in: transaction)
+        let service = WallpaperBackupService(supportRoot: destination, storageRoot: drive)
+        let preferences = try defaults()
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences, domainName: domainName(for: preferences)))
+        let original = transaction.appendingPathComponent("old/Library/101/project.json")
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "only surviving copy")
+    }
+
+    func testRollbackStopsBeforeDeletingAReplacementAtAPublishedPath() throws {
+        try checkReplacementBeforePreferences(injectFailure: true)
+    }
+
+    func testRestoreRechecksPublishedItemsBeforeCommittingPreferences() throws {
+        try checkReplacementBeforePreferences(injectFailure: false)
+    }
+
+    private func checkReplacementBeforePreferences(injectFailure: Bool) throws {
+        let incoming = try fixture()
+        let target = try defaults()
+        target.set("pause", forKey: PlaybackPreferences.otherAudioKey)
+        try put("old config", "config.toml", in: destination)
+        try WallpaperBackupService(supportRoot: source).export(to: package, includeLibrary: true,
+            preferences: .init(defaults: incoming, domainName: domainName(for: incoming)))
+        let service = WallpaperBackupService(supportRoot: destination)
+        let preview = try service.preview(package: package, preferences: .init(defaults: target, domainName: domainName(for: target)))
+        try service.stageRestore(package: package, preview: preview, policy: .replace)
+        let live = destination.appendingPathComponent("Library/101")
+        let published = root.appendingPathComponent("published")
+        let journal = destination.appendingPathComponent(WallpaperBackupService.transactionDirectoryName)
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: target, domainName: domainName(for: target),
+            beforePublish: { path in
+                guard path == "Preferences" else { return }
+                try FileManager.default.moveItem(at: live, to: published)
+                try self.put("unrelated", "notes.txt", in: live)
+                if injectFailure { throw CocoaError(.fileWriteOutOfSpace) }
+            }))
+        XCTAssertEqual(target.string(forKey: PlaybackPreferences.otherAudioKey), "pause")
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: target, domainName: domainName(for: target)))
+        XCTAssertEqual(try String(contentsOf: live.appendingPathComponent("notes.txt"), encoding: .utf8), "unrelated")
+        XCTAssertEqual(try String(contentsOf: journal.appendingPathComponent("old/config.toml"), encoding: .utf8), "old config")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journal.appendingPathComponent("journal.json").path))
+
+        // Returning the published item lets the next launch finish the rollback.
+        try FileManager.default.moveItem(at: live, to: root.appendingPathComponent("saved"))
+        try FileManager.default.moveItem(at: published, to: live)
+        try service.cancelPendingRestore()
+        _ = try service.applyPendingRestore(defaults: target, domainName: domainName(for: target))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("config.toml"), encoding: .utf8), "old config")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+    }
+
+    func testInterruptedRollbackDoesNotOverwriteAFileThatArrivesAfterRemoval() throws {
+        let (service, preferences) = try interruptedRestore(libraryRoot: destination)
+        let original = destination.appendingPathComponent(WallpaperBackupService.transactionDirectoryName)
+            .appendingPathComponent("old/config.toml")
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences, recoveryCheckpoint: { step in
+            if step == .didRemoveLiveUnit("config.toml") {
+                try self.put("unrelated", "config.toml", in: self.destination)
+            }
+        }))
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "old config")
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences))
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("config.toml"), encoding: .utf8), "unrelated")
+    }
+
+    func testLegacyRollbackDoesNotClaimFilesThatArriveAfterRecordingAbsence() throws {
+        let (service, preferences) = try interruptedRestore(libraryRoot: destination)
+        let transaction = destination.appendingPathComponent(WallpaperBackupService.transactionDirectoryName)
+        let journal = transaction.appendingPathComponent("journal.json")
+        let live = destination.appendingPathComponent("UserAssets/101")
+        try FileManager.default.moveItem(at: live, to: root.appendingPathComponent("previous-assets"))
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences, recoveryCheckpoint: { step in
+            if step == .didRecordRollback { throw CocoaError(.fileWriteOutOfSpace) }
+        }))
+        let recorded = try JSONDecoder().decode(WallpaperBackupJournal.self, from: Data(contentsOf: journal))
+        XCTAssertEqual(recorded.version, 2)
+        let unit = try XCTUnwrap(recorded.units.first { $0.path == "UserAssets/101" })
+        XCTAssertFalse(unit.existed)
+        XCTAssertNil(unit.preparedIdentity)
+
+        // A retry must reject an unknown occupant before changing any other unit.
+        try put("new file", "notes.txt", in: live)
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences))
+        XCTAssertEqual(try String(contentsOf: live.appendingPathComponent("notes.txt"), encoding: .utf8), "new file")
+        XCTAssertEqual(try String(contentsOf: transaction.appendingPathComponent("old/config.toml"), encoding: .utf8), "old config")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
+        try FileManager.default.moveItem(at: live, to: root.appendingPathComponent("saved-assets"))
+
+        // A file can also arrive between preflight and the actual removal.
+        XCTAssertThrowsError(try service.applyPendingRestore(defaults: preferences, recoveryCheckpoint: { step in
+            if step == .willRestoreUnit("UserAssets/101") { try self.put("late file", "notes.txt", in: live) }
+        }))
+        XCTAssertEqual(try String(contentsOf: live.appendingPathComponent("notes.txt"), encoding: .utf8), "late file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
+        try FileManager.default.moveItem(at: live, to: root.appendingPathComponent("late-assets"))
+        _ = try service.applyPendingRestore(defaults: preferences)
+        try assertOriginalRestoreState(libraryRoot: destination, preferences: preferences)
     }
 
     func testInterruptedUncommittedJournalRestoresOriginalBeforeStoresReadPreferences() async throws {
@@ -819,6 +931,13 @@ final class WallpaperBackupTests: XCTestCase {
         try await store.stageRestore(policy: .replace)
         XCTAssertTrue(store.pendingRestore)
         XCTAssertNil(targetDefaults.object(forKey: "WallpaperMachine.otherAudioAction"))
+        do { try await store.choosePreview(); XCTFail("A healthy pending restore must stay locked") }
+        catch { XCTAssertTrue(error is WallpaperBackupFailure) }
+        do { try await store.stageRestore(policy: .keepExisting); XCTFail("The confirmed policy must not change") }
+        catch { XCTAssertTrue(error is WallpaperBackupFailure) }
+        let pending = destination.appendingPathComponent(WallpaperBackupService.pendingDirectoryName)
+        let confirmed = try JSONDecoder().decode(WallpaperBackupPending.self, from: Data(contentsOf: pending.appendingPathComponent("pending.json")))
+        XCTAssertEqual(confirmed.policy, .replace)
         try store.cancelRestore()
         XCTAssertFalse(store.pendingRestore)
         XCTAssertNil(try WallpaperBackupService.applyPendingRestore(supportRoot: destination, defaults: targetDefaults, domainName: domainName(for: targetDefaults)))
@@ -950,15 +1069,36 @@ final class WallpaperBackupTests: XCTestCase {
         let pending = destination.appendingPathComponent(WallpaperBackupService.pendingDirectoryName)
         try put("corrupted pending bytes", "data/config.toml", in: pending)
         XCTAssertThrowsError(try WallpaperBackupService.applyPendingRestore(supportRoot: destination, defaults: targetDefaults, domainName: domainName(for: targetDefaults)))
+        var selection: URL?
         let store = WallpaperBackupStore(service: service, defaults: targetDefaults, domainName: domainName(for: targetDefaults),
-            exportDestination: { nil }, restoreSource: { self.package })
+            exportDestination: { nil }, restoreSource: { selection })
         XCTAssertNotNil(store.error)
         XCTAssertTrue(store.pendingRestore)
+        XCTAssertTrue(store.restoreFailed)
         XCTAssertNil(try WallpaperBackupService.applyPendingRestore(supportRoot: destination, defaults: targetDefaults, domainName: domainName(for: targetDefaults)))
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("config.toml"), encoding: .utf8), "old current config")
         XCTAssertEqual(targetDefaults.string(forKey: "WallpaperMachine.otherAudioAction"), "pause")
+        let oldStaging = pending.appendingPathComponent("data/config.toml")
         try await store.choosePreview()
+        XCTAssertTrue(store.restoreFailed)
+        XCTAssertNil(store.preview)
+        XCTAssertEqual(try Data(contentsOf: oldStaging), Data("corrupted pending bytes".utf8))
+        selection = root.appendingPathComponent("missing.wmbackup")
+        do { try await store.choosePreview(); XCTFail("A failed picker selection must not arm the old restore") }
+        catch { XCTAssertNotNil(store.error) }
+        XCTAssertTrue(store.restoreFailed)
+        XCTAssertTrue(store.pendingRestore)
+        XCTAssertNil(store.preview)
+        XCTAssertNotNil(service.lastStartupError)
+        XCTAssertEqual(try Data(contentsOf: oldStaging), Data("corrupted pending bytes".utf8))
+        selection = package
+        try await store.choosePreview()
+        XCTAssertTrue(store.restoreFailed, "Previewing alone cannot arm a failed restore")
+        XCTAssertNotNil(store.preview)
+        XCTAssertEqual(try Data(contentsOf: oldStaging), Data("corrupted pending bytes".utf8))
+        XCTAssertNil(try WallpaperBackupService.applyPendingRestore(supportRoot: destination, defaults: targetDefaults, domainName: domainName(for: targetDefaults)))
         try await store.stageRestore(policy: .replace)
+        XCTAssertFalse(store.restoreFailed)
         _ = try WallpaperBackupService.applyPendingRestore(supportRoot: destination, defaults: targetDefaults, domainName: domainName(for: targetDefaults))
         XCTAssertEqual(targetDefaults.string(forKey: "WallpaperMachine.otherAudioAction"), "mute")
         XCTAssertFalse(service.pendingRestore)

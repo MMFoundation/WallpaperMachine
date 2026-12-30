@@ -75,7 +75,7 @@ final class InstalledBrowserModelTests: PanelTestCase {
     panel.navigation.viewState = PanelViewState(installed: .init(tags: ["Gone"]))
     let model = panel.controller.library
     model.setRequired("Customizable", true)
-    try panel.installLibrary([LibrarySpec("one", preview: .none)])
+    try panel.installLibrary([LibrarySpec("one", tags: ["Nature"], preview: .none)])
     try await panel.loadLibrary()
     try await panel.settleLibrary()
     model.dropStaleRestoredTags()
@@ -715,6 +715,7 @@ final class InstalledBrowserModelTests: PanelTestCase {
     try await panel.loadLibrary()
     try await panel.settleLibrary()
     let covers = model.visibleRows.map(\.coverSource)
+    let previews = model.visibleRows.map(\.previewSource)
     XCTAssertFalse(covers.contains { $0 == nil })
 
     try await panel.loadLibrary()
@@ -728,6 +729,46 @@ final class InstalledBrowserModelTests: PanelTestCase {
     try await panel.waitUntil(timeout: 10) { model.visibleRows[1].coverSource != covers[1] }
     XCTAssertEqual(model.visibleRows[0].coverSource, covers[0])
     XCTAssertEqual(model.visibleRows[2].coverSource, covers[2], "the others keep theirs")
+    XCTAssertNotEqual(model.visibleRows[1].previewSource, previews[1], "Preview and the inspector use the same stamp")
+    XCTAssertEqual(model.visibleRows[0].previewSource, previews[0])
+    XCTAssertEqual(model.visibleRows[2].previewSource, previews[2])
+  }
+
+  func testSamePathAnimationReplacementRefreshesOnlyTheChangedTileAndHoveredPreview() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    let model = panel.controller.library
+    model.isMouseButtonDown = { false }
+    try panel.installLibrary([LibrarySpec("a", preview: .animation), LibrarySpec("b", preview: .animation)])
+    try await panel.loadLibrary()
+    try await panel.settleLibrary()
+    model.tilesVisibilityChanged(["a", "b"])
+    try await wait(panel, "two animations") { self.playing(model, "a", "b") }
+    let untouched = try XCTUnwrap(model.gridAnimations["b"])
+    let old = try XCTUnwrap(model.visibleRows[0].animationSource)
+    let file = panel.library.appendingPathComponent("a/preview.gif")
+    let replacement = try Self.gif(frames: 4, brightness: 0.8)
+    try replacement.write(to: file, options: .atomic)
+    try await panel.loadLibrary()
+    try await wait(panel, "new stamp") { model.visibleRows[0].animationSource != old }
+    model.releaseLivePreviewIfHidden()
+    try await wait(panel, "replacement animation") { model.gridAnimations["a"] == replacement }
+    XCTAssertEqual(model.gridAnimations["b"], untouched)
+
+    try await playOnHover(panel)
+    model.pointerEntered("a")
+    try await wait(panel, "hover") { model.livePreview?.data == replacement }
+    let previous = model.liveSource
+    let latest = try Self.gif(frames: 2, brightness: 0.4)
+    try latest.write(to: file, options: .atomic)
+    try await panel.loadLibrary()
+    try await wait(panel, "updated hover source") { model.visibleRows[0].animationSource != previous }
+    model.releaseLivePreviewIfHidden()
+    XCTAssertNil(model.livePreview, "do not play the old version over its replacement")
+    try await wait(panel, "hover refresh") { model.livePreview?.data == latest }
+    model.setViewMode(.preview)
+    XCTAssertNil(model.livePreview)
+    XCTAssertTrue(model.gridAnimations.isEmpty)
   }
 
   /// A one-off picture of a given size, for replacing a preview.
@@ -991,15 +1032,25 @@ final class InstalledBrowserModelTests: PanelTestCase {
     let model = panel.controller.library
     try await installNames(panel, count: 4)
     let night = try panel.collections.create(name: "Night", wallpaperIDs: ["w03"])
+    var spoken: [String] = []
+    model.announce = { spoken.append($0) }
     model.toggleChecked("w00")
     await model.addSelection(to: panel.controller.collectionRows[0])?.value
     XCTAssertEqual(panel.collections.collections[0].wallpaperIDs, ["w03", "w00"])
     XCTAssertEqual(model.notice, L("Added 1 wallpaper to “Night”."))
     model.toggleChecked("w01")
     await model.addSelection(to: panel.controller.collectionRows[0])?.value
-    XCTAssertEqual(model.notice, L("Added 2 wallpapers to “Night”."))
+    XCTAssertEqual(model.notice, L("Added 1 wallpaper to “Night”."))
+    await model.addSelection(to: panel.controller.collectionRows[0])?.value
+    XCTAssertEqual(model.notice, L("No changes to “Night”."))
     XCTAssertEqual(model.selectedIDs, ["w00", "w01"])
-    _ = night
+    XCTAssertEqual(spoken, [L("Added 1 wallpaper to “Night”."), L("Added 1 wallpaper to “Night”."),
+                            L("No changes to “Night”.")])
+    let stale = panel.controller.collectionRows[0]
+    try panel.collections.delete(night.id)
+    await model.addSelection(to: stale)?.value
+    XCTAssertEqual(spoken.count, 3, "a refused edit must not announce success")
+    XCTAssertNotNil(panel.controller.errors.message)
   }
 
   func testTheNoticeGoesAfterFiveSeconds() async throws {
@@ -1130,7 +1181,7 @@ final class InstalledBrowserModelTests: PanelTestCase {
     XCTAssertTrue(model.canRemoveSelectionFromCollection)
     await model.removeSelectionFromShownCollection()?.value
     XCTAssertEqual(panel.collections.collections[0].wallpaperIDs, [])
-    XCTAssertEqual(model.notice, L("Removed 3 wallpapers from “Night”."))
+    XCTAssertEqual(model.notice, L("Removed 2 wallpapers from “Night”."))
   }
 
   // MARK: The sweep, as the model drives it
@@ -1291,7 +1342,82 @@ final class InstalledBrowserModelTests: PanelTestCase {
     XCTAssertEqual(scrolled.count, count, "nothing scrolls once the press is over")
   }
 
+  func testFilmstripSweepReachesTheLastWallpaperAndStopsAtTheEdge() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try await installNames(panel, count: 5)
+    let model = panel.controller.library
+    let clock = ManualSleeper()
+    model.sleep = clock.closure
+    model.setViewMode(.preview)
+    model.toggleSelecting()
+    let layout = LibraryCollectionLayout()
+    layout.configure(viewport: CGSize(width: 400, height: 96), preferredWidth: 140, count: 5, mode: .preview)
+    model.geometry = layout.geometry
+    model.geometry.offset = layout.geometry.maxOffset - 1
+    defer { model.endSweep() }
+    model.sweepPressed(at: point(model, 2), modifiers: [])
+    model.sweepMoved(to: point(model, 3))
+    XCTAssertEqual(model.selectedIDs, ["w02", "w03"])
+    model.sweepMoved(to: CGPoint(x: 430, y: 48))
+    try await panel.waitUntil { model.geometry.offset == model.geometry.maxOffset }
+    XCTAssertEqual(model.selectedIDs, ["w02", "w03", "w04"])
+    XCTAssertNil(model.autoscrollTask)
+    model.sweepMoved(to: CGPoint(x: 431, y: 48))
+    XCTAssertNil(model.autoscrollTask, "a stationary edge must not poll at 60 Hz")
+    model.sweepMoved(to: point(model, 3))
+    XCTAssertEqual(model.selectedIDs, ["w02", "w03"], "reversing still contracts the sweep")
+  }
+
   // MARK: The animated previews
+
+  func testFailedAnimatedSourcesStayOutOfTheScrollSchedulerUntilTheirStampChanges() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try panel.installLibrary([LibrarySpec("a", preview: .animation)])
+    let file = panel.library.appendingPathComponent("a/preview.gif")
+    try Self.gif(frames: 1, brightness: 0.2).write(to: file)
+    try await panel.loadLibrary()
+    try await panel.settleLibrary()
+    let model = panel.controller.library
+    model.tilesVisibilityChanged(["a"])
+    try await panel.waitUntil { model.failedGridSources["a"] != nil }
+    let old = try XCTUnwrap(model.failedGridSources["a"])
+    XCTAssertTrue(model.gridPreviews.states.isEmpty)
+    model.tilesVisibilityChanged([])
+    model.tilesVisibilityChanged(["a"])
+    XCTAssertTrue(model.gridPreviewTasks.isEmpty, "scrolling back does not retry a still")
+    let replacement = try Self.gif(frames: 3, brightness: 0.8)
+    try replacement.write(to: file, options: .atomic)
+    try await panel.loadLibrary()
+    try await panel.waitUntil { model.visibleRows.first?.animationSource != old }
+    model.pruneFailedPreviews()
+    XCTAssertTrue(model.failedGridSources.isEmpty)
+    model.releaseLivePreviewIfHidden()
+    try await panel.waitUntil { model.playingAnimation(for: "a") == replacement }
+    model.leavePage()
+  }
+
+  func testKeyboardHoverPreviewReleasesOffscreenBytesAndRestartsOnReturn() async throws {
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    try panel.installLibrary([LibrarySpec("a", preview: .animation), LibrarySpec("b", preview: .none)])
+    try await panel.loadLibrary()
+    try await panel.settleLibrary()
+    try await playOnHover(panel)
+    let model = panel.controller.library
+    model.scrollGrid = { _ in }
+    model.tilesVisibilityChanged(["a"])
+    model.focusChanged("a", isFocused: true, byKeyboard: true)
+    try await panel.waitUntil { model.livePreview?.id == "a" }
+    model.tilesVisibilityChanged(["b"])
+    XCTAssertNil(model.livePreview)
+    XCTAssertNil(model.liveTask)
+    XCTAssertEqual(model.focusedID, "a")
+    model.tilesVisibilityChanged(["a"])
+    try await panel.waitUntil { model.livePreview?.id == "a" }
+    model.leavePage()
+  }
 
   func testScrollingPreviewChangesOnlyInvalidateTheAffectedTile() async throws {
     let panel = try makeController()
@@ -1365,6 +1491,11 @@ final class InstalledBrowserModelTests: PanelTestCase {
     XCTAssertTrue(model.gridAnimations.isEmpty, "a hidden window plays nothing")
     model.setGridHidden(false)
     try await wait(panel, "the same tiles once shown") { playing(model, "gif2", "gif3") }
+    model.setReducedMotion(true)
+    XCTAssertTrue(model.gridAnimations.isEmpty)
+    XCTAssertTrue(model.gridPreviewTasks.isEmpty)
+    model.setReducedMotion(false)
+    try await wait(panel, "motion restored") { playing(model, "gif2", "gif3") }
     model.windowWentAway()
     XCTAssertTrue(playing(model, "gif2", "gif3"), "a window that is only not key keeps playing")
 

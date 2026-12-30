@@ -4,6 +4,91 @@ import XCTest
 
 @MainActor
 final class WorkshopDownloadPersistenceTests: DownloaderTestCase {
+  func testMissingOnlySteamCMDJobSurvivesRelaunchAndSkipsAnImportAtPublication() async throws {
+    let root = try makeRuntime("""
+      set -eu
+      mkdir -p steamapps/workshop/downloads/431960
+      partial=steamapps/workshop/downloads/431960/123456.partial
+      printf 'Waiting for user info...OK\\nDownloading item 123456 ...\\n'
+      if [ ! -f "$partial" ]; then
+        printf partial > "$partial"
+        touch ../ready
+        while :; do sleep 0.02; done
+      fi
+      content=steamapps/workshop/content/431960/123456
+      mkdir -p "$content"
+      printf '{"type":"video","file":"movie.mp4"}' > "$content/project.json"
+      printf downloaded > "$content/movie.mp4"
+      printf 'Success. Downloaded item 123456\\n'
+      """)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appendingPathComponent("Downloads")
+    let library = root.appendingPathComponent("Library")
+    let ratings = WorkshopAgeFilter(tags: ["Nature"], excludedTags: ["Mature"])
+    let wanted = item
+    func makeManager() -> WorkshopDownloadManager {
+      let manager = WorkshopDownloadManager(
+        sessionDirectory: root.appendingPathComponent("SteamSession"), runtimeProvider: ShellRuntimeProvider(),
+        downloadRegion: { .steamsChoice })
+      manager.configurePersistence(at: directory)
+      manager.itemDetails = { [wanted] id in id == wanted.id ? wanted : nil }
+      return manager
+    }
+    func start(_ manager: WorkshopDownloadManager, missingOnly: Bool, filter: WorkshopAgeFilter?) {
+      manager.start(item: item, username: "localtest", executable: root.appendingPathComponent("runtime/steamcmd"),
+        library: library, rememberSession: false, missingOnly: missingOnly, ageFilter: filter) {
+          XCTFail("An existing copy must never be recorded as a successful import")
+      }
+    }
+    let first = makeManager()
+    start(first, missingOnly: true, filter: ratings)
+    do {
+      try await waitUntil { FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path) }
+    } catch {
+      await first.shutdown()
+      throw error
+    }
+    await first.shutdown()
+    let restored = makeManager()
+    let previous = try XCTUnwrap(restored.download(for: item.id))
+    XCTAssertTrue(previous.isPaused && previous.missingOnly)
+    XCTAssertEqual(previous.ageFilter, ratings)
+    XCTAssertFalse(restored.isRunning)
+    await restored.refreshCheckpoints(for: [item.id])?.value
+    XCTAssertTrue(restored.reusableCheckpoints.contains(item.id))
+    let folder = library.appendingPathComponent(item.id)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(#"{"type":"video","file":"movie.mp4","workshopid":"123456"}"#.utf8)
+      .write(to: folder.appendingPathComponent("project.json"))
+    try Data("imported".utf8).write(to: folder.appendingPathComponent("movie.mp4"))
+    start(restored, missingOnly: previous.missingOnly, filter: previous.ageFilter)
+    try await waitUntil { !restored.isRunning }
+    let job = try XCTUnwrap(restored.download(for: item.id))
+    XCTAssertTrue(job.skippedExisting)
+    XCTAssertFalse(job.worker.completedSuccessfully)
+    XCTAssertNil(job.steamCMD?.downloadedID)
+    XCTAssertNil(job.errorMessage)
+    XCTAssertTrue(WorkshopOrigin.matches(item.id, in: library), "even an existing Workshop copy is protected")
+    XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("movie.mp4")), Data("imported".utf8))
+    XCTAssertTrue(makeManager().downloads.isEmpty)
+    try assertNoStaging(in: root)
+  }
+
+  func testAnEmptyCheckpointCannotPromiseSavedProgressAndInterruptedPublicationCan() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let checkpoint = root.appendingPathComponent(item.id)
+    let partial = root.appendingPathComponent(".partial-\(item.id)/steamapps/workshop/downloads/431960")
+    try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+    XCTAssertFalse(WorkshopDownloadCheckpoint.hasItemFiles(at: checkpoint))
+    try Data().write(to: partial.appendingPathComponent("empty"))
+    XCTAssertFalse(WorkshopDownloadCheckpoint.hasItemFiles(at: checkpoint))
+    try Data("part".utf8).write(to: partial.appendingPathComponent("123456.partial"))
+    XCTAssertTrue(WorkshopDownloadCheckpoint.hasItemFiles(at: checkpoint))
+    try WorkshopDownloadCheckpoint.remove(at: checkpoint)
+    XCTAssertFalse(WorkshopDownloadCheckpoint.hasItemFiles(at: checkpoint))
+  }
+
   func testCheckpointReplacementAndInterruptedPublicationRecoverNewestContent() throws {
     let files = FileManager.default
     for interruption in ["none", "pending", "backup", "published"] {

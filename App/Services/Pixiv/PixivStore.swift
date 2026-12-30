@@ -326,7 +326,10 @@ final class PixivStore {
 
     /// The page list, once fetched, is authoritative; a listing may predate pages added since.
     func pageCount(of work: PixivWork) -> Int {
-        pageLists[work.id]?.count ?? work.pageCount
+        // The cache is observation-ignored. Subscribe only the selected tile to the
+        // result arriving, so its saved count updates even with the inspector hidden.
+        if selectedWork?.id == work.id { _ = selectedPages }
+        return pageLists[work.id]?.count ?? work.pageCount
     }
 
     // MARK: - Account
@@ -497,6 +500,9 @@ final class PixivStore {
             guard let self, !Task.isCancelled, self.selectedWork?.id == work.id else { return }
             if case .success(let pages) = result {
                 self.remember(pages, for: work.id)
+                // The stepper can move while the list is loading. The author may
+                // have removed that page since the ranking was published.
+                if self.selectedPage >= pages.count { self.selectedPage = max(0, pages.count - 1) }
                 self.onThumbnailsAvailable?(pages.compactMap(\.previewURL))
             }
             self.selectedPages = result

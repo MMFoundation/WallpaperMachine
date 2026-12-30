@@ -29,10 +29,10 @@ struct CompatibilityCard: View {
         }
       }
     ) {
-      ForEach(Array(state.checks.enumerated()), id: \.offset) { _, check in
+      ForEach(Array(state.desktopChecks.enumerated()), id: \.offset) { _, check in
         CheckRow(check: check)
       }
-      if state.checks.isEmpty {
+      if state.desktopChecks.isEmpty {
         if state.isChecking {
           InspectorCardRow {
             InspectorNote("Reading the wallpaper’s files…")
@@ -66,6 +66,11 @@ struct CompatibilityCard: View {
         InspectorCardRow {
           InspectorNote("How it’s drawn is shown here once it plays on this display.")
         }
+      }
+      if let guidance = state.lockScreenGuidance {
+        Divider().accessibilityHidden(true)
+        CheckRow(check: guidance)
+          .accessibilityIdentifier("inspector.compatibility.lock-screen")
       }
       InspectorCardRow {
         TagFlow(spacing: 10) {
@@ -146,7 +151,7 @@ struct CompatibilityCard: View {
 
   private var summaryColor: Color {
     if state.unavailableCount > 0 { return theme.surface.danger.color }
-    if state.checks.isEmpty, let cached = state.cachedSummary {
+    if state.desktopChecks.isEmpty, let cached = state.cachedSummary {
       switch cached.status {
       case .ok: return theme.surface.approved.color
       case .warning: return theme.surface.warning.color
@@ -241,7 +246,8 @@ struct LetterboxCard: View {
           if let factor {
             Button {
               controller.launch(stageKey) {
-                try await controller.stageLetterboxFactor(state.wallpaperID, display: state.displayID)
+                try await controller.stageLetterboxFactor(
+                  state.wallpaperID, display: state.displayID, target: state.target)
               }
             } label: {
               Label(
@@ -249,7 +255,8 @@ struct LetterboxCard: View {
                 systemImage: "slider.horizontal.3")
             }
             .buttonStyle(.panelCardLink)
-            .disabled(!state.isEligible || controller.isBusy(stageKey))
+            .disabled(!state.canStage || controller.isBusy(stageKey)
+              || controller.isInspectorLocked(for: state.wallpaperID))
           }
           Button {
             controller.launch(checkKey) {

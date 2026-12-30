@@ -87,22 +87,19 @@ pub(super) fn project_options(
                 return None;
             }
             let display = displays.get(row.display_index?)?;
+            let effective = crate::engine::select_render_setting(
+                &current.monitors, &row.selector, &display.desc, displays,
+            );
             let default = MonitorRender {
-                selector: row.selector.clone(),
+                selector: effective.map_or(&row.selector, |render| &render.selector).clone(),
                 ..MonitorRender::default()
             };
-            let render = current
-                .monitors
-                .iter()
-                .find(|render| render.selector == row.selector)
-                .unwrap_or(&default);
-            let saved = committed
-                .monitors
-                .iter()
-                .find(|render| render.selector == row.selector)
-                .unwrap_or(&default);
-            let audio = current.audio.for_display(crate::engine::select_render_setting(
-                &current.monitors, &row.selector, &display.desc, displays));
+            let render = effective.unwrap_or(&default);
+            let saved = crate::engine::select_render_setting(
+                &committed.monitors, &row.selector, &display.desc, displays,
+            )
+            .unwrap_or(&default);
+            let audio = current.audio.for_display(effective);
             let enabled_staged = draft.display_dirty(&row.selector, active_enabled_displays);
             // The scale factor and the Enabled switch are the display's settings that
             // wait for Apply; scaling mode, frame rate and position are saved at once.
@@ -177,15 +174,17 @@ pub(super) fn project_monitors<'a>(
             } else {
                 None
             };
-            let source_row = target.map_or(row, |(_, row)| row);
+            let (source_display, source_row) = target.unwrap_or((display, row));
             let wallpaper_id = source_row.config.wallpaper.as_deref()?;
             let config = committed_config(wallpaper_id);
             let default_render;
             let render = match config.and_then(|config| {
-                config
-                    .monitors
-                    .iter()
-                    .find(|render| render.selector == source_row.selector)
+                crate::engine::select_render_setting(
+                    &config.monitors,
+                    &source_row.selector,
+                    &source_display.desc,
+                    displays,
+                )
             }) {
                 Some(render) => render,
                 None => {
@@ -195,6 +194,17 @@ pub(super) fn project_monitors<'a>(
                     };
                     &default_render
                 }
+            };
+            // A mirror shares the source wallpaper but has its own frame-rate
+            // setting, including the default when no override has been saved.
+            let frame_rate = if target.is_some() {
+                normalized
+                    .monitor_settings
+                    .iter()
+                    .find(|settings| settings.selector == row.selector)
+                    .and_then(|settings| settings.frame_rate)
+            } else {
+                render.frame_rate
             };
             let primary = row.selector == SerializedSelector::Primary;
             Some(BridgeMonitorInfoRow {
@@ -222,8 +232,7 @@ pub(super) fn project_monitors<'a>(
                     BridgeScalingMode::FillBlurred => "FillBlurred",
                 }
                 .to_owned(),
-                target_fps: render
-                    .fps_on(display.desc.refresh_rate_hz.max(1))
+                target_fps: crate::config::resolve_frame_rate(frame_rate, display.desc.refresh_rate_hz)
                     .to_string(),
                 audio_response: config.map_or_else(
                     || AudioCfg::default().response_enabled,
@@ -839,6 +848,33 @@ mod tests {
         );
         assert_ne!(result.rows[1].display_id, "202");
         assert_ne!(pending.current(), pending.committed());
+    }
+
+    #[test]
+    fn monitor_rates_follow_the_physical_source_and_each_mirrors_own_limit() {
+        let displays = [display(201, 144), display(202, 120), display(203, 120)];
+        let mut app = AppConfig::default().normalized(&displays);
+        app.monitors[0].wallpaper = Some("source".into());
+        for row in &mut app.monitors[1..] {
+            row.mode = "mirror".into();
+            row.mirror_target = Some(SerializedSelector::Primary);
+        }
+        app.monitor_settings = vec![MonitorSettingsCfg {
+            selector: displays[1].connected_selector(),
+            frame_rate: Some(24),
+            ..MonitorSettingsCfg::default()
+        }];
+        let mut committed = WallpaperConfig::new_for("source", "scene");
+        committed.monitors.push(MonitorRender {
+            selector: displays[0].connected_selector(),
+            frame_rate: Some(36),
+            ..MonitorRender::default()
+        });
+        let rows = project_monitors(&app, &displays, |_| Some(&committed), |_| None).rows;
+        assert_eq!(
+            rows.iter().map(|row| row.target_fps.as_str()).collect::<Vec<_>>(),
+            ["36", "24", "60"]
+        );
     }
 
     #[test]

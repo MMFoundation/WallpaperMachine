@@ -96,13 +96,16 @@ struct LibrarySelection: Equatable, Sendable {
     base: LibrarySelection, run: ArraySlice<String>, adds: Bool, start: String
   ) {
     self = base
-    for each in run {
-      if adds { insert(each) } else { remove(each) }
-    }
     if adds {
+      for each in run { insert(each) }
       anchor = start
-    } else if let anchor, !members.contains(anchor) {
-      self.anchor = nil
+    } else {
+      // Deselect a long run in one pass. Removing each ID separately would rescan
+      // the entire ordered selection for every item the drag crosses.
+      members.subtract(run)
+      let remaining = members
+      ids.removeAll { !remaining.contains($0) }
+      if let anchor, !remaining.contains(anchor) { self.anchor = nil }
     }
   }
 }

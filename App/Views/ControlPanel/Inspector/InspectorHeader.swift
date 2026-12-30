@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The top of the inspector: the wallpaper's preview, its name and facts, the main actions and its
-/// tags.
+/// Keep the action and its destination together. Long metadata and tags
+/// scroll below them so they cannot push Apply out of a short window.
 struct InspectorHeader: View {
   let row: LibraryRow
   /// Whether Apply wallpaper is the inspector's accent action (`InspectorPolicy.primaryAction`).
@@ -13,8 +13,10 @@ struct InspectorHeader: View {
   @Environment(\.panelTheme) private var theme
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      InspectorArtwork(row: row)
+    VStack(alignment: .leading, spacing: 10) {
+      if controller.library.viewMode != .preview {
+        InspectorArtwork(row: row)
+      }
       VStack(alignment: .leading, spacing: 4) {
         // A wallpaper's own title: text, never a catalog key.
         Text(verbatim: row.title)
@@ -29,6 +31,12 @@ struct InspectorHeader: View {
           .foregroundStyle(theme.surface.muted.color)
           .frame(maxWidth: .infinity, alignment: .leading)
           .textSelection(.enabled)
+      }
+      VStack(alignment: .leading, spacing: 6) {
+        destination
+        InspectorActionRow(row: row, applyIsPrimary: applyIsPrimary, applyFocusRequests: applyFocusRequests)
+      }
+      VStack(alignment: .leading, spacing: 6) {
         if let resolution = row.resolution {
           LabeledContent("Resolution") {
             Text(verbatim: PanelLocale.shared.catalogString(resolution))
@@ -48,6 +56,7 @@ struct InspectorHeader: View {
         }
         InspectorUsageRow(wallpaperID: row.id)
         if let rating = row.energy {
+          Divider()
           VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: InspectorWording.energyLine(rating))
               .font(.panel(.caption))
@@ -69,10 +78,11 @@ struct InspectorHeader: View {
               .accessibilityIdentifier("inspector.lowerQuality")
             }
           }
-          .padding(.top, 2)
         }
       }
-      InspectorActionRow(row: row, applyIsPrimary: applyIsPrimary, applyFocusRequests: applyFocusRequests)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 9)
+      .panelCardSurface()
       if !row.tags.isEmpty {
         TagFlow(spacing: 6) {
           ForEach(Array(row.tags.enumerated()), id: \.offset) { _, tag in
@@ -83,6 +93,28 @@ struct InspectorHeader: View {
         }
       }
     }
+  }
+
+  /// While browsing, the active wallpaper can change without changing this
+  /// header's selection. Recompute the verb against the current destination.
+  private var destination: some View {
+    let displays = controller.targetDisplays
+    let target = displays.first { $0.id == controller.targetDisplayID }
+    let assigned = target?.wallpaperID == row.id
+    let name = target?.shortLabel(among: displays) ?? L("Display disconnected")
+    let title = assigned ? L("Assigned to \(name)") : L("Target display · \(name)")
+    return Label {
+      Text(verbatim: title)
+        .lineLimit(2)
+        .multilineTextAlignment(.leading)
+    } icon: {
+      Image(systemName: assigned ? "checkmark.circle.fill" : "display")
+    }
+    .font(.panel(.calloutStrong))
+    .foregroundStyle(assigned ? theme.accent.accent.color : theme.surface.muted.color)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .help(target?.fullLabel ?? name)
+    .accessibilityIdentifier("inspector.destination")
   }
 }
 
@@ -135,6 +167,7 @@ struct InspectorArtwork: View {
   @Environment(\.panelIsVisible) private var isVisible
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var animation: Data?
+  @State private var inViewport = false
   @State private var isHoveringArtwork = false
   @State private var isHoveringPreview = false
 
@@ -149,9 +182,9 @@ struct InspectorArtwork: View {
             .font(.system(size: 30, weight: .light))
             .foregroundStyle(theme.surface.faint.color)
         } else {
-          PanelImage(source: row.previewSource, pointSize: 420, contentMode: .fill)
+          PanelImage(source: row.previewSource, pointSize: 420, contentMode: .fit)
           if animation != nil {
-            AnimatedPreview(data: animation, isPlaying: isVisible, contentMode: .fill)
+            AnimatedPreview(data: animation, isPlaying: canAnimate, contentMode: .fit)
           }
         }
       }
@@ -176,8 +209,11 @@ struct InspectorArtwork: View {
       }
     }
     // Hidden, the request becomes nil and the animation's bytes go; the still stays under it.
-    .task(id: isVisible ? row.animationSource : nil) { await loadAnimation() }
+    .onScrollVisibilityChange(threshold: 0.25) { inViewport = $0 }
+    .task(id: canAnimate ? row.animationSource : nil) { await loadAnimation() }
   }
+
+  private var canAnimate: Bool { isVisible && inViewport && !reduceMotion }
 
   private var previewButton: some View {
     let previewKey = PanelActionCoordinator.key("previewWallpaper", id: row.id)
@@ -213,7 +249,7 @@ struct InspectorArtwork: View {
 
   private func loadAnimation() async {
     animation = nil
-    guard isVisible, let source = row.animationSource else { return }
+    guard canAnimate, let source = row.animationSource else { return }
     // A preview that is a single frame, or too large to animate, keeps its still.
     let data = try? await controller.images.animation(for: source)
     guard !Task.isCancelled else { return }
@@ -348,8 +384,8 @@ struct InspectorMoreMenu: View {
     .accessibilityIdentifier("inspector.more")
     // The subscription item's label needs the account's subscriptions, as Discover's tiles do;
     // asked again for another wallpaper or sign-in, which also retries a read that failed.
-    .task(id: "\(row.id) \(controller.workshop.steamWebSession?.steamID ?? "")") {
-      if InspectorPolicy.isWorkshopID(row.id) { controller.workshopBrowser.readSubscriptionsOnce() }
+    .task(id: "\(row.id) \(controller.workshop.steamWebSession?.steamID ?? "") \(controller.store.workshopOrigins.contains(row.id))") {
+      if controller.store.workshopOrigins.contains(row.id) { controller.workshopBrowser.readSubscriptionsOnce() }
     }
   }
 }

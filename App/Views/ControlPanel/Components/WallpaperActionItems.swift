@@ -139,7 +139,7 @@ struct WallpaperActionItems: View {
     .disabled(!controller.canMoveToTrash(row.id))
   }
 
-  private var isWorkshop: Bool { InspectorPolicy.isWorkshopID(row.id) }
+  private var isWorkshop: Bool { controller.store.workshopOrigins.contains(row.id) }
 
   /// The tile's heart, for a tile whose heart only shows on hover.
   private var favorite: some View {

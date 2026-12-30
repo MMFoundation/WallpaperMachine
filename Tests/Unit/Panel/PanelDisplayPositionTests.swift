@@ -296,6 +296,7 @@ final class PanelDisplayPositionTests: XCTestCase {
           displayConfigurations: [Self.row("primary", "Studio Display (7 - Primary)")])
       }
       store.appSnapshot.selectedWallpaperId = "scene-1"
+      store.settingsSnapshot.displays = [OrganizationFixtures.display("primary", title: "Studio Display (7 - Primary)")]
       store.wallpaperOptionsSnapshot = bridge.options["scene-1"]
       bridge.bundleProvider = { [store] in
         BridgeSnapshotBundle(

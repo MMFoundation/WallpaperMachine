@@ -150,6 +150,7 @@ struct SetupPackExportInput: Sendable {
     var name: String?
     var displays: [SetupPackTargetDisplay]
     var libraryTitles: [String: String]
+    var verifiedWorkshopIDs: Set<String>
     var activeWallpaperIDs: [String]
     var presets: [WallpaperPropertyPreset]
     var widgets: [DesktopWidget]
@@ -160,6 +161,7 @@ struct SetupPackExportInput: Sendable {
         name: String? = nil,
         displays: [SetupPackTargetDisplay] = [],
         libraryTitles: [String: String] = [:],
+        verifiedWorkshopIDs: Set<String> = [],
         activeWallpaperIDs: [String] = [],
         presets: [WallpaperPropertyPreset] = [],
         widgets: [DesktopWidget] = [],
@@ -169,11 +171,16 @@ struct SetupPackExportInput: Sendable {
         self.name = name
         self.displays = displays
         self.libraryTitles = libraryTitles
+        self.verifiedWorkshopIDs = verifiedWorkshopIDs
         self.activeWallpaperIDs = activeWallpaperIDs
         self.presets = presets
         self.widgets = widgets
         self.layouts = layouts
         self.createdAt = createdAt
+    }
+
+    func workshopID(_ id: String) -> String? {
+        verifiedWorkshopIDs.contains(id) ? SetupPackService.validatedWorkshopID(id) : nil
     }
 }
 
@@ -198,6 +205,7 @@ struct SetupPackPreview: Equatable, Sendable {
     var digest: String
     var installedWorkshopItems: [SetupPackWorkshopItem]
     var missingWorkshopItems: [SetupPackWorkshopItem]
+    var conflictingWorkshopItems: [SetupPackWorkshopItem] = []
     var sourceDisplays: [SetupPackDisplayDescriptor]
     /// Best-fit automatic mapping from exported display slot ID to connected target `displayID`.
     var suggestedDisplayMapping: [String: String]

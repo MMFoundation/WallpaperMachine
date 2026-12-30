@@ -10,6 +10,21 @@ class MediaPanelTestCase: PanelTestCase {
   /// For the number formatting a model type takes as an argument.
   let english = Locale(identifier: "en_US")
 
+  /// A Workshop installation without a self-declared ID, verified by the same
+  /// directory receipt as a completed download. A numeric test row alone is local.
+  @discardableResult
+  func makeWorkshopVideo(_ id: String, in library: URL, store: BridgeStore) async throws -> URL {
+    let folder = library.appendingPathComponent(id, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let project = ["title": "Workshop video", "type": "video", "file": "clip.mp4"]
+    try JSONEncoder().encode(project).write(to: folder.appendingPathComponent("project.json"))
+    try Data("video fixture".utf8).write(to: folder.appendingPathComponent("clip.mp4"))
+    try WorkshopOrigin.markDownload(id, in: folder)
+    await store.workshopOrigins.refresh(library: library, ids: store.librarySnapshot.wallpapers.map(\.id))
+    XCTAssertTrue(store.workshopOrigins.contains(id))
+    return folder
+  }
+
   override func setUp() async throws {
     try await super.setUp()
     PanelLocale.shared.bind(to: .english())

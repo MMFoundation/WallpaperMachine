@@ -290,6 +290,87 @@ final class InspectorSliderTests: XCTestCase {
 
   // MARK: Colour
 
+  func testApplyAndRevertSettleThePickerWithoutLeavingALateEdit() async throws {
+    try await PanelPropertyContext.with { context in
+      let quiet = ManualSleeper()
+      let controller = context.controller
+      let drag = PumpedDrag<PropertyDragValue>.property(
+        controller: controller, wallpaperID: "wp", property: "tint", sleep: context.sleeper.closure)
+      let picker = ColorPickDriver(drag: drag, sleep: quiet.closure)
+      picker.pick(red: 0.1, green: 0.2, blue: 0.3)
+      picker.pick(red: 0.2, green: 0.3, blue: 0.4)
+      try await controller.apply("wp")
+      XCTAssertFalse(picker.isPicking)
+      XCTAssertEqual(context.bridge.events, ["edit wp", "apply wp"])
+      XCTAssertEqual(context.bridge.edits.last?.value, .colorRgb(red: 0.2, green: 0.3, blue: 0.4))
+      picker.pick(red: 0.5, green: 0.6, blue: 0.7)
+      try await controller.revert("wp")
+      picker.finish()
+      _ = quiet.finishWaits()
+      await context.settle()
+      XCTAssertEqual(context.bridge.events, ["edit wp", "apply wp", "edit wp", "cancel wp"])
+      XCTAssertFalse(try XCTUnwrap(controller.inspectorOptions(for: "wp")).hasChanges)
+      XCTAssertTrue(context.store.editorState.propertyPreviewValues.isEmpty)
+    }
+  }
+
+  func testRestoreOnlyFinishesItsOwnDragAndDoesNotApplyARefusedRelease() async throws {
+    try await PanelPropertyContext.with { context in
+      let controller = context.controller
+      let alpha = PumpedDrag<PropertyDragValue>.property(
+        controller: controller, wallpaperID: "wp", property: "alpha", sleep: context.sleeper.closure)
+      let tint = PumpedDrag<PropertyDragValue>.property(
+        controller: controller, wallpaperID: "wp", property: "tint", sleep: context.sleeper.closure)
+      alpha.update(.number(0.4))
+      tint.update(.color(red: 0.2, green: 0.3, blue: 0.4))
+      try await controller.restoreProperty("wp", property: "alpha")
+      XCTAssertFalse(alpha.isDragging)
+      XCTAssertTrue(tint.isDragging)
+      XCTAssertEqual(context.bridge.restored, ["alpha"])
+      XCTAssertEqual(context.bridge.edits.map(\.propertyId), ["alpha"])
+
+      context.bridge.editFailure = InspectorTestRefusal()
+      do {
+        try await controller.apply("wp")
+        XCTFail("a refused colour must not be reported as applied")
+      } catch is InspectorTestRefusal {}
+      XCTAssertFalse(tint.isDragging)
+      XCTAssertFalse(context.bridge.events.contains("apply wp"))
+    }
+  }
+
+  func testAnActivationWaitingForAReleaseYieldsToANewerDisplayChoice() async throws {
+    try await PanelPropertyContext.with { context in
+      let store = context.store
+      let controller = context.controller
+      let slot = BridgeStore.activationSlot(displayId: "primary")
+      let gate = AsyncGate()
+      let running = Task { @MainActor in await store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      defer { gate.open() }
+      let drag = PumpedDrag<PropertyDragValue>.property(
+        controller: controller, wallpaperID: "wp", property: "alpha", sleep: context.sleeper.closure)
+      let first = drag.step(.number(0.3))
+      let second = drag.step(.number(0.4))
+      let activation = Task { @MainActor in
+        try await store.finishInspectorDragsBeforeActivation("wp", displays: ["primary"])
+      }
+      try await context.panel.waitUntil {
+        store.commands.userRevision(for: slot) > 0 && !store.commands.waiting.isEmpty
+      }
+      store.commands.noteUserChoice(in: [slot])
+      gate.open()
+      _ = await running.value
+      do {
+        try await activation.value
+        XCTFail("the later choice must win while the picker settles")
+      } catch is CancellationError {}
+      await first.value
+      await second.value
+      XCTAssertEqual(context.bridge.edits.map(\.value), [.number(value: 0.3), .number(value: 0.4)])
+    }
+  }
+
   func testASingleColourPickIsSavedOnceTheQuietPeriodPassesWithoutAnyPreviewBeforeIt() async throws {
     try await PanelPropertyContext.with { context in
       context.switchOn()
@@ -359,6 +440,7 @@ final class InspectorSliderTests: XCTestCase {
         selected: false, previewPath: nil)
     ]
     store.appSnapshot.selectedWallpaperId = "scene"
+    store.settingsSnapshot.displays = [OrganizationFixtures.display("primary", title: "Studio")]
     store.wallpaperOptionsSnapshot = bridge.options["scene"]
     bridge.bundleProvider = { [store] in
       BridgeSnapshotBundle(

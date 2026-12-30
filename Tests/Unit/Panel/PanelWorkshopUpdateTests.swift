@@ -21,6 +21,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     let updates = WorkshopUpdateStore(defaults: try TemporaryDefaults.make(for: self).defaults, fetch: { _ in [details] })
     let panel = try makeBrowsingPanel(service: WorkshopDetailsStub().service, updates: updates)
     panel.store.librarySnapshot = installed(["123"])
+    panel.store.workshopOrigins.setVerifiedForTesting(["123"])
     panel.store.appSnapshot.selectedWallpaperId = "123"
     let controller = panel.controller
     XCTAssertNil(controller.libraryRow(id: "123")?.resolution)
@@ -33,6 +34,60 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     XCTAssertEqual(row.tags, details.tags)
     XCTAssertFalse(row.isUpdateAvailable)
     controller.stop()
+  }
+
+  func testANumericLocalProjectIsNotSentToSteamOrOfferedForReplacement() async throws {
+    let updates = WorkshopUpdateStore(defaults: try TemporaryDefaults.make(for: self).defaults, fetch: { _ in
+      XCTFail("An unverified local ID must not reach Steam.")
+      return []
+    })
+    let panel = try makeBrowsingPanel(service: WorkshopDetailsStub().service, updates: updates)
+    panel.store.librarySnapshot = installed(["123"])
+    panel.store.appSnapshot.selectedWallpaperId = "123"
+    let controller = panel.controller
+    controller.start()
+    try await controller.navigate(.wallpaper)
+    _ = controller.inspectorOptions(for: "123")
+    try await controller.checkWorkshopUpdates()
+    try await waitFor { !updates.isChecking && !updates.isLoadingDetails }
+    do {
+      try await controller.reinstallWorkshopItem(id: "123")
+      XCTFail("A number is insufficient evidence for reinstall")
+    } catch is InvalidControlValue {}
+    XCTAssertTrue(panel.dialogs.confirmations.isEmpty)
+    XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+    controller.stop()
+  }
+
+  func testReinstallConfirmationAndAuthorLookupCannotTransferToALocalReplacement() async throws {
+    let stub = WorkshopDetailsStub()
+    defer { stub.invalidate() }
+    let panel = try makeBrowsingPanel(service: stub.service)
+    panel.store.librarySnapshot = installed(["123"])
+    let folder = try await makeWorkshopVideo("123", in: panel.root.appendingPathComponent("Library"), store: panel.store)
+    let manifest = folder.appendingPathComponent("project.json")
+    let replacement = Data(#"{"title":"Local","type":"video","file":"clip.mp4"}"#.utf8)
+    panel.dialogs.confirmAnswer = true
+    panel.dialogs.onConfirm = {
+      do { try replacement.write(to: manifest, options: .atomic) }
+      catch { XCTFail("Failed to replace test project: \(error)") }
+    }
+    do {
+      try await panel.controller.reinstallWorkshopItem(id: "123")
+      XCTFail("The replacement was never confirmed.")
+    } catch is WallpaperActionError {}
+    XCTAssertTrue(panel.store.workshopOrigins.contains("123"), "The previous scan is deliberately stale.")
+    do {
+      try await panel.controller.openInstalledWorkshopAuthor(id: "123")
+      XCTFail("The replacement has no Workshop author.")
+    } catch is WallpaperActionError {}
+    do {
+      try await panel.controller.setInstalledWorkshopSubscribed(true, id: "123")
+      XCTFail("The replacement has no Workshop subscription.")
+    } catch is WallpaperActionError {}
+    XCTAssertTrue(stub.requests.isEmpty)
+    XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+    XCTAssertEqual(try Data(contentsOf: manifest), replacement)
   }
 
   func testOnlyAnInstalledWallpaperThatItsAuthorChangedCanBeUpdated() async throws {
@@ -52,6 +107,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     try FileManager.default.setAttributes(
       [.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: manifest.path)
     panel.store.librarySnapshot = installed(["123", "456"])
+    panel.store.workshopOrigins.setVerifiedForTesting(["123", "456"])
 
     XCTAssertEqual(controller.workshopUpdates.count, 0)
     try await controller.checkWorkshopUpdates()
@@ -98,6 +154,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     try FileManager.default.setAttributes(
       [.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: manifest.path)
     panel.store.librarySnapshot = installed(["123", "456"])
+    panel.store.workshopOrigins.setVerifiedForTesting(["123", "456"])
     try await controller.checkWorkshopUpdates()
     try await waitFor { !updates.isChecking }
 
@@ -123,6 +180,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     addTeardownBlock { stub.invalidate() }
     let panel = try makeBrowsingPanel(service: stub.service)
     panel.store.librarySnapshot = installed(["123"])
+    try await makeWorkshopVideo("123", in: panel.root.appendingPathComponent("Library"), store: panel.store)
 
     do {
       try await panel.controller.reinstallWorkshopItem(id: "456")
@@ -154,6 +212,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     addTeardownBlock { stub.invalidate() }
     let panel = try makeBrowsingPanel(service: stub.service)
     panel.store.librarySnapshot = installed(["123"])
+    try await makeWorkshopVideo("123", in: panel.root.appendingPathComponent("Library"), store: panel.store)
     let gate = SheetGate()
     let held = HoldingDialogs(gate: gate)
     let controller = PanelController(
@@ -184,6 +243,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     try FileManager.default.setAttributes(
       [.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: manifest.path)
     panel.store.librarySnapshot = installed(["123", "456"])
+    panel.store.workshopOrigins.setVerifiedForTesting(["123", "456"])
 
     try await controller.checkWorkshopUpdates()
     try await waitFor { !updates.isChecking }

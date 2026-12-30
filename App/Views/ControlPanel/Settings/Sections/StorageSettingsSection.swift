@@ -459,6 +459,32 @@ private struct StorageBackupRows: View {
     }
 
     switch presentation.restoreStage {
+    case .failedRestore:
+      DisplaysRow(
+        item: StorageSettingsSection.backupRestore, title: L("Restore failed"),
+        note: L("A previous restore failed. Preview and confirm the backup again to retry, or cancel the pending restore."),
+        labelsControl: false, stacked: true
+      ) {
+        HStack(spacing: 8) {
+          if presentation.preview == nil {
+            Button("Review backup again…") {
+              controller.launch(PanelActionCoordinator.key("backupPreview")) { try await model.choose() }
+            }
+            .buttonStyle(.panelPrimary(size: .small))
+            .accessibilityIdentifier("backup-review-again")
+          }
+          Button("Cancel restore", role: .destructive) {
+            controller.launch(PanelActionCoordinator.key("backupCancelRestore")) {
+              try await controller.cancelPendingRestore()
+            }
+          }
+          .buttonStyle(.panelSecondary(size: .small))
+        }
+        .disabled(!model.canReviewRestore)
+      }
+      if let preview = presentation.preview {
+        StorageBackupPreviewRows(preview: preview, canStart: model.canReviewRestore)
+      }
     case .pendingRestore:
       DisplaysRow(
         item: StorageSettingsSection.backupRestore,

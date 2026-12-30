@@ -26,7 +26,7 @@ extension PanelController {
       nextTarget: automations.next[display]?.target,
       isFocused: automations.focusedDisplays.contains(display),
       activeOverride: automations.activeOverrides[display],
-      error: automations.errors[display],
+      error: automations.errors[display], retryKey: automations.retryKey(for: display),
       spacesAvailable: spaces.available && desktops != nil && !blocked, spacesBlocked: blocked,
       desktops: (desktops?.spaces ?? []).enumerated().map { index, desktop in
         AutomationState.Desktop(
@@ -102,8 +102,9 @@ extension PanelController {
   /// order, and the saved playlists, in the order they were saved.
   var automationTargets: AutomationTargets {
     _ = revisions.playlists
+    let blocked = store.allHeldWallpaperIDs
     return AutomationTargets(
-      wallpapers: store.librarySnapshot.wallpapers.filter(\.supported).map {
+      wallpapers: store.librarySnapshot.wallpapers.filter { $0.supported && !blocked.contains($0.id) }.map {
         .init(target: WallpaperAutomationTarget(kind: .wallpaper, id: $0.id), title: $0.title)
       },
       playlists: playlists.plans.map {
@@ -385,8 +386,12 @@ extension PanelController {
   }
 
   /// `automationRetry`: tries again the change that failed.
-  func retryAutomation(display: String? = nil) async throws {
-    try await run(.immediate) { automations.retry(try standaloneDisplayID(display)) }
+  func retryAutomation(display: String? = nil, expectedKey: String? = nil) async throws {
+    try await run(.immediate) {
+      let id = try standaloneDisplayID(display)
+      guard let key = expectedKey ?? automations.retryKey(for: id) else { return }
+      automations.retry(id, expectedKey: key)
+    }
   }
 
   // MARK: Helpers

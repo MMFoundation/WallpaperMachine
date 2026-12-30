@@ -5,8 +5,9 @@ the system's current song title, artist, album, artwork and available timeline.
 Turn it off in a wallpaper's inspector to stop sharing; saved on/off choices are
 preserved. Configurations without a saved choice, new ones and older files alike,
 use the enabled default (`MEDIA_INTEGRATION_DEFAULT` in the bridge's `config`
-module). The renderer's own scene default stays off, and previews and the lock
-screen never take part.
+module). The renderer's own scene default stays off. Previews receive no system
+media. The [lock screen and screen saver](#lock-screen-and-screen-saver) follow
+the saved choice while presenting an eligible wallpaper.
 The wallpaper must contain its own music display; this setting does not add an
 overlay to arbitrary wallpapers.
 
@@ -91,17 +92,17 @@ restore the previous song. The short-lived reader is limited to 8 MiB and three
 seconds; cancellation or timeout terminates and reaps it without disturbing the
 long-lived stream. A successful empty snapshot withdraws the old song and cover.
 
-**The setting starts a source; presenting keeps it running.**
+**Which consumers keep the source running**
+
 `WallpaperBridge.systemMediaScenes()` names the applied desktop Scenes that
 have the setting on **and** are actually presenting, with each handle's current
-renderer load ID; the host starts and stops its provider from that answer plus web
-consumers. A machine where every wallpaper has
-the setting off never loads the adapter, never sends an Apple Event and is never
-asked for Automation permission. Pausing playback, a battery or power-policy suspend,
-a global presentation suspend and a single occluded display each remove their scenes
-from that answer, which releases the adapter process, its timeline ticker and every
-fan-out once nothing visible is left (a web wallpaper still on screen keeps its own
-vote). The last state is kept, not queued: resuming replays the current state once.
+renderer load ID. Eligible web pages, visible Now Playing widgets and the active
+lock screen or screen saver can each keep the shared provider running. With no
+eligible consumer it has no reason to start the adapter or ask a player for
+Automation access. Pausing playback, a battery or power-policy suspension, a global
+presentation suspension and a single occluded display each remove their scenes
+from that answer. Once the last consumer leaves, the session releases the adapter
+process and its timeline ticker. Resuming replays the current state once.
 `systemMediaConsentHandles()` is the separate question of what the user permitted
 and does not shrink when playback stops; an incoming `engine.openUserShortcut` is
 judged against it, because a button press must be refused for want of permission,
@@ -115,8 +116,8 @@ snapshots and explicit presentation changes trigger reconciliation. Automatic su
 recovery without a snapshot still waits for the next such trigger. Parked scenes do
 not consume media.
 
-The lock-screen extension does not load the provider or adapter. Lock-screen scenes
-force the setting off after apply, even if the stored desktop config has it on.
+The lock-screen extension gets its updates from the app and does not load the
+provider or adapter itself.
 
 ## Scene wallpapers
 
@@ -207,6 +208,17 @@ feed the offscreen probe synthetic events; the variables (`WE_TEST_MEDIA_EVENTS`
 
 ## Web wallpapers
 
+Turning off media integration removes every page for that wallpaper from live
+updates as soon as the setting is saved. An older settings response or a slow
+folder import cannot turn it back on. The host sends `enabled: false` and clears
+its cached title, artwork, playback state and timeline before calling the page's
+status listener. This also works when a page has unregistered its listeners.
+If the page is suspended, the host repeats the clear when it resumes. Messages
+still queued in the host lose permission to run, even if you immediately turn
+integration back on. The app cannot recall information already delivered to a
+wallpaper's own code. Other wallpapers and Now Playing widgets keep their
+subscriptions.
+
 Web delivery uses listeners on `window`, PNG data-URL artwork, and the constants
 under `window.wallpaperMediaIntegration`. The status listener reports the user's own
 setting, not the system's capability: with the setting on and no provider available,
@@ -242,6 +254,9 @@ artwork bounds, and `tests::media_integration_default` the default (a new
 configuration, an older file without the field, saved choices kept, web pages, a
 scene that receives events with no setup step, previews left out, and lock-screen
 scenes/web wallpapers inheriting the saved choice while plain videos stay off);
+`WebWallpaperHostLifecycleTests` uses a simulated player, two pages and a widget
+to check that disabling one page leaves the other consumers running.
+`WebWallpaperAuthorAPITests` covers late listeners and queued events.
 `LockScreenLiveFeedTests` and `ScreenSaverWebSurfaceTests` cover exchange snapshots,
 timeline interpolation, zero-disk-write tick suppression, sleep/exit teardown and web
 surface media delivery; `scenescript_media_event_smoke` and `media_thumbnail_texture_smoke`

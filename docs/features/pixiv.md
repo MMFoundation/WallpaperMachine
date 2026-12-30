@@ -150,8 +150,8 @@ Selecting a tile fetches the work's page list; the inspector shows the page
 whole, the artist's name (opening their illustrations in-app, alongside a **View
 artist on pixiv** external link), a page stepper and horizontal
 page thumbnail strip for works with several pages (clickable to jump directly to any
-page, marking pages already in the library with the Library tab's grid symbol, the
-mark its tile wears too), **Download** (or **Download page N**), **Download all
+page, marking pages already in the library with the Library grid symbol),
+**Download** (or **Download page N**), **Download all
 pages (N)** / **Download missing pages (N)** for multi-page works (skipping saved
 and already-pending pages, and asking for confirmation before queueing more than 10
 missing pages), **View on pixiv**, and
@@ -161,9 +161,16 @@ inspector's own, whose help names the target display while two or more displays 
 their own wallpaper ([Selection versus apply](control-panel.md#selection-versus-apply)), and
 **Show in library**. Right-clicking a tile opens a context menu with its primary
 download/apply action, multi-page batch download when applicable, **View on pixiv**,
-**Copy link** and the artist's profile link. Double-clicking a tile, or `Command`-`Return` on a focused one, downloads
-the page the inspector shows (the first page of a work it does not show), and applies it once it
-is in the library. While a page downloads, **Pause download** and an icon-only **Cancel** take
+**Copy link** and the artist's profile link.
+
+Partly saved works show a count such as **2/6** on the tile, or a half-filled circle
+on a small tile. The Library mark appears once every page is saved. When pixiv sends
+the page list, its count supersedes the listing's estimate. Double-click or press
+Command-Return on a focused tile to act on the inspected page, or page 1 for another
+work. An unsaved page downloads to the Library. A saved page applies to the target
+display. VoiceOver names the page and the action on a multi-page work.
+
+While a page downloads, **Pause download** and an icon-only **Cancel** take
 the place of Download, drawn like the Steam Workshop inspector's plain buttons, and the
 inspector's links and type follow the other inspectors'. Downloads run two at a time in the order asked
 for, each with progress on its tile and in the toolbar's downloads button and shared

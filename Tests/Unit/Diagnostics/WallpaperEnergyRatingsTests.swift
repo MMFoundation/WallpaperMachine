@@ -88,7 +88,7 @@ final class WallpaperEnergyRatingsTests: XCTestCase {
     try Data(saved.utf8).write(to: file)
     let ratings = WallpaperEnergyRatings(file: file)
     XCTAssertNil(ratings.snapshot(for: "video", kind: .video))
-    XCTAssertNotNil(ratings.snapshot(for: "scene", kind: .projectScene))
+    XCTAssertNil(ratings.snapshot(for: "scene", kind: .projectScene))
 
     ratings.record(context("video"), milliwatts: 900, seconds: 120)
     XCTAssertEqual(
@@ -219,7 +219,7 @@ final class WallpaperEnergyRatingsTests: XCTestCase {
     XCTAssertEqual(WallpaperEnergyRatings(file: file).entries["a"]?.conditions.scene, canvas)
   }
 
-  func testVersionTwoRatingsAreReadShownAndReplacedRatherThanAveraged() throws {
+  func testVersionTwoRatingsAreReadHiddenAndReplacedRatherThanAveraged() throws {
     // Saved before the scene settings were conditions: their scene may have been measured
     // at any scene resolution or quality.
     let saved = """
@@ -231,9 +231,8 @@ final class WallpaperEnergyRatingsTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Data(saved.utf8).write(to: file)
     let ratings = WallpaperEnergyRatings(file: file)
-    XCTAssertNotNil(ratings.snapshot(for: "scene", kind: .projectScene), "an older rating is still shown")
-    XCTAssertNotNil(
-      ratings.snapshot(for: "video", kind: .video), "version 2 already left the native player out")
+    XCTAssertNil(ratings.snapshot(for: "scene", kind: .projectScene))
+    XCTAssertNil(ratings.snapshot(for: "video", kind: .video))
     XCTAssertNil(ratings.entries["scene"]?.conditions.scene)
 
     let scene = WallpaperEnergyContext(
@@ -246,9 +245,71 @@ final class WallpaperEnergyRatingsTests: XCTestCase {
       ratings.entries["scene"]?.milliwatts ?? 0, 500, accuracy: 0.001, "the old figure is not averaged in")
     XCTAssertEqual(ratings.entries["scene"]?.version, WallpaperEnergyRating.currentVersion)
 
-    // Same displays, ceiling and scale, now under version 3: still a new rating.
+    // Same displays, ceiling and scale, now under a new version: still a new rating.
     ratings.record(context("video", cap: 60, scale: 0.75), milliwatts: 100, seconds: 30)
     XCTAssertEqual(ratings.entries["video"]?.milliwatts ?? 0, 100, accuracy: 0.001)
+  }
+
+  func testVersionThreeDoesNotContributeToGradesOrTheNextReading() throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let old = WallpaperEnergyRating(milliwatts: 2400, seconds: 400,
+      conditions: context().conditions, updated: Date(), version: 3)
+    try JSONEncoder().encode(["100": old]).write(to: file)
+    let ratings = WallpaperEnergyRatings(file: file)
+    XCTAssertEqual(ratings.entries["100"], old)
+    XCTAssertNil(ratings.rating(for: "100"))
+    XCTAssertNil(ratings.level(for: "100", kind: .webpage))
+    XCTAssertNil(ratings.snapshot(for: "100", kind: .projectScene))
+    ratings.record(context(), milliwatts: 310, seconds: 120)
+    XCTAssertEqual(ratings.level(for: "100", kind: .webpage), .low)
+    XCTAssertEqual(ratings.entries["100"]?.seconds, 120)
+  }
+
+  func testActiveProfileUsesEachRenderersEffectiveOverridesAndSkipsMixedOrUnknownIntervals() throws {
+    func row(_ display: UInt32, target: String = "60") -> BridgeMonitorInfoRow {
+      .init(displayId: String(display), title: "", wallpaperId: "item", wallpaperTitle: "",
+        mirrorTargetDisplayId: nil, mirrorTargetTitle: nil, scalingMode: "Fill", targetFps: target, audioResponse: false)
+    }
+    let lower = BridgeSceneQuality(msaa: .off, shadows: .off, volumetrics: .off,
+      reflections: false, postProcessing: .disabled)
+    func scene(_ display: UInt32, scale: Float?, quality: BridgeSceneQuality?) -> BridgeSceneBackendReport {
+      .init(displayId: display, displayName: "", wallpaperId: "item", wallpaperTitle: "",
+        backend: "native_metal", failureStage: nil, failureReason: nil, videoPath: "none",
+        optimizationApplied: true, qualityInForce: quality, effectiveRenderScale: scale)
+    }
+    func profile(_ reports: [BridgeSceneBackendReport], assignments: [BridgeMonitorInfoRow]? = nil,
+                 suspended: Set<UInt32> = []) -> WallpaperEnergyContext? {
+      let settings = BridgeSnapshotFixtures.settings(sceneRenderers: reports, renderScale: 1,
+        effectiveFrameRateCap: 40)
+      return WallpaperEnergyContext.active(
+        assignments: assignments ?? reports.map { row($0.displayId) }, suspendedDisplays: suspended,
+        nativeVideoDisplays: [], settings: settings, web: nil, resolveDisplay: { UInt32($0) })
+    }
+    let a = scene(7, scale: 0.5, quality: lower)
+    let b = scene(7, scale: 0.75, quality: lower)
+    let c = scene(7, scale: 0.75, quality: .wallpaperEngineDefault)
+    let first = try XCTUnwrap(profile([a]))
+    let second = try XCTUnwrap(profile([b]))
+    let third = try XCTUnwrap(profile([c]))
+    XCTAssertEqual(first.conditions.renderScale, 0.5)
+    XCTAssertEqual(first.conditions.frameRateCap, 40)
+    XCTAssertEqual(profile([a], assignments: [row(7, target: "24")])?.conditions.frameRateCap, 24)
+    XCTAssertNotEqual(first.conditions, second.conditions)
+    XCTAssertNotEqual(second.conditions, third.conditions)
+    let ratings = WallpaperEnergyRatings(file: file)
+    ratings.record(first, milliwatts: 410, seconds: 120)
+    ratings.record(second, milliwatts: 710, seconds: 120)
+    ratings.record(third, milliwatts: 1200, seconds: 120)
+    XCTAssertEqual(ratings.rating(for: "item")?.milliwatts, 1200)
+    XCTAssertEqual(ratings.rating(for: "item")?.seconds, 120)
+    let different = scene(9, scale: 1, quality: lower)
+    XCTAssertNil(profile([a, different]))
+    XCTAssertEqual(profile([a, different], suspended: [9]), first)
+    XCTAssertNil(profile([a, different], assignments: [row(7)]))
+    XCTAssertNil(profile([a], assignments: [row(9)]))
+    XCTAssertNil(profile([scene(7, scale: nil, quality: lower)]))
+    XCTAssertNil(profile([scene(7, scale: 0.75, quality: nil)]))
+    XCTAssertNil(profile([a], assignments: [row(7, target: "unknown")]))
   }
 
   func testLongHistoryDoesNotFreezeTheRating() {

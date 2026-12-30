@@ -25,6 +25,8 @@ final class WallpaperPreviewSession {
         let wallpaperID: String
         let displayID: String
         var textOverrides: [String: String] = [:]
+        /// Prevent a later change of main screen from redirecting Apply.
+        var physicalDisplayID: UInt32? = nil
     }
     typealias Load = @MainActor (Selection) async throws -> WallpaperPreviewRequest
     typealias Factory = @MainActor (WallpaperPreviewRequest, UInt64) throws -> any WallpaperPreviewSurface

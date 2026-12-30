@@ -93,11 +93,24 @@ struct MetadataCard: View {
         if !metadata.customTags.isEmpty {
           TagFlow(spacing: 6) {
             ForEach(metadata.customTags, id: \.self) { tag in
+              let selected = controller.library.filter.requiresPersonalTag(tag)
               HStack(spacing: 4) {
-                Text(verbatim: tag)
-                  .font(.panel(.controlSmall))
-                  .foregroundStyle(theme.surface.tagInk.color)
-                  .lineLimit(1)
+                Button {
+                  controller.library.setPersonalTag(tag, !selected)
+                } label: {
+                  HStack(spacing: 3) {
+                    if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                    Text(verbatim: tag).lineLimit(1)
+                  }
+                  .font(.panel(.label))
+                  .foregroundStyle(selected ? theme.accent.accent.color : theme.surface.tagInk.color)
+                  .frame(minHeight: 21)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: L("My tag: \(tag)")))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(Text(verbatim: L("Filter your library by \(tag)")))
                 Button {
                   controller.launch(tagKey) { [controller, wallpaperID] in
                     try await controller.removeWallpaperTag(tag, from: wallpaperID)
@@ -106,6 +119,8 @@ struct MetadataCard: View {
                   Image(systemName: "xmark")
                     .font(.panel(.mark))
                     .foregroundStyle(theme.surface.muted.color)
+                    .frame(width: 20, height: 21)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(busy)

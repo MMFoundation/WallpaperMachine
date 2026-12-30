@@ -46,6 +46,7 @@ struct WorkshopUpdateNotice: Equatable {
   let setupStage: WorkshopDownloadStage?
   /// Nil until the update is asked for.
   let progress: Progress?
+  let resumeMode: WorkshopResumeMode?
   var action: Action {
     switch progress {
     case .paused: .resume
@@ -79,13 +80,14 @@ struct WorkshopUpdateNotice: Equatable {
     let publishedFileID = id ?? update?.id ?? request?.id ?? job?.id
     return WorkshopUpdateNotice(
       updatedAt: effectiveUpdatedAt ?? update?.timeUpdated, setupStage: underway ? nil : request?.stage,
-      progress: progress,
+      progress: progress, resumeMode: request?.resumeMode ?? job?.resumeMode,
       changelogURL: publishedFileID.flatMap(ExternalLink.workshopChangelog(id:)))
   }
 
   /// The notice's sentence. The date is the numeric one of `locale`.
   @MainActor
   func message(locale: Locale? = nil) -> String {
+    if progress == .paused, let resumeMode { return resumeMode.hint }
     if case .downloading(let percent?) = progress {
       return L("Downloading the update… \(percent)%")
     }

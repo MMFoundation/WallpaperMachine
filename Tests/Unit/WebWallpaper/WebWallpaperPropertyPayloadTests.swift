@@ -155,6 +155,46 @@ final class WebWallpaperPropertyPayloadTests: XCTestCase {
     XCTAssertEqual(second.json, first.json)
   }
 
+  func testRevocationDuringStagingKeepsOtherPageSettings() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try """
+      <!doctype html><script>
+        window.wallpaperPropertyListener = { applyUserProperties(p) { window.cover = p.cover.value; } };
+        wallpaperRegisterMediaStatusListener(e => window.mediaEnabled = e.enabled);
+      </script>
+      """.write(to: fixture.project.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+    var page: WebWallpaperPage?
+    let host = WebWallpaperHost(
+      fetch: { [] }, screens: { [(id: UInt32(1), frame: NSRect(x: 0, y: 0, width: 320, height: 200))] },
+      assetStore: { UserAssetStore(projectURL: $0, wallpaperId: $1) }, pointerMonitor: InertPointerMonitor(),
+      makeSurface: { frame, document in
+        page = document
+        return InertSurface(frame: frame, page: document)
+      })
+    defer { host.shutdown() }
+    var wallpaper = fixture.wallpaper
+    wallpaper.renderScale = 0.5
+    wallpaper.mediaIntegrationEnabled = true
+    host.onAssetsChanged = { [weak host, id = wallpaper.wallpaperId] in
+      host?.mediaIntegrationChanged(wallpaperID: id, enabled: false)
+    }
+    await host.apply([wallpaper])
+    let document = try XCTUnwrap(page)
+    let deadline = Date().addingTimeInterval(10)
+    while Date() < deadline {
+      if document.isLoaded,
+        let ready = try await document.webView.evaluateJavaScript(
+          "window.mediaEnabled === false && !!window.cover") as? Bool,
+        ready { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let ready = try await document.webView.evaluateJavaScript("window.mediaEnabled === false && !!window.cover")
+    XCTAssertEqual(ready as? Bool, true)
+    XCTAssertEqual(document.energySettings?.scale, 0.5)
+    XCTAssertEqual(document.energySettings?.fps, 30)
+  }
+
   func testClearingASelectionReachesThePageAsAnEmptyValue() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
@@ -258,6 +298,92 @@ final class WebWallpaperPropertyPayloadTests: XCTestCase {
     XCTAssertEqual(second.count, 2, "the reselection reaches the page: \(second)")
     XCTAssertEqual(second.last?["keys"] as? [String], ["cover"], "and only the restaged file is resent")
     XCTAssertEqual(second.last?["cover"] as? String, first.first?["cover"] as? String)
+  }
+
+  func testReselectingOverlappingDirectoriesOnlyRemovesDepartedPathsAcrossPause() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try """
+      <!doctype html><script>
+        window.gallery = { files: [], updates: [], removed: [] };
+        window.wallpaperPropertyListener = {
+          userDirectoryFilesAddedOrChanged(name, files) {
+            for (const file of files) {
+              if (!gallery.files.includes(file)) gallery.files.push(file);
+              gallery.updates.push(file);
+            }
+          },
+          userDirectoryFilesRemoved(name, files) {
+            gallery.files = gallery.files.filter(file => !files.includes(file));
+            gallery.removed.push(...files);
+          }
+        };
+      </script>
+      """.write(to: fixture.project.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+    var page: WebWallpaperPage?
+    let host = WebWallpaperHost(
+      fetch: { [] }, screens: { [(id: UInt32(1), frame: NSRect(x: 0, y: 0, width: 320, height: 200))] },
+      assetStore: { UserAssetStore(projectURL: $0, wallpaperId: $1) }, pointerMonitor: InertPointerMonitor(),
+      makeSurface: { frame, document in
+        page = document
+        return InertSurface(frame: frame, page: document)
+      })
+    defer { host.shutdown() }
+    func gallery(_ updates: Int, removed: Int) async throws -> [String: [String]] {
+      let deadline = Date().addingTimeInterval(5)
+      while Date() < deadline {
+        if let page, page.isLoaded,
+          let value = try await page.webView.callAsyncJavaScript("return window.gallery", arguments: [:],
+            in: nil, contentWorld: .page) as? [String: [String]],
+          value["updates"]?.count == updates, value["removed"]?.count == removed {
+          return value.mapValues { $0.map { ($0 as NSString).lastPathComponent }.sorted() }
+        }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      throw CocoaError(.fileReadUnknown)
+    }
+    var wallpaper = fixture.wallpaper
+    await host.apply([wallpaper])
+    let initial = try await gallery(2, removed: 0)
+    let original = try XCTUnwrap(page)
+    XCTAssertEqual(initial["files"], ["a b+c.png", "second.png"])
+    host.invalidateAsset(wallpaperID: wallpaper.wallpaperId, propertyID: "gallery")
+    await host.apply([wallpaper])
+    let same = try await gallery(4, removed: 0)
+    XCTAssertEqual(same["files"], initial["files"])
+
+    let replacement = fixture.home.appendingPathComponent("replacement")
+    let empty = fixture.home.appendingPathComponent("empty")
+    for folder in [replacement, empty] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    for name in ["second.png", "third.png"] {
+      try Data("changed contents".utf8).write(to: replacement.appendingPathComponent(name))
+    }
+    host.setPresentationSuspended(true)
+    wallpaper.propertiesJson = try XCTUnwrap(WebWallpaperHost.substituting(
+      ["gallery": replacement.path], in: wallpaper.propertiesJson))
+    await host.apply([wallpaper])
+    host.setPresentationSuspended(false)
+    let overlap = try await gallery(6, removed: 1)
+    XCTAssertEqual(overlap["files"], ["second.png", "third.png"])
+    XCTAssertEqual(overlap["removed"], ["a b+c.png"])
+    XCTAssertEqual(overlap["updates"]?.filter { $0 == "second.png" }.count, 3)
+    wallpaper.propertiesJson = try XCTUnwrap(WebWallpaperHost.substituting(
+      ["gallery": empty.path], in: wallpaper.propertiesJson))
+    await host.apply([wallpaper])
+    let cleared = try await gallery(6, removed: 3)
+    XCTAssertEqual(cleared["files"], [])
+
+    // A different Space can stage new files while this page is kept paused.
+    host.setKeptWallpapers([1: [wallpaper.wallpaperId]])
+    await host.apply([])
+    XCTAssertTrue(original.hostSuspended)
+    _ = await host.stageAssets(for: fixture.wallpaper)
+    await host.apply([fixture.wallpaper])
+    let resumed = try await gallery(8, removed: 3)
+    XCTAssertEqual(resumed["files"], initial["files"])
+    XCTAssertTrue(original === page)
   }
 
   private final class InertPointerMonitor: WebWallpaperPointerMonitoring {

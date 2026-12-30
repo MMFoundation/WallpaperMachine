@@ -57,18 +57,76 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("movie.mp4")),
                        try Data(contentsOf: library.appendingPathComponent("123456/movie.mp4")))
         XCTAssertTrue(FileManager.default.fileExists(atPath: library.appendingPathComponent("123456/project.json").path))
+        XCTAssertEqual(report.outcomes, [.init(source: "123456", destinationID: "123456", kind: .added)])
     }
+
+    @MainActor
+    func testWorkshopOriginSeparatesIdentityFromNumericFolderNames() async throws {
+        let local = try project("123456")
+        let explicit = try renamedProject("remote-title", fields: #""workshopid": "234567""#)
+        let conflict = try renamedProject("345678", fields: #""workshopid": "456789""#)
+        let linked = try renamedProject("original", fields: #""workshopurl":"steam://url/CommunityFilePage/567890""#)
+        let report = try await importer.importItems([local, explicit, conflict, linked], into: library,
+                                                     duplicates: .skip, progress: { _ in })
+        XCTAssertEqual(report.importedIDs, ["123456", "234567", "345678", "567890"])
+        let origins = WorkshopOriginIndex()
+        await origins.refresh(library: library, ids: report.importedIDs)
+        XCTAssertEqual(origins.ids, ["234567", "567890"])
+        let revision = origins.revision
+        let replacement = try project("234567")
+        let replaced = try await importOne(replacement, policy: .replaceChanged)
+        XCTAssertEqual(replaced.replacedIDs, ["234567"])
+        await origins.refresh(library: library, ids: report.importedIDs)
+        XCTAssertEqual(origins.ids, ["567890"])
+        XCTAssertGreaterThan(origins.revision, revision)
+        XCTAssertFalse(WorkshopOrigin.matches("../567890", in: library))
+        origins.invalidate()
+        let afterFailure = await origins.settledIDs()
+        XCTAssertTrue(afterFailure.isEmpty)
+        XCTAssertFalse(origins.isRefreshing)
+        await origins.refresh(library: library, ids: report.importedIDs)
+        XCTAssertEqual(origins.ids, ["567890"])
+    }
+
+    func testOnlyTheOriginalDownloadDirectoryCanUseItsReceipt() async throws {
+        let staging = root.appendingPathComponent("download")
+        _ = try downloadedProject("123456", staging: staging)
+        try await importer.importDownloadedItem("123456", from: staging, into: library)
+        let installed = library.appendingPathComponent("123456")
+        guard LinkedFolderDestinationIdentity.read(installed) != nil else {
+            throw XCTSkip("This volume does not expose persistent directory identifiers.")
+        }
+        XCTAssertTrue(WorkshopOrigin.matches("123456", in: library))
+        let copy = root.appendingPathComponent("copied-library")
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: installed, to: copy.appendingPathComponent("123456"))
+        XCTAssertFalse(WorkshopOrigin.matches("123456", in: copy))
+        let manifest = installed.appendingPathComponent("project.json")
+        try Data(#"{"type":"video","file":"local.mp4","title":"Local replacement"}"#.utf8)
+            .write(to: manifest, options: .atomic)
+        XCTAssertFalse(WorkshopOrigin.matches("123456", in: library))
+        try FileManager.default.removeItem(at: manifest)
+        try FileManager.default.createSymbolicLink(at: manifest, withDestinationURL: copy.appendingPathComponent("123456/project.json"))
+        XCTAssertFalse(WorkshopOrigin.matches("123456", in: library))
+    }
+
     func testDuplicatesNeverOverwriteExistingWallpaper() async throws {
         let source = try project("123456")
         _ = try await importOne(source)
+        let same = try await importOne(source, policy: .keepBoth)
+        XCTAssertEqual(same.outcomes, [.init(source: "123456", destinationID: "123456", kind: .identical)])
         try Data("different-content".utf8).write(to: source.appendingPathComponent("movie.mp4"))
         let skipped = try await importOne(source)
         XCTAssertEqual(skipped.skipped, ["123456"])
+        XCTAssertEqual(skipped.outcomes, [.init(source: "123456", destinationID: "123456", kind: .skipped)])
         XCTAssertEqual(try String(contentsOf: library.appendingPathComponent("123456/movie.mp4"), encoding: .utf8), "video-content")
         let kept = try await importOne(source, policy: .keepBoth)
         XCTAssertEqual(kept.importedIDs.count, 1)
         XCTAssertNotEqual(kept.importedIDs.first, "123456")
+        XCTAssertEqual(kept.outcomes, [.init(source: "123456", destinationID: kept.importedIDs.first, kind: .added)])
         XCTAssertEqual(try String(contentsOf: library.appendingPathComponent("\(try XCTUnwrap(kept.importedIDs.first))/movie.mp4"), encoding: .utf8), "different-content")
+        let replaced = try await importOne(source, policy: .replaceChanged)
+        XCTAssertEqual(replaced.outcomes, [.init(source: "123456", destinationID: "123456", kind: .replaced)])
     }
     func testTraversalProjectIsRejectedWithoutLibraryEntry() async throws {
         let source = try project("escape", file: "../movie.mp4")
@@ -242,6 +300,27 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("Rain.mp4"), encoding: .utf8), "someone else's copy")
     }
 
+    func testLocalReplaceChangedDoesNotSwapOutANewerInstallation() async throws {
+        let source = root.appendingPathComponent("Rain.mp4")
+        let installed = library.appendingPathComponent("local-Rain.mp4")
+        let prior = root.appendingPathComponent("previous")
+        try Data("incoming".utf8).write(to: source)
+        try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+        try Data(#"{"type":"video","file":"Rain.mp4"}"#.utf8).write(to: installed.appendingPathComponent("project.json"))
+        try Data("installed".utf8).write(to: installed.appendingPathComponent("Rain.mp4"))
+        let service = WallpaperImportService(poster: { _, _ in
+            try FileManager.default.moveItem(at: installed, to: prior)
+            try FileManager.default.copyItem(at: prior, to: installed)
+            try Data("unrelated".utf8).write(to: installed.appendingPathComponent("Rain.mp4"))
+            return Data()
+        })
+        let report = try await service.importItems([source], into: library, duplicates: .replaceChanged) { _ in }
+        XCTAssertTrue(report.importedIDs.isEmpty)
+        XCTAssertTrue(report.replacedIDs.isEmpty)
+        XCTAssertEqual(report.failedSources, ["Rain.mp4"])
+        XCTAssertEqual(try String(contentsOf: installed.appendingPathComponent("Rain.mp4"), encoding: .utf8), "unrelated")
+    }
+
     @MainActor
     func testShutdownDeliversLinkedCopyIdentityWhileRendererRefreshIsSuspended() async throws {
         let source = try project("Ocean")
@@ -280,6 +359,11 @@ final class ImportTests: XCTestCase {
         let result = try await importer.importItems([invalid, valid], into: library, duplicates: .skip, progress: { _ in })
         XCTAssertEqual(result.importedIDs, ["valid"])
         XCTAssertEqual(result.failures.count, 1)
+        XCTAssertEqual(result.outcomes.map(\.source), ["invalid", "valid"])
+        guard case .failed(let reason) = result.outcomes.first?.kind else { return XCTFail("No reason for failure") }
+        XCTAssertFalse(reason.isEmpty)
+        XCTAssertNil(result.outcomes.first?.destinationID)
+        XCTAssertEqual(result.outcomes.last?.destinationID, "valid")
     }
     func testImportFromManagedLibraryRejected() async throws {
         let source = try project("123")
@@ -296,6 +380,7 @@ final class ImportTests: XCTestCase {
         task.cancel()
         let report = try await task.value
         XCTAssertTrue(report.cancelled)
+        XCTAssertEqual(report.outcomes.last, .init(source: "cancelled", kind: .cancelled))
         XCTAssertTrue(report.importedIDs.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: library.appendingPathComponent("cancelled").path))
     }
@@ -820,7 +905,63 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(failed.failures.count, 1)
     }
 
+    func testNumericLocalPresetDoesNotInheritTheWorkshopOriginOfItsBase() async throws {
+        let source = root.appendingPathComponent("local/200")
+        try presetBase(at: source.deletingLastPathComponent().appendingPathComponent("100"))
+        try preset(at: source)
+        let manifest = source.appendingPathComponent("project.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        json.removeValue(forKey: "workshopid")
+        try JSONSerialization.data(withJSONObject: json).write(to: manifest)
+        let imported = try await importOne(source)
+        XCTAssertEqual(imported.importedIDs, ["200"], "\(imported.failures)")
+        XCTAssertFalse(WorkshopOrigin.matches("200", in: library))
+        XCTAssertNil(WallpaperImportService.readManifest(at: library.appendingPathComponent("200"))?["workshopid"])
+    }
+
     // MARK: Where projects are found
+
+    func testMixedFolderImportsOnlyLooseTopLevelMediaAndCompleteProjects() async throws {
+        let project = try renamedProject("Renamed", fields: #""workshopid":"12345""#)
+        let folder = project.deletingLastPathComponent()
+        try Data("<html></html>".utf8).write(to: folder.appendingPathComponent("night.html"))
+        try Data("clip".utf8).write(to: folder.appendingPathComponent("lake.mp4"))
+        try Data("ignore".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        try Data("ignore".utf8).write(to: folder.appendingPathComponent(".private.mp4"))
+        let nested = folder.appendingPathComponent("unrelated")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("ignore".utf8).write(to: nested.appendingPathComponent("other.mp4"))
+        let result = try await importOne(folder)
+        XCTAssertEqual(Set(result.importedIDs), ["12345", "local-night.html", "local-lake.mp4"])
+        XCTAssertEqual(result.outcomes.count, 3)
+        XCTAssertTrue(result.failures.isEmpty, "\(result.failures)")
+        XCTAssertEqual(result.outcomes.first { $0.source == "Renamed" }?.destinationID, "12345")
+        XCTAssertTrue(result.outcomes.allSatisfy { $0.kind == .added })
+    }
+
+    func testFolderListingErrorsAreDistinctFromAnEmptyFolderAndKeepAccessibleSiblings() async throws {
+        let folder = root.appendingPathComponent("selection")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let empty = try await importOne(folder)
+        XCTAssertEqual(empty.outcomes, [.init(source: "selection", kind: .failed(
+            String(localized: "No supported wallpapers found. Choose videos, images, HTML files or wallpaper project folders.")))])
+        let denied = WallpaperImportService(listDirectory: { _ in throw CocoaError(.fileReadNoPermission) })
+        let unreadable = try await denied.importItems([folder], into: library, duplicates: .skip, progress: { _ in })
+        XCTAssertEqual(unreadable.outcomes, [.init(source: "selection", kind: .failed(
+            CocoaError(.fileReadNoPermission).localizedDescription))])
+        XCTAssertNotEqual(empty.failures, unreadable.failures)
+
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("myprojects"), withIntermediateDirectories: true)
+        try Data("<html></html>".utf8).write(to: folder.appendingPathComponent("visible.html"))
+        let partial = WallpaperImportService(listDirectory: { url in
+            if url.lastPathComponent == "myprojects" { throw CocoaError(.fileReadNoPermission) }
+            return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        })
+        let mixed = try await partial.importItems([folder], into: library, duplicates: .skip, progress: { _ in })
+        XCTAssertEqual(mixed.failedSources, ["myprojects"])
+        XCTAssertEqual(mixed.importedIDs, ["local-visible.html"])
+        XCTAssertEqual(mixed.outcomes.count, 2)
+    }
 
     private func videoProject(at url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -980,6 +1121,17 @@ final class ImportTests: XCTestCase {
             .write(to: loose.appendingPathComponent("project.json"))
         let looseIDs = try await idsImported(from: loose)
         XCTAssertEqual(looseIDs, ["loose-scene"])
+    }
+
+    func testSceneImportDefaultsOnlyAMissingEntry() async throws {
+        let folder = root.appendingPathComponent("sources/default-scene")
+        try sceneProject(at: folder)
+        let project = folder.appendingPathComponent("project.json")
+        try Data(#"{"type":"scene","file":""}"#.utf8).write(to: project)
+        try await assertRefused(folder)
+        try Data(#"{"type":"scene"}"#.utf8).write(to: project)
+        let imported = try await idsImported(from: folder)
+        XCTAssertEqual(imported, ["default-scene"])
     }
 
     /// A Workshop download of a scene in `staging`, holding `files` beside its manifest.
@@ -1268,6 +1420,9 @@ final class ImportTests: XCTestCase {
         XCTAssertEqual(id("https://www.steamcommunity.com/sharedfiles/filedetails?id=123&searchtext=blue"), "123")
         XCTAssertEqual(id("http://steamcommunity.com/sharedfiles/filedetails/?l=english&id=123"), "123")
         XCTAssertEqual(id("steam://openurl/https://steamcommunity.com/sharedfiles/filedetails/?id=123"), "123")
+        let wrappers = String(repeating: "Steam://OpenURL/ ", count: 10_000)
+        XCTAssertEqual(id(wrappers + "steam://url/CommunityFilePage/123"), "123")
+        XCTAssertNil(id(wrappers + "https://example.com/sharedfiles/filedetails/?id=123"))
         XCTAssertNil(id("https://steamcommunity.com.example.com/sharedfiles/filedetails/?id=123"))
         XCTAssertNil(id("https://example.com/sharedfiles/filedetails/?id=123"))
         XCTAssertNil(id("https://steamcommunity.com/sharedfiles/filedetails/"))
@@ -1717,6 +1872,25 @@ final class ImportTests: XCTestCase {
             await imports.shutdown()
             XCTFail("The import did not finish before the deadline")
         }
+    }
+
+    @MainActor
+    func testAnUnavailableLibraryStillPublishesTheImportResultsWithoutOfferingRefresh() async throws {
+        let first = try project("first")
+        let second = try project("second")
+        let blocked = root.appendingPathComponent("blocked")
+        try Data("occupied".utf8).write(to: blocked)
+        let imports = LibraryImportStore(library: blocked.appendingPathComponent("Library"))
+        imports.refreshLibrary = { XCTFail("No files were copied") }
+        try imports.start([first, second], duplicates: .skip)
+        try await finish(imports)
+        XCTAssertFalse(imports.awaitingRefresh)
+        XCTAssertNotNil(imports.failure)
+        imports.dismissFailure()
+        XCTAssertTrue(imports.hasUnseenReport)
+        XCTAssertEqual(imports.report?.outcomes.map(\.source), ["first", "second"])
+        XCTAssertEqual(imports.report?.failures.count, 2)
+        XCTAssertEqual(try Data(contentsOf: blocked), Data("occupied".utf8))
     }
 
     @MainActor

@@ -39,6 +39,7 @@ final class AppAutomation {
         var isPlaying: Bool
         var isMuted: Bool
         var isPresentationMode: Bool
+        var playbackStatus: String? = nil
     }
 
     static let shared = AppAutomation()
@@ -52,7 +53,7 @@ final class AppAutomation {
     /// Local user collections, as the Shortcuts app lists them.
     var collections: (@MainActor () -> [(id: String, name: String)])?
     /// Current wallpaper, playback and mute status for the named display (or target/main display).
-    var currentStatus: (@MainActor (_ displayID: String?) throws -> CurrentWallpaperStatus)?
+    var currentStatus: (@MainActor (_ displayID: String?) async throws -> CurrentWallpaperStatus)?
     /// Connected, enabled independent displays, keyed by the existing stable selector.
     var displays: (@MainActor () -> [(id: String, title: String)])?
     var playlistPlans: (@MainActor () -> [(id: String, title: String)])?
@@ -70,6 +71,23 @@ final class AppAutomation {
     func perform(_ command: AutomationCommand) async throws {
         guard let handler = await readyHandler() else { throw AutomationError.notReady }
         try await handler(command)
+    }
+
+    /// Called inside the command queue. An explicit Pause takes ownership of a battery pause
+    /// and Play can cancel a saved pause waiting for the first frame. Only Toggle depends on
+    /// the effective state, read when the command gets its turn.
+    static func performPlayback(_ command: AutomationCommand, store: BridgeStore) async throws {
+        switch command {
+        case .play:
+            try await store.playAllAsync()
+        case .pause:
+            try await store.pauseAllAsync()
+        case .togglePlayback:
+            if store.appSnapshot.playbackState == .paused { try await store.playAllAsync() }
+            else { try await store.pauseAllAsync() }
+        default:
+            throw InvalidControlValue()
+        }
     }
 
     func availableWallpapers() async -> [(id: String, title: String)] {
@@ -94,7 +112,25 @@ final class AppAutomation {
 
     func currentWallpaperStatus(displayID: String?) async throws -> CurrentWallpaperStatus {
         guard await readyHandler() != nil, let currentStatus else { throw AutomationError.notReady }
-        return try currentStatus(displayID)
+        return try await currentStatus(displayID)
+    }
+
+    /// Independent displays use the wallpaper's audio settings, including any per-display
+    /// override. The display settings row holds the values used when mirroring.
+    static func isMuted(
+        on displayID: String, store: BridgeStore, globallyMuted: @MainActor () -> Bool
+    ) async throws -> Bool {
+        if globallyMuted() { return true }
+        guard let shown = store.shownWallpaperID(on: displayID),
+              let id = store.installedWallpaperID(shown) else { return false }
+        let target = try store.displayEditTarget(displayID, expecting: shown)
+        let options = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
+        try store.validateDisplayEditTarget(target)
+        guard options.wallpaperId == id,
+              let row = options.displayConfigurations.first(where: { $0.displayId == displayID }),
+              ResolvedDisplayTitles.liveDisplayID(displayID, title: row.title) == target.physicalID
+        else { throw WallpaperDisplayLayoutError.changed }
+        return row.muted || globallyMuted()
     }
 
     func availableDisplays() async -> [(id: String, title: String)] {

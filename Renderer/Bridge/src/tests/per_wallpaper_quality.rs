@@ -47,7 +47,7 @@ fn write_scene_project(paths: &BridgePaths, id: &str, title: &str) {
     .unwrap();
 }
 
-async fn two_scene_bridge(
+pub(super) async fn two_scene_bridge(
     engine: &FakeEngineFacade,
     store: ConfigStore,
     paths: BridgePaths,
@@ -112,6 +112,15 @@ async fn per_wallpaper_render_scale_applies_live_and_never_bypasses_throttling()
         .unwrap();
     let before_battery = engine.render_scale_calls().len();
     bridge.set_power_source_for_test(PowerSource::Battery).await;
+    engine.set_scene_runtime_reports(vec![
+        super::scene_settings::report(7, 1),
+        super::scene_settings::report(9, 2),
+        super::scene_settings::report(99, 3),
+    ]);
+    let reports = bridge.settings_snapshot().await.unwrap().scene_renderers;
+    assert_eq!(reports[0].effective_render_scale, Some(0.5));
+    assert_eq!(reports[1].effective_render_scale, Some(0.75));
+    assert_eq!(reports[2].effective_render_scale, None);
     assert_eq!(
         engine.render_scale_calls()[before_battery..],
         [(SceneHandle::new(1), 0.5), (SceneHandle::new(2), 0.75)]
@@ -145,6 +154,9 @@ async fn per_wallpaper_render_scale_applies_live_and_never_bypasses_throttling()
     // Clearing thermal throttling hands back 100 -> 0.5, 200 -> 1.0.
     let before_unthrottle = engine.render_scale_calls().len();
     bridge.set_quality_throttle(vec![]).await.unwrap();
+    let reports = bridge.settings_snapshot().await.unwrap().scene_renderers;
+    assert_eq!(reports[0].effective_render_scale, Some(0.5));
+    assert_eq!(reports[1].effective_render_scale, Some(1.0));
     assert_eq!(
         engine.render_scale_calls()[before_unthrottle..],
         [(SceneHandle::new(1), 0.5), (SceneHandle::new(2), 1.0)]

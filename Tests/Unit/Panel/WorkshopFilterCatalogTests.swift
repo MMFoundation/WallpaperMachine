@@ -8,6 +8,16 @@ import XCTest
 final class WorkshopFilterCatalogTests: XCTestCase {
   private typealias Catalog = WorkshopFilterCatalog
 
+  @MainActor
+  func testReviewNeverPresentsAMissingAgeRatingAsEveryone() {
+    let tags = Catalog.sections.first { $0.id == "rating" }?.tags ?? []
+    XCTAssertEqual(Set(tags.map { $0.lowercased() }), WorkshopAgeFilter.ratingTags)
+    XCTAssertEqual(Catalog.ageLabel(for: []), L("Unrated"))
+    XCTAssertEqual(Catalog.ageLabel(for: ["Unspecified", "Video"]), L("Unrated"))
+    XCTAssertEqual(Catalog.ageLabel(for: ["Video", "EvErYoNe"]), Catalog.displayName(for: "Everyone"))
+    XCTAssertEqual(Catalog.ageLabel(for: ["Mature", "MATURE"]), Catalog.displayName(for: "Mature"))
+  }
+
   func testTheDefaultExcludedTagsAreTheStoresOwn() {
     XCTAssertEqual(
       WorkshopFilterDraft.defaultExcludedTags, WorkshopStore.defaultExcludedTags,

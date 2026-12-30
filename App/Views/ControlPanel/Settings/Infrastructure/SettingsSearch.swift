@@ -214,6 +214,13 @@ struct SettingsSearch {
   /// Whether the section has anything to draw, and so a page in the results.
   func shows(_ section: SettingsSection) -> Bool { !isActive || counts[section] != nil }
 
+  /// A live result can disappear without another keystroke. Both the sidebar
+  /// highlight and the detail page must then return to all remaining results.
+  func scope(for section: SettingsSection?) -> SettingsSection? {
+    guard isActive, let section, shows(section) else { return nil }
+    return section
+  }
+
   /// The disclosure opens by itself because something inside it matched.
   func opens(_ disclosure: SettingsItem) -> Bool { isActive && opening.contains(disclosure.id) }
 

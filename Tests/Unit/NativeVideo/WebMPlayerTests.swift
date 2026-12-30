@@ -23,17 +23,10 @@ private final class RecordingSink: WebMSampleSink {
 /// or send it to an output device that does not exist and feed it only while the clock is held).
 @MainActor
 final class WebMPlayerTests: XCTestCase {
-  private func file(_ data: Data) throws -> WebMFile {
-    switch WebMOpening.open(data: data) {
-    case .success(let file): return file
-    case .failure(let failure): throw failure
-    }
-  }
-
   // MARK: Feeding
 
-  func testTheFeederWrapsAtTheEndOfTheFileWithTimeContinuingAcrossPasses() throws {
-    let clip = try file(WebMFixture.vp9)
+  func testTheFeederWrapsAtTheEndOfTheFileWithTimeContinuingAcrossPasses() async throws {
+    let clip = try await WebMFixture.open()
     let feeder = WebMFeeder(file: clip, audio: nil)
     let sink = RecordingSink(room: 75)  // two and a half passes of 30 frames
     XCTAssertTrue(feeder.feedVideo(into: sink))
@@ -52,17 +45,17 @@ final class WebMPlayerTests: XCTestCase {
     XCTAssertEqual(feeder.videoSamplesEnqueued, 75)
   }
 
-  func testAStillPictureIsFedOnceAndNotLooped() throws {
+  func testAStillPictureIsFedOnceAndNotLooped() async throws {
     // Six VP8 frames cannot play; a one-frame file is built from the VP9 clip's first key frame.
-    let clip = try file(WebMFixture.vp9)
+    let clip = try await WebMFixture.open()
     let reader = clip.makeVideoReader()
     XCTAssertNotNil(reader.copyNextSampleBuffer())
     // The player treats frameCount == 1 as a still; the feeder's rule is on the file's own count.
     XCTAssertGreaterThan(clip.frameCount, 1)
   }
 
-  func testTheAudioIsCutWhereThePictureWrapsAndRestartsOnTheNextPass() throws {
-    let clip = try file(WebMFixture.vp9Opus)
+  func testTheAudioIsCutWhereThePictureWrapsAndRestartsOnTheNextPass() async throws {
+    let clip = try await WebMFixture.open(WebMFixture.vp9Opus)
     let audio = try clip.makeAudioReader()
     let feeder = WebMFeeder(file: clip, audio: audio)
     let sink = RecordingSink(room: 24)  // about 2.4 s of 0.1 s buffers: past one pass of half a second
@@ -83,8 +76,8 @@ final class WebMPlayerTests: XCTestCase {
     }
   }
 
-  func testRepositioningStartsTheVideoAtTheKeyFrameBeforeTheTimeInItsPass() throws {
-    let clip = try file(WebMFixture.vp9)
+  func testRepositioningStartsTheVideoAtTheKeyFrameBeforeTheTimeInItsPass() async throws {
+    let clip = try await WebMFixture.open()
     let feeder = WebMFeeder(file: clip, audio: nil)
     // 1.7 s: the second pass, 0.7 s in; the key frame before it is the one at 0.5 s.
     feeder.reposition(at: CMTime(seconds: 1.7, preferredTimescale: 1000))
@@ -95,8 +88,8 @@ final class WebMPlayerTests: XCTestCase {
     XCTAssertNil(attachments?.first?[kCMSampleAttachmentKey_NotSync])
   }
 
-  func testRepositioningTheSoundDropsWhatTheClockHasPassed() throws {
-    let clip = try file(WebMFixture.vp9Opus)
+  func testRepositioningTheSoundDropsWhatTheClockHasPassed() async throws {
+    let clip = try await WebMFixture.open(WebMFixture.vp9Opus)
     let feeder = WebMFeeder(file: clip, audio: try clip.makeAudioReader())
     feeder.repositionAudio(at: CMTime(seconds: 0.3, preferredTimescale: 1000))
     let sink = RecordingSink(room: 1)
@@ -109,8 +102,8 @@ final class WebMPlayerTests: XCTestCase {
 
   // MARK: Orientation
 
-  func testAClipMarkedAsTurnedIsShownWithItsAxesExchanged() throws {
-    let clip = try file(WebMFixture.vp9Rotated)
+  func testAClipMarkedAsTurnedIsShownWithItsAxesExchanged() async throws {
+    let clip = try await WebMFixture.open(WebMFixture.vp9Rotated)
     XCTAssertTrue(clip.transformSwapsAxes)
     XCTAssertEqual(clip.presentationSize, CGSize(width: 96, height: 128))
     XCTAssertFalse(clip.preferredTransform.isIdentity)
@@ -128,7 +121,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testAPlayerShowsItsFirstPictureRunsAndLoops() async throws {
-    let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: false)
+    let player = WebMPlayer(file: try await WebMFixture.open(), withAudio: false, paused: false)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
     player.attach(to: root)
@@ -146,8 +139,8 @@ final class WebMPlayerTests: XCTestCase {
     XCTAssertGreaterThan(player.videoSamplesFed, 30)
   }
 
-  func testAPassEndsWhereTheClipStartsOverOnTheClockThatRunsOn() throws {
-    let clip = try file(WebMFixture.vp9)
+  func testAPassEndsWhereTheClipStartsOverOnTheClockThatRunsOn() async throws {
+    let clip = try await WebMFixture.open()
     let first = clip.firstPresentationTime.seconds
     let length = clip.duration.seconds
     let end = { (seconds: Double) in
@@ -159,7 +152,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testAWatchOnTheNextLoopIsToldOnceWhenTheClipStartsOver() async throws {
-    let clip = try file(WebMFixture.vp9)
+    let clip = try await WebMFixture.open()
     let player = WebMPlayer(file: clip, withAudio: false, paused: false)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
@@ -181,7 +174,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testACancelledOrPausedWatchIsNotTold() async throws {
-    let clip = try file(WebMFixture.vp9)
+    let clip = try await WebMFixture.open()
     let player = WebMPlayer(file: clip, withAudio: false, paused: false)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
@@ -204,7 +197,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testPausingStopsTheClockAndResumingRunsItAgain() async throws {
-    let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: false)
+    let player = WebMPlayer(file: try await WebMFixture.open(), withAudio: false, paused: false)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
     player.attach(to: root)
@@ -224,7 +217,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testPreviewSeekAndSpeedLeavePausedWebMStillsPaused() async throws {
-    let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: true)
+    let player = WebMPlayer(file: try await WebMFixture.open(), withAudio: false, paused: true)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
     player.attach(to: root)
@@ -248,7 +241,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testAPlayerStartedPausedShowsItsFirstPictureWithoutRunning() async throws {
-    let player = WebMPlayer(file: try file(WebMFixture.vp9), withAudio: false, paused: true)
+    let player = WebMPlayer(file: try await WebMFixture.open(), withAudio: false, paused: true)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
     player.attach(to: root)
@@ -264,7 +257,7 @@ final class WebMPlayerTests: XCTestCase {
 
   func testARestartKeepsThePictureGoingAndSpendsTheAllowance() async throws {
     let player = WebMPlayer(
-      file: try file(WebMFixture.vp9), withAudio: false, paused: false,
+      file: try await WebMFixture.open(), withAudio: false, paused: false,
       recovery: .init(maximum: 1, window: .seconds(600), stableRun: .seconds(600)))
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
@@ -283,6 +276,7 @@ final class WebMPlayerTests: XCTestCase {
   /// A volume that stops answering holds the feed queue inside a read. Stopping, restarting and
   /// replacing a wallpaper must not wait for it: the main actor is the app's whole interface.
   func testStoppingAndRestartingNeverWaitForAFeedQueueThatIsStuckInARead() async throws {
+    let clip = try await WebMFixture.open()
     let queue = DispatchQueue(label: "test.webm-feed-stuck")
     let gate = DispatchSemaphore(value: 0)
     queue.async { gate.wait() }
@@ -290,7 +284,7 @@ final class WebMPlayerTests: XCTestCase {
     // measured delay, not a hung run.
     DispatchQueue.global().asyncAfter(deadline: .now() + 6) { gate.signal() }
     let player = WebMPlayer(
-      file: try file(WebMFixture.vp9), withAudio: false, paused: false,
+      file: clip, withAudio: false, paused: false,
       recovery: .init(maximum: 3, window: .seconds(600), stableRun: .seconds(600)), feedQueue: queue)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
@@ -306,11 +300,12 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testARestartRequestedWhileTheQueueIsBusyFeedsAgainOnceItIsFree() async throws {
+    let clip = try await WebMFixture.open()
     let queue = DispatchQueue(label: "test.webm-feed-slow")
     let gate = DispatchSemaphore(value: 0)
     queue.async { gate.wait() }
     let player = WebMPlayer(
-      file: try file(WebMFixture.vp9), withAudio: false, paused: false,
+      file: clip, withAudio: false, paused: false,
       recovery: .init(maximum: 3, window: .seconds(600), stableRun: .seconds(600)), feedQueue: queue)
     let root = CALayer()
     root.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
@@ -331,9 +326,9 @@ final class WebMPlayerTests: XCTestCase {
   /// A player of the clip with sound, its audio sent to an output that does not exist. The tests
   /// below put its renderer on a running clock only while it cannot be heard and is off the clock,
   /// so no sound reaches a real output.
-  private func playerWithSound(paused: Bool, releasesSilentAudio: Bool = true) throws -> WebMPlayer {
+  private func playerWithSound(paused: Bool, releasesSilentAudio: Bool = true) async throws -> WebMPlayer {
     let player = WebMPlayer(
-      file: try file(WebMFixture.vp9Opus), withAudio: true, paused: paused,
+      file: try await WebMFixture.open(WebMFixture.vp9Opus), withAudio: true, paused: paused,
       releasesSilentAudio: releasesSilentAudio)
     XCTAssertNil(player.audioUnavailableReason)
     player.setAudioOutputDeviceForTest("org.wallpapermachine.tests.missing-output")
@@ -346,7 +341,7 @@ final class WebMPlayerTests: XCTestCase {
   func testAClipThatCannotBeHeardDecodesNoSound() async throws {
     // Muted, and at zero volume: the picture plays and loops, and not one audio buffer is decoded.
     for (volume, muted) in [(Float(1), true), (Float(0), false)] {
-      let player = try playerWithSound(paused: false)
+      let player = try await playerWithSound(paused: false)
       player.setVolume(volume, muted: muted)
       var ready = false
       player.onReadyForDisplay = { ready = true }
@@ -363,7 +358,7 @@ final class WebMPlayerTests: XCTestCase {
   func testWithTheSwitchOffAMutedClipStillDecodesItsSound() async throws {
     // `WALLPAPER_MACHINE_MUTED_VIDEO_AUDIO=1`: the old path. Held paused, so its renderer fills and
     // nothing plays.
-    let player = try playerWithSound(paused: true, releasesSilentAudio: false)
+    let player = try await playerWithSound(paused: true, releasesSilentAudio: false)
     player.setVolume(1, muted: true)
     player.start()
     defer { player.stop() }
@@ -373,7 +368,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testHearingAClipFeedsItsSoundFromTheClockAndSilencingItStopsAgain() async throws {
-    let player = try playerWithSound(paused: false)
+    let player = try await playerWithSound(paused: false)
     player.setVolume(1, muted: true)
     var ready = false
     player.onReadyForDisplay = { ready = true }
@@ -411,7 +406,7 @@ final class WebMPlayerTests: XCTestCase {
   }
 
   func testThePosterIsAnUprightPictureAtTheShownSize() async throws {
-    let player = WebMPlayer(file: try file(WebMFixture.vp9Rotated), withAudio: false, paused: true)
+    let player = WebMPlayer(file: try await WebMFixture.open(WebMFixture.vp9Rotated), withAudio: false, paused: true)
     let root = CALayer()
     player.attach(to: root)
     player.start()
@@ -433,7 +428,7 @@ final class WebMPlayerTests: XCTestCase {
       (0..<(bytes.count - 4)).first { Array(bytes[$0..<($0 + 4)]) == cluster }
     })
     for index in (start + 80)..<bytes.count where index % 2 == 0 { bytes[index] ^= 0x5A }
-    guard case .success(let broken) = WebMOpening.open(data: Data(bytes)) else {
+    guard case .success(let broken) = try await WebMFixture.opening(Data(bytes)) else {
       throw XCTSkip("the garbled clip no longer opens, so there is nothing for the decoder to refuse")
     }
     let player = WebMPlayer(file: broken, withAudio: false, paused: false)

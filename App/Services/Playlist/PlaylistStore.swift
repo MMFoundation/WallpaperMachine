@@ -71,12 +71,27 @@ final class PlaylistStore {
     /// for the panel, whose Next change would otherwise show a deadline that has passed. Run
     /// state, kept only while the wait lasts and never saved.
     private(set) var clipWaits: [String: Date] = [:]
+    /// A display's last evaluation, independent of its saved playlist. Read-only UI status
+    /// shares the clip-wait notification so it never reenters the scheduler.
+    enum Availability: Equatable, Sendable {
+        case waitingForPlayback, changedOutOfSight
+    }
+    private(set) var availability: [String: Availability] = [:]
+
+    func setAvailability(_ value: Availability?, on display: String) {
+        guard availability[display] != value else { return }
+        availability[display] = value
+        NotificationCenter.default.post(name: Self.clipWaitsDidChangeNotification, object: self)
+    }
     /// When the active one-shot sleep timer expires and pauses playback; nil when off.
     /// Session-only run state, never persisted or backed up.
     private(set) var sleepTimerEnd: Date? = nil
     /// Changes a rotating display to its next wallpaper now, answering false when it does not
     /// rotate. The app delegate points it at the scheduler; the panel's Change now calls it.
     var skipHandler: (@MainActor (String) -> Bool)?
+    /// Read-only counterpart. Inspecting Next never advances the shuffle
+    /// round, consumes a pending unlock or starts a manifest read.
+    var canSkipHandler: (@MainActor (String) -> Bool)?
     /// Lifts a display's hold and fills it from its playlist now. The app delegate points it at
     /// the scheduler; the panel's Resume playlist calls it.
     var resumeHandler: (@MainActor (String) -> Void)?
@@ -511,7 +526,7 @@ final class PlaylistStore {
     /// Returns from a temporary Focus override without detaching a saved plan or
     /// immediately advancing its rotation past the restored wallpaper. A saved plan comes back as it is
     /// saved: `playlist` may leave out wallpapers that are not installed now.
-    func restore(_ playlist: DisplayPlaylist, on display: String, now: Date = Date()) {
+    func restore(_ playlist: DisplayPlaylist, on display: String, now: Date = Date(), userPaused: Bool = false) {
         var playlist = playlist
         if let saved = playlist.planID.flatMap(plan(id:)) {
             let isOff = playlist.mode == .off
@@ -522,8 +537,11 @@ final class PlaylistStore {
         revisions[display, default: 0] &+= 1
         playlists[display] = playlist
         recent[display] = nil
-        holds[display] = nil
-        nextChange[display] = playlist.hasTimer ? now.addingTimeInterval(TimeInterval(playlist.interval * 60)) : nil
+        // Publish the original pause and deadline together. A separate setHold would let the
+        // scheduler start the restored playlist in its synchronous notification callback.
+        holds[display] = userPaused && playlist.mode != .off ? .userPaused : nil
+        nextChange[display] = playlist.hasTimer && !userPaused
+            ? now.addingTimeInterval(TimeInterval(playlist.interval * 60)) : nil
         persist()
     }
 

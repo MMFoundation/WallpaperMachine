@@ -59,7 +59,7 @@ extension AppDelegate: StatusPanelSource {
         guard let store, !shutdownInProgress, !shutdownComplete else {
             return StatusPanelModel.Input(menu: menu, library: [], update: AppUpdateNotice(status: updates.status))
         }
-        let held = Set(store.heldWallpaperIDs)
+        let held = store.allHeldWallpaperIDs
         let library = store.librarySnapshot.wallpapers.map { entry in
             StatusPanelModel.Wallpaper(
                 id: entry.id, title: entry.title, kind: LibraryRow.Kind(entry.kind),
@@ -72,7 +72,11 @@ extension AppDelegate: StatusPanelSource {
         let installedIDs = Set(library.map(\.id))
         let collections = WallpaperCollectionStore.shared.collections
         var playlists: [String: StatusPanelModel.PlaylistBadge] = [:]
+        var playback: [String: DisplayPlayback] = [:]
+        var changes: [String: WallpaperChangeStatus] = [:]
         for display in menu.displays {
+            playback[display.id] = store.displayPlayback(for: display.id)
+            changes[display.id] = WallpaperChangeStatus.current(display: display.id, store: store)
             let playlist = PlaylistStore.shared.playlist(for: display.id)
             if let badge = StatusPanelModel.playlistBadge(
                 for: playlist,
@@ -87,10 +91,15 @@ extension AppDelegate: StatusPanelSource {
             menu: menu, library: library, favorites: PanelPreferences.favorites(),
             playsPreviewsOnHover: PanelPreferences.playsLibraryPreviewsOnHover(),
             hold: statusPanelHold(store: store), switching: Set(switching),
+            playbackByDisplay: playback, changeByDisplay: changes,
             playlists: playlists, savedPlaylists: PlaylistStore.shared.plans,
             targetDisplayID: controlPanelNavigation.targetDisplayID,
             snapshotRevision: store.snapshotRevision, libraryRevision: store.libraryRefreshRevision,
             update: AppUpdateNotice(status: updates.status))
+    }
+
+    func validateStatusPanelTarget(_ display: WallpaperDisplayTarget) throws {
+        try statusPanelStore().validateActivationTarget(display.id, expectedPhysicalID: display.physicalID)
     }
 
     func performStatusPanel(_ command: StatusPanelModel.Command) async throws {
@@ -111,6 +120,24 @@ extension AppDelegate: StatusPanelSource {
             try await performStatusPanelWallpaper(command)
         case .openWallpaperInInspector(let wallpaper, let display):
             openStatusPanelWallpaperInInspector(wallpaper, on: display)
+        case .recoverPlayback(let expected):
+            let store = try statusPanelStore()
+            guard store.displayPlayback(for: expected.displayID) == expected else {
+                throw WallpaperDisplayLayoutError.changed
+            }
+            if expected.recovery == .displays || expected.recovery == .playback {
+                controlPanelNavigation.revealSettingsSection(expected.recovery == .displays ? .displays : .playback)
+                showControlPanel(selection: .settings)
+            } else {
+                try await store.recoverDisplayPlayback(expected)
+            }
+        case .retryAutomation(let expected, let key):
+            let store = try statusPanelStore()
+            try store.validateActivationTarget(expected.displayID, expectedPhysicalID: expected.physicalDisplayID)
+            guard store.displayPlayback(for: expected.displayID) == expected,
+                  WallpaperAutomationStore.shared.retry(expected.displayID, expectedKey: key) else {
+                throw WallpaperDisplayLayoutError.changed
+            }
         case .openSettings:
             openSettings()
         case .openUpdates:
@@ -126,38 +153,24 @@ extension AppDelegate: StatusPanelSource {
             // Not a renderer command, so it does not wait behind one, as the panel's heart does not.
             try PanelPreferences.toggleFavorite(try statusPanelWallpaper(id, store: statusPanelStore()),
                                                 in: ClientPreferences.defaults)
-        case .setVolume(let id, let volume):
-            // The inspector of an open control panel may show another wallpaper: it keeps its options.
-            let store = try statusPanelStore()
+        case .setVolume(let id, let display, let volume):
             let value = try PanelValueRules.volume(volume)
-            try await store.commands.run {
-                try await store.setVolumeAsync(
-                    wallpaperId: try self.statusPanelWallpaper(id, store: store), volume: value, keepingOpenOptions: true)
+            try await editStatusPanelWallpaper(id, on: display) { store, _ in
+                try await store.setVolumeAsync(wallpaperId: id, volume: value, keepingOpenOptions: true)
             }
-        case .setMuted(let id, let muted):
-            let store = try statusPanelStore()
-            try await store.commands.run {
-                try await store.setMutedAsync(
-                    wallpaperId: try self.statusPanelWallpaper(id, store: store), muted: muted, keepingOpenOptions: true)
+        case .setMuted(let id, let display, let muted):
+            try await editStatusPanelWallpaper(id, on: display) { store, _ in
+                try await store.setMutedAsync(wallpaperId: id, muted: muted, keepingOpenOptions: true)
             }
         case .setScalingMode(let id, let display, let mode):
-            // Saved at once, as the inspector's Scaling mode is; the inspector keeps its options.
-            let store = try statusPanelStore()
-            try await store.commands.run {
+            try await editStatusPanelWallpaper(id, on: display) { store, _ in
                 try await store.setScalingModeAsync(
-                    wallpaperId: try self.statusPanelWallpaper(id, shownOn: display, store: store), displayId: display,
-                    mode: mode, keepingOpenOptions: true)
+                    wallpaperId: id, displayId: display.id, mode: mode, keepingOpenOptions: true)
             }
         case .setScalingFactor(let id, let display, let factor):
-            // A scale factor is a draft the bridge holds behind Apply, so it is applied at once, as
-            // Settings › Displays applies it: with anything else of the wallpaper still waiting.
-            let store = try statusPanelStore()
             let value = try PanelValueRules.scalingFactor(factor)
-            try await store.commands.run {
-                let wallpaper = try self.statusPanelWallpaper(id, shownOn: display, store: store)
-                try await store.editScalingFactorAsync(
-                    wallpaperId: wallpaper, displayId: display, factor: value, keepingOpenOptions: true)
-                try await store.applyWallpaperOptionsAsync(wallpaperId: wallpaper, keepingOpenOptions: true)
+            try await editStatusPanelWallpaper(id, on: display) { store, target in
+                try await store.saveDisplayScalingFactorAsync(value, target: target)
             }
         default:
             break
@@ -215,25 +228,30 @@ extension AppDelegate: StatusPanelSource {
         return id
     }
 
-    /// `id`, while `display` still shows it: a scaling change the panel made for a wallpaper that
-    /// has since left the display must neither reach the one that replaced it nor apply the old one.
-    private func statusPanelWallpaper(_ id: String, shownOn display: String, store: BridgeStore) throws -> String {
-        let wallpaper = try statusPanelWallpaper(id, store: store)
-        guard store.shownWallpaperID(on: display) == wallpaper else {
-            throw WallpaperActionError(message: L("This display now shows another wallpaper."))
+    /// Capture the control's display before queuing. Even "primary" can refer to a
+    /// different screen after a display refresh, with the same wallpaper on it.
+    private func editStatusPanelWallpaper(
+        _ id: String, on display: WallpaperDisplayTarget,
+        edit: @MainActor (BridgeStore, BridgeStore.DisplayEditTarget) async throws -> Void
+    ) async throws {
+        let store = try statusPanelStore()
+        let target = try store.displayEditTarget(display.id, expecting: id)
+        guard target.physicalID == display.physicalID else { throw WallpaperDisplayLayoutError.changed }
+        try await store.commands.run {
+            try store.validateDisplayEditTarget(target)
+            _ = try self.statusPanelWallpaper(id, store: store)
+            try await edit(store, target)
         }
-        return wallpaper
     }
 
     /// What holds every wallpaper still besides the user's Pause (`StatusPanelModel.hold`). The
     /// drive's status is observable, so an open panel follows its going and coming back. Sleep and a
     /// locked session are not offered, since nobody sees the panel then.
     private func statusPanelHold(store: BridgeStore) -> StatusPanelModel.Hold? {
-        let settings = store.settingsSnapshot
         return StatusPanelModel.hold(
             libraryDriveDisconnected: LibraryDriveStatus.shared.disconnectedRoot != nil,
             condition: SystemConditionState.shared.engaged.strongestRuleAction,
-            onBatteryPauses: settings.onBatteryPower && settings.batteryMode == .pause,
+            onBatteryPauses: store.appSnapshot.autoPausedForBattery,
             presentation: presentationPolicy.flatMap { $0.isUnattended ? nil : $0.globalPresentation })
     }
 }

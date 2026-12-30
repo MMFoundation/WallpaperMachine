@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The inspector beside the Installed page: the selected wallpaper's preview, actions and options.
 ///
-/// Top to bottom: the header (preview, name, facts, Apply, favorite, the menu, tags), what the app
+/// Top to bottom: the header (preview, name, target, actions, facts, tags), what the app
 /// has to say about the wallpaper, the Compatibility check, Black bars (video) and Position on
 /// screen (a still image the app packaged), then the wallpaper's own settings: General
 /// configuration, Displays, Collections, Wallpaper Engine options, Presets and the authored

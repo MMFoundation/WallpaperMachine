@@ -8,12 +8,16 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
     var playbackState: BridgePlaybackState = .paused
     var eligible = Set(["primary", "secondary"])
     var dirtyWallpapers = Set<String>()
-    /// Wallpapers the app reports it is holding back after a crash.
+    var draftProperties: [String: [BridgePropertyDescriptor]] = [:]
+    /// All journal holds. Only the assigned subset appears in the banner.
     var held: [String] = []
+    private(set) var savedAssignments: [(display: String, wallpaper: String?)] = []
     var unsupported = Set<String>()
     var failOnce: String?
     var failAfterMutation = false
     var beforeApply: (@MainActor () async -> Void)?
+    var beforeDisplayRefresh: (@MainActor () async -> Void)?
+    private(set) var volumeEdits: [(String, String, Float)] = []
     /// The id CoreGraphics gives a display, worded into its title the way the renderer does
     /// (`primary (7 - Primary)`), for tests that reach a display by that id. Empty by default,
     /// which leaves the bare ids as titles.
@@ -34,6 +38,8 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
     private(set) var ejections: [(String, String)] = []
     /// What an eject throws instead of taking the wallpaper off the display.
     var ejectFailure: Error?
+    /// Runs after the renderer has let go, before the caller can recycle the directory.
+    var whileEjecting: (@MainActor () -> Void)?
     /// What reading a scene answers, and the scenes read, in order. Nil answers throw.
     var sceneCapabilityAnswer: BridgeSceneCapability?
     private(set) var sceneCapabilityReads: [String] = []
@@ -55,14 +61,16 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
 
     private func currentOptions(_ id: String) -> BridgeWallpaperOptionsSnapshot {
         BridgeSnapshotFixtures.options(wallpaperId: id, title: id, kind: .webpage,
-            dirty: dirtyWallpapers.contains(id), displayConfigurations: ["primary", "secondary"].map { display in
+            dirty: dirtyWallpapers.contains(id), properties: draftProperties[id] ?? [],
+            displayConfigurations: ["primary", "secondary"].map { display in
                 .init(displayId: display, title: title(display), enabled: edits[id]?[display] ?? (assignments[display] == id),
                       scalingMode: .fill, scalingFactor: 1, framing: .centered, targetFps: 30,
                       maxFps: 60, muted: true, volume: 0, dirty: false, canRestoreDefaults: false)
             })
     }
     var currentBundle: BridgeSnapshotBundle {
-        .init(app: .init(playbackState: playbackState, selectedWallpaperId: selected, activeWallpaperIds: Array(Set(assignments.values)), errors: [], heldWallpaperIds: held),
+        .init(app: .init(playbackState: playbackState, selectedWallpaperId: selected, activeWallpaperIds: Array(Set(assignments.values)), errors: [],
+                         heldWallpaperIds: held.filter { assignments.values.contains($0) }, allHeldWallpaperIds: held),
             library: .init(wallpapers: ["a", "b", "c"].map { id in
                 .init(id: id, title: id == "a" ? "Ocean <img src=x>" : id, kind: .webpage, supported: !unsupported.contains(id),
                       active: assignments.values.contains(id), selected: selected == id, previewPath: nil)
@@ -87,6 +95,14 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
     override func bootstrap() async throws -> BridgeSnapshotBundle { currentBundle }
     override func selectWallpaper(id: String) async throws -> BridgeSnapshotBundle { selected = id; return currentBundle }
     override func allSnapshots() async throws -> BridgeSnapshotBundle { currentBundle }
+    override func refreshDisplays() async throws -> BridgeSnapshotBundle {
+        await beforeDisplayRefresh?()
+        return currentBundle
+    }
+    override func setDisplayVolume(wallpaperId: String, displayId: String, volume: Float) async throws -> BridgeWallpaperMutationBundle {
+        volumeEdits.append((wallpaperId, displayId, volume))
+        return mutation
+    }
     override func sceneCapability(wallpaperId: String) async throws -> BridgeSceneCapability {
         sceneCapabilityReads.append(wallpaperId)
         whileReadingScene?()
@@ -95,11 +111,45 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
     }
     /// Set to make the next rescans of the library fail, as a folder that cannot be read does.
     var libraryRefreshFailure: Error?
+    /// A second import can finish after the removal but before the rescan returns.
+    var whileRefreshingLibrary: (@MainActor () -> Void)?
+    var beforeLibraryReply: (@MainActor () async -> Void)?
     override func refreshLibrary() async throws -> BridgeSnapshotBundle {
         if let libraryRefreshFailure { throw libraryRefreshFailure }
-        return currentBundle
+        whileRefreshingLibrary?()
+        let snapshot = currentBundle
+        await beforeLibraryReply?()
+        return snapshot
     }
     override func wallpaperOptionsSnapshot(wallpaperId: String) async throws -> BridgeWallpaperOptionsSnapshot { currentOptions(wallpaperId) }
+    override func assignSavedWallpaper(displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?,
+                                       wallpaperId: String?) async throws -> BridgeSnapshotBundle {
+        guard assignments[displayId] == expectedWallpaperId, eligible.contains(displayId),
+              mirrors[displayId] == nil, physicalDisplayId == physicalIDs[displayId] else {
+            throw WallpaperDisplayLayoutError.changed
+        }
+        savedAssignments.append((displayId, wallpaperId))
+        guard let wallpaperId else {
+            if let expectedWallpaperId {
+                _ = try await ejectWallpaperFromDisplay(displayId: displayId, wallpaperId: expectedWallpaperId)
+            }
+            return currentBundle
+        }
+        if let beforeApply { await beforeApply() }
+        guard assignments[displayId] == expectedWallpaperId, eligible.contains(displayId),
+              mirrors[displayId] == nil, physicalDisplayId == physicalIDs[displayId] else {
+            throw WallpaperDisplayLayoutError.changed
+        }
+        applyRequests.append(false)
+        let fail = "\(displayId)=\(wallpaperId)" == failOnce
+        if fail { failOnce = nil }
+        if fail && !failAfterMutation { throw CocoaError(.fileWriteUnknown) }
+        assignments[displayId] = wallpaperId
+        applications.append((displayId, wallpaperId))
+        events.append("apply \(displayId) \(wallpaperId)")
+        if fail { throw CocoaError(.fileWriteUnknown) }
+        return currentBundle
+    }
     override func setDisplayConfigEnabled(wallpaperId: String, displayId: String, enabled: Bool) async throws -> BridgeWallpaperMutationBundle {
         selected = wallpaperId
         edits[wallpaperId, default: [:]][displayId] = enabled
@@ -129,6 +179,7 @@ final class DisplayTransferTestBridge: LayoutSnapshotBridge {
         events.append("eject \(displayId) \(wallpaperId)")
         ejections.append((displayId, wallpaperId))
         if assignments[displayId] == wallpaperId { assignments[displayId] = nil }
+        whileEjecting?()
         let value = currentBundle
         return .init(app: value.app, library: value.library, monitorInformation: value.monitorInformation, settings: value.settings)
     }

@@ -102,8 +102,8 @@ final class PanelLibraryRowsTests: PanelTestCase {
     XCTAssertEqual(row.kind, .scene)
     XCTAssertEqual(row.cover, .stamped(7))
     XCTAssertEqual(row.coverSource, .libraryCover(file: file, stamp: 7))
-    XCTAssertEqual(row.previewSource, .libraryPreview(file: file))
-    XCTAssertEqual(row.animationSource, .libraryPreview(file: file), "the extension decides, in any case")
+    XCTAssertEqual(row.previewSource, .libraryPreview(file: file, stamp: 7))
+    XCTAssertEqual(row.animationSource, .libraryPreview(file: file, stamp: 7), "the extension decides, in any case")
     XCTAssertTrue(row.isActive && row.isSupported && row.isApproved)
     XCTAssertEqual(row.tags, ["Anime", "Audio responsive"])
     XCTAssertEqual(row.size, 4_096)
@@ -157,6 +157,21 @@ final class PanelLibraryRowsTests: PanelTestCase {
     let actual = LibraryRow.make(entry("703"), isActive: false, covers: [:], metrics: local,
                                  update: nil, details: details, energy: nil)
     XCTAssertEqual(actual.resolution, "1920 × 1080", "actual installed dimensions take priority over the Steam tag")
+  }
+
+  func testCachedSteamDetailsDoNotFollowAnIDToItsLocalReplacement() async throws {
+    try await withPanel { panel in
+      panel.store.librarySnapshot.wallpapers = [entry("703")]
+      panel.workshop.updates.rememberDetails(
+        WorkshopItem(id: "703", title: "Public", creator: "Creator", summary: "", previewURL: nil,
+                     tags: ["Steam only"], size: 0, subscriptions: 0))
+      let controller = panel.controller
+      XCTAssertFalse(try XCTUnwrap(controller.libraryRow(id: "703")).tags.contains("Steam only"))
+      panel.store.workshopOrigins.setVerifiedForTesting(["703"])
+      XCTAssertTrue(try XCTUnwrap(controller.libraryRow(id: "703")).tags.contains("Steam only"))
+      panel.store.workshopOrigins.setVerifiedForTesting([])
+      XCTAssertFalse(try XCTUnwrap(controller.libraryRow(id: "703")).tags.contains("Steam only"))
+    }
   }
 
   func testTypesSortByTheirEnglishNameAndPreviewsAnimateOnlyByExtension() {
@@ -294,6 +309,12 @@ final class PanelLibraryRowsTests: PanelTestCase {
         XCTAssertEqual(controller.libraryRow(id: "synthetic-9999")?.title, "Synthetic wallpaper 9999")
       }
       XCTAssertEqual(cache.rebuilds, 1, "the 10,000 rows were not rebuilt for any of it")
+      let ordered = controller.library.visibleIDs
+      for mode in [LibraryViewMode.preview, .displays, .gallery] {
+        controller.library.setViewMode(mode)
+        XCTAssertEqual(controller.library.visibleIDs, ordered)
+        XCTAssertEqual(cache.rebuilds, 1, "changing a layout must not rebuild or re-read the library")
+      }
     }
   }
 

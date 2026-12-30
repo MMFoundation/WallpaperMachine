@@ -24,27 +24,32 @@ extension PanelController {
   /// have changed what the display shows. Refused with no bridge call when no axis is given or a
   /// value is not a fraction.
   func setDisplayPosition(
-    _ wallpaperID: String, display displayID: String, x: Double? = nil, y: Double? = nil
+    _ wallpaperID: String, display displayID: String, x: Double? = nil, y: Double? = nil,
+    target: WallpaperDisplayTarget? = nil
   ) async throws {
     let (panX, panY) = try Self.positionAxes(x: x, y: y)
     let id = try installedWallpaperID(wallpaperID)
-    try await commitDisplayPosition(id, displayID, panX: panX, panY: panY)
+    try await commitDisplayPosition(id, displayID, panX: panX, panY: panY, target: target)
   }
 
   /// `displayPositionReset`: Center, both axes at 0.5.
-  func resetDisplayPosition(_ wallpaperID: String, display displayID: String) async throws {
+  func resetDisplayPosition(_ wallpaperID: String, display displayID: String,
+                            target: WallpaperDisplayTarget? = nil) async throws {
     let id = try installedWallpaperID(wallpaperID)
-    try await commitDisplayPosition(id, displayID, panX: 0.5, panY: 0.5)
+    try await commitDisplayPosition(id, displayID, panX: 0.5, panY: 0.5, target: target)
   }
 
   private func commitDisplayPosition(
-    _ id: String, _ displayID: String, panX: Double?, panY: Double?
+    _ id: String, _ displayID: String, panX: Double?, panY: Double?, target requested: WallpaperDisplayTarget?
   ) async throws {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
     try await run(.immediateQueued) {
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       let options = try await store.wallpaperOptionsSnapshotAsync(wallpaperId: id)
       guard options.supported, options.kind == .projectScene || options.kind == .video,
         options.displayConfigurations.contains(where: { $0.displayId == displayID })
       else { throw InvalidControlValue() }
+      try store.validateWallpaperDisplay(target, wallpaperID: id, options: options)
       try await store.setDisplayPositionAsync(
         wallpaperId: id, displayId: displayID, panX: panX, panY: panY)
     }
@@ -58,12 +63,15 @@ extension PanelController {
   /// A step is refused for what a move is refused for (`canPreviewPosition`), before the bridge
   /// hears of it.
   func previewDisplayPosition(
-    _ wallpaperID: String, display displayID: String, x: Double? = nil, y: Double? = nil
+    _ wallpaperID: String, display displayID: String, x: Double? = nil, y: Double? = nil,
+    target requested: WallpaperDisplayTarget? = nil
   ) async throws {
     let (panX, panY) = try Self.positionAxes(x: x, y: y)
     let id = try installedWallpaperID(wallpaperID)
     guard canPreviewPosition(id, display: displayID) else { throw InvalidControlValue() }
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
     try await run(.immediate) {
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       try await store.previewDisplayPositionAsync(
         wallpaperId: id, displayId: displayID, panX: panX, panY: panY)
     }
@@ -90,13 +98,15 @@ extension PanelController {
   /// control calls `release(_:commit:)` with `setDisplayPosition` inside `launch`.
   func displayPositionDragPump(
     _ wallpaperID: String, display displayID: String, axis: PositionAxis,
+    target requested: WallpaperDisplayTarget? = nil,
     interval: Duration = DragStepPump<Double>.defaultInterval,
     sleep: @escaping DragStepPump<Double>.Sleep = { try await Task.sleep(for: $0) }
   ) -> DragStepPump<Double> {
-    DragStepPump(interval: interval, sleep: sleep) { [weak self] value in
+    let target = requested ?? store.wallpaperDisplayTarget(displayID)
+    return DragStepPump(interval: interval, sleep: sleep) { [weak self] value in
       let x: Double? = axis == .horizontal ? value : nil
       let y: Double? = axis == .vertical ? value : nil
-      try? await self?.previewDisplayPosition(wallpaperID, display: displayID, x: x, y: y)
+      try? await self?.previewDisplayPosition(wallpaperID, display: displayID, x: x, y: y, target: target)
     }
   }
 

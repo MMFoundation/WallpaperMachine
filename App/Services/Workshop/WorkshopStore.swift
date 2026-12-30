@@ -42,6 +42,19 @@ struct WorkshopDownloadRequest: Identifiable, Codable, Sendable {
   var refused = false
   /// Restored requests wait for an explicit continuation after relaunch.
   var isPaused = false
+  /// Older requests predate reviewed batches. Only reviewed rating terms travel
+  /// with the item, never a session cookie, password, search or unrelated tags.
+  var missingOnly: Bool?
+  var ageFilter: WorkshopAgeFilter?
+
+  /// Requests and jobs both own a checkpoint named by ID. Ignore malformed
+  /// handoffs and never resume a reviewed job with only half its policy.
+  static func canRestore(id: String, item: WorkshopItem?, missingOnly: Bool?, ageFilter: WorkshopAgeFilter?) -> Bool {
+    guard let item else { return id == "scene-assets" && missingOnly != true && ageFilter == nil }
+    guard item.id == id, WallpaperImportService.workshopID(id) != nil else { return false }
+    if let ageFilter { return missingOnly == true && WorkshopBatch.canDownload(item) && ageFilter.allows(item) }
+    return missingOnly != true
+  }
 }
 
 /// The choice behind **Download and apply**: apply the wallpaper to this display once it has
@@ -49,6 +62,9 @@ struct WorkshopDownloadRequest: Identifiable, Codable, Sendable {
 /// in memory only, so a relaunch never applies anything the user did not see arrive.
 struct ApplyOnArrival: Equatable, Sendable {
   let displayID: String
+  /// A logical role such as primary can point to another screen by the time
+  /// a transfer finishes. The choice belongs to the screen the person saw.
+  let physicalID: UInt32?
   /// The display's count of the user's own choices when the click was made, the click included;
   /// any later choice of theirs for that display, another click on **Download and apply**
   /// among them, changes it and withdraws this one.
@@ -126,7 +142,9 @@ final class WorkshopStore {
   @ObservationIgnored var nativeSessionRestore: Task<Void, Never>?
   /// Subscription reads in flight, and the changes Steam accepted while any was: a read lays
   /// those made after it started over what Steam sent. Emptied once no read is in flight.
-  @ObservationIgnored private var subscriptionReads = 0
+  private var subscriptionReads = 0
+  var isReadingSubscriptions: Bool { subscriptionReads > 0 }
+  private(set) var subscriptionEditRevision: UInt64 = 0
   @ObservationIgnored private var editsDuringReads: [(id: String, subscribed: Bool)] = []
   /// The renewal in flight, which every reader of an expired session waits for.
   @ObservationIgnored var webSessionRenewal: Task<SteamWebSession, Error>?
@@ -186,6 +204,7 @@ final class WorkshopStore {
   /// The sort and filters of the last search, kept across launches (and so across updates).
   static let browseFiltersKey = "WallpaperMachine.workshopBrowseFilters"
   var username = ""
+  private var rememberTypedSession = true
   var selectedDownloadID: String?
   var showsDownloadDetails = false
   internal(set) var downloadRequests: [WorkshopDownloadRequest] = []
@@ -266,6 +285,9 @@ final class WorkshopStore {
     self.now = now
     requestFile = supportDirectory.appendingPathComponent("Downloads/workshop-requests.json")
     self.downloader = downloader
+    downloader.itemDetails = { [service] id in
+      try? await service.details(ids: [id], fresh: true).first { $0.id == id }
+    }
     self.updates = updates ?? WorkshopUpdateStore(defaults: defaults)
     follows = WorkshopFollows(defaults: defaults, service: service, now: now)
     self.defaults = defaults
@@ -286,18 +308,24 @@ final class WorkshopStore {
     {
       // Only the shared assets are requested without an item; any other item-less request has
       // nothing to download and must not be taken for them.
-      downloadRequests = saved.filter { $0.item != nil || $0.id == Self.sceneAssetsRequestID }.map {
+      var seen = Set<String>()
+      downloadRequests = saved.compactMap {
+        guard WorkshopDownloadRequest.canRestore(
+          id: $0.id, item: $0.item, missingOnly: $0.missingOnly, ageFilter: $0.ageFilter),
+          seen.insert($0.id).inserted else { return nil }
         var request = $0
         request.isPaused = true
         return request
       }
       // A crash between queue handoff writes may leave both records; the retained request wins.
-      for request in downloadRequests { downloader.transferPausedToRequest(id: request.id) }
+      downloader.transferToRequests(ids: seen)
+      downloader.refreshCheckpoints(for: seen)
     }
     restoreBrowseFilters()
     updateSteamCMD = { [steamCMDSetup] in await steamCMDSetup.updateIfOutdated(within: $0) }
     downloader.onUnexplainedSignInFailure = { [weak self] job in self?.checkSteamCMD(after: job) }
     downloader.onRateLimit = { [weak self] in self?.pauseQueuedRequests() }
+    downloader.onSkippedExisting = { [weak self] id in self?.dropApplyChoice(id) }
     nativeSession?.onChange = { [weak self] in self?.steamQRSignInChanged() }
   }
 
@@ -305,6 +333,39 @@ final class WorkshopStore {
     guard downloader.downloads.contains(where: { $0 === job }) else { return }
     selectedDownloadID = job.id
     showsDownloadDetails = true
+  }
+
+  /// Accept the reviewed selection in a single command turn. Write the requests
+  /// once before the prerequisite observer can run. A failed write starts nothing.
+  func queueReviewedMissing(
+    _ selected: [WorkshopItem], rememberSession: Bool, bridge: BridgeStore
+  ) throws -> Int {
+    var reserved = batchReservedIDs
+    reserved.formUnion(bridge.librarySnapshot.wallpapers.map(\.id))
+    let suggestion = suggestedSignIn
+    let ageFilter = WorkshopAgeFilter(tags: tags, excludedTags: excludedTags)
+    let new = selected.compactMap { item -> WorkshopDownloadRequest? in
+      guard WorkshopBatch.canDownload(item), ageFilter.allows(item),
+            reserved.insert(item.id).inserted else { return nil }
+      return WorkshopDownloadRequest(
+        id: item.id, item: item, account: suggestion.account,
+        rememberSession: rememberSession && suggestion.rememberSession,
+        includesResources: false, missingOnly: true, ageFilter: ageFilter)
+    }
+    guard !new.isEmpty else { return 0 }
+    guard downloader.permitsNewDownload() else {
+      throw WorkshopFailure(message: downloader.errorMessage ?? SteamCMDReportedFailure.rateLimited.message)
+    }
+    startDownloadLifecycle(bridge: bridge)
+    downloadRequests.append(contentsOf: new)
+    guard persistDownloadRequests() else {
+      downloadRequests.removeLast(new.count)
+      throw WorkshopFailure(message: downloadPersistenceError ?? CocoaError(.fileWriteUnknown).localizedDescription)
+    }
+    downloader.transferToRequests(ids: Set(new.map(\.id)))
+    for request in new { dropApplyChoice(request.id) }
+    if nativeSession?.isSignedIn != true { steamCMDSetup.startUpdateCheck() }
+    return new.count
   }
 
   /// How many Workshop downloads may run at once; kept across launches.
@@ -321,36 +382,48 @@ final class WorkshopStore {
   /// that can be applied there gets that: an Application or a collection, or a display that is
   /// gone, disabled or mirroring, is downloaded like any other item.
   func requestDownload(
-    item: WorkshopItem?, rememberSession: Bool, bridge: BridgeStore, applyTo displayID: String? = nil
+    item: WorkshopItem?, rememberSession: Bool, bridge: BridgeStore, applyTo displayID: String? = nil,
+    missingOnly: Bool = false
   ) {
     let id = item?.id ?? Self.sceneAssetsRequestID
-    if let job = downloader.download(for: item?.id), job.isPending {
+    let prior = downloader.download(for: item?.id)
+    if let job = prior, job.isPending {
       showDownload(job)
       return
     }
     let existing = downloadRequests.first { $0.id == id }
-    if let item, let displayID, canApply(item, to: displayID, bridge: bridge) {
+    // A paused job still owns its policy. A finished or cancelled row is
+    // history. Retry uses retryDownload, while an explicit new Download and
+    // apply, Update or Reinstall has its own intent.
+    let retryingBatch = prior?.missingOnly == true && prior?.isPaused == true
+    let addOnly = missingOnly || existing?.missingOnly == true || (existing == nil && retryingBatch)
+    let ageFilter = existing != nil ? existing?.ageFilter : (retryingBatch ? prior?.ageFilter : nil)
+    if !addOnly, let item, let displayID, canApply(item, to: displayID, bridge: bridge) {
       // Asking is choosing for the display, and the latest ask wins: an earlier Download and
       // apply for it is withdrawn, whichever of the two arrives first, and no two asks share a
       // revision for the first apply to arrive to move out from under the other.
       let slot = BridgeStore.activationSlot(displayId: displayID)
+      dropApplyChoice(id)
       bridge.commands.noteUserChoice(in: [slot])
       applyIntents[id] = ApplyOnArrival(
-        displayID: displayID, userRevision: bridge.commands.userRevision(for: slot), created: now())
-      if applyNotes[id] != nil { applyNotes[id] = nil }
-    } else if existing == nil {
+        displayID: displayID, physicalID: bridge.physicalDisplayID(displayID),
+        userRevision: bridge.commands.userRevision(for: slot), created: now())
+    } else if existing == nil || addOnly {
       // A plain download asks for no apply, whatever an earlier attempt asked. A request that
       // is retained keeps the choice it was made with.
       dropApplyChoice(id)
     }
-    let retained = existing?.account ?? ""
+    let retained = existing?.account ?? (retryingBatch ? prior?.account : nil) ?? ""
+    let suggestion = suggestedSignIn
+    let keep = existing?.rememberSession ?? (retryingBatch ? prior?.rememberSession : nil) ?? rememberSession
     resolve(
       WorkshopDownloadRequest(
         id: id, item: item ?? existing?.item,
-        account: retained.isEmpty ? suggestedAccount : retained,
+        account: retained.isEmpty ? suggestion.account : retained,
         // A retained request keeps the choice it was continued with.
-        rememberSession: existing?.rememberSession ?? rememberSession,
-        includesResources: existing?.includesResources ?? false),
+        rememberSession: keep && (!retained.isEmpty || suggestion.rememberSession),
+        includesResources: existing?.includesResources ?? false,
+        missingOnly: addOnly ? true : nil, ageFilter: ageFilter),
       bridge: bridge)
   }
 
@@ -394,14 +467,23 @@ final class WorkshopStore {
   ) -> Bool {
     let existing = downloadRequests.first { $0.id == id }
     let itemless = id == Self.sceneAssetsRequestID
-    let item = itemless ? nil : updates.available[id] ?? existing?.item ?? workshopItem(id: id)
+    let job = downloader.download(for: id)
+    let missingOnly = existing != nil ? existing?.missingOnly : (job?.missingOnly == true ? true : nil)
+    let ageFilter = existing != nil ? existing?.ageFilter : job?.ageFilter
+    let preferred = missingOnly == true ? existing?.item ?? job?.item : updates.available[id]
+    let item = itemless ? nil : preferred ?? existing?.item ?? workshopItem(id: id)
     guard itemless || item != nil else { return false }
-    username = account
+    // Invalid input belongs to this request's form. Never fan it out to a whole review.
+    if WorkshopDownloader.normalizedAccount(account) != nil {
+      username = account
+      rememberTypedSession = rememberSession
+    }
     resolve(
       WorkshopDownloadRequest(
         id: id, item: item, account: account,
         rememberSession: rememberSession,
-        includesResources: existing?.includesResources == true || includeResources),
+        includesResources: existing?.includesResources == true || includeResources,
+        missingOnly: missingOnly, ageFilter: ageFilter),
       bridge: bridge)
     return true
   }
@@ -409,15 +491,18 @@ final class WorkshopStore {
   /// A failed SteamCMD sign-in returns to the account choice instead of immediately starting
   /// the same sign-in again. A QR session acquired since the failure can serve the retry directly.
   func retryDownload(_ job: WorkshopDownload, rememberSession: Bool, bridge: BridgeStore) {
-    guard !job.isPending else { return }
+    guard !job.isPending, downloader.download(for: job.id) === job,
+          !downloadRequests.contains(where: { $0.id == job.id }) else { return }
+    let keep = job.rememberSession && rememberSession
     let request = WorkshopDownloadRequest(
       id: job.id, item: job.item, account: job.account,
-      rememberSession: rememberSession, includesResources: false, refused: true)
+      rememberSession: keep, includesResources: false, refused: true,
+      missingOnly: job.missingOnly ? true : nil, ageFilter: job.ageFilter)
     if job.steamCMD?.canRetryAuthentication == true, nativeEngine(for: request) == nil {
       resolve(request, bridge: bridge)
     } else {
       continueDownload(
-        id: job.id, account: job.account, rememberSession: rememberSession,
+        id: job.id, account: job.account, rememberSession: keep,
         includeResources: false, bridge: bridge)
     }
   }
@@ -448,6 +533,29 @@ final class WorkshopStore {
     downloader.pauseAll()
   }
 
+  @discardableResult
+  func pauseQueuedRequest(id: String) -> Bool {
+    guard let index = downloadRequests.firstIndex(where: { $0.id == id && isQueued($0) }) else { return false }
+    downloadRequests[index].isPaused = true
+    persistDownloadRequests()
+    return true
+  }
+
+  func canPrioritizeRequest(id: String) -> Bool {
+    guard let request = downloadRequests.first(where: { $0.id == id }), isQueued(request),
+          canUseRunningSession(request) else { return false }
+    return downloader.queuedCount > 0 || downloadRequests.first(where: isQueued)?.id != id
+  }
+
+  @discardableResult
+  func prioritizeQueuedRequest(id: String, bridge: BridgeStore) -> Bool {
+    guard canPrioritizeRequest(id: id), let request = downloadRequests.first(where: { $0.id == id }) else {
+      return false
+    }
+    if resolve(request, bridge: bridge), let job = downloader.download(for: id) { downloader.prioritize(job) }
+    return true
+  }
+
   private func pauseQueuedRequests() {
     let waiting = downloadRequests.indices.filter { isQueued(downloadRequests[$0]) }
     for index in waiting { downloadRequests[index].isPaused = true }
@@ -471,16 +579,18 @@ final class WorkshopStore {
     // Only SteamCMD takes an account per job; the QR sign-in's account changes in Settings.
     guard let job = downloader.downloads.first(where: { $0.id == id }), job.steamCMD != nil else { return }
     let item = job.item
-    let rememberSession = downloader.rememberSessionWhileRunning ?? true
+    let rememberSession = job.rememberSession
     downloader.cancel(job)
     await job.worker.shutdown()
+    guard downloader.download(for: id) === job, !job.worker.completedSuccessfully,
+          !job.skippedExisting, !downloadRequests.contains(where: { $0.id == id }) else { return }
     // The rejected name must not survive as the suggestion for this or any new intent.
     if Self.normalizedAccount(username) == Self.normalizedAccount(job.account) { username = "" }
-    upsert(
+    retain(
       WorkshopDownloadRequest(
         id: id, item: item, account: "",
         rememberSession: rememberSession, includesResources: true,
-        refused: true))
+        refused: true, missingOnly: job.missingOnly ? true : nil, ageFilter: job.ageFilter))
   }
 
   /// The app owns this observation for its whole lifetime, including while the panel is closed.
@@ -501,7 +611,10 @@ final class WorkshopStore {
       // A QR sign-in made anywhere (Settings, the dialog) lets waiting requests go.
       _ = nativeSession?.isSignedIn
       _ = downloader.isRunning
-      _ = downloadRequests
+      if !downloadRequests.isEmpty {
+        _ = downloadBridge?.workshopOrigins.isRefreshing
+        _ = reviewedJobCapacity
+      }
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, let bridge = self.downloadBridge else { return }
@@ -513,18 +626,52 @@ final class WorkshopStore {
     }
   }
 
-  /// Prerequisites can complete with no panel attached.
+  /// Keep one group ready behind the active slots. A large review otherwise
+  /// creates a private SteamCMD worker for every item before the first login.
+  /// The remaining requests are durable and still respond to queue controls.
+  private var reviewedJobCapacity: Int {
+    max(0, 2 * downloader.slotLimit - downloader.activeCount - downloader.queuedCount)
+  }
+
+  /// Prerequisites can complete with no panel attached. Persist the account
+  /// changes and successful handoffs together, after the manager saved its jobs.
   func resumeDownloadRequests(bridge: BridgeStore) {
-    for request in downloadRequests where !request.isPaused {
-      var request = request
-      let suggestion = suggestedAccount
-      // A rejected account must not be refilled from the saved or typed suggestion.
-      if !request.refused, request.account.isEmpty, !suggestion.isEmpty {
-        request.account = suggestion
-        upsert(request)
+    guard !downloadRequests.isEmpty else { return }
+    let suggestion = suggestedSignIn
+    var changed = false
+    if !suggestion.account.isEmpty {
+      for index in downloadRequests.indices {
+        let request = downloadRequests[index]
+        // A rejected account must not be refilled from the saved or typed suggestion.
+        guard !request.refused, request.account.isEmpty else { continue }
+        // An account supplied for the batch carries its opt-out, including
+        // across setup and relaunch. A paused row still waits for an explicit resume.
+        if !suggestion.rememberSession, request.rememberSession {
+          downloadRequests[index].rememberSession = false
+          changed = true
+        }
+        if !request.isPaused {
+          downloadRequests[index].account = suggestion.account
+          changed = true
+        }
       }
-      if stage(for: request) == .ready, canUseRunningSession(request) { resolve(request, bridge: bridge) }
     }
+    var capacity = reviewedJobCapacity
+    var transferred = Set<String>()
+    for request in downloadRequests where !request.isPaused {
+      if request.missingOnly == true, capacity == 0 { continue }
+      guard stage(for: request) == .ready, canUseRunningSession(request) else { continue }
+      if resolve(request, bridge: bridge, deferRemoval: true) {
+        transferred.insert(request.id)
+        if downloader.download(for: request.id)?.isPending == true { capacity = max(0, capacity - 1) }
+      } else if downloader.errorMessage != nil {
+        // Do not repeat a refused sign-in or a failed queue write for every
+        // item of a large review in the same turn.
+        break
+      }
+    }
+    if !transferred.isEmpty { downloadRequests.removeAll { transferred.contains($0.id) } }
+    if changed || !transferred.isEmpty { persistDownloadRequests() }
   }
 
   func stage(for request: WorkshopDownloadRequest) -> WorkshopDownloadStage {
@@ -553,10 +700,14 @@ final class WorkshopStore {
 
   /// A running session pins the account every queued job reuses; a name typed elsewhere must
   /// not seed an intent that would sign in as somebody else.
-  var suggestedAccount: String {
-    if let active = downloader.downloads.last(where: { $0.isPending })?.account { return active }
+  var suggestedAccount: String { suggestedSignIn.account }
+
+  private var suggestedSignIn: (account: String, rememberSession: Bool) {
+    if let active = downloader.downloads.last(where: { $0.isPending }) {
+      return (active.account, active.rememberSession)
+    }
     let typed = username.trimmingCharacters(in: .whitespacesAndNewlines)
-    return typed.isEmpty ? downloader.savedAccount ?? "" : typed
+    return typed.isEmpty ? (downloader.savedAccount ?? "", true) : (typed, rememberTypedSession)
   }
 
   private var sharedAssetsPending: Bool { downloader.download(for: nil)?.isPending == true }
@@ -590,19 +741,56 @@ final class WorkshopStore {
   @discardableResult
   func resumeDownloadRequest(id: String, updatingWith item: WorkshopItem? = nil, bridge: BridgeStore) -> Bool {
     guard var request = downloadRequests.first(where: { $0.id == id && $0.isPaused }) else { return false }
-    request.item = item ?? updates.available[id] ?? request.item
+    if request.missingOnly != true { request.item = item ?? updates.available[id] ?? request.item }
     request.isPaused = false
     resolve(request, bridge: bridge)
     return true
   }
 
+  /// Restoring a large review must not allocate every worker, or rewrite the
+  /// whole requests file once per item still waiting for setup or a free slot.
+  func resumePausedRequests(bridge: BridgeStore) throws {
+    let paused = downloadRequests.filter(\.isPaused)
+    guard !paused.isEmpty else { return }
+    startDownloadLifecycle(bridge: bridge)
+    var later = Set<String>()
+    var failure: String?
+    for request in paused {
+      if request.missingOnly == true, stage(for: request) != .ready || nativeEngine(for: request) != nil
+        || WorkshopDownloader.normalizedAccount(request.account) != nil {
+        guard downloader.permitsNewDownload() else { failure = downloader.errorMessage; break }
+        // Already queued jobs keep their place ahead of the remaining review.
+        // The prerequisite observer fills any unused slots after Resume all.
+        later.insert(request.id)
+        continue
+      }
+      resumeDownloadRequest(id: request.id, bridge: bridge)
+      failure = downloader.errorMessage ?? downloadPersistenceError
+      if failure != nil { break }
+    }
+    if !later.isEmpty {
+      let previous = downloadRequests
+      for index in downloadRequests.indices where later.contains(downloadRequests[index].id) {
+        downloadRequests[index].isPaused = false
+      }
+      if !persistDownloadRequests() {
+        downloadRequests = previous
+        failure = failure ?? downloadPersistenceError
+      }
+    }
+    if let failure { throw WallpaperActionError(message: failure) }
+  }
+
   func resumeDownload(_ job: WorkshopDownload, updatingWith item: WorkshopItem? = nil, bridge: BridgeStore) {
-    guard job.isPaused, !job.isPending else { return }
+    guard job.isPaused, !job.isPending, downloader.download(for: job.id) === job,
+          !downloadRequests.contains(where: { $0.id == job.id }) else { return }
     username = job.account
+    rememberTypedSession = job.rememberSession
     // Resuming does not authorize a separate shared-assets download.
     let request = WorkshopDownloadRequest(
-      id: job.id, item: item ?? updates.available[job.id] ?? job.item, account: job.account,
-      rememberSession: job.rememberSession, includesResources: false)
+      id: job.id, item: job.missingOnly ? job.item : item ?? updates.available[job.id] ?? job.item,
+      account: job.account, rememberSession: job.rememberSession, includesResources: false,
+      missingOnly: job.missingOnly ? true : nil, ageFilter: job.ageFilter)
     resolve(request, bridge: bridge)
   }
 
@@ -630,14 +818,36 @@ final class WorkshopStore {
   private func retain(_ request: WorkshopDownloadRequest) {
     let previous = downloadRequests
     if upsert(request) {
-      downloader.transferPausedToRequest(id: request.id)
-    } else if downloader.downloads.contains(where: { $0.id == request.id && $0.isPaused }) {
-      // Keep the durable paused owner when its replacement request could not be saved.
+      downloader.transferToRequests(ids: [request.id])
+    } else if downloader.downloads.contains(where: { $0.id == request.id && !$0.isPending }) {
+      // Keep the durable owner when its replacement request could not be saved.
       downloadRequests = previous
     }
   }
 
-  private func resolve(_ request: WorkshopDownloadRequest, bridge: BridgeStore) {
+  @discardableResult
+  private func resolve(_ request: WorkshopDownloadRequest, bridge: BridgeStore, deferRemoval: Bool = false) -> Bool {
+    let installed = request.item != nil && WorkshopUpdateStore.isWorkshopID(request.id)
+      && bridge.installedWallpaperID(request.id) != nil
+    if installed, request.missingOnly != true, bridge.workshopOrigins.isRefreshing {
+      // A different job's completed installation can trigger an origin scan
+      // between two updates. Wait for the verdict before deciding to replace.
+      startDownloadLifecycle(bridge: bridge)
+      retain(request)
+      return false
+    }
+    if installed, let item = request.item,
+       request.missingOnly == true || !bridge.workshopOrigins.contains(request.id) {
+      // The list may have changed while a request waited for credentials or shared resources.
+      // A second, atomic, check at publication protects imports that happen during the transfer.
+      dropApplyChoice(item.id)
+      downloader.skipExisting(item, request: request)
+      if !deferRemoval, downloadRequests.contains(where: { $0.id == item.id }) {
+        downloadRequests.removeAll { $0.id == item.id }
+        persistDownloadRequests()
+      }
+      return true
+    }
     guard downloader.permitsNewDownload() else {
       // Preserve any existing failed row or partial transfer in place.
       if downloader.download(for: request.item?.id) == nil {
@@ -645,7 +855,7 @@ final class WorkshopStore {
         waiting.isPaused = true
         retain(waiting)
       }
-      return
+      return false
     }
     startDownloadLifecycle(bridge: bridge)
     let native = nativeEngine(for: request)
@@ -656,7 +866,7 @@ final class WorkshopStore {
     let runtime = steamCMDSetup.selectedRuntime
     guard stage(for: request) == .ready, canUseRunningSession(request), native != nil || runtime != nil else {
       retain(request)
-      return
+      return false
     }
     if let item = request.item {
       // Shared assets are queued first and only once: other scenes ride the same job.
@@ -665,16 +875,21 @@ final class WorkshopStore {
       }
       // A wallpaper already in the library is being updated: its new files replace the old,
       // and a display showing it loads them again.
-      let replacing = bridge.librarySnapshot.wallpapers.contains { $0.id == item.id }
+      let replacing = installed && request.missingOnly != true
       let imported: @MainActor () async throws -> Void = { [weak self] in
         try await self?.finishInstall(item: item, replacing: replacing, bridge: bridge)
       }
       if let native {
-        downloader.startNative(item: item, session: native, library: ClientPaths.libraryURL, onImported: imported)
+        downloader.startNative(item: item, session: native, library: ClientPaths.libraryURL,
+          rememberSession: request.rememberSession,
+          missingOnly: request.missingOnly == true, requiresFreshBase: replacing,
+          ageFilter: request.ageFilter, onImported: imported)
       } else if let runtime {
         downloader.start(
           item: item, username: request.account, executable: runtime.executableURL,
-          library: ClientPaths.libraryURL, rememberSession: request.rememberSession, onImported: imported)
+          library: ClientPaths.libraryURL, rememberSession: request.rememberSession,
+          missingOnly: request.missingOnly == true, requiresFreshBase: replacing,
+          ageFilter: request.ageFilter, onImported: imported)
       }
     } else {
       installAssets(request, runtime: runtime, native: native)
@@ -682,15 +897,19 @@ final class WorkshopStore {
     let started = downloader.download(for: request.item?.id)
     if let job = started, job.isPending {
       // Persist the started job before deleting its retained intent so a crash cannot lose both.
-      downloadRequests.removeAll { $0.id == request.id }
-      persistDownloadRequests()
+      if !deferRemoval {
+        downloadRequests.removeAll { $0.id == request.id }
+        persistDownloadRequests()
+      }
       selectedDownloadID = job.id
+      return true
     } else if downloader.errorMessage != nil {
       // The downloader refused the inputs; keep the intent so the user can correct them.
       var refused = request
       refused.refused = true
-      upsert(refused)
+      retain(refused)
     }
+    return false
   }
 
   /// SteamCMD ended a job before Steam accepted the sign-in and Steam said nothing about why,
@@ -736,7 +955,8 @@ final class WorkshopStore {
       if let bridge = self.downloadBridge { self.settleApplyIntentsAwaitingAssets(bridge: bridge) }
     }
     if let native {
-      downloader.installAssetsNative(session: native, destination: destination, onInstalled: installed)
+      downloader.installAssetsNative(session: native, destination: destination,
+        rememberSession: request.rememberSession, onInstalled: installed)
     } else if let runtime {
       downloader.installAssets(
         username: request.account, executable: runtime.executableURL,
@@ -776,6 +996,7 @@ final class WorkshopStore {
   }
 
   private func dropApplyChoice(_ id: String) {
+    applyTasks.removeValue(forKey: id)?.cancel()
     if applyIntents[id] != nil { applyIntents[id] = nil }
     if applyNotes[id] != nil { applyNotes[id] = nil }
   }
@@ -822,34 +1043,63 @@ final class WorkshopStore {
 
   /// Applies from a task of its own, so a slow activation never holds a download slot.
   private func startApply(_ id: String, bridge: BridgeStore) {
+    guard let intent = applyIntents.removeValue(forKey: id) else { return }
+    applyTasks[id]?.cancel()
     applyTasks[id] = Task { @MainActor [weak self] in
-      await self?.applyOnArrival(id, bridge: bridge)
-      self?.applyTasks[id] = nil
+      await self?.applyOnArrival(id, intent: intent, bridge: bridge)
+      // Replacing the choice cancels this task. Leave the new task alone.
+      if !Task.isCancelled { self?.applyTasks[id] = nil }
     }
   }
 
   /// Applies `id` as the person's own choice, unless they have chosen something else for the
   /// display since they asked. The choice is checked in the same step that joins the display's
   /// command line, so nothing can slip in between the two.
-  private func applyOnArrival(_ id: String, bridge: BridgeStore) async {
-    guard let intent = applyIntents.removeValue(forKey: id) else { return }
+  private func applyOnArrival(_ id: String, intent: ApplyOnArrival, bridge: BridgeStore) async {
     let slot = BridgeStore.activationSlot(displayId: intent.displayID)
-    guard bridge.commands.userRevision(for: slot) == intent.userRevision else {
-      applyNotes[id] = Self.choseAnotherNote
-      return
+    func stillWanted(at revision: UInt64) -> Bool {
+      guard !Task.isCancelled else { return false }
+      guard bridge.commands.userRevision(for: slot) == revision else {
+        applyNotes[id] = Self.choseAnotherNote
+        return false
+      }
+      guard now().timeIntervalSince(intent.created) <= Self.applyIntentLifetime else {
+        applyNotes[id] = String(localized: "Downloaded, but not applied because the download took more than an hour.")
+        return false
+      }
+      return true
     }
-    guard now().timeIntervalSince(intent.created) <= Self.applyIntentLifetime else {
-      applyNotes[id] = String(localized: "Downloaded, but not applied because the download took more than an hour.")
-      return
-    }
+    guard stillWanted(at: intent.userRevision) else { return }
     do {
-      try bridge.validateActivationTarget(intent.displayID)
+      try bridge.validateActivationTarget(intent.displayID, expectedPhysicalID: intent.physicalID)
       let ran = try await bridge.commands.run(slot: slot, subject: id) {
+        // Joining this slot counts once. Layouts and later Download and apply
+        // choices also advance the revision without replacing a queued waiter.
+        let revision = intent.userRevision &+ 1
+        guard stillWanted(at: revision) else { return }
+        if WorkshopUpdateStore.isWorkshopID(id) {
+          // Another import may have taken the numeric ID while this scene
+          // waited for shared resources or for the display command queue.
+          let library = ClientPaths.libraryURL
+          let verified = await bridge.workshopOrigins.settledIDs()
+          guard stillWanted(at: revision) else { return }
+          let matches = await Task.detached(priority: .userInitiated) {
+            verified.contains(id) && WorkshopOrigin.matches(id, in: library)
+          }.value
+          guard stillWanted(at: revision) else { return }
+          guard matches, library == ClientPaths.libraryURL, bridge.installedWallpaperID(id) != nil,
+                bridge.workshopOrigins.contains(id) else {
+            applyNotes[id] = String(localized: "Downloaded, but not applied because the installed copy could not be verified.")
+            return
+          }
+        }
+        try bridge.validateActivationTarget(intent.displayID, expectedPhysicalID: intent.physicalID)
         try await bridge.activateWallpaperAsync(id: id, displayId: intent.displayID, origin: .user)
       }
       // A newer choice of theirs took the display's turn while this one waited.
-      if !ran { applyNotes[id] = Self.choseAnotherNote }
+      if !ran, !Task.isCancelled { applyNotes[id] = Self.choseAnotherNote }
     } catch {
+      guard !Task.isCancelled else { return }
       applyNotes[id] = String(localized: "Downloaded, but it could not be applied: \(error.localizedDescription)")
     }
   }
@@ -1040,7 +1290,14 @@ final class WorkshopStore {
   /// does nothing; Steam ending the session forgets it and throws `SteamSignInRequired`.
   @discardableResult
   func refreshSubscribedIDs() async throws -> SteamWebSession? {
+    try await readSubscriptions()?.session
+  }
+
+  /// A subscription review needs the same full membership as the tile marks,
+  /// with Steam's order preserved. A first import should read each page once.
+  func readSubscriptions() async throws -> (session: SteamWebSession, ids: [String])? {
     var used: SteamWebSession?
+    let generation = webSignOutGeneration
     subscriptionReads += 1
     defer {
       subscriptionReads -= 1
@@ -1051,20 +1308,25 @@ final class WorkshopStore {
       used = session
       let start = editsDuringReads.count
       let result = try await service.subscribedIDsAndName(account: session)
+      try Task.checkCancellation()
+      guard generation == webSignOutGeneration, steamWebSession?.hasSameCredentials(as: session) == true else {
+        return (session, [])
+      }
       rememberSteamWebPersonaName(result.name, for: session)
       // A sign-out or another sign-in while Steam answered keeps what that set; a subscribe
       // or unsubscribe made meanwhile is laid over what Steam sent.
-      if steamWebSession?.hasSameCredentials(as: session) == true {
-        var marked = Set(result.ids)
-        for edit in editsDuringReads[start...] {
-          if edit.subscribed { marked.insert(edit.id) } else { marked.remove(edit.id) }
-        }
-        subscribedIDs = marked
-        subscriptionsReadFor = session.steamID
+      var marked = Set(result.ids)
+      var ids = result.ids
+      for edit in editsDuringReads[start...] {
+        if edit.subscribed {
+          if marked.insert(edit.id).inserted { ids.append(edit.id) }
+        } else if marked.remove(edit.id) != nil { ids.removeAll { $0 == edit.id } }
       }
-      return steamWebSession?.hasSameCredentials(as: session) == true ? steamWebSession : session
+      subscribedIDs = marked
+      subscriptionsReadFor = session.steamID
+      return (steamWebSession ?? session, ids)
     } catch is SteamSignInRequired {
-      forgetSteamWebSession(endedWith: used)
+      if generation == webSignOutGeneration { forgetSteamWebSession(endedWith: used) }
       throw SteamSignInRequired()
     }
   }
@@ -1120,11 +1382,13 @@ final class WorkshopStore {
   /// Steam accepted. Without a session, or once Steam has ended it, throws `SteamSignInRequired`.
   func setSubscribed(_ subscribed: Bool, itemID: String) async throws {
     var used: SteamWebSession?
+    let generation = webSignOutGeneration
     do {
       guard let session = try await currentSteamWebSession() else { throw SteamSignInRequired() }
       used = session
       try await service.setSubscribed(subscribed, itemID: itemID, account: session)
-      if steamWebSession?.steamID == session.steamID {
+      if generation == webSignOutGeneration, steamWebSession?.steamID == session.steamID {
+        subscriptionEditRevision &+= 1
         if subscribed { subscribedIDs.insert(itemID) } else { subscribedIDs.remove(itemID) }
         if subscriptionReads > 0 { editsDuringReads.append((itemID, subscribed)) }
         // The subscriptions Back keeps no longer list what the account subscribes to: Back reads them again.
@@ -1133,7 +1397,7 @@ final class WorkshopStore {
         }
       }
     } catch is SteamSignInRequired {
-      forgetSteamWebSession(endedWith: used)
+      if generation == webSignOutGeneration { forgetSteamWebSession(endedWith: used) }
       throw SteamSignInRequired()
     }
   }
@@ -1144,45 +1408,20 @@ final class WorkshopStore {
     return try await service.comments(itemID: item.id, creatorID: creator, start: start, count: count)
   }
 
-  /// The ids of subscribed wallpapers not in `installed`, asking Steam for every page of
-  /// subscriptions. Throws `SteamSignInRequired` when the session has ended.
+  /// Helpers for membership reads independent of the review's selection and queue.
   func missingSubscriptions(installed: Set<String>) async throws -> [WorkshopItem] {
-    var used: SteamWebSession?
-    do {
-      guard let session = try await currentSteamWebSession() else { throw SteamSignInRequired() }
-      used = session
-      let result = try await service.subscribedIDsAndName(account: session)
-      rememberSteamWebPersonaName(result.name, for: session)
-      let ids = result.ids.filter { !installed.contains($0) }
-      return try await service.details(ids: ids).filter { $0.collectionSize == nil }
-    } catch is SteamSignInRequired {
-      // Only the session Steam refused: a sign-in made while it answered stays.
-      forgetSteamWebSession(endedWith: used)
-      throw SteamSignInRequired()
-    }
+    try await batchContents(.subscriptions, skipping: installed, order: favoritesOrder)
+      .details.filter { $0.collectionSize == nil }
   }
 
-  /// The favorite wallpapers not in `installed`, asking Steam for every page of favorites.
-  /// Throws `SteamSignInRequired` when the session has ended.
   func missingFavorites(installed: Set<String>) async throws -> [WorkshopItem] {
-    var used: SteamWebSession?
-    do {
-      guard let session = try await currentSteamWebSession() else { throw SteamSignInRequired() }
-      used = session
-      let result = try await service.favoriteIDsAndName(account: session, order: favoritesOrder)
-      rememberSteamWebPersonaName(result.name, for: session)
-      let ids = result.ids.filter { !installed.contains($0) }
-      return try await service.details(ids: ids).filter { $0.collectionSize == nil }
-    } catch is SteamSignInRequired {
-      forgetSteamWebSession(endedWith: used)
-      throw SteamSignInRequired()
-    }
+    try await batchContents(.favorites, skipping: installed, order: favoritesOrder)
+      .details.filter { $0.collectionSize == nil }
   }
 
-  /// The wallpapers in collection `id` not in `installed`, in the collection's own order.
   func missingCollectionItems(id: String, installed: Set<String>) async throws -> [WorkshopItem] {
-    let ids = try await service.collectionItemIDs(id: id).filter { !installed.contains($0) }
-    return try await service.details(ids: ids).filter { $0.collectionSize == nil }
+    try await batchContents(.collection(id), skipping: installed, order: favoritesOrder)
+      .details.filter { $0.collectionSize == nil }
   }
 
   func loadPage(_ page: Int) {

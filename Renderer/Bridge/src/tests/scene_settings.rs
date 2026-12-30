@@ -23,7 +23,7 @@ use crate::{
     engine::FakeEngineFacade,
 };
 
-fn report(display_id: u32, handle: u64) -> SceneRuntimeReport {
+pub(super) fn report(display_id: u32, handle: u64) -> SceneRuntimeReport {
     SceneRuntimeReport {
         display_id,
         handle,

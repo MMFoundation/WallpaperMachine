@@ -400,6 +400,39 @@ final class PanelLetterboxTests: PanelTestCase {
 
   // MARK: Staging the suggested scale factor
 
+  func testAStageCannotOverwriteTypedScaleOrRaceAnotherDisplayEdit() async throws {
+    try await withFixture(frames: { LetterboxFixtures.frames(left: 40, right: 40) }) { fixture in
+      try await fixture.check()
+      let editor = fixture.store.editorState
+      let key = WallpaperEditorState.FieldKey(wallpaperID: "one", fieldID: "7")
+      editor.setScalingText("1.8", key: key, locale: Locale(identifier: "en_US"))
+      XCTAssertFalse(try fixture.card().canStage)
+      XCTAssertEqual(try fixture.card().scalingFactor, 1.8)
+      await assertStageRefused(fixture, "a larger typed factor must not be overwritten")
+      editor.setScalingText("-", key: key)
+      XCTAssertFalse(try fixture.card().canStage)
+      await assertStageRefused(fixture, "invalid text needs correction or Revert")
+      editor.clearScaling(key)
+      XCTAssertTrue(try fixture.card().canStage)
+
+      let gate = AsyncGate()
+      let running = Task { @MainActor in await fixture.store.commands.run { await gate.wait() } }
+      await gate.waitUntilWaiting()
+      defer { gate.open() }
+      let stage = Task { @MainActor in try await fixture.stage() }
+      try await fixture.panel.waitUntil { !fixture.store.commands.waiting.isEmpty }
+      XCTAssertTrue(fixture.bridge.scalingFactorCalls.isEmpty)
+      fixture.setOptions(factor: 2, dirty: true)
+      gate.open()
+      _ = await running.value
+      do {
+        try await stage.value
+        XCTFail("the earlier command already cropped the bars")
+      } catch is InvalidControlValue {}
+      XCTAssertTrue(fixture.bridge.scalingFactorCalls.isEmpty)
+    }
+  }
+
   func testStagingSetsTheFactorRecomputedFromTheStoredBarsAndTheDisplay() async throws {
     try await withFixture(frames: { LetterboxFixtures.frames(left: 40, right: 40) }) { fixture in
       try await fixture.check()

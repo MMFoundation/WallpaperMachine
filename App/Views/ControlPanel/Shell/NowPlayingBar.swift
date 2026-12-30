@@ -8,8 +8,8 @@ import SwiftUI
 /// The wallpaper's part of the bar is a button: it lights on hover and opens the details, a wider
 /// still with the title, its kind, the display and the playback state, and Show in library.
 ///
-/// Play and pause act on every display, so the status reports them even when the target display is
-/// empty and the button works while any display has a wallpaper. Previous, next and random act on
+/// Play and pause act on every display. Status describes the target even when another display
+/// is playing and the global control remains available. Previous, next and random act on
 /// the target display only; random is the menu bar's Random Wallpaper, drawn with `dice` because
 /// `shuffle` is the playlist's Shuffle order beside it. The equalizer moves only while the
 /// wallpaper plays and the window is on screen.
@@ -26,13 +26,14 @@ struct NowPlayingBar: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
+    let state = controller.nowPlaying
     let ground = theme.season.map { PanelTheme(season: $0, appearance: .dark) }
     let barBackground =
       theme.season.map {
         SeasonHorizon.ink(for: $0).color.opacity(
           theme.seasonalGroundOpacity(reduceTransparency: reduceTransparency))
       } ?? theme.surfaceFill(reduceTransparency: reduceTransparency)
-    bar
+    bar(state)
       .background(barBackground)
       .overlay(alignment: .top) {
         if ground == nil {
@@ -43,14 +44,13 @@ struct NowPlayingBar: View {
       .environment(\.panelWindowTheme, theme)
       .tint((ground ?? theme).accent.accent.color)
       .accessibilityElement(children: .contain)
-      .accessibilityLabel(Text(verbatim: controller.nowPlaying.accessibilityLabel))
-      .accessibilityValue(Text(verbatim: controller.nowPlaying.status))
+      .accessibilityLabel(Text(verbatim: state.accessibilityLabel))
+      .accessibilityValue(Text(verbatim: state.status))
       .accessibilityIdentifier("now-playing")
   }
 
-  private var bar: some View {
+  private func bar(_ state: NowPlayingState) -> some View {
     let shell = controller.shell
-    let state = controller.nowPlaying
     return HStack(spacing: 12) {
       NowPlayingSummary(state: state)
         .frame(maxWidth: 420, alignment: .leading)
@@ -116,7 +116,7 @@ private struct NowPlayingSummary: View {
       shell.popover(.nowPlaying).wrappedValue = !isOpen
     } label: {
       HStack(spacing: 10) {
-        NowPlayingCover(source: state.item?.still, width: 36, height: 36, cornerRadius: 7)
+        NowPlayingCover(source: state.item?.still, width: 58, height: 36, cornerRadius: 7)
         VStack(alignment: .leading, spacing: 1) {
           Text(verbatim: state.title)
             .font(.system(size: 12.5, weight: .semibold))
@@ -124,10 +124,14 @@ private struct NowPlayingSummary: View {
             .lineLimit(1)
             .truncationMode(.tail)
           HStack(spacing: 5) {
-            if state.item != nil {
-              Equalizer(isPlaying: state.isEqualizerRunning, barWidth: 2, height: 9)
+            if state.isEqualizerRunning {
+              Equalizer(isPlaying: true, barWidth: 2, height: 9)
                 .foregroundStyle(theme.accent.accent.color)
-                .opacity(state.isEqualizerRunning ? 1 : 0.45)
+            } else if let playback = state.playback {
+              Image(systemName: playback.symbol)
+                .font(.panel(.caption))
+                .foregroundStyle(theme.surface.muted.color)
+                .accessibilityHidden(true)
             }
             Text(verbatim: state.item == nil ? state.detail : displayName(state))
               .font(.system(size: 11))
@@ -157,7 +161,11 @@ private struct NowPlayingSummary: View {
   /// for, and what it rotates through (or Day and night); the details and VoiceOver keep the full
   /// title.
   private func displayName(_ state: NowPlayingState) -> String {
-    NowPlayingBar.displayName(state, controller: controller)
+    let name = NowPlayingBar.displayName(state, controller: controller)
+    if let playback = state.playback, !playback.isPlaying, playback.phase != .displayed {
+      return "\(playback.status) · \(name)"
+    }
+    return name
   }
 }
 
@@ -248,88 +256,110 @@ struct NowPlayingDetails: View {
 
   var body: some View {
     let state = controller.nowPlaying
-    let coverWidth = Self.width - 32
-    VStack(alignment: .leading, spacing: 12) {
-      if let item = state.item {
-        NowPlayingCover(
-          source: item.still, width: coverWidth, height: (coverWidth * 9 / 16).rounded(),
-          cornerRadius: TileGridLayout.pictureCornerRadius)
-      }
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Now Playing")
-          .panelFont(.eyebrow)
-          .foregroundStyle(theme.surface.muted.color)
-        Text(verbatim: state.title)
-          .font(.panel(.headline))
-          .foregroundStyle(theme.surface.text.color)
-          .lineLimit(3)
-          .fixedSize(horizontal: false, vertical: true)
-          .textSelection(.enabled)
-        if let item = state.item {
-          Text(verbatim: item.kind.label)
-            .font(.system(size: 12))
-            .foregroundStyle(theme.surface.muted.color)
-        }
-      }
-      VStack(alignment: .leading, spacing: 6) {
-        if !state.displayTitle.isEmpty {
-          Label {
-            Text(verbatim: state.displayTitle).lineLimit(2)
-          } icon: {
-            Image(systemName: "display")
-          }
-        }
-        Label {
-          Text(verbatim: state.item == nil ? state.detail : state.status)
-            .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-          if state.item != nil {
-            Equalizer(isPlaying: state.isEqualizerRunning, barWidth: 2, height: 10)
-              .foregroundStyle(theme.accent.accent.color)
-              .opacity(state.isEqualizerRunning ? 1 : 0.45)
-          } else if !state.hasWallpaper {
-            // The line says how to apply a wallpaper, so it wears Apply's symbol, not playback's.
-            Image(systemName: ApplyOffer.symbol)
-          } else {
-            Image(systemName: "pause.circle")
-          }
-        }
-        if let automation = NowPlayingAutomation(controller: controller) {
-          automationStatusRow(automation)
-        }
-      }
-      .font(.system(size: 12))
-      .foregroundStyle(theme.surface.text.color)
-      if let item = state.item {
-        Button("Show in library") {
-          controller.shell.popover(.nowPlaying).wrappedValue = false
-          controller.shell.showInstalled(item.id)
-        }
-        .buttonStyle(.panelSecondary)
-        .disabled(controller.isBusy(PanelActionCoordinator.key("showInstalled", id: item.id)))
-        .help(state.showInLibraryLabel ?? "")
-        .accessibilityLabel(Text(verbatim: state.showInLibraryLabel ?? L("Show in library")))
-        .accessibilityIdentifier("now-playing-show-in-library")
-      }
+    let display = controller.targetDisplayID
+    let change = controller.wallpaperChangeStatus(for: display)
+    ViewThatFits(in: .vertical) {
+      content(state, display: display, change: change).fixedSize(horizontal: false, vertical: true)
+      ScrollView { content(state, display: display, change: change) }
     }
-    .padding(16)
-    .frame(width: Self.width, alignment: .leading)
+    .frame(maxHeight: 430)
+    .frame(width: Self.width)
     .accessibilityIdentifier("now-playing-popover")
   }
 
-  private func automationStatusRow(_ automation: NowPlayingAutomation) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Label {
-        Text(verbatim: automation.detail)
-          .fixedSize(horizontal: false, vertical: true)
-      } icon: {
-        Image(systemName: automation.systemImage)
+  private func content(_ state: NowPlayingState, display: String, change: WallpaperChangeStatus) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 12) {
+        if let item = state.item {
+          NowPlayingCover(source: item.still, width: 76, height: 56, cornerRadius: 9)
+        }
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Now Playing").panelFont(.eyebrow).foregroundStyle(theme.surface.muted.color)
+          Text(verbatim: state.title)
+            .font(.panel(.headline)).lineLimit(3).textSelection(.enabled)
+          if let item = state.item {
+            Text(verbatim: item.kind.label).foregroundStyle(theme.surface.muted.color)
+          } else if let id = state.playback?.wallpaperID {
+            Text(verbatim: id).lineLimit(2).textSelection(.enabled)
+          }
+        }
       }
-      Button(SettingsSection.displays.openTitle) {
-        controller.shell.popover(.nowPlaying).wrappedValue = false
-        controller.launch("openSettings") { try await controller.openSettings(.displays) }
+      Divider()
+      if !state.displayTitle.isEmpty { fact("display", state.displayTitle) }
+      if let playback = state.playback {
+        fact(playback.symbol, playback.status)
+        if let detail = playback.detail {
+          Text(verbatim: detail).foregroundStyle(theme.surface.muted.color).textSelection(.enabled)
+        }
+        if let title = playback.recoveryTitle {
+          Button {
+            controller.shell.closePopover()
+            controller.launch(PanelActionCoordinator.key("playbackRecovery", id: display)) {
+              try await controller.recoverPlayback(playback)
+            }
+          } label: { Text(verbatim: title) }
+          .buttonStyle(.panelCardLink)
+          .disabled(controller.isStoreBusy)
+          .accessibilityIdentifier("now-playing-recovery")
+        }
       }
-      .buttonStyle(.panelCardLink)
+      if let source = change.sourceLabel {
+        fact("arrow.triangle.branch", source)
+      }
+      if let hold = change.holdLabel { fact("pause.circle", hold) }
+      if let next = change.nextLabel { fact("clock", next) }
+      if let masked = change.maskedScheduleLabel { fact("calendar.badge.clock", masked) }
+      if let failure = change.failure {
+        Text(verbatim: failure).foregroundStyle(theme.surface.danger.color).textSelection(.enabled)
+        if let key = change.retryKey {
+          Button("Retry") {
+            controller.shell.closePopover()
+            controller.launch(PanelActionCoordinator.key("retryAutomation", id: display)) {
+              try await controller.retryAutomation(display: display, expectedKey: key)
+            }
+          }
+          .buttonStyle(.panelCardLink)
+          .disabled(controller.isStoreBusy)
+          .accessibilityIdentifier("now-playing-retry-automation")
+        }
+      }
+      if state.hasWallpaper {
+        Text("Play and pause affect all displays.")
+          .font(.panel(.footnote))
+          .foregroundStyle(theme.surface.muted.color)
+      }
+      TagFlow(spacing: 10) {
+        if let item = state.item {
+          Button("Show in library") {
+            controller.shell.closePopover()
+            controller.shell.showInstalled(item.id)
+          }
+          .buttonStyle(.panelSecondary)
+          .disabled(controller.isBusy(PanelActionCoordinator.key("showInstalled", id: item.id)))
+          .help(state.showInLibraryLabel ?? "")
+          .accessibilityLabel(Text(verbatim: state.showInLibraryLabel ?? L("Show in library")))
+          .accessibilityIdentifier("now-playing-show-in-library")
+        }
+        if state.playback?.recovery != .displays {
+          Button(SettingsSection.displays.openTitle) {
+            controller.shell.closePopover()
+            controller.launch("openSettings") { try await controller.openSettings(.displays) }
+          }
+          .buttonStyle(.panelCardLink)
+        }
+      }
+    }
+    .font(.panel(.callout))
+    .foregroundStyle(theme.surface.text.color)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(16)
+  }
+
+  private func fact(_ symbol: String, _ value: String) -> some View {
+    Label {
+      Text(verbatim: value).fixedSize(horizontal: false, vertical: true)
+    } icon: {
+      Image(systemName: symbol).foregroundStyle(theme.surface.muted.color)
     }
   }
 }

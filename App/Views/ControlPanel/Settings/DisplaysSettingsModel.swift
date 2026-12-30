@@ -50,6 +50,32 @@ final class DisplaysSettingsModel {
 
   // MARK: Search
 
+  private struct OfferKey: Equatable {
+    let displays: [BridgeDisplaySettingsRow]
+    let assignments: [BridgeMonitorInfoRow]
+    let playlists: UInt64
+    let rules: UInt64
+    let status: UInt64
+    let locationDenied: Bool
+    let intervals: [String: DisplaysIntervalDraft]
+  }
+
+  @ObservationIgnored private var cachedOffers: (key: OfferKey, hidden: Set<String>)?
+
+  /// The settings index asks once per row while a query is active. Only a change to the
+  /// inputs of a conditional row needs to walk the display cards again.
+  var unofferedItems: Set<String> {
+    let key = OfferKey(
+      displays: controller.store.settingsSnapshot.displays,
+      assignments: controller.store.monitorInformationSnapshot.rows,
+      playlists: controller.revisions.playlists, rules: controller.revisions.automationSettings,
+      status: controller.revisions.automationStatus, locationDenied: solarLocationDenied, intervals: intervalDrafts)
+    if let cachedOffers, cachedOffers.key == key { return cachedOffers.hidden }
+    let hidden = DisplaysCardSearch.unofferedItems(controller)
+    cachedOffers = (key, hidden)
+    return hidden
+  }
+
   @ObservationIgnored private var cachedSearchUnits: (key: DisplaysSearchUnits.Key, units: [SettingsLiveUnit])?
 
   /// The page's rows built from live data, which the Settings search counts as it counts items: the
@@ -78,6 +104,8 @@ final class DisplaysSettingsModel {
   /// What a control shows from the moment it is changed until its change has run, by control key.
   /// A refused change takes the old value back, which is the stored one again.
   private(set) var drafts: [String: AnyHashable] = [:]
+  @ObservationIgnored private var draftTickets: [String: UInt64] = [:]
+  @ObservationIgnored private var nextDraftTicket: UInt64 = 0
 
   /// A binding for a switch, menu or slider. Setting it shows the value at once and runs `commit`
   /// under `key`, so a second change of the same control waits for the first; an error reaches the
@@ -88,17 +116,27 @@ final class DisplaysSettingsModel {
     Binding(
       get: { (self.drafts[key] as? Value) ?? current },
       set: { newValue in
-        self.drafts[key] = newValue
-        self.controller.launch(key) {
-          defer { self.drafts[key] = nil }
-          try await commit(newValue)
-        }
+        self.submitDraft(key, value: newValue) { try await commit(newValue) }
       })
   }
 
-  /// Shows `value` for the control of `key` until its change has run, or takes it back with nil.
-  /// For a control that makes its own change (the target menus), where `binding` does not fit.
-  func setDraft(_ key: String, to value: AnyHashable?) { drafts[key] = value }
+  /// The latest choice stays visible while earlier changes finish. Picker and
+  /// stepper changes are values to save, including a quick second selection.
+  func submitDraft(_ key: String, value: AnyHashable, commit: @escaping @MainActor () async throws -> Void) {
+    drafts[key] = value
+    nextDraftTicket &+= 1
+    let ticket = nextDraftTicket
+    draftTickets[key] = ticket
+    controller.launch(key, policy: .latestWins) {
+      defer {
+        if self.draftTickets[key] == ticket {
+          self.draftTickets[key] = nil
+          self.drafts[key] = nil
+        }
+      }
+      try await commit()
+    }
+  }
 
   // MARK: Display layouts, copy and swap
 
@@ -109,6 +147,8 @@ final class DisplaysSettingsModel {
 
   /// Where keyboard focus goes next in the layouts group and the copy-or-swap rows.
   enum LayoutFocus: Hashable {
+    case automatic(String)
+    case confirmAutomatic(String)
     case new
     case rename(String)
     case confirmDelete(String)
@@ -121,6 +161,7 @@ final class DisplaysSettingsModel {
   var layoutName = DisplaysNameForm()
   /// The layout whose Delete… was pressed and is waiting for its confirmation.
   var layoutDeleteArmed: String?
+  private(set) var layoutReplacement: DisplayLayoutsState.Replacement?
   /// The result of the last layout, copy or swap action, kept until the next one.
   struct LayoutOutcome: Equatable {
     enum Kind: Equatable {
@@ -160,6 +201,7 @@ final class DisplaysSettingsModel {
   }
 
   func beginNewLayout() {
+    layoutReplacement = nil
     planEditor = nil
     layoutEditor = .new
     layoutName = DisplaysNameForm()
@@ -167,6 +209,7 @@ final class DisplaysSettingsModel {
   }
 
   func beginRenaming(_ layout: DisplayLayoutsState.Layout) {
+    layoutReplacement = nil
     planEditor = nil
     layoutEditor = .rename(layout.id)
     layoutName = DisplaysNameForm(layout.name)
@@ -184,6 +227,7 @@ final class DisplaysSettingsModel {
   }
 
   func askToDelete(_ id: String) {
+    layoutReplacement = nil
     layoutEditor = nil
     layoutDeleteArmed = id
     layoutFocus = .confirmDelete(id)
@@ -242,14 +286,32 @@ final class DisplaysSettingsModel {
     }
   }
 
-  func setLayoutAutoApply(_ id: String, enabled: Bool) async {
-    await performLayoutAction {
-      try await controller.setDisplayLayoutAutoApply(id, enabled: enabled)
-    } onSuccess: {
-      enabled
-        ? L("Layout will apply automatically when these displays connect.")
+  func setLayoutAutoApply(
+    _ id: String, enabled: Bool, confirming: DisplayLayoutsState.Replacement? = nil
+  ) {
+    if let confirming, confirming != layoutReplacement { return }
+    layoutOutcome = nil
+    do {
+      layoutReplacement = try controller.requestLayoutAutoApply(id, enabled: enabled, confirming: confirming)
+      if layoutReplacement != nil {
+        layoutFocus = .confirmAutomatic(id)
+        return
+      }
+      layoutFocus = .automatic(id)
+      let note = enabled
+        ? L("Automatic layout apply turned on.")
         : L("Automatic layout apply turned off.")
+      layoutOutcome = .init(kind: .status(note), source: nil)
+    } catch {
+      layoutReplacement = nil
+      layoutOutcome = .init(kind: .failure(error.localizedDescription), source: nil)
+      layoutFocus = .error
     }
+  }
+
+  func cancelLayoutReplacement() {
+    if let pending = layoutReplacement { layoutFocus = .automatic(pending.target.id) }
+    layoutReplacement = nil
   }
 
   func copyWallpaper(from source: String, to target: String) async {
@@ -394,19 +456,24 @@ final class DisplaysSettingsModel {
 
   /// Chooses an entry of the Change wallpaper menu. Custom sends nothing: it shows the minutes field.
   func chooseInterval(_ option: DisplaysIntervalOption, display: String) async throws {
+    try await chooseInterval(option, for: .display(display, controller: controller))
+  }
+
+  func chooseInterval(_ option: DisplaysIntervalOption, for target: PlaylistEditTarget) async throws {
+    let display = target.intervalID
     switch option {
     case .custom:
       intervalDrafts[display] = DisplaysIntervalDraft(customChosen: true, text: nil)
       intervalFocus = display
     case .preset(let minutes):
       intervalDrafts[display] = nil
-      try await controller.editPlaylist(.interval(.preset(minutes)), display: display)
+      try await target.edit(.interval(.preset(minutes)))
     case .unlock:
       intervalDrafts[display] = nil
-      try await controller.editPlaylist(.interval(.unlock), display: display)
+      try await target.edit(.interval(.unlock))
     case .clipEnd:
       intervalDrafts[display] = nil
-      try await controller.editPlaylist(.interval(.clipEnd), display: display)
+      try await target.edit(.interval(.clipEnd))
     }
   }
 
@@ -416,14 +483,20 @@ final class DisplaysSettingsModel {
   /// the banner that says why.
   @discardableResult
   func commitCustomInterval(display: String) async throws -> Bool {
+    try await commitCustomInterval(for: .display(display, controller: controller))
+  }
+
+  @discardableResult
+  func commitCustomInterval(for target: PlaylistEditTarget) async throws -> Bool {
+    let display = target.intervalID
     guard let text = intervalDraft(of: display).text else { return false }
     guard let minutes = DisplaysIntervalDraft.minutes(from: text, locale: PanelLocale.shared.locale) else {
       intervalDrafts[display]?.isInvalid = true
       intervalFocus = display
       return false
     }
-    try await controller.editPlaylist(.interval(.custom(minutes)), display: display)
-    intervalDrafts[display] = nil
+    try await target.edit(.interval(.custom(minutes)))
+    if intervalDrafts[display]?.text == text { intervalDrafts[display] = nil }
     return true
   }
 
@@ -431,6 +504,11 @@ final class DisplaysSettingsModel {
   /// drafts, so the menu and the field show the saved interval again (the page's focus-out rule).
   /// Only leaving discards what was typed.
   func leaveCustomInterval(display: String) async throws {
+    try await leaveCustomInterval(for: .display(display, controller: controller))
+  }
+
+  func leaveCustomInterval(for target: PlaylistEditTarget) async throws {
+    let display = target.intervalID
     let draft = intervalDraft(of: display)
     guard draft.customChosen || draft.text != nil else { return }
     guard let text = draft.text,
@@ -439,7 +517,7 @@ final class DisplaysSettingsModel {
       intervalDrafts[display] = nil
       return
     }
-    try await commitCustomInterval(display: display)
+    try await commitCustomInterval(for: target)
   }
 
   // MARK: The display's own list

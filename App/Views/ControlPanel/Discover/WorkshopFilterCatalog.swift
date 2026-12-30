@@ -224,6 +224,15 @@ enum WorkshopFilterCatalog {
     return canonicalByLowercase[trimmed.lowercased()] ?? trimmed
   }
 
+  /// Show only Steam's explicit age tags in the batch review. Missing tags
+  /// and the Unspecified genre don't establish an Everyone rating.
+  @MainActor
+  static func ageLabel(for tags: [String]) -> String {
+    let ratings = WorkshopAgeFilter.ratingTags.intersection(tags.map { $0.lowercased() })
+    if ratings.isEmpty { return L("Unrated") }
+    return ratings.sorted().map { displayName(for: $0) }.joined(separator: " · ")
+  }
+
   /// Localized display label for a known Workshop filter tag (resolution numbers and unknown tags
   /// stay verbatim so untrusted Steam tags are never looked up as catalog keys).
   @MainActor

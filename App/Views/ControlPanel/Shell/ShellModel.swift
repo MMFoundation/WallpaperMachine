@@ -69,6 +69,9 @@ final class ShellModel {
   /// library page to the next, showing that page's filters, and waits out Settings, which has none.
   /// It starts closed and is not stored.
   private(set) var isFiltersChoice = false
+  /// Both panes can be pinned before a resize. Remember the most recent request
+  /// separately so yielding space never overwrites a saved width or preference.
+  private(set) var prefersFilters = false
   /// The inspector column's width, which dragging its edge changes within `InspectorColumn.widths`.
   /// Window memory only, as the system column's was.
   var inspectorWidth: CGFloat = InspectorColumn<EmptyView>.idealWidth
@@ -126,7 +129,9 @@ final class ShellModel {
   var hasFilters: Bool { showsWallpaperList }
 
   /// Whether the Filters sidebar is on show: open, on a page that has filters.
-  var areFiltersShown: Bool { hasFilters && isFiltersChoice }
+  var areFiltersShown: Bool {
+    hasFilters && isFiltersChoice && (!isCompact || prefersFilters || inspectorChoice != true)
+  }
 
   /// Whether View › Show/Hide Wallpaper Details is offered: the page on show has the column and
   /// the guide is closed. Settings has no inspector, and the guide covers it while the toolbar that
@@ -140,9 +145,13 @@ final class ShellModel {
   /// narrow window holds when the window grows, and one made in a wide window when it shrinks.
   /// Settings has no inspector, and the choice waits for the next page that has one.
   var isInspectorShown: Bool {
-    get { inspectorChoice ?? !isCompact }
+    get { (inspectorChoice ?? !isCompact) && !(isCompact && isFiltersChoice && prefersFilters) }
     // Only a change of what is on show is a choice: writing back the value on show is not.
-    set { if newValue != isInspectorShown { inspectorChoice = newValue } }
+    set {
+      guard newValue != isInspectorShown else { return }
+      if newValue { prefersFilters = false }
+      inspectorChoice = newValue
+    }
   }
 
   /// Whether any popover of the window is open, which the support prompt waits behind: the
@@ -293,7 +302,7 @@ final class ShellModel {
     navigation.handledWallpaperRevealToken = navigation.wallpaperRevealToken
     guard let id = navigation.revealedWallpaperID else { return nil }
     closePopover()
-    if isCompact && isFiltersChoice { isFiltersChoice = false }
+    prefersFilters = false
     inspectorChoice = true
     return showInstalled(id)
   }
@@ -348,8 +357,8 @@ final class ShellModel {
   /// Opens or closes the Filters sidebar. In a narrow window there is no room for a readable grid
   /// between it and the inspector, so opening it closes the inspector, as the person sees.
   func setFiltersShown(_ shown: Bool) {
-    guard hasFilters, shown != isFiltersChoice else { return }
-    if shown && isCompact && isInspectorShown { isInspectorShown = false }
+    guard hasFilters else { return }
+    if shown { prefersFilters = true }
     isFiltersChoice = shown
   }
 
@@ -359,9 +368,7 @@ final class ShellModel {
   /// The toolbar's inspector button. Opening the inspector in a narrow window closes the Filters
   /// sidebar, for the same reason.
   func toggleInspector() {
-    let shown = !isInspectorShown
-    if shown && isCompact && areFiltersShown { isFiltersChoice = false }
-    isInspectorShown = shown
+    isInspectorShown.toggle()
   }
 
   // MARK: Popovers

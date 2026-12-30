@@ -17,7 +17,7 @@ extension PanelController {
 
   /// `display`'s playlist and the scheduler's state beside it. A display nobody configured reads as
   /// the playlist every display starts with, which is off.
-  func playlistState(for display: String) -> PlaylistState {
+  func playlistState(for display: String, includingCandidateCount: Bool = true) -> PlaylistState {
     _ = revisions.playlists
     _ = revisions.collections
     let playlist = playlists.playlist(for: display)
@@ -27,7 +27,7 @@ extension PanelController {
     let listedCount =
       listed.isEmpty
       ? 0 : store.librarySnapshot.wallpapers.reduce(0) { listed.contains($1.id) ? $0 + 1 : $0 }
-    let smartCount = playlist.source == .smart ? smartCandidateCount(for: playlist) : 0
+    let smartCount = playlist.source == .smart && includingCandidateCount ? smartCandidateCount(for: playlist) : nil
     return PlaylistState(
       display: display, playlist: playlist, nextChange: playlists.nextChange[display],
       clipWaitLimit: playlists.clipWaits[display], hold: playlists.holds[display],
@@ -58,25 +58,43 @@ extension PanelController {
 
   /// Evaluates how many installed playable wallpapers currently match `playlist`'s Smart Query,
   /// strictly in memory (zero synchronous disk scans in views).
-  func smartCandidateCount(for playlist: DisplayPlaylist) -> Int {
+  func smartCandidateCount(for playlist: DisplayPlaylist) -> Int? {
+    smartPlaylistMemberIDs(for: playlist)?.count
+  }
+
+  /// A nil list means the current manifest scan has yet to settle. Workshop-only tags
+  /// remain searchable in the Library but never make a local Smart Playlist match.
+  func smartPlaylistMemberIDs(for playlist: DisplayPlaylist) -> [String]? {
     _ = revisions.metadata
     _ = energyRatingsRevision
     let query = playlist.effectiveSmartQuery
-    let playable = store.librarySnapshot.wallpapers.filter(\.supported)
-    let facts = inMemorySmartFacts(for: playable, query: query)
+    let held = store.allHeldWallpaperIDs
+    let playable = store.librarySnapshot.wallpapers.filter { $0.supported && !held.contains($0.id) }
+    let ids = playable.map(\.id)
+    if query.needsManifestMetadata {
+      _ = revisions.libraryMetrics
+      _ = libraryRows
+      guard libraryMetrics.isSettled(for: ids, revision: store.libraryRefreshRevision) else { return nil }
+    }
+    let ratings = store.wallpaperEnergyRatings
+    var facts: [String: SmartWallpaperFacts] = [:]
+    facts.reserveCapacity(playable.count)
+    for entry in playable {
+      facts[entry.id] = .local(
+        id: entry.id, kind: entry.kind, query: query,
+        manifestTags: libraryMetrics.measured[entry.id]?.tags,
+        energy: ratings?.level(for: entry.id, kind: entry.kind))
+    }
     var smartOnly = playlist
     smartOnly.source = .smart
-    // Candidate preview reflects what matches the query (without excluding recently-used items
-    // that fall back anyway).
-    smartOnly.skipRecentDays = 0
-    return PlaylistPlanner.candidates(
+    return PlaylistPlanner.members(
       for: smartOnly,
-      library: playable.map(\.id),
+      library: ids,
       favorites: favoriteIDs,
       collectionIDs: [],
       metadata: metadata.entries,
       facts: facts
-    ).count
+    )
   }
 
   /// The saved playlists, in the order they were saved.
@@ -86,6 +104,16 @@ extension PanelController {
     return playlists.plans.map {
       PlaylistPlanRow(id: $0.id, name: $0.name, playlist: $0.playlist, displayCount: inUse[$0.id]?.count ?? 0)
     }
+  }
+
+  /// Show this before any control that updates the shared plan. Pause, Resume and Stop
+  /// apply only to the chosen display.
+  func sharedPlaylistNotice(for display: String) -> String? {
+    _ = revisions.playlists
+    let list = playlists.playlist(for: display)
+    guard list.mode != .off, let id = list.planID, let plan = playlists.plan(id: id) else { return nil }
+    let count = playlists.playlists.values.reduce(0) { $0 + ($1.mode != .off && $1.planID == id ? 1 : 0) }
+    return count > 1 ? L("Editing “\(plan.name)” changes it on all \(count) displays.") : nil
   }
 
   // MARK: Editing a playlist
@@ -103,7 +131,7 @@ extension PanelController {
     }
     try validate(edit)
     let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
-    try await changePlaylist(display) { display in
+    try await changePlaylist(display, editing: plan) { display in
       let current = playlists.playlist(for: display)
       guard let id = plan, let saved = playlists.plan(id: id)?.playlist,
         try !detaches(edit, from: id, saved: saved, on: current)
@@ -135,7 +163,7 @@ extension PanelController {
   /// `playlistRemove`: the wallpaper leaves the list the display plays. It need not be installed.
   func removeFromPlaylist(_ id: String, display: String? = nil) async throws {
     let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
-    try await changePlaylist(display) { display in
+    try await changePlaylist(display, editing: plan) { display in
       if let plan {
         try changePlan(plan) { $0.wallpaperIDs.removeAll { $0 == id } }
       } else {
@@ -151,7 +179,7 @@ extension PanelController {
   func reorderPlaylist(_ ids: [String], expected: [String], display: String? = nil) async throws {
     guard ids.count <= 10_000, expected.count <= 10_000 else { throw InvalidControlValue() }
     let plan = linkedPlan(of: display ?? navigation.targetDisplayID)
-    try await changePlaylist(display) { display in
+    try await changePlaylist(display, editing: plan) { display in
       if let plan {
         try changePlan(plan) { try Self.reorder(&$0, to: ids, expected: expected) }
       } else {
@@ -197,7 +225,7 @@ extension PanelController {
   func playPlaylist(_ source: PlaylistSourceChoice, order: PlaylistOrder? = nil, display: String? = nil)
     async throws
   {
-    try await changePlaylist(display) { display in
+    try await changePlaylist(display, starting: true) { display in
       let current = playlists.playlist(for: display)
       var playlist = try rotation(through: source, from: current)
       playlist.planID = nil
@@ -368,13 +396,22 @@ extension PanelController {
   /// checked again when the turn comes: an edit queued behind a switch must not reach a display that
   /// has stopped being independent meanwhile.
   private func changePlaylist(
-    _ display: String?, _ change: @MainActor (String) throws -> Void
+    _ display: String?, editing plan: String? = nil, starting: Bool = false,
+    _ change: @MainActor (String) throws -> Void
   ) async throws {
     let display = try standaloneDisplayID(display)
+    let target = store.physicalDisplayID(display)
     try await run(.immediateQueued) {
       _ = try standaloneDisplayID(display)
+      try store.validateActivationTarget(display, expectedPhysicalID: target)
+      let stillOnDisplay = plan == linkedPlan(of: display)
+      if !starting {
+        // A deleted plan must never redirect an edit to the new playlist.
+        if let plan, playlists.plan(id: plan) == nil { throw LibraryOrganizationError.missingPlan }
+        if plan == nil, !stillOnDisplay { throw InvalidControlValue() }
+      }
       try change(display)
-      automations.manualChoice?(display)
+      if starting || stillOnDisplay { automations.manualChoice?(display) }
     }
   }
 
@@ -416,6 +453,13 @@ extension PanelController {
       guard collections.collection(id: id) != nil else { throw LibraryOrganizationError.missingCollection }
       playlist.collectionID = id
       playlist.source = .collection
+    case .smartFilter(let filter):
+      guard playlist.source == .smart else { throw InvalidControlValue() }
+      var query = playlist.effectiveSmartQuery
+      filter.apply(to: &query)
+      let update = PlaylistEdit.smartQuery(query)
+      try validate(update)
+      try apply(update, to: &playlist)
     case .smartQuery(let query):
       playlist.smartQuery = SmartPlaylistQuery(
         requiredTags: query.requiredTags,
@@ -470,49 +514,17 @@ extension PanelController {
 
   /// Whether the rotation has a wallpaper to pick: installed, able to play, and in its source.
   private func hasPlayableWallpaper(_ playlist: DisplayPlaylist) -> Bool {
+    if playlist.source == .smart { return smartPlaylistMemberIDs(for: playlist)?.isEmpty == false }
     let members = playlist.collectionID.flatMap { collections.collection(id: $0)?.wallpaperIDs } ?? []
-    let playable = store.librarySnapshot.wallpapers.filter(\.supported)
-    let facts = playlist.source == .smart
-      ? inMemorySmartFacts(for: playable, query: playlist.effectiveSmartQuery)
-      : [:]
-    var check = playlist
-    check.skipRecentDays = 0
-    return !PlaylistPlanner.candidates(
-      for: check,
+    let held = store.allHeldWallpaperIDs
+    let playable = store.librarySnapshot.wallpapers.filter { $0.supported && !held.contains($0.id) }
+    return !PlaylistPlanner.members(
+      for: playlist,
       library: playable.map(\.id),
       favorites: favoriteIDs,
       collectionIDs: members,
-      metadata: metadata.entries,
-      facts: facts
+      metadata: metadata.entries
     ).isEmpty
-  }
-
-  /// Builds `SmartWallpaperFacts` strictly in memory for UI candidate counts and `canPlay`.
-  /// When `query.needsManifestMetadata`, reads `libraryRows` so `libraryMetrics` measures manifests
-  /// asynchronously off the main thread and updates reactively when ready.
-  private func inMemorySmartFacts(
-    for entries: [BridgeWallpaperEntry], query: SmartPlaylistQuery
-  ) -> [String: SmartWallpaperFacts] {
-    let tagsByID: [String: [String]]
-    if query.needsManifestMetadata {
-      _ = revisions.libraryMetrics
-      let rows = libraryRows
-      tagsByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.tags) })
-    } else {
-      tagsByID = [:]
-    }
-    let ratings = store.wallpaperEnergyRatings
-    var facts: [String: SmartWallpaperFacts] = [:]
-    facts.reserveCapacity(entries.count)
-    for entry in entries {
-      let type = SmartWallpaperType.of(id: entry.id, kind: entry.kind)
-      let energy = query.maximumEnergy != nil ? ratings?.level(for: entry.id, kind: entry.kind) : nil
-      facts[entry.id] = SmartWallpaperFacts(
-        type: type,
-        manifestTags: tagsByID[entry.id] ?? [],
-        energyLevel: energy)
-    }
-    return facts
   }
 
   /// nil, which clears the choice, or an installed wallpaper that can play.

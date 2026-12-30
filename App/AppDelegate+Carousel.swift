@@ -27,7 +27,7 @@ extension AppDelegate: WallpaperCarouselSource {
         let connected = Set(SystemDisplays.screens().map(\.id))
         let isAvailable = StatusMenuModel.eligibleDisplays(store.settingsSnapshot.displays, connected: connected)
             .contains { $0.displayId == display }
-        let held = Set(store.heldWallpaperIDs)
+        let held = store.allHeldWallpaperIDs
         let favorites = PanelPreferences.favorites()
         let library = store.librarySnapshot.wallpapers.filter { $0.supported && !held.contains($0.id) }.map { entry in
             WallpaperCarouselModel.Wallpaper(
@@ -60,7 +60,7 @@ extension AppDelegate: WallpaperCarouselSource {
         _ = metrics?.contentRevision
         let measurements = metrics?.metrics(for: entries.map(\.id), revision: store.libraryRefreshRevision) ?? [:]
         let updates = workshopStore.updates
-        let held = Set(store.heldWallpaperIDs)
+        let held = store.allHeldWallpaperIDs
         let active = store.shownWallpaperID(on: display)
         let rows = entries.compactMap { entry -> LibraryRow? in
             guard entry.supported, !held.contains(entry.id) else { return nil }

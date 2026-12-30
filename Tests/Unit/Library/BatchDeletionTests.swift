@@ -172,6 +172,18 @@ private final class ByteExactBridge: WallpaperBridge {
     }
 
     override func allSnapshots() async throws -> BridgeSnapshotBundle { bundle }
+    override func assignSavedWallpaper(displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?,
+                                       wallpaperId: String?) async throws -> BridgeSnapshotBundle {
+        if let wallpaperId { try requireExactInstalled(wallpaperId, operation: "assignSavedWallpaper") }
+        if let expectedWallpaperId {
+            guard assignments[displayId]?.utf8.elementsEqual(expectedWallpaperId.utf8) == true else {
+                throw WallpaperDisplayLayoutError.changed
+            }
+            receivedIDs.append(expectedWallpaperId)
+        }
+        assignments[displayId] = wallpaperId
+        return bundle
+    }
     override func refreshLibrary() async throws -> BridgeSnapshotBundle { bundle }
 
     override func selectWallpaper(id: String) async throws -> BridgeSnapshotBundle {

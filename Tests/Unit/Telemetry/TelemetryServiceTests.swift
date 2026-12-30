@@ -46,6 +46,7 @@ final class TelemetryServiceTests: XCTestCase {
                   gpu: "Apple M3 Pro", displays: [.init(width: 3024, height: 1964, scale: 2, hz: 120, main: true)])
         }
         inputs.kind = { $0 == "2873461829" ? .projectScene : .webpage }
+        inputs.workshopID = { $0 == "2873461829" ? $0 : nil }
         inputs.energy = { energy }
         inputs.footprint = { 512 * 1_048_576 }
         inputs.previousOutcome = { outcome }
@@ -212,6 +213,37 @@ final class TelemetryServiceTests: XCTestCase {
         let strikes = try XCTUnwrap(report["loadStrikes"] as? [[String: Any]])
         XCTAssertEqual(strikes.map { $0["wallpaper"] as? String }, ["2873461829"])
         XCTAssertEqual(Set(report.keys), ["schema", "install", "app", "mac", "sessions", "activations", "frames", "energy", "loadStrikes"])
+    }
+
+    func testNumericLocalProjectAndUnverifiedLegacyRowsNeverReachAnUpload() async throws {
+        let local = "6543219876"
+        let journal = folder.appendingPathComponent("load-journal.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+            {"strikes":{"\(local)":{"count":2,"last_at":\(Int(now.timeIntervalSince1970) + 10)}}}
+            """.utf8).write(to: journal)
+        let rating = WallpaperEnergyRating(milliwatts: 310, seconds: 700,
+            conditions: .init(displays: 1, frameRateCap: nil, renderScale: 1), updated: now + 1)
+        let uploads = Uploads()
+        let telemetry = service(uploads, inputs: inputs(energy: [local: rating], journal: journal))
+        telemetry.setEnabled(true)
+        telemetry.recordActivation(.activation, wallpaper: local, origin: .user, outcome: .applied, milliseconds: 1)
+        XCTAssertNil(telemetry.spool.batch.activations.first?.wallpaper)
+        var legacy = try XCTUnwrap(telemetry.spool.batch.activations.first)
+        legacy.wallpaper = local
+        legacy.source = .workshop
+        telemetry.spool.append(activation: legacy)
+
+        let report = try XCTUnwrap(telemetry.makeReport()?.report)
+        XCTAssertEqual(report.activations.map(\.source), [.local, .local])
+        XCTAssertTrue(report.loadStrikes.isEmpty)
+        XCTAssertEqual(report.energy.first?.source, .local)
+        XCTAssertNil(report.energy.first?.wallpaper)
+        now += 86_400
+        await telemetry.uploadIfDue()
+        let reports = await uploads.reports
+        let encoded = try XCTUnwrap(reports.first)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(local))
     }
 
     func testPreviousRunIsReportedWithHowItEnded() async throws {

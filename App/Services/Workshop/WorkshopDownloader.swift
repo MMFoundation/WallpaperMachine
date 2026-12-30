@@ -113,6 +113,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     private(set) var phase = Phase.preparing
     private(set) var wasCancelled = false
     private(set) var completedSuccessfully = false
+    private(set) var skippedExisting = false
     @ObservationIgnored private let checkpointDirectory: URL?
     private(set) var status = String(localized: "Ready to download")
     private(set) var progress: Double?
@@ -169,7 +170,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     /// What SteamCMD printed before the last run failed, redacted (`SteamCMDFailureLog`); nil after
     /// a run that did not fail.
     @ObservationIgnored private(set) var failureOutput: String?
-    @ObservationIgnored private var outputBuffer = [UInt8](repeating: 0, count: 8192)
+    @ObservationIgnored private var outputBuffer = [UInt8]()
     nonisolated static let stagingPrefix = ".WallpaperMachine-workshop-"
     nonisolated private static let ownerName = "owner"
     /// How long a run may go without output or transfer progress before it is stopped.
@@ -244,23 +245,34 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         }
     }
 
-    func start(item: WorkshopItem, username: String, executable: URL, library: URL, rememberSession: Bool = true, onImported: @escaping @MainActor () async throws -> Void) {
+    func start(item: WorkshopItem, username: String, executable: URL, library: URL, rememberSession: Bool = true,
+               missingOnly: Bool = false, requiresFreshBase: Bool = false,
+               ageFilter: WorkshopAgeFilter? = nil,
+               onImported: @escaping @MainActor () async throws -> Void) {
         guard !isRunning else { return }
         guard let id = UInt64(item.id), id > 0, item.id.allSatisfy({ $0.isASCII && $0.isNumber }), item.kind != .application else {
             errorMessage = String(localized: "Choose a valid Workshop wallpaper. Application wallpapers execute Windows programs and cannot be used on macOS.")
             return
         }
         download(kind: .item(item.id), username: username, executable: executable, root: library.deletingLastPathComponent(),
-                 rememberSession: rememberSession, expectedBytes: item.size > 0 ? item.size : nil,
+                 rememberSession: rememberSession, expectedBytes: item.size > 0 ? item.size : nil, ageFilter: ageFilter,
                  followUp: { staging in
-                     // A Workshop preset is only property values; the wallpaper it is based on comes too.
-                     try await WallpaperImportService().presetBaseToDownload(item.id, in: staging, library: library)
-                 }) { staging in
+                     try await WorkshopPresetDownload.resolve(
+                         itemID: item.id, staging: staging, library: library, requiresFreshBase: requiresFreshBase,
+                         ageFilter: ageFilter, lookup: self.itemDetails)
+                 }) { staging, permittedBases in
             self.phase = .finishing
             self.status = String(localized: "Validating and adding to your library…")
-            // A download of a wallpaper already in the library is its update, and replaces it.
-            try await WallpaperImportService().importDownloadedItem(item.id, from: staging, into: library, replacing: true)
+            try await ageFilter?.verifyDelivery(item.id, permittedBases: permittedBases, lookup: self.itemDetails)
+            let outcome = try await WallpaperImportService().publishDownloadedItem(
+                item.id, from: staging, into: library, replacing: !missingOnly, requiresFreshBase: requiresFreshBase,
+                requireWorkshopOriginForReplacement: true, permittedPresetBases: permittedBases)
             self.clearTransferFigures()
+            guard outcome != .skippedExisting else {
+                self.skippedExisting = true
+                self.status = String(localized: "Skipped because this wallpaper is already in your library.")
+                return
+            }
             self.downloadedID = item.id
             self.status = String(localized: "Downloaded to your library")
             do { try await onImported() }
@@ -269,7 +281,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     }
 
     func installAssets(username: String, executable: URL, destination: URL, rememberSession: Bool = true, onInstalled: @escaping @MainActor () throws -> Void) {
-        download(kind: .assets, username: username, executable: executable, root: destination.deletingLastPathComponent(), rememberSession: rememberSession) { content in
+        download(kind: .assets, username: username, executable: executable, root: destination.deletingLastPathComponent(), rememberSession: rememberSession) { content, _ in
             self.phase = .finishing
             self.status = String(localized: "Validating and installing scene assets…")
             let staging = self.run.staging ?? content
@@ -286,8 +298,9 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     /// `followUp` may name one more Workshop item to fetch into the same staging, in the same
     /// session, once the first has arrived.
     private func download(kind: RunKind, username: String, executable: URL, root: URL, rememberSession: Bool,
-                          expectedBytes: Int64? = nil, followUp: (@MainActor (URL) async throws -> String?)? = nil,
-                          onDownloaded: @escaping @MainActor (URL) async throws -> Void) {
+                          expectedBytes: Int64? = nil, ageFilter: WorkshopAgeFilter? = nil,
+                          followUp: (@MainActor (URL) async throws -> WorkshopPresetDownload)? = nil,
+                          onDownloaded: @escaping @MainActor (URL, Set<String>?) async throws -> Void) {
         guard !isRunning else { return }
         guard let account = Self.normalizedAccount(username) else {
             errorMessage = String(localized: "Enter your Steam account login name (not your display name). An account that owns Wallpaper Engine is required.")
@@ -315,7 +328,8 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         task = Task {
             await self.performRun(
                 itemID: kind.itemID, account: account, executable: executable, root: root,
-                rememberSession: rememberSession, label: label, followUp: followUp, onDownloaded: onDownloaded)
+                rememberSession: rememberSession, label: label, ageFilter: ageFilter,
+                followUp: followUp, onDownloaded: onDownloaded)
         }
     }
 
@@ -325,6 +339,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         phase = .preparing
         wasCancelled = false
         completedSuccessfully = false
+        skippedExisting = false
         progress = nil
         bytesReceived = nil
         bytesExpected = nil
@@ -355,8 +370,8 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
     /// clean-up that always follows, whatever ended it.
     private func performRun(
         itemID: String?, account: String, executable: URL, root: URL, rememberSession: Bool, label: String,
-        followUp: (@MainActor (URL) async throws -> String?)?,
-        onDownloaded: @escaping @MainActor (URL) async throws -> Void
+        ageFilter: WorkshopAgeFilter?, followUp: (@MainActor (URL) async throws -> WorkshopPresetDownload)?,
+        onDownloaded: @escaping @MainActor (URL, Set<String>?) async throws -> Void
     ) async {
         // SteamCMD's home (the restored sign-in), its private copy and its temporary files stay
         // beside the saved sign-in, on this Mac. What it fetches goes to `root`, the disk that
@@ -407,9 +422,17 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
 
             var currentItem = itemID
             var followedUp = false
+            var permittedBases: Set<String>?
+            var justVerifiedBase = false
             var restarts = 0
             while true {
                 try Task.checkCancellation()
+                // Recheck the reviewed item after queueing and on automatic
+                // retries. The first base pass already checked its own details.
+                if let ageFilter, let currentItem, !justVerifiedBase {
+                    try await ageFilter.verify(currentItem, lookup: itemDetails)
+                }
+                justVerifiedBase = false
                 // Checked again before every launch: a relaunch must not run what has changed.
                 try await runtimeProvider.validate(at: staging)
                 try launch(executable: binary, staging: staging, content: content, account: account, itemID: currentItem,
@@ -430,8 +453,10 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
                     continue
                 }
                 try judgeExit(exitStatus, itemID: currentItem)
-                if let followUp, !followedUp, !run.fetchingPresetBase, itemID != nil,
-                   let base = try await followUp(content) {
+                if let followUp, !followedUp, !run.fetchingPresetBase, itemID != nil {
+                    let plan = try await followUp(content)
+                    permittedBases = plan.permittedBases
+                    guard let base = plan.downloadID else { break }
                     // One more item in the same session, never a chain of them.
                     followedUp = true
                     run.fetchingPresetBase = true
@@ -443,7 +468,13 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
                     run.silentRetries = 0
                     // Steam's listing names the base and gives its size, so its progress has a
                     // total and the disk is checked for it as for any item.
-                    let listing = await itemDetails(base)
+                    let listing: WorkshopItem?
+                    if let checked = plan.listing {
+                        listing = checked
+                        justVerifiedBase = true
+                    } else {
+                        listing = await itemDetails(base)
+                    }
                     self.run.expectedBytes = listing.flatMap { $0.size > 0 ? $0.size : nil }
                     if let listing, !listing.title.isEmpty {
                         let size = listing.size > 0
@@ -460,9 +491,9 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
                 break
             }
             try Task.checkCancellation()
-            try await onDownloaded(content)
+            try await onDownloaded(content, permittedBases)
             finishedItem = true
-            completedSuccessfully = true
+            completedSuccessfully = !skippedExisting
         } catch is CancellationError {
             if run.pauseRequested {
                 status = String(localized: "Download paused")
@@ -481,6 +512,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
         // From here on nothing may depend on the task still being live.
         await stopProcess()
         terminal = nil
+        outputBuffer = []
         diskSampleTask?.cancel()
         diskSampleTask = nil
         prompt = nil
@@ -754,7 +786,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
 
     /// What a download asks Steam's public details endpoint by default; tests pass their own.
     nonisolated static let publicItemDetails: ItemDetails = { id in
-        try? await WorkshopService().details(ids: [id]).first
+        try? await WorkshopService().details(ids: [id], fresh: true).first { $0.id == id }
     }
 
     /// What a download reads by default; tests pass their own disk instead.
@@ -968,6 +1000,7 @@ final class WorkshopDownloader: SteamCMDDownloadActivity {
 
     private func readTerminalOutput() throws {
         guard let terminal else { return }
+        if outputBuffer.isEmpty { outputBuffer = [UInt8](repeating: 0, count: 8192) }
         // At most this many reads per call, so a flood of output cannot hold the main actor.
         for _ in 0..<64 {
             let count = Darwin.read(terminal.fileDescriptor, &outputBuffer, outputBuffer.count)

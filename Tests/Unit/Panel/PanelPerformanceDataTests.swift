@@ -185,10 +185,25 @@ final class PanelPerformanceDataTests: PanelTestCase {
 final class PanelSharingTests: PanelTestCase {
   func testAWorkshopWallpaperIsSharedAsItsWorkshopPageWithTheAppLink() async throws {
     try await withPanel { panel in
+      panel.store.librarySnapshot.wallpapers = [OrganizationFixtures.wallpaper("2873461829")]
+      panel.store.workshopOrigins.setVerifiedForTesting(["2873461829"])
       let share = try XCTUnwrap(panel.controller.wallpaperShare("2873461829"))
       XCTAssertEqual(
         share.url.absoluteString, "https://steamcommunity.com/sharedfiles/filedetails/?id=2873461829")
       XCTAssertTrue(share.message.contains(panel.controller.websiteURL.absoluteString))
+    }
+  }
+
+  func testNumericLocalItemCannotBorrowTheShareLinkOfADiscoverItem() async throws {
+    try await withPanel { panel in
+      let id = "123456"
+      panel.store.librarySnapshot.wallpapers = [OrganizationFixtures.wallpaper(id, title: "Private")]
+      let remote = WorkshopItem(id: id, title: "Public", creator: "Artist", summary: "", previewURL: nil,
+                                tags: ["Video"], size: 1, subscriptions: 1)
+      panel.workshop.selectedItem = remote
+      XCTAssertNil(panel.controller.wallpaperShare(id))
+      XCTAssertEqual(panel.controller.workshopShare(remote)?.subject, "Public")
+      XCTAssertNil(panel.controller.wallpaperShare(id))
     }
   }
 

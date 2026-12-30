@@ -58,6 +58,12 @@ struct LetterboxState: Equatable {
   let scalingMode: BridgeScalingMode?
   let scalingFactor: Double?
   let outcome: Outcome
+  var target: WallpaperDisplayTarget?
+
+  var canStage: Bool {
+    guard case .bars(_, _, let stage) = outcome else { return false }
+    return isEligible && stage.isAvailable
+  }
 
   /// How the card describes `bars`: both vertical bars and both horizontal ones is all four sides,
   /// a matching left and right pair is the sides, anything else the top and bottom. The percent is
@@ -128,7 +134,8 @@ extension PanelController {
     }
     return LetterboxState(
       wallpaperID: id, displayID: displayID, isEligible: context.eligible,
-      scalingMode: context.scalingMode, scalingFactor: context.scalingFactor, outcome: outcome)
+      scalingMode: context.scalingMode, scalingFactor: context.scalingFactor,
+      outcome: outcome, target: context.target)
   }
 
   /// `videoLetterboxCheck`: samples a few frames of the file for bars baked into the picture, and
@@ -151,12 +158,16 @@ extension PanelController {
   /// the measured bars. The control sends only which wallpaper and display it means: the factor is
   /// worked out here from the stored bars and the display's size, so nothing the control sends can
   /// change it, and it goes through the call behind the Displays card's field, so Apply changes and
-  /// Revert keep their meaning. Leaves the banner alone and does not wait for the command queue.
-  func stageLetterboxFactor(_ wallpaperID: String, display displayID: String) async throws {
-    try await run(.immediate) {
+  /// Revert keep their meaning. The scale edit takes its turn in the same queue as Apply.
+  func stageLetterboxFactor(
+    _ wallpaperID: String, display displayID: String, target requested: WallpaperDisplayTarget? = nil
+  ) async throws {
+    let target = try inspectorDisplayTarget(displayID, requested: requested)
+    try await run(.immediateQueued) {
       let id = try installedWallpaperID(wallpaperID)
       // Refused before the file is touched when the card is out of date.
       _ = try stagedLetterboxFactor(id: id, displayID: displayID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       do {
         _ = try await letterbox.confirmedReport(
           wallpaperID: id, displayID: displayID, libraryRevision: store.libraryRefreshRevision)
@@ -168,6 +179,7 @@ extension PanelController {
       }
       // Confirming suspends while the file is found and read: judge the card again afterwards.
       let stage = try stagedLetterboxFactor(id: id, displayID: displayID)
+      try store.validateWallpaperDisplay(target, wallpaperID: id)
       try await store.editScalingFactorAsync(
         wallpaperId: id, displayId: displayID, factor: stage.factor)
       letterboxStaged = LetterboxStagedFactor(
@@ -189,7 +201,7 @@ extension PanelController {
   /// not matter.
   private func stagedLetterboxFactor(id: String, displayID: String) throws -> LetterboxStage {
     guard let context = letterboxContext(), context.wallpaperID == id,
-      context.displayID == displayID, context.eligible,
+      context.displayID == displayID, context.eligible, !context.hasTypedScale,
       context.scalingMode == .fill || context.scalingMode == .fillBlurred,
       case .done(let report) = letterbox.phase(for: id, revision: store.libraryRefreshRevision),
       case .bars(let bars) = report.verdict,
@@ -208,7 +220,7 @@ extension PanelController {
       suggested.map { Self.letterboxApplied(current: context.scalingFactor, suggested: $0) }
       ?? false
     return LetterboxState.Stage(
-      isAvailable: context.eligible && suggested != nil && !applied, isApplied: applied,
+      isAvailable: context.eligible && !context.hasTypedScale && suggested != nil && !applied, isApplied: applied,
       isPending: applied && letterboxStaged.map { Self.letterboxHolds($0, context) } == true)
   }
 
@@ -241,6 +253,8 @@ extension PanelController {
   struct LetterboxContext: Equatable {
     let wallpaperID: String
     let displayID: String
+    let target: WallpaperDisplayTarget
+    let hasTypedScale: Bool
     let eligible: Bool
     let scalingMode: BridgeScalingMode?
     let scalingFactor: Double?
@@ -258,11 +272,15 @@ extension PanelController {
     let display = store.settingsSnapshot.displays.first { $0.displayId == displayID }
     let options = store.wallpaperOptionsSnapshot.flatMap { $0.wallpaperId == id ? $0 : nil }
     let configuration = options?.displayConfigurations.first { $0.displayId == displayID }
+    let target = store.wallpaperDisplayTarget(displayID)
+    let typed = store.editorState.scalingDrafts[.init(wallpaperID: id, fieldID: displayID)]
+    let available = display.map { $0.isIndependent && store.isAttachedPlaybackTarget(displayID, title: $0.title) } == true
+      && !store.editorState.hasConflictingDisplayEdit(target, wallpaperID: id)
     return LetterboxContext(
-      wallpaperID: id, displayID: displayID,
-      eligible: display?.isIndependent == true && options != nil,
+      wallpaperID: id, displayID: displayID, target: target, hasTypedScale: typed != nil,
+      eligible: available && options != nil,
       scalingMode: configuration?.scalingMode ?? display?.scalingMode,
-      scalingFactor: configuration?.scalingFactor ?? display?.scalingFactor,
-      draftPending: options?.dirty == true)
+      scalingFactor: typed == nil ? configuration?.scalingFactor ?? display?.scalingFactor : typed?.value,
+      draftPending: typed == nil && options?.dirty == true)
   }
 }

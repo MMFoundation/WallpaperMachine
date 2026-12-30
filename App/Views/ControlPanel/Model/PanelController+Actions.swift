@@ -151,7 +151,7 @@ extension PanelController {
     let id = displayID ?? navigation.targetDisplayID
     guard
       store.settingsSnapshot.displays.contains(where: {
-        $0.displayId == id && $0.isIndependent
+        $0.displayId == id && $0.isIndependent && store.isAttachedPlaybackTarget(id, title: $0.title)
       })
     else { throw InvalidControlValue() }
     return id

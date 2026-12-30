@@ -97,7 +97,7 @@ struct SyncFolderPullSheet: View {
   }
 
   private func warnsAboutAutomaticLayouts(connected: [SetupPackTargetDisplay]) -> Bool {
-    guard conflictStrategy == .replace, selectedCategories.contains(.layouts) else { return false }
+    guard conflictStrategy == .replace, applicableCategories.contains(.layouts) else { return false }
     _ = controller.revisions.displayLayouts
     guard controller.displayLayouts.layouts.contains(where: \.autoApplyOnConnect) else { return false }
     return Self.wouldReplaceLayouts(preview, connected: connected, chosen: displayMapping)
@@ -185,6 +185,11 @@ struct SyncFolderPullSheet: View {
       .foregroundStyle(
         conflictStrategy == .replace ? theme.surface.warning.color : theme.surface.muted.color
       )
+      if conflictStrategy == .replace, !preview.categoriesWithIDConflicts.isEmpty {
+        Text(verbatim: SyncFolderService.conflictReplacementNote)
+          .font(.panel(.footnote))
+          .foregroundStyle(theme.surface.warning.color)
+      }
     }
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -203,10 +208,11 @@ struct SyncFolderPullSheet: View {
       LazyVStack(alignment: .leading, spacing: 6) {
         ForEach(SyncFolderCategory.allCases) { category in
           let diff = preview.diff(for: category)
+          let blocked = conflictStrategy == .replace && preview.categoriesWithIDConflicts.contains(category)
           HStack(spacing: 8) {
             Toggle(
               isOn: Binding(
-                get: { selectedCategories.contains(category) },
+                get: { !blocked && selectedCategories.contains(category) },
                 set: { isOn in
                   if isOn { selectedCategories.insert(category) }
                   else { selectedCategories.remove(category) }
@@ -218,10 +224,11 @@ struct SyncFolderPullSheet: View {
                 .foregroundStyle(theme.surface.text.color)
             }
             .toggleStyle(.checkbox)
+            .disabled(blocked)
 
             Spacer(minLength: 8)
 
-            Text(verbatim: Self.diffSummaryText(diff, strategy: conflictStrategy))
+            Text(verbatim: blocked ? L("ID conflict") : Self.diffSummaryText(diff, strategy: conflictStrategy))
               .font(.panel(.caption))
               .foregroundStyle(
                 diff.conflictingCount > 0 ? theme.surface.warning.color : theme.surface.muted.color
@@ -313,7 +320,7 @@ struct SyncFolderPullSheet: View {
       .font(.panel(.calloutStrong))
       .foregroundStyle(theme.surface.text.color)
 
-      if workshopRows.isEmpty {
+      if workshopRows.isEmpty && preview.conflictingWorkshopItems.isEmpty {
         Text("This sync snapshot does not reference any Workshop wallpapers.")
           .font(.panel(.footnote))
           .foregroundStyle(theme.surface.muted.color)
@@ -345,6 +352,7 @@ struct SyncFolderPullSheet: View {
                 )
             }
           }
+          PortableWorkshopConflictRows(items: preview.conflictingWorkshopItems)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,8 +380,14 @@ struct SyncFolderPullSheet: View {
     }
   }
 
+  private var applicableCategories: Set<SyncFolderCategory> {
+    conflictStrategy == .replace
+      ? selectedCategories.subtracting(preview.categoriesWithIDConflicts)
+      : selectedCategories
+  }
+
   private var canApply: Bool {
-    !selectedCategories.isEmpty
+    !applicableCategories.isEmpty
       || (queueMissingDownloads && !preview.missingWorkshopItems.isEmpty)
   }
 
@@ -388,7 +402,7 @@ struct SyncFolderPullSheet: View {
     applyError = nil
     isApplying = true
     let options = SyncFolderPullOptions(
-      selectedCategories: selectedCategories,
+      selectedCategories: applicableCategories,
       conflictStrategy: conflictStrategy,
       displayMapping: displayMapping,
       queueMissingDownloadsConfirmed: queueMissingDownloads

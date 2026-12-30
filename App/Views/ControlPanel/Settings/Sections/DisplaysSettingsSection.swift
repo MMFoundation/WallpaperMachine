@@ -166,8 +166,9 @@ struct DisplaysSettingsSection: View {
     keywords: [
       "Choose a saved playlist…", "No saved playlists yet", "Save as…", "Playlist name",
       "Turn the playlist on to save it, or apply a saved one.",
-      "Choose a saved playlist to play it here. Save as… keeps the settings above under a name.",
-      "Playing “\("Name")”. A change here applies on every display that plays it.",
+      "Save as… keeps a copy of this display’s playlist.", "Edit…",
+      "Pause, Resume and Stop affect only this display.",
+      "Editing “\("Name")” changes it on all \(2) displays.",
     ])
 
   // Copy or swap
@@ -223,11 +224,13 @@ struct DisplaysSettingsSection: View {
     note:
       "Choosing a wallpaper stops this display’s playlist. Choosing a saved playlist starts that plan. Focus filters, app rules and battery choices temporarily override these rules and restore them afterwards.",
     keywords: [
-      "Refresh Spaces", "Retry automatic change",
+      "Refresh Spaces",
       "A Focus filter is active for this display. Manual choices remain available.",
       "An app rule is temporarily overriding this display’s wallpaper. Manual choices remain available.",
       "The battery wallpaper override is active for this display. Manual choices remain available.",
     ])
+  static let automationRetry = SettingsItem(
+    id: "displays.automation-retry", section: .displays, inside: automation, title: "Retry automatic change")
 
   // Playback and scaling
   static let playback = SettingsItem(
@@ -280,7 +283,7 @@ struct DisplaysSettingsSection: View {
   static let plansList = SettingsItem(
     id: "displays.plans-list", section: .displays, group: plans, title: "Rename…",
     keywords: [
-      "Delete…", "On 1 display",
+      "Edit…", "Delete…", "On 1 display",
       "No saved playlists yet. Set up a display’s playlist above, then choose Save as….",
     ])
   static let solarIntro = SettingsItem(
@@ -301,27 +304,36 @@ struct DisplaysSettingsSection: View {
   static let solarSunset = SettingsItem(
     id: "displays.solar-sunset", section: .displays, group: solar, title: "Sunset time")
   static let solarActions = SettingsItem(
-    id: "displays.solar-actions", section: .displays, group: solar, title: "Save location",
-    keywords: ["Clear location", "Use current location"])
+    id: "displays.solar-actions", section: .displays, group: solar, title: "Save location")
+  static let solarClear = SettingsItem(
+    id: "displays.solar-clear", section: .displays, group: solar, title: "Clear location")
+  static let solarLocate = SettingsItem(
+    id: "displays.solar-locate", section: .displays, group: solar, title: "Use current location")
+  static let solarSettings = SettingsItem(
+    id: "displays.solar-settings", section: .displays, group: solar, title: "Open Location Settings")
 
   /// The page's order.
   static let items: [SettingsItem] = [
     refresh, mirrorNew, enable, mode, mirrorSource, wallpaper, desktops,
-    playlist, playlistMode, playlistHeld, playlistSource,
+    playlist, playlistPlan, playlistMode, playlistHeld, playlistSource,
     playlistSmartTypes, playlistSmartRequiredTags, playlistSmartExcludedTags,
     playlistSmartRating, playlistSmartEnergy, playlistSmartFavorites, playlistSmartExcludeMature,
     playlistOrder, playlistPreferHigherRated, playlistSkipRecent, playlistInterval,
     playlistCustom, playlistClipEnd, playlistNext, playlistList, playlistSkipped, playlistDay, playlistDayStart,
-    playlistNight, playlistNightStart, playlistSwitch, playlistPlan,
+    playlistNight, playlistNightStart, playlistSwitch,
     transfer, transferPeer,
     automation, automationMode, automationLight, automationDark,
-    automationSchedule, automationBattery, automationFooter,
+    automationSchedule, automationBattery, automationFooter, automationRetry,
     playback, scaling, scale, frameRate, mute, volume,
     spanEnabled, layoutsSave, plansList, solarIntro, solarSource, solarSunrise, solarSunset,
-    solarLongitude, solarActions,
+    solarLongitude, solarActions, solarClear, solarLocate, solarSettings,
   ]
 
   @Environment(PanelController.self) private var controller
+
+  static func unofferedItems(_ controller: PanelController) -> Set<String> {
+    controller.displaysSettings.unofferedItems
+  }
 
   var body: some View {
     let rows = controller.displayRows

@@ -1,5 +1,26 @@
 import Foundation
 
+/// The method selected for the next transfer can differ from the restored
+/// placeholder worker. A queued intent alone cannot promise saved bytes.
+enum WorkshopResumeMode: Equatable {
+  case startsOver, checkSavedFiles
+
+  static func paused(isNative: Bool, isAsset: Bool, hasFiles: Bool) -> Self {
+    !isNative && !isAsset && hasFiles ? .checkSavedFiles : .startsOver
+  }
+
+  @MainActor static func actionTitle(_ mode: Self?) -> String {
+    mode == .startsOver ? L("Restart download") : L("Resume download")
+  }
+
+  @MainActor var hint: String {
+    switch self {
+    case .startsOver: L("Resuming starts this download from the beginning.")
+    case .checkSavedFiles: L("SteamCMD will check which saved files it can reuse.")
+    }
+  }
+}
+
 /// A Steam job or a pixiv save as the queue, the tiles and the download dialog read it: every
 /// field copied out of the live job, so the rules over it are plain values a test can build.
 ///
@@ -44,6 +65,10 @@ struct DownloadRow: Identifiable, Equatable {
   let appliesOnArrival: Bool
   /// Runs on the QR sign-in, whose account is changed by logging out in Settings, not per job.
   let signsInWithQRCode: Bool
+  let resumeMode: WorkshopResumeMode?
+  let skippedExisting: Bool
+  let pixivPage: Int?
+  let pixivPages: Int?
 
   /// Holding a slot: transferring, signing in or installing.
   var isRunning: Bool { isPending && !isQueued }
@@ -52,7 +77,7 @@ struct DownloadRow: Identifiable, Equatable {
   var hasError: Bool { !(errorMessage ?? "").isEmpty }
   /// Unfinished business the queue keeps in sight with its recovery action: a failure, a
   /// cancellation or a pause.
-  var needsReview: Bool { hasError || isCancelled || isPaused }
+  var needsReview: Bool { !skippedExisting && (hasError || isCancelled || isPaused) }
   /// Over, but not finished well: the Downloads list keeps it visible with its recovery.
   var isUnresolved: Bool { !isPending && needsReview }
 
@@ -60,6 +85,9 @@ struct DownloadRow: Identifiable, Equatable {
 
   /// A job that is running or waiting can be paused.
   var canPause: Bool { isPending && !isPaused }
+  var restartsAfterPause: Bool {
+    source == .steam && canPause && isRunning && (signsInWithQRCode || id == "scene-assets")
+  }
   /// Anything under way or paused can be cancelled; a waiting job is removed from the queue.
   var canCancel: Bool { isPending || isPaused }
   var canResume: Bool { isPaused && !isPending }
@@ -86,7 +114,9 @@ struct DownloadRow: Identifiable, Equatable {
     errorMessage: String? = nil, prompt: WorkshopDownloader.Prompt? = nil,
     challenge: WorkshopDownloader.SteamGuardChallenge? = nil, warning: String? = nil,
     ownership: WorkshopDownloader.WallpaperEngineOwnership = .unknown,
-    appliesOnArrival: Bool = false, signsInWithQRCode: Bool = false
+    appliesOnArrival: Bool = false, signsInWithQRCode: Bool = false,
+    resumeMode: WorkshopResumeMode? = nil, skippedExisting: Bool = false,
+    pixivPage: Int? = nil, pixivPages: Int? = nil
   ) {
     self.id = id
     self.source = source
@@ -113,11 +143,15 @@ struct DownloadRow: Identifiable, Equatable {
     self.ownership = ownership
     self.appliesOnArrival = appliesOnArrival
     self.signsInWithQRCode = signsInWithQRCode
+    self.resumeMode = resumeMode
+    self.skippedExisting = skippedExisting
+    self.pixivPage = pixivPage
+    self.pixivPages = pixivPages
   }
 
   /// How Steam's job reads.
   @MainActor
-  init(_ job: WorkshopDownload, appliesOnArrival: Bool) {
+  init(_ job: WorkshopDownload, appliesOnArrival: Bool, resumeMode: WorkshopResumeMode? = nil) {
     let worker = job.worker
     self.init(
       id: job.id, wallpaperID: job.item?.id,
@@ -130,7 +164,8 @@ struct DownloadRow: Identifiable, Equatable {
       bytesPerSecond: job.bytesPerSecond, secondsRemaining: job.secondsRemaining,
       errorMessage: job.errorMessage, prompt: worker.prompt, challenge: worker.steamGuardChallenge,
       warning: worker.sessionWarning, ownership: worker.wallpaperEngineOwnership,
-      appliesOnArrival: appliesOnArrival, signsInWithQRCode: job.steamCMD == nil)
+      appliesOnArrival: appliesOnArrival, signsInWithQRCode: job.steamCMD == nil,
+      resumeMode: resumeMode, skippedExisting: job.skippedExisting)
   }
 
   /// How a pixiv save reads in the shared queue.
@@ -142,7 +177,16 @@ struct DownloadRow: Identifiable, Equatable {
       isPending: download.isPending, isQueued: download.status == .waiting,
       isPaused: download.status == .paused, isCancelled: download.status == .cancelled,
       bytesReceived: download.bytesReceived, bytesExpected: download.bytesExpected,
-      errorMessage: download.errorMessage)
+      errorMessage: download.errorMessage, pixivPage: download.pageIndex + 1,
+      pixivPages: max(download.work.pageCount, download.pageIndex + 1))
+  }
+
+  @MainActor var sourceTitle: String {
+    if source == .steam { return L("Steam Workshop") }
+    if let pixivPage, let pixivPages, pixivPages > 1 {
+      return L("pixiv · Page \(pixivPage) of \(pixivPages)")
+    }
+    return "pixiv"
   }
 
   /// The amounts a transfer line words.

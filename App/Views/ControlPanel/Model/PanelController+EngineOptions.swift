@@ -62,6 +62,8 @@ extension PanelController {
   /// `restoreEngineOption`: stages the default of one option (pending: Apply keeps it, Revert
   /// undoes it).
   func restoreEngineOption(_ wallpaperID: String, option: BridgeEngineOptionId) async throws {
+    _ = try? await store.editorState.inspectorDrags.finish(
+      wallpaperID, key: InspectorAction.engineOption(wallpaperID, option))?.value
     try await run(.queued) {
       try await store.restoreEngineOptionDefaultAsync(
         wallpaperId: installedWallpaperID(wallpaperID), option: option)
@@ -71,6 +73,7 @@ extension PanelController {
   /// `restoreAllEngineOptions`: stages the default of every option, the ones a switch hides
   /// included. The authored properties, display settings, audio and presets are not touched.
   func restoreAllEngineOptions(_ wallpaperID: String) async throws {
+    _ = try? await store.editorState.inspectorDrags.finish(wallpaperID, group: .engine)?.value
     try await run(.queued) {
       try await store.restoreAllEngineOptionDefaultsAsync(
         wallpaperId: installedWallpaperID(wallpaperID))

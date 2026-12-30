@@ -113,6 +113,84 @@ final class WebWallpaperSuspensionTests: XCTestCase {
     return (page, container)
   }
 
+  private func poster() throws -> NSImage {
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    let image = NSImage(size: NSSize(width: 2, height: 2))
+    image.addRepresentation(bitmap)
+    return image
+  }
+
+  func testMissingSnapshotDetachesOnceUsingExistingPosterAndIgnoresALateReply() async throws {
+    let timer = ManualSleeper()
+    let counters = RuntimeCounters()
+    counters.startSession(duration: .seconds(60))
+    let (page, container) = hostedPage(counters: counters,
+      timing: .init(firstFrameGrace: .zero, waitForDetach: timer.closure))
+    defer { page.stop(); withExtendedLifetime(container) {} }
+    var reply: (@MainActor (NSImage?) -> Void)?
+    let fallback = try poster()
+    page.suspensionFallback = { fallback }
+    page.requestSuspensionSnapshot = { _, completion in reply = completion }
+    page.setPresentationSuspended(true)
+    XCTAssertTrue(page.isInWindowTree)
+    await timer.waitUntilPending()
+    XCTAssertEqual(timer.requested, [.seconds(1)])
+    timer.fireNext()
+    try await poll { !page.isInWindowTree }
+    XCTAssertTrue(page.suspensionPoster === fallback)
+    reply?(try poster())
+    XCTAssertTrue(page.suspensionPoster === fallback)
+    XCTAssertEqual(counters.snapshot().total(.webDetached), 1)
+    XCTAssertEqual(container.subviews.count, 1)
+    page.setPresentationSuspended(false)
+    XCTAssertTrue(page.isInWindowTree)
+    XCTAssertNil(page.suspensionPoster)
+  }
+
+  func testEmptySnapshotUsesFallbackAndAbsentFallbackStillReleasesTheView() throws {
+    let (page, container) = hostedPage(timing: Self.noGrace)
+    defer { page.stop(); withExtendedLifetime(container) {} }
+    let fallback = try poster()
+    page.suspensionFallback = { fallback }
+    page.requestSuspensionSnapshot = { _, completion in completion(NSImage(size: .zero)) }
+    page.setPresentationSuspended(true)
+    XCTAssertFalse(page.isInWindowTree)
+    XCTAssertTrue(page.suspensionPoster === fallback)
+    page.setPresentationSuspended(false)
+    page.suspensionFallback = nil
+    page.requestSuspensionSnapshot = { _, completion in completion(nil) }
+    page.setPresentationSuspended(true)
+    XCTAssertFalse(page.isInWindowTree)
+    XCTAssertNil(page.suspensionPoster)
+    XCTAssertEqual(container.subviews.count, 1)
+  }
+
+  func testSnapshotRepliesCannotReplaceAResumedReloadedOrClosedPage() async throws {
+    let (page, container) = hostedPage(timing: Self.noGrace)
+    defer { withExtendedLifetime(container) {} }
+    var reply: (@MainActor (NSImage?) -> Void)?
+    page.requestSuspensionSnapshot = { _, completion in reply = completion }
+    let stale = try poster()
+    page.setPresentationSuspended(true)
+    page.setPresentationSuspended(false)
+    reply?(stale)
+    XCTAssertTrue(page.isInWindowTree)
+    page.setPresentationSuspended(true)
+    let old = try XCTUnwrap(reply)
+    page.load()
+    old(stale)
+    XCTAssertNil(page.suspensionPoster)
+    page.setPresentationSuspended(false)
+    try await waitUntilLoaded(page)
+    page.setPresentationSuspended(true)
+    page.stop()
+    reply?(stale)
+    XCTAssertNil(page.suspensionPoster)
+    XCTAssertFalse(container.subviews.contains { $0 is NSImageView })
+  }
+
   func testSuspensionTakesTheWebViewOutOfTheViewTreeAndBringsItBack() async throws {
     let counters = RuntimeCounters()
     counters.startSession(duration: .seconds(60))

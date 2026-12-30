@@ -41,6 +41,7 @@ enum WorkshopInspectorButton: Equatable {
     if download.isInstalled { return [.apply] }
     return switch download.action {
     case .openCollection: [.openCollection]
+    case .occupied: []
     case .resume: [.resume]
     case .continueSetup: [.continueSetup]
     case .finishSignIn: [.finishSignIn]
@@ -72,12 +73,15 @@ struct WorkshopItemActions: View {
     let model = controller.workshopBrowser
     let downloads = controller.downloads
     VStack(spacing: 8) {
+      if download.action == .occupied {
+        DownloadNotice(kind: .info, text: controller.workshopConflictMessage)
+      }
       actionButtons(WorkshopInspectorButton.buttons(for: download), model: model, downloads: downloads)
       if download.isInstalled, controller.previewAvailable, item.canRunOnMac {
         Button {
           let id = item.id
           controller.launch(PanelActionCoordinator.key("previewWallpaper", id: id)) { [controller] in
-            try await controller.previewWallpaper(id)
+            try await controller.previewWallpaper(id, requiresWorkshopOrigin: true)
           }
         } label: {
           Label("Preview wallpaper", systemImage: "eye")
@@ -93,7 +97,7 @@ struct WorkshopItemActions: View {
           Label("View on Steam Workshop", systemImage: "arrow.up.right.square")
         }
         .buttonStyle(.panelSecondary(size: .regular, expands: true))
-        if let share = controller.wallpaperShare(item.id) {
+        if let share = controller.workshopShare(item) {
           ShareLink(
             item: share.url, subject: Text(verbatim: share.subject),
             message: Text(verbatim: share.message)
@@ -113,21 +117,31 @@ struct WorkshopItemActions: View {
   /// **Subscribe on Steam** or **Unsubscribe on Steam**, for the signed-in Steam Community account.
   private var subscription: some View {
     let subscribed = controller.workshop.subscribedIDs.contains(item.id)
+    let known = controller.workshop.subscriptionsKnown
+    let reading = controller.workshop.isReadingSubscriptions
     let key = PanelActionCoordinator.key("workshopSubscription", id: item.id)
     return Button {
       let item = item
       controller.launch(key) { [controller] in
+        guard known, controller.workshop.subscriptionsKnown else {
+          _ = try await controller.refreshWorkshopSubscriptions()
+          return
+        }
         try await controller.setWorkshopSubscribed(!subscribed, item: item)
       }
     } label: {
-      if subscribed {
+      if !known && reading {
+        Label("Checking subscriptions…", systemImage: "bookmark")
+      } else if !known {
+        Label("Check Steam subscriptions", systemImage: "arrow.clockwise")
+      } else if subscribed {
         Label("Unsubscribe on Steam", systemImage: "bookmark.slash")
       } else {
         Label("Subscribe on Steam", systemImage: "bookmark")
       }
     }
     .buttonStyle(.panelSecondary(size: .regular, expands: true))
-    .disabled(controller.isBusy(key))
+    .disabled(controller.isBusy(key) || (!known && reading))
   }
 
   @ViewBuilder
@@ -152,7 +166,7 @@ struct WorkshopItemActions: View {
       Button(role: .destructive) {
         let id = item.id
         controller.launch(PanelActionCoordinator.key("delete", id: id)) { [controller] in
-          try await controller.delete(id)
+          try await controller.deleteWorkshopItem(id)
         }
       } label: {
         Label(controller.permanentlyDeletesWallpapers ? L("Delete Permanently") : L("Move to Trash"), systemImage: "trash")
@@ -165,7 +179,7 @@ struct WorkshopItemActions: View {
       }
     case .resume:
       primary(systemImage: DownloadRowAction.resume.systemImage) {
-        Text("Resume download")
+        Text(verbatim: WorkshopResumeMode.actionTitle(download.request?.resumeMode ?? download.job?.resumeMode))
       } action: {
         downloads.perform(.resume, forItem: item.id)
       }

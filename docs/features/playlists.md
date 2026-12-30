@@ -26,8 +26,14 @@ The pencil and trash buttons beside the title rename and delete the playlist. Th
 in place, and says so when the playlist stops on a display. **Rename…** is in a playlist's right-click menu too.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
 Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one
-lands. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button asks once more in
-place before removing it, and `Delete` removes the selected one. Shuffled playlists have no handles, because their order says nothing.
+lands. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button and
+`Delete` ask before removing a wallpaper. After pressing Delete, press Return to confirm or
+Escape to cancel. Shuffled playlists have no handles, because their order says nothing.
+
+When a playlist runs on several displays, the editor and the display controls show how
+many displays an edit affects. Each display's row shows its own next trigger or pause.
+Changing the order or interval edits the shared plan. Pause, Resume and Stop affect
+only the chosen display.
 
 Playing All wallpapers, Favorites or a collection from Installed needs no playlist.
 
@@ -39,9 +45,11 @@ its own wallpaper on screen.
 
 ## Where it lives
 
-**Settings → Displays → a display → Playlist** holds the display's playlist.
-Mirrored displays show their source and have none. **Changes on its own** picks
-the mode:
+**Settings → Displays → a display → Playlist** shows the active playlist. **Edit…**
+opens that playlist in the editor and keeps the Settings search for your return.
+The editor and the display controls both accept **Custom** intervals of 1 to 10,080
+whole minutes. Mirrored displays follow their source. **Changes on its own** picks
+the mode.
 
 | Mode | Rows | What happens |
 | --- | --- | --- |
@@ -80,12 +88,14 @@ finish, the latest time it is made ([below](#waiting-for-a-video-to-finish)). Th
 panel's Now Playing bar (for the target display), and a link, Shortcuts action or
 shortcut key asking for the next wallpaper, on the panel's target display unless one is
 named, do the same for a display that rotates, and otherwise take the next wallpaper
-in library order. All of them are asked for, so they also change a display that is
-paused or covered; only the timer's own changes wait for a pause (see below). When the playlist has
-nothing else to change to (its only wallpaper is already on screen), Change now, the
-Now Playing button and a link, keyboard shortcut or Shortcuts action asking for the next
-wallpaper say so
-instead of succeeding without a change.
+in library order. Explicit requests also work while the display is paused or
+covered. Only the timer's own changes wait for playback to resume.
+
+The menu and Now Playing check the active playlist before enabling Next. A single
+wallpaper already on screen or a temporary failure on the only alternative can
+leave no eligible choice. A Smart playlist may need its first metadata read to
+decide. That read starts when requested. Checking availability leaves the shuffle
+order and any pending unlock change alone.
 
 In Settings, drag a
 wallpaper above or below another to reorder the list, or use its **Move up** and
@@ -133,8 +143,12 @@ with zero background polling. Rules can filter by:
   wallpapers with a recorded energy rating match an explicit energy limit.
 - **Favorites only** and **Exclude mature** (omitting wallpapers tagged Mature or R-18).
 
-Settings shows a live match count under **Wallpapers**, computed strictly in memory. When the
-app launches at login without opening the Control Panel, `PlaylistScheduler` evaluates rules
+The editor and Settings show **Checking local wallpaper tags…** while a rule waits for
+project tags. The count uses local project tags and your personal tags, just like rotation.
+Tags found only on Steam remain searchable in the Library. An unreadable project contributes
+no project tags. Recent-use and temporary failure skips affect the next pick and leave
+the membership count unchanged. When the app launches at login without opening the
+Control Panel, `PlaylistScheduler` evaluates rules
 directly from bridge entries, user metadata and `WallpaperEnergyRatings`, reading only
 `project.json` tags off the main actor via `SmartPlaylistManifestCache` if the query requires
 manifest tags or Mature filtering.

@@ -90,6 +90,7 @@ final class QueueGate {
 final class DisplaySettingsBridge: LayoutSnapshotBridge {
   /// Every setter that reached the bridge, in order, written as `name arguments`.
   private(set) var calls: [String] = []
+  var scaleConflict = false
   var displays: [BridgeDisplaySettingsRow] = []
   var monitorRows: [BridgeMonitorInfoRow] = []
   var wallpapers: [BridgeWallpaperEntry] = []
@@ -238,6 +239,15 @@ final class DisplaySettingsBridge: LayoutSnapshotBridge {
   ) async throws -> BridgeWallpaperMutationBundle {
     try record("setScalingMode \(wallpaperId) \(displayId) \(mode)")
     try editConfig(wallpaperId, displayId) { $0.scalingMode = mode }
+    return try wallpaperBundle(wallpaperId)
+  }
+
+  override func saveDisplayScalingFactor(
+    wallpaperId: String, displayId: String, physicalDisplayId: UInt32?, factor: Double
+  ) async throws -> BridgeWallpaperMutationBundle? {
+    try record("saveDisplayScalingFactor \(wallpaperId) \(displayId) \(factor)")
+    guard !scaleConflict else { return nil }
+    try editConfig(wallpaperId, displayId) { $0.scalingFactor = factor }
     return try wallpaperBundle(wallpaperId)
   }
 

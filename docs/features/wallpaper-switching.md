@@ -16,6 +16,29 @@ The pieces are `WallpaperSwitchHold` (the per-display state and its timers),
 `SwitchTransitionStyle` in `PlaybackPreferences` (all in `App/Services/Desktop/`), and
 three hooks on `BridgeStore` that tell the hold when a switch starts, settles or fails.
 
+## Editing during an automatic change
+
+The wallpaper selected in the Library stays selected when a playlist advances, a rule
+changes the desktop, or a temporary override ends. Now Playing follows the display.
+For example, if you type a scale of 125% over a saved 100% and the playlist returns
+to that wallpaper, the new surface starts at 100%. The inspector retains 125% until
+you apply or revert it. The separate live property preview preference still controls
+whether an edit in progress reaches a running scene.
+
+The scheduler takes the display's usual command slot. `assignSavedWallpaperAsync`
+checks the target and calls `assign_saved_wallpaper` with the expected assignment.
+The bridge checks the display again before publishing, saves only the display change
+and returns the current inspector's options. Untouched display checkboxes follow
+the new layout. Checkboxes you changed remain staged. A failed or superseded
+switch cannot select its wallpaper or commit a draft. If the result is uncertain,
+the app reads the bridge again before allowing another change.
+
+Display summaries report whether the current surface is ready, paused by you,
+suspended by a rule, missing or stopped after a failure. A scene can keep drawing
+after its project disappears from the library. Refresh the Library after restoring
+the files, or use **Eject** in Displays to clear the assignment. A retry belongs
+to the display and wallpaper that failed. Viewing the summary never retries it.
+
 ## Keep playing during loading
 
 **Settings → Desktop & Lock Screen → Keep playing while the next wallpaper loads**
@@ -53,6 +76,17 @@ clip-end playlist is not prepared again. No switch work runs between activations
 - When no still can be taken, the switch behaves as it always did.
 
 ## Which switches are held
+
+Before applying a wallpaper, the app checks its project and required files on a
+background queue. Entry files must be readable, nonempty files inside the project.
+For a scene, either its package or its scene description can satisfy that check.
+The app waits up to 30 seconds for these checks. A video format
+probe then gets up to 8 seconds on internal storage, 30 seconds on removable
+or unclassified storage, and 60 seconds on network or cloud storage. A timeout
+leaves the existing assignment in place. A delayed result cannot apply the
+wallpaper later. If a read is still blocked, the app avoids starting another
+one for that project. A temporary format read error still leaves the decision
+to the player.
 
 Held: any activation that goes through `BridgeStore.activateWallpaperAsync` (a tile or
 menu choice, a hotkey, a link, a Shortcuts action, a playlist or rule, a rotation on unlock,
@@ -166,7 +200,9 @@ tests and a host without one behave as before):
   it in, all in one main-actor turn that waits for no file. The old clip plays through the
   read, and a pass that a newer apply or a shutdown overtakes meanwhile closes nothing. The
   old player is still stopped before the new one exists, so a clip is never decoded or heard
-  twice.
+  twice. The key includes the volume and file identity, so replacing a clip at
+  the same path with another of equal size and modification time still prompts a
+  fresh check. A switch to a Space already loading that clip shares the pending read.
 - *Adoption.* The veil goes onto the window's content layer (`posterLayer`) before
   `present()`, so the window never reaches the screen without it. A second replacement
   before the first clip has a frame moves the veil to the newest window, and a late callback

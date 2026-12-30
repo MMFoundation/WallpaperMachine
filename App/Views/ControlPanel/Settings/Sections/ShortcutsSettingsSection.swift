@@ -54,6 +54,11 @@ struct ShortcutsSettingsSection: View {
     title: "Also hide desktop icons (restarts Finder)",
     note:
       "By default, presentation mode pauses and mutes wallpapers and hides desktop widgets. Enabling this option also hides Finder’s desktop icons and restarts Finder when entering or leaving presentation mode.")
+  static let iconRecovery = SettingsItem(
+    id: "shortcuts.icon-recovery", section: .shortcuts, group: presentation,
+    title: "Presentation mode left desktop icons hidden.",
+    note: "Restoring icons restarts Finder. You can also keep them hidden.",
+    keywords: ["Restore desktop icons and restart Finder", "Keep hidden"])
   static let layoutShortcutsItem = SettingsItem(
     id: "shortcuts.display-layout-shortcuts", section: .shortcuts, group: layoutHotkeys,
     title: "Display layout shortcuts",
@@ -65,8 +70,16 @@ struct ShortcutsSettingsSection: View {
   static let items = [
     togglePlayback, toggleMute, previousWallpaper, nextWallpaper, randomWallpaper, openControlPanel,
     toggleDesktopWidgets, toggleDesktopIcons, togglePresentationMode, showCarousel,
-    footnote, presentationHideIcons, layoutShortcutsItem, links,
+    footnote, presentationHideIcons, iconRecovery, layoutShortcutsItem, links,
   ]
+
+  static func unofferedItems(_ controller: PanelController) -> Set<String> {
+    _ = controller.revisions.displayLayouts
+    var hidden = Set<String>()
+    if !controller.hasPendingIconRecovery { hidden.insert(iconRecovery.id) }
+    if controller.displayLayouts.layouts.isEmpty { hidden.insert(layoutShortcutsItem.id) }
+    return hidden
+  }
 
   /// The item of a shortcut's row.
   static func item(for action: HotKeyAction) -> SettingsItem {
@@ -101,6 +114,28 @@ struct ShortcutsSettingsSection: View {
         DisplaysItemNote(item: Self.footnote)
       }
       SettingsGroup(Self.presentation, in: .shortcuts) {
+        if controller.hasPendingIconRecovery && controller.settings.search.shows(Self.iconRecovery) {
+          VStack(alignment: .leading, spacing: 8) {
+            Label(controller.settings.text(Self.iconRecovery.title), systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+              .font(.panel(.sectionHeader))
+            if let note = Self.iconRecovery.note {
+              Text(verbatim: controller.settings.text(note))
+                .font(.panel(.callout))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            TagFlow(spacing: 8) {
+              Button("Restore desktop icons and restart Finder") { resolveHiddenIcons(restore: true) }
+                .buttonStyle(.panelSecondary(size: .compact))
+                .accessibilityIdentifier("presentation-restore-icons")
+              Button("Keep hidden") { resolveHiddenIcons(restore: false) }
+                .buttonStyle(.panelCardLink)
+                .accessibilityIdentifier("presentation-keep-hidden")
+            }
+          }
+          .padding(12)
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier(Self.iconRecovery.id)
+        }
         DisplaysRow(item: Self.presentationHideIcons) {
           Toggle(
             noLabel,
@@ -143,6 +178,12 @@ struct ShortcutsSettingsSection: View {
       guard let slot else { return }
       focus = slot
       recorder.consumeFocus()
+    }
+  }
+
+  private func resolveHiddenIcons(restore: Bool) {
+    controller.launch(PanelActionCoordinator.key("resolveIconRecovery")) {
+      try controller.resolveIconRecovery(restore: restore)
     }
   }
 }

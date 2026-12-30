@@ -95,6 +95,11 @@ final class WallpaperAutomationScheduler {
     func start() {
         guard !started else { evaluate(); return }
         started = true
+        store.retryIsCurrent = { [weak self] display, key in
+            guard let self, self.started, self.displays().contains(display),
+                  !self.inFlight.contains(display) else { return false }
+            return self.occurrenceKey(on: display, resolution: self.desired(on: display)) == key
+        }
         for (name, object): (Notification.Name, AnyObject?) in [
             (WallpaperAutomationStore.didChangeNotification, store),
             (FocusFilterState.didChangeNotification, focus),
@@ -111,6 +116,7 @@ final class WallpaperAutomationScheduler {
 
     func stop() {
         started = false
+        store.retryIsCurrent = nil
         for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
         appearanceObservation?.invalidate()
@@ -122,6 +128,12 @@ final class WallpaperAutomationScheduler {
     private func observe(_ center: NotificationCenter, name: Notification.Name, object: AnyObject?) {
         let token = center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                if name == .NSSystemClockDidChange {
+                    // A sleep uses elapsed time. Recompute its delay even when the
+                    // next event still has the same wall-clock date.
+                    self?.timer?.cancel()
+                    self?.armedFor = nil
+                }
                 self?.resolutions.removeAll()
                 self?.evaluate()
                 self?.onInputsChanged?(name)
@@ -137,12 +149,24 @@ final class WallpaperAutomationScheduler {
     func noteManualChoice(_ display: String, wallpaperID: String? = nil) {
         if let wallpaperID, assignCurrentDesktop(display, to: wallpaperID) { return }
         let resolution = desired(on: display)
-        if store.focusRestore[display] != nil, resolution.activeOverride == nil {
+        let hadRestore = store.focusRestore[display] != nil
+        if hadRestore, resolution.activeOverride == nil {
             do { try store.forgetFocus(on: display) }
             catch { AppLog.error("could not release override restoration after a manual choice: \(error.localizedDescription)") }
-        } else { store.preserveManualWallpaper(on: display) }
-        if let event = resolution.event { store.markHandled(event.key, on: display) }
-        else if store.errors[display] != nil { store.markHandled("manual", on: display) }
+        } else if hadRestore {
+            store.preserveManualWallpaper(on: display, baselineKey: resolution.baseKey, current: capture(display))
+        } else if resolution.activeOverride != nil, let event = resolution.event, let baseKey = resolution.baseKey {
+            // A manual choice can beat a queued override, or follow one that failed.
+            // There is no journal yet, but the covered rule is already spent too.
+            let current = capture(display)
+            let record = FocusWallpaperRestore(key: event.key, before: current, expectedPlaylist: current.playlist,
+                preserveWallpaper: true, baselineKey: baseKey, expectedUserPause: current.wasUserPaused,
+                manualBaseline: true, baselineStillActive: true)
+            do { try store.rememberFocus(record, on: display) }
+            catch { AppLog.error("could not save the choice during an override: \(error.localizedDescription)") }
+        }
+        if let event = resolution.event { store.markHandled(event.key, on: display, manual: true) }
+        else if hadRestore || store.errors[display] != nil { store.markHandled("manual", on: display, manual: true) }
     }
 
     /// Saves `wallpaperID` as the current desktop's choice. False when the display does not follow
@@ -182,12 +206,31 @@ final class WallpaperAutomationScheduler {
         let connected = Set(displays())
         let ids = connected.union(store.configurations.keys).union(store.focusRestore.keys)
             .subtracting([WallpaperAutomationStore.globalDisplayID])
+        for display in store.manualSelections where !ids.contains(display) { store.retireChoice(on: display) }
         var nextDate: Date?
         for display in ids {
             let resolution = desired(on: display)
+            if connected.contains(display), resolution.baseAvailable {
+                store.retireCoveredChoice(on: display, unless: resolution.baseKey)
+            }
+            if connected.contains(display), !inFlight.contains(display),
+               resolution.baseAvailable || resolution.activeOverride != nil {
+                let key = occurrenceKey(on: display, resolution: resolution)
+                store.retireFailure(on: display, unless: key)
+                if key == nil || (resolution.baseAvailable && store.manualSelections.contains(display)
+                    && store.handled[display] != key && store.handled[display] != resolution.baseKey) {
+                    store.retireChoice(on: display)
+                }
+            }
+            let restoration = store.focusRestore[display] != nil && resolution.activeOverride == nil
+            let pending = occurrenceKey(on: display, resolution: resolution).map { store.handled[display] != $0 } ?? false
             store.setStatus(
                 on: display, next: resolution.next, focused: resolution.focused,
-                activeOverride: resolution.activeOverride)
+                activeOverride: resolution.activeOverride,
+                selection: .init(desktopPinned: resolution.desktopPinned,
+                    waitingForDesktop: !resolution.baseAvailable && resolution.activeOverride == nil,
+                    playbackPaused: pausedForPresentation,
+                    pending: pending ? (restoration ? .restoration : .change) : nil))
             if store.configuration(for: display).ruleMode == .schedule {
                 nextDate = min(nextDate ?? resolution.reevaluateAt, resolution.reevaluateAt)
             }
@@ -211,7 +254,9 @@ final class WallpaperAutomationScheduler {
         var reevaluateAt: Date
         var activeOverride: WallpaperAutomationOverrideKind?
         var baseAvailable = true
+        var desktopPinned = false
         var ruleTarget: WallpaperAutomationTarget?
+        var baseKey: String?
 
         var focused: Bool { activeOverride == .focus }
     }
@@ -268,6 +313,7 @@ final class WallpaperAutomationScheduler {
             resolved.baseAvailable = visit != nil
             if let visit {
                 if let explicit = configuration.spaces[visit.spaceID] {
+                    resolved.desktopPinned = true
                     let key = "space:\(configuration.revision):\(visit.spaceID):\(visit.token):\(explicit.kind.rawValue):\(explicit.id)"
                     resolved.event = .init(key: key, date: time, target: explicit)
                 } else if configuration.ruleMode != .off {
@@ -278,6 +324,7 @@ final class WallpaperAutomationScheduler {
                         resolved.event = nil
                     }
                 } else if let inherited = visit.firstSpaceID.flatMap({ configuration.spaces[$0] }) {
+                    resolved.desktopPinned = true
                     // The target is part of the event: a desktop that follows Desktop 1 changes target
                     // within one visit when the desktops are reordered and another one becomes first.
                     let key = "space:\(configuration.revision):\(visit.spaceID):\(visit.token):\(inherited.kind.rawValue):\(inherited.id)"
@@ -289,6 +336,7 @@ final class WallpaperAutomationScheduler {
                 resolved.event = nil
             }
         }
+        resolved.baseKey = resolved.event?.key
         // Temporary override precedence: Focus Filter > App-driven switch > Power-source (Battery).
         if let selection = focus.selection {
             let target = selection.displayID ?? focusDisplay ?? targetDisplay()
@@ -314,6 +362,13 @@ final class WallpaperAutomationScheduler {
 
     private func restorationKey(_ record: FocusWallpaperRestore, base: WallpaperAutomationOccurrence?) -> String {
         "restore:\(record.key):\(base?.key ?? "none")"
+    }
+
+    private func occurrenceKey(on display: String, resolution: Resolution) -> String? {
+        if resolution.activeOverride != nil { return resolution.event?.key }
+        guard resolution.baseAvailable else { return nil }
+        if let record = store.focusRestore[display] { return restorationKey(record, base: resolution.event) }
+        return resolution.event?.key
     }
 
     private func begin(_ display: String, key: String, restoring: Bool) {
@@ -345,7 +400,7 @@ final class WallpaperAutomationScheduler {
                 if !performed, outcome == .yieldedToUser || outcome == .replacedByUser {
                     // The user's command took this display's slot. Do not enqueue another copy
                     // ahead of that accepted choice while it is starting.
-                    store.markHandled(key, on: display)
+                    store.markHandled(key, on: display, manual: true)
                 }
                 // Replaced by another automatic command (an update reloading the files, a playlist
                 // change): nothing the user chose stands in this change's place, so it is left
@@ -364,20 +419,25 @@ final class WallpaperAutomationScheduler {
         let current = capture(display)
         let previous = store.focusRestore[display]
         var record: FocusWallpaperRestore
-        if var existing = previous, existing.pending || existing.expectedPlaylist == current.playlist {
-            if existing.preserveWallpaper { existing.before.wallpaperID = current.wallpaperID }
+        if var existing = previous, existing.owns(current) {
+            if existing.preserveWallpaper || existing.baselineStillActive == true {
+                existing.before.wallpaperID = current.wallpaperID
+            }
             existing.key = event.key
             existing.preserveWallpaper = false
+            existing.baselineStillActive = nil
             record = existing
         } else {
             record = .init(key: event.key, before: current, expectedPlaylist: current.playlist,
-                           baselineKey: store.handled[display])
+                           baselineKey: store.handled[display],
+                           manualBaseline: store.manualSelections.contains(display) ? true : nil)
         }
         record.pending = true
         try store.rememberFocus(record, on: display)
         do {
             try await apply(event.target, display)
-            try store.finishFocusChange(on: display, expecting: capture(display).playlist)
+            let applied = capture(display)
+            try store.finishFocusChange(on: display, expecting: applied.playlist, userPaused: applied.wasUserPaused)
         } catch {
             // Only the wallpaper tells whether the change took hold: a playlist can be edited or deleted meanwhile.
             if capture(display).wallpaperID == current.wallpaperID { try takeBack(record, to: previous, on: display) }
@@ -389,10 +449,23 @@ final class WallpaperAutomationScheduler {
     /// with what was edited or deleted in its playlists meanwhile.
     private func takeBack(_ record: FocusWallpaperRestore, to previous: FocusWallpaperRestore?,
                           on display: String) throws {
-        guard var previous else { return try store.forgetFocus(on: display) }
+        guard var previous else {
+            // Recording the failure will replace the handled base key. Keep a
+            // manual choice or pause across that failure, a restart and Retry.
+            guard var latest = store.focusRestore[display],
+                  latest.manualBaseline == true || latest.before.wasUserPaused == true
+            else { return try store.forgetFocus(on: display) }
+            latest.pending = false
+            latest.expectedUserPause = latest.before.wasUserPaused
+            latest.preserveWallpaper = latest.manualBaseline == true
+            latest.baselineStillActive = true
+            return try store.rememberFocus(latest, on: display)
+        }
         if record.before.playlist == previous.before.playlist, let latest = store.focusRestore[display] {
-            previous.before.playlist = latest.before.playlist
+            previous.before = latest.before
             previous.expectedPlaylist = latest.expectedPlaylist
+            previous.expectedUserPause = latest.expectedUserPause
+            if record.baselineKey == previous.baselineKey { previous.baselineKey = latest.baselineKey }
         }
         try store.rememberFocus(previous, on: display)
     }
@@ -400,18 +473,24 @@ final class WallpaperAutomationScheduler {
     private func finishOverride(_ display: String, record: FocusWallpaperRestore,
                                 base: WallpaperAutomationOccurrence?) async throws {
         let current = capture(display)
-        if !record.pending, current.playlist != record.expectedPlaylist {
+        if !record.owns(current) {
             // Editing/applying another playlist is a new user decision, not a temporary override.
             try store.forgetFocus(on: display)
-            store.markHandled(base?.key ?? restorationKey(record, base: nil), on: display)
+            store.markHandled(base?.key ?? restorationKey(record, base: nil), on: display, manual: true)
             return
         }
-        if let base, !record.preserveWallpaper || base.key != record.baselineKey {
+        // Reapplying an unchanged rule would start its playlist and lose the user's pause.
+        // A new occurrence since the override began still supersedes the original playlist.
+        let manual = record.preserveWallpaper || record.manualBaseline == true
+        let keepBaseline = manual || record.before.wasUserPaused == true
+        if let base, !keepBaseline || base.key != record.baselineKey {
             try await apply(base.target, display)
             store.markHandled(base.key, on: display)
         } else {
-            try await restore(record.before, display, record.preserveWallpaper)
-            store.markHandled(base?.key ?? restorationKey(record, base: nil), on: display)
+            if record.baselineStillActive != true {
+                try await restore(record.before, display, record.preserveWallpaper)
+            }
+            store.markHandled(base?.key ?? restorationKey(record, base: nil), on: display, manual: manual)
         }
         try store.forgetFocus(on: display)
     }
@@ -423,7 +502,7 @@ final class WallpaperAutomationScheduler {
         let seconds = max(0, date.timeIntervalSince(now()))
         timer = Task { [weak self, sleep] in
             do { try await sleep(.seconds(seconds)) } catch { return }
-            guard let self, started else { return }
+            guard !Task.isCancelled, let self, started, armedFor == date else { return }
             armedFor = nil
             evaluate()
         }

@@ -24,6 +24,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
     private(set) var errorMessage: String?
     private(set) var wasCancelled = false
     private(set) var completedSuccessfully = false
+    private(set) var skippedExisting = false
     private(set) var isAuthenticating = true
     private(set) var wallpaperEngineOwnership = WorkshopDownloader.WallpaperEngineOwnership.unknown
     let prompt: WorkshopDownloader.Prompt? = nil
@@ -44,34 +45,48 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
 
     @ObservationIgnored private let session: SteamNativeSession
     @ObservationIgnored private let supportDirectory: URL
+    @ObservationIgnored private let itemDetails: WorkshopDownloader.ItemDetails
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var transferStarted: ContinuousClock.Instant?
     /// Counts transfers within a run (an item, then its preset base), to drop late reports.
     @ObservationIgnored private var transfer = 0
 
-    init(session: SteamNativeSession, supportDirectory: URL) {
+    init(session: SteamNativeSession, supportDirectory: URL,
+         itemDetails: @escaping WorkshopDownloader.ItemDetails = WorkshopDownloader.publicItemDetails) {
         self.session = session
         self.supportDirectory = supportDirectory
+        self.itemDetails = itemDetails
     }
 
-    func start(item: WorkshopItem, library: URL, onImported: @escaping @MainActor () async throws -> Void) {
+    func start(item: WorkshopItem, library: URL, missingOnly: Bool = false, requiresFreshBase: Bool = false,
+               ageFilter: WorkshopAgeFilter? = nil,
+               onImported: @escaping @MainActor () async throws -> Void) {
         guard let id = UInt64(item.id), id > 0, item.id.allSatisfy({ $0.isASCII && $0.isNumber }), item.kind != .application else {
             errorMessage = String(localized: "Choose a valid Workshop wallpaper. Application wallpapers execute Windows programs and cannot be used on macOS.")
             return
         }
-        run(label: item.id, root: library.deletingLastPathComponent(),
+        run(label: item.id, root: library.deletingLastPathComponent(), ageFilter: ageFilter,
             requesting: String(localized: "Signed in; requesting your Workshop download…")) { client, staging in
             try await self.fetch(id, with: client, into: staging)
             // A Workshop preset is only property values; the wallpaper it is based on comes too.
-            if let base = try await WallpaperImportService().presetBaseToDownload(item.id, in: staging, library: library),
-               let baseID = UInt64(base) {
+            let plan = try await WorkshopPresetDownload.resolve(
+                itemID: item.id, staging: staging, library: library, requiresFreshBase: requiresFreshBase,
+                ageFilter: ageFilter, lookup: self.itemDetails)
+            if let base = plan.downloadID, let baseID = UInt64(base) {
                 try await self.fetch(baseID, with: client, into: staging)
             }
             self.phase = .finishing
             self.status = String(localized: "Validating and adding to your library…")
-            // A download of a wallpaper already in the library is its update, and replaces it.
-            try await WallpaperImportService().importDownloadedItem(item.id, from: staging, into: library, replacing: true)
+            try await ageFilter?.verifyDelivery(item.id, permittedBases: plan.permittedBases, lookup: self.itemDetails)
+            let outcome = try await WallpaperImportService().publishDownloadedItem(
+                item.id, from: staging, into: library, replacing: !missingOnly, requiresFreshBase: requiresFreshBase,
+                requireWorkshopOriginForReplacement: true, permittedPresetBases: plan.permittedBases)
             self.clearTransferFigures()
+            guard outcome != .skippedExisting else {
+                self.skippedExisting = true
+                self.status = String(localized: "Skipped because this wallpaper is already in your library.")
+                return
+            }
             self.status = String(localized: "Downloaded to your library")
             do { try await onImported() }
             catch { self.errorMessage = String(localized: "Downloaded, but the library could not refresh: \(error.localizedDescription). Refresh the library before applying it.") }
@@ -97,12 +112,13 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
 
     // MARK: - Running
 
-    private func run(label: String, root: URL, requesting: String,
+    private func run(label: String, root: URL, ageFilter: WorkshopAgeFilter? = nil, requesting: String,
                      body: @escaping @MainActor (SteamContentClient, URL) async throws -> Void) {
         guard !isRunning else { return }
         isRunning = true
         wasCancelled = false
         completedSuccessfully = false
+        skippedExisting = false
         errorMessage = nil
         failureOutput = nil
         endedByRateLimit = false
@@ -115,6 +131,9 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
             var staging: URL?
             var holdsClient = false
             do {
+                // Check reviewed items before acquiring a Steam connection. Shared
+                // resources and ordinary individual requests have no review.
+                if let ageFilter { try await ageFilter.verify(label, lookup: self.itemDetails) }
                 let parent = FileLocation.isSame(self.supportDirectory, root) ? self.supportDirectory : root
                 let folder = parent.appending(path: WorkshopDownloader.stagingPrefix + UUID().uuidString, directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -130,7 +149,7 @@ final class NativeWorkshopDownloader: WorkshopDownloadWorker {
                 self.phase = .requesting
                 self.status = requesting
                 try await body(client, folder)
-                self.completedSuccessfully = true
+                self.completedSuccessfully = !self.skippedExisting
                 self.wallpaperEngineOwnership = .owned
             } catch {
                 self.fail(with: error, label: label)

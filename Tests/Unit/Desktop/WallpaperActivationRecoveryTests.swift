@@ -286,6 +286,45 @@ final class WallpaperActivationRecoveryTests: XCTestCase {
         return (store, bridge)
     }
 
+    func testAutomaticProbeTimeoutLeavesTheAssignmentAndLetsTheNextChoiceThrough() async throws {
+        let bridge = DisplayTransferTestBridge(noPointer: .init())
+        let library = home.appendingPathComponent("Library")
+        try bridge.installProjects(in: library)
+        let clip = library.appendingPathComponent("c")
+        try Data(#"{"type":"video","file":"clip.mp4"}"#.utf8).write(to: clip.appendingPathComponent("project.json"))
+        try Data([1]).write(to: clip.appendingPathComponent("clip.mp4"))
+        let store = BridgeStore(bridge: bridge)
+        let gate = AsyncGate()
+        let sleeper = ManualSleeper()
+        store.playbackPreflight = .init(sleep: sleeper.closure)
+        store.videoFormatCheck = { _ in await gate.wait(); return .supported }
+        try await store.refreshAllAsync()
+        let slot = BridgeStore.activationSlot(displayId: "primary")
+        let first = Task {
+            try await store.commands.run(slot: slot, origin: .playlist) {
+                try await store.activateWallpaperAsync(id: "c", displayId: "primary", origin: .playlist)
+            }
+        }
+        defer { gate.open() }
+        await gate.waitUntilWaiting()
+        await sleeper.waitUntilPending()
+        XCTAssertTrue(sleeper.fireNext())
+        do { _ = try await first.value; XCTFail("a missing probe cannot be applied") }
+        catch { XCTAssertEqual(error as? WallpaperPlaybackPreflight.Failure, .timedOut) }
+        XCTAssertEqual(store.shownWallpaperID(on: "primary"), "a")
+        XCTAssertFalse(store.commands.isBusy)
+        XCTAssertNil(store.activatingWallpaperID)
+        try await store.commands.run(slot: slot) {
+            try await store.activateWallpaperAsync(id: "b", displayId: "primary", origin: .user)
+        }
+        XCTAssertEqual(store.shownWallpaperID(on: "primary"), "b")
+        gate.open()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !store.playbackPreflight.outstanding.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(store.playbackPreflight.outstanding.isEmpty)
+        XCTAssertEqual(bridge.events, ["apply primary b"])
+    }
+
     func testSupportPromptWaitsForSuccessfulDownloadedActivation() async throws {
         let defaults = try TemporaryDefaults.make(for: self).defaults
         let prompt = SupportPromptStore(defaults: defaults)
@@ -1165,6 +1204,17 @@ private final class ApplyFailureBridge: WallpaperBridge {
 
     /// Whether each apply the bridge received came from the user's own choice.
     private(set) var applyRequests: [Bool] = []
+
+    override func assignSavedWallpaper(
+        displayId: String, physicalDisplayId: UInt32?, expectedWallpaperId: String?, wallpaperId: String?
+    ) async throws -> BridgeSnapshotBundle {
+        if let wallpaperId {
+            _ = try await applyWallpaperOptions(wallpaperId: wallpaperId, userInitiated: false)
+        } else if let expectedWallpaperId {
+            _ = try await ejectWallpaperFromDisplay(displayId: displayId, wallpaperId: expectedWallpaperId)
+        }
+        return bundle
+    }
 
     override func applyWallpaperOptions(
         wallpaperId: String,

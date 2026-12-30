@@ -70,6 +70,39 @@ async fn a_pause_on_battery_is_not_saved_as_the_users() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn explicit_pause_takes_over_a_battery_pause_and_survives_external_power() {
+    for manual in [false, true] {
+        let (engine, _release) = super::display_position::new_engine();
+        let mut app = showing_scenic(false);
+        app.power.on_battery = BatteryModeCfg::Pause;
+        let fixture = bridge(&engine, installed(app, vec![(SCENIC, None)]), true);
+        fixture.bridge.initial_frame_ready_for_test().await;
+        fixture
+            .bridge
+            .set_power_source_for_test(PowerSource::Battery)
+            .await;
+        let automatic = fixture.bridge.app_snapshot().await.unwrap();
+        assert!(automatic.auto_paused_for_battery);
+        assert_eq!(automatic.playback_state, BridgePlaybackState::Paused);
+        if manual {
+            let snapshot = fixture.bridge.pause_all().await.unwrap();
+            assert!(!snapshot.app.auto_paused_for_battery);
+            assert!(saved_pause(&fixture.home));
+        }
+        fixture
+            .bridge
+            .set_power_source_for_test(PowerSource::External)
+            .await;
+        let resumed = fixture.bridge.app_snapshot().await.unwrap();
+        assert!(!resumed.auto_paused_for_battery);
+        assert_eq!(
+            resumed.playback_state == BridgePlaybackState::Paused,
+            manual
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_saved_pause_returns_once_the_first_frame_is_up() {
     let engine = FakeEngineFacade::default();
     let fixture = bridge(&engine, installed(showing_scenic(true), vec![(SCENIC, None)]), true);

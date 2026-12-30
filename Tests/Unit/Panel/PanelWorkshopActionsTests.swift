@@ -79,6 +79,11 @@ final class PanelWorkshopActionsTests: MediaPanelTestCase {
       } catch is InvalidControlValue {}
     }
 
+    let ids = [OfflineProtocol.itemID, "1"]
+    panel.store.librarySnapshot.wallpapers = ids.map { OrganizationFixtures.wallpaper($0, title: $0) }
+    for id in ids {
+      try await makeWorkshopVideo(id, in: panel.root.appendingPathComponent("Library"), store: panel.store)
+    }
     // The library keeps no author: Steam's details of the item name them.
     try await controller.openInstalledWorkshopAuthor(id: OfflineProtocol.itemID)
     let source = controller.workshopBrowse.source
@@ -95,6 +100,8 @@ final class PanelWorkshopActionsTests: MediaPanelTestCase {
 
   func testSubscribingAnInstalledWallpaperNeedsASteamSignIn() async throws {
     let panel = try makePanel()
+    panel.store.librarySnapshot.wallpapers = [OrganizationFixtures.wallpaper(OfflineProtocol.itemID, title: "Movie")]
+    try await makeWorkshopVideo(OfflineProtocol.itemID, in: panel.root.appendingPathComponent("Library"), store: panel.store)
     do {
       try await panel.controller.setInstalledWorkshopSubscribed(true, id: OfflineProtocol.itemID)
       XCTFail("signed out, nothing can be subscribed")

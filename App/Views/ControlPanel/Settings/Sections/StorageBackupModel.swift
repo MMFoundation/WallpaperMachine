@@ -22,6 +22,9 @@ final class StorageBackupModel {
   /// command or backup operation runs, and no restore waits for the next launch (it waits for that
   /// launch or for its own Cancel restore).
   var canStart: Bool { !controller.isStoreBusy && controller.backupPresentation.canStartOperation }
+  var canReviewRestore: Bool {
+    !controller.isStoreBusy && controller.backupPresentation.canReviewRestore
+  }
 
   func export() async throws {
     try await controller.exportBackup(includeLibrary: includeLibrary)

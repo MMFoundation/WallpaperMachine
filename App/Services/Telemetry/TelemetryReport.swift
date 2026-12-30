@@ -152,19 +152,10 @@ struct TelemetryReport: Codable, Equatable {
     }
 }
 
-/// The one rule every wallpaper id in a report passes through.
+/// A syntax check used only after the library has established a Workshop origin.
 enum TelemetryWallpaper {
-    /// A Steam Workshop id is all digits. Anything else names a local wallpaper by its
-    /// folder, which may be a person's own words, so it is never sent.
     static func workshopID(_ id: String) -> String? {
-        guard (1...20).contains(id.utf8.count), id.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            return nil
-        }
-        return id
-    }
-
-    static func source(_ id: String) -> TelemetryReport.Source {
-        workshopID(id) == nil ? .local : .workshop
+        SetupPackService.validatedWorkshopID(id)
     }
 }
 

@@ -41,7 +41,7 @@ final class PanelLibraryStateTests: PanelTestCase {
     XCTAssertEqual(playing.help, "Studio · \(L("Playback running"))")
     XCTAssertEqual(playing.accessibilityLabel, L("Now playing on \("Studio")"))
     XCTAssertEqual(playing.showInLibraryLabel, L("Show \("Title a") in your library"))
-    XCTAssertEqual(playing.playbackLabel, L("Pause wallpaper playback"))
+    XCTAssertEqual(playing.playbackLabel, L("Pause all wallpapers"))
     XCTAssertFalse(playing.showsPlay)
     XCTAssertTrue(playing.isEqualizerRunning)
     XCTAssertTrue(playing.canTogglePlayback && playing.canGoPrevious && playing.canGoNext)
@@ -50,7 +50,7 @@ final class PanelLibraryStateTests: PanelTestCase {
       target: target(), item: row("a"), hasWallpaper: true, hasOtherWallpaper: true,
       hasRandomCandidate: true, previousID: "b", isPaused: true, isBusy: false)
     XCTAssertEqual(paused.status, L("Playback paused"))
-    XCTAssertEqual(paused.playbackLabel, L("Resume wallpaper playback"))
+    XCTAssertEqual(paused.playbackLabel, L("Resume all wallpapers"))
     XCTAssertTrue(paused.showsPlay)
     XCTAssertFalse(paused.isEqualizerRunning, "the bars move only while the wallpaper plays")
     XCTAssertNotEqual(paused.status, playing.status)
@@ -114,11 +114,38 @@ final class PanelLibraryStateTests: PanelTestCase {
   func testRandomNeedsADisplayThatCanShowItsOwnWallpaperAndAnotherThatIsNotHeldBack() {
     XCTAssertTrue(card(target()).canPickRandom)
     XCTAssertFalse(card(target(), random: false).canPickRandom, "nothing else the pick may be")
-    XCTAssertTrue(card(target(), random: false).canGoNext, "Next does not skip a held wallpaper")
+    XCTAssertTrue(card(target(), random: false).canGoNext, "An exclusion from shuffle alone still allows Next")
     for unusable in [target(enabled: false), target(mirror: true), nil] {
       XCTAssertFalse(card(unusable).canPickRandom)
     }
     XCTAssertTrue(card(target(), busy: true).canPickRandom, "only the toggle waits for the queue")
+  }
+
+  func testNextFollowsTheRotatingPlaylistAndNeverRequestsASkipWhileReadingStatus() async throws {
+    try await withApplyingPanel { panel, _, _ in
+      let controller = panel.controller
+      let playlists = panel.playlists
+      var checks = 0
+      playlists.canSkipHandler = { [weak playlists] display in
+        checks += 1
+        return playlists?.playlist(for: display).wallpaperIDs.contains("c") == true
+      }
+      playlists.skipHandler = { _ in XCTFail("Reading status cannot request a skip"); return false }
+      XCTAssertTrue(controller.nowPlaying.canGoNext)
+      playlists.update("primary") {
+        $0.mode = .rotate
+        $0.source = .list
+        $0.wallpaperIDs = ["a"]
+      }
+      XCTAssertFalse(controller.nowPlaying.canGoNext, "The Library has alternatives but the playlist has none")
+      let before = checks
+      for _ in 0..<20 { XCTAssertFalse(controller.nowPlaying.canGoNext) }
+      XCTAssertEqual(checks, before)
+      playlists.update("primary") { $0.wallpaperIDs.append("c") }
+      XCTAssertTrue(controller.nowPlaying.canGoNext)
+      playlists.update("primary") { $0.mode = .off }
+      XCTAssertTrue(controller.nowPlaying.canGoNext)
+    }
   }
 
   func testTheControllersCardUsesEveryDisplaysAssignmentAndTheGlobalPause() async throws {
@@ -144,7 +171,7 @@ final class PanelLibraryStateTests: PanelTestCase {
       XCTAssertTrue(card.canGoNext && card.canPickRandom, "another display's wallpaper can be picked")
       panel.store.appSnapshot.heldWallpaperIds = ["second"]
       XCTAssertFalse(controller.nowPlaying.canPickRandom, "a pick never reopens a held wallpaper")
-      XCTAssertTrue(controller.nowPlaying.canGoNext)
+      XCTAssertFalse(controller.nowPlaying.canGoNext)
       panel.store.appSnapshot.heldWallpaperIds = []
 
       panel.store.appSnapshot.playbackState = .paused
@@ -193,6 +220,43 @@ final class PanelLibraryStateTests: PanelTestCase {
       XCTAssertTrue(card.hasWallpaper)
       XCTAssertEqual(card.title, L("Nothing on this display"))
     }
+  }
+
+  func testNowPlayingDistinguishesMissingSourcesFromAnEmptyScreenAfterTheScan() async throws {
+    try await withApplyingPanel { panel, bridge, _ in
+      bridge.assignments["primary"] = "gone"
+      bridge.assignments["secondary"] = nil
+      try await panel.store.refreshAllAsync()
+      panel.navigation.targetDisplayID = "primary"
+      let missing = panel.controller.nowPlaying
+      XCTAssertEqual(missing.playback?.phase, .missing)
+      XCTAssertEqual(missing.title, L("Wallpaper unavailable"))
+      XCTAssertEqual(missing.detail, "gone")
+      XCTAssertEqual(missing.playback?.recovery, .refresh)
+      XCTAssertFalse(missing.canTogglePlayback)
+      XCTAssertFalse(missing.isEqualizerRunning)
+      let stale = try XCTUnwrap(missing.playback)
+      bridge.assignments["primary"] = "a"
+      try await panel.store.refreshAllAsync()
+      do {
+        try await panel.controller.recoverPlayback(stale)
+        XCTFail("A stale recovery must not refresh another wallpaper.")
+      } catch WallpaperDisplayLayoutError.changed {}
+      XCTAssertEqual(panel.store.shownWallpaperID(on: "primary"), "a")
+    }
+  }
+
+  func testInactiveDisplayNeverAnimatesOrClaimsPlaybackWhileAnotherIsRunning() {
+    let held = DisplayPlayback(
+      displayID: "primary", physicalDisplayID: 3, wallpaperID: "a", isSelectable: true, isMissing: false,
+      phase: .suspended, status: "Covered", detail: nil, recovery: .playback, startupRevision: nil)
+    let state = NowPlayingState.make(
+      target: target(), item: row("a"), hasWallpaper: true, hasOtherWallpaper: true,
+      hasRandomCandidate: true, previousID: nil, isPaused: false, isBusy: false, playback: held)
+    XCTAssertEqual(state.status, "Covered")
+    XCTAssertFalse(state.isEqualizerRunning)
+    XCTAssertTrue(state.canTogglePlayback)
+    XCTAssertEqual(state.playbackLabel, L("Pause all wallpapers"))
   }
 
   func testNowPlayingRotationRecognizesRotateAndDayNightAndIgnoresOffOrUnusableDisplays() async throws {
@@ -435,6 +499,10 @@ final class PanelLibraryStateTests: PanelTestCase {
       let failed = try details(panel.controller.issueReportURL(for: "ghost", failure: "The scene file is damaged."))
       XCTAssertTrue(failed.contains("**Error:** The scene file is damaged."), "\(failed)")
 
+      let local = try fields(panel.controller.issueReportURL(for: "123456"))
+      XCTAssertEqual(local["wallpaper"], "Local wallpaper")
+      XCTAssertFalse(local.values.contains { $0.contains("123456") })
+      panel.store.workshopOrigins.setVerifiedForTesting(["123456"])
       let workshop = try fields(panel.controller.issueReportURL(for: "123456"))
       XCTAssertEqual(workshop["wallpaper"], "https://steamcommunity.com/sharedfiles/filedetails/?id=123456")
       XCTAssertFalse(

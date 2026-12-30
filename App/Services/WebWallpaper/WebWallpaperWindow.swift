@@ -120,6 +120,8 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// The default matches the first settle capture of `DesktopWallpaperSync`.
     struct Timing {
         var firstFrameGrace: Duration = .seconds(3)
+        var detachLimit: Duration = .seconds(1)
+        var waitForDetach: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     }
 
     /// Everything the host has committed to this wallpaper. A reloaded document
@@ -181,6 +183,11 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     private let alphaMovies = WebAlphaMovieHandler()
     private var movieScan: Task<Void, Never>?
     private var committed = CommittedState()
+    /// Only the settings delivered to a live page can describe a measurement.
+    var energySettings: (scale: Float, fps: UInt32)? {
+        guard isLoaded, !hostSuspended, !committed.isPaused, let fps = committed.fps else { return nil }
+        return (committed.renderScale, fps)
+    }
     private(set) var audioOutputCapabilities: WebWallpaperAudioOutput.Capabilities?
     /// The effective WebAudio gain and host media-volume scaling mode baked into the current
     /// document's document-start user script.
@@ -213,6 +220,17 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// view is attached or when the snapshot failed. The desktop poster sync is
     /// answered from it, because a detached view cannot be snapshotted reliably.
     private(set) var suspensionPoster: NSImage?
+    /// A settled desktop poster already includes the page's colour adjustments.
+    private var usesSettledPoster = false
+    var suspensionPosterColors: WebWallpaperColors { usesSettledPoster ? .identity : colors }
+    var suspensionFallback: (@MainActor () -> NSImage?)?
+    typealias SnapshotRequest = @MainActor (WKWebView, @escaping @MainActor (NSImage?) -> Void) -> Void
+    var requestSuspensionSnapshot: SnapshotRequest = { view, complete in
+        view.takeSnapshot(with: nil) { image, error in
+            MainActor.assumeIsolated { complete(error == nil ? image : nil) }
+        }
+    }
+    private var detachDeadline: Task<Void, Never>?
     /// Invalidates an in-flight suspension poster when the decision changes.
     private var suspensionGeneration: UInt64 = 0
     /// Raised after host suspension turns on or off. The grace expiry has no
@@ -269,7 +287,13 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     private var bundledFiles: [String: String] = [:]
     private var audioResponseEnabled = false
     private var mediaIntegrationEnabled = false
+    /// A quick off/on or suspend/resume must still discard work queued before revocation.
+    private var mediaGeneration: UInt64 = 0
+    /// A detached web process may reject a script. Clear again on reattachment
+    /// before any resume callback can register a listener and replay old data.
+    private var clearMediaOnResume = false
     private var audioDemand = false
+    private var audioGeneration: UInt64 = 0
     /// Feeds silence to a listener that no audio reaches; see `refreshSilence()`.
     private var silenceTask: Task<Void, Never>?
     /// How often a listener that no audio reaches is called with silence: the
@@ -469,6 +493,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func load() {
+        retirePendingSnapshot()
         cancelPendingLoad()
         alphaMovies.reset()
         isLoaded = false
@@ -521,6 +546,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func stop() {
+        cancelDetach()
         cancelPendingLoad()
         alphaMovies.reset()
         resetFirstFrameWindow()
@@ -689,7 +715,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         self.colors = colors
         webView.wantsLayer = true
         colors.apply(to: webView.layer)
-        colors.apply(to: placeholder?.layer)
+        suspensionPosterColors.apply(to: placeholder?.layer)
     }
 
     /// The refresh rate of the display the page is on. It sets the rate the page
@@ -746,7 +772,19 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     func setMediaIntegrationEnabled(_ enabled: Bool) {
         guard enabled != mediaIntegrationEnabled else { return }
         mediaIntegrationEnabled = enabled
+        mediaGeneration &+= 1
+        // A detached page or a page with no listener has no demand callback. Still
+        // invalidate the document's replay cache before it can register again.
+        if isLoaded || (!enabled && webView.url != nil) {
+            if hostSuspended && !enabled { clearMediaOnResume = true }
+            if !enabled || !clearMediaOnResume { sendMediaStatus(enabled) }
+        }
         refreshDemand()
+    }
+
+    private func sendMediaStatus(_ enabled: Bool) {
+        webView.callAsyncJavaScript(WebWallpaperProtocol.hostCall(.deliverMedia, "'status'", "status"),
+            arguments: ["status": ["enabled": enabled]], in: nil, in: .page, completionHandler: nil)
     }
 
     /// Hosts the web view inside its window's container and remembers it, so
@@ -837,16 +875,20 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     private func applyHostSuspension(_ suspended: Bool) {
         guard suspended != hostSuspended else { return }
         hostSuspended = suspended
-        suspensionGeneration += 1
-        let generation = suspensionGeneration
+        cancelDetach()
         if suspended {
             // Suspend, never pause: unsuspending restores what each element was
             // doing, so media the user had paused stays paused.
             webView.setAllMediaPlaybackSuspended(true)
             counters.record(.webMediaSuspended, for: surface)
-            captureDetachPoster(generation: generation)
+            captureDetachPoster()
         } else {
             reattachWebView()
+            if clearMediaOnResume {
+                clearMediaOnResume = false
+                sendMediaStatus(false)
+                if mediaIntegrationEnabled { sendMediaStatus(true) }
+            }
             webView.setAllMediaPlaybackSuspended(false)
             counters.record(.webMediaResumed, for: surface)
         }
@@ -869,22 +911,54 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         }
     }
 
-    /// Keeps the last frame on screen while the web view is out of the window.
-    /// The snapshot is asynchronous, so a resume that arrives first cancels it.
-    private func captureDetachPoster(generation: UInt64) {
-        guard container != nil else { return }
-        webView.takeSnapshot(with: nil) { [weak self] image, error in
-            MainActor.assumeIsolated {
-                guard let self, self.suspensionGeneration == generation, self.hostSuspended else { return }
-                if let error {
-                    AppLog.debug("""
-                        web wallpaper \(self.projectURL.lastPathComponent): \
-                        suspension poster unavailable: \(error.localizedDescription)
-                        """, load: self.logLoad)
-                }
-                self.detachWebView(poster: image)
-            }
+    private func cancelDetach() {
+        suspensionGeneration &+= 1
+        detachDeadline?.cancel()
+        detachDeadline = nil
+    }
+
+    /// A navigation invalidates its outgoing snapshot. If a hidden display
+    /// still holds the page, complete the detach without waiting on WebKit.
+    private func retirePendingSnapshot() {
+        guard detachDeadline != nil else { return }
+        if committed.presentationSuspended && !committed.suspendedInPlainSight {
+            finishDetach(nil, generation: suspensionGeneration)
+        } else {
+            cancelDetach()
         }
+    }
+
+    /// Neither a blocked page nor a snapshot that never calls back can keep a
+    /// suspended view in the window tree. The first reply retires the other.
+    private func captureDetachPoster() {
+        guard let container, webView.superview === container else { return }
+        let generation = suspensionGeneration
+        detachDeadline = Task { @MainActor [weak self, timing] in
+            do { try await timing.waitForDetach(timing.detachLimit) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.finishDetach(nil, generation: generation)
+        }
+        requestSuspensionSnapshot(webView) { [weak self] image in
+            self?.finishDetach(image, generation: generation)
+        }
+    }
+
+    static func usableSuspensionPoster(_ value: NSImage?) -> NSImage? {
+        guard let value, value.size.width > 0, value.size.height > 0,
+              !value.representations.isEmpty else { return nil }
+        return value
+    }
+
+    private func finishDetach(_ image: NSImage?, generation: UInt64) {
+        guard hostSuspended, suspensionGeneration == generation, detachDeadline != nil else { return }
+        cancelDetach()
+        let snapshot = Self.usableSuspensionPoster(image)
+        let poster = snapshot ?? Self.usableSuspensionPoster(suspensionFallback?())
+        usesSettledPoster = snapshot == nil && poster != nil
+        if poster == nil {
+            AppLog.warn("web wallpaper \(projectURL.lastPathComponent): no suspension frame or matching settled poster", load: logLoad)
+        }
+        detachWebView(poster: poster)
     }
 
     private func detachWebView(poster: NSImage?) {
@@ -895,7 +969,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
         placeholder.image = poster
         placeholder.wantsLayer = true
         container.addSubview(placeholder)
-        if colors != .identity { colors.apply(to: placeholder.layer) }
+        if suspensionPosterColors != .identity { suspensionPosterColors.apply(to: placeholder.layer) }
         self.placeholder = placeholder
         suspensionPoster = poster
         webView.removeFromSuperview()
@@ -908,6 +982,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
 
     private func reattachWebView() {
         suspensionPoster = nil
+        usesSettledPoster = false
         guard let container else { return }
         if webView.superview !== container {
             webView.frame = container.bounds
@@ -1034,14 +1109,14 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// the right, as the Wallpaper Engine listener contract specifies.
     func deliverAudio(_ bins: [Float], completion: (@MainActor (Bool) -> Void)? = nil) {
         guard audioDemand, bins.count == 128, bins.allSatisfy(\.isFinite) else { completion?(false); return }
-        let generation = documentGeneration
+        let generation = audioGeneration
         Task { @MainActor [weak self] in
-            guard let self, self.documentGeneration == generation, self.audioDemand else { completion?(false); return }
+            guard let self, self.audioGeneration == generation, self.audioDemand else { completion?(false); return }
             do {
                 let delivered = try await self.webView.callAsyncJavaScript(
                     WebWallpaperProtocol.deliverAudioScript,
                     arguments: ["bins": bins.map { Double($0) }], in: nil, contentWorld: .page) as? Bool
-                completion?(delivered == true && self.documentGeneration == generation && self.audioDemand)
+                completion?(delivered == true && self.audioGeneration == generation && self.audioDemand)
             } catch { completion?(false) }
         }
     }
@@ -1052,8 +1127,13 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     /// state on resume, and a stale event is worse than a late one.
     func deliverMediaEvent(slot: MediaSlot, event: [String: Any]) {
         guard mediaDemand.listening else { return }
+        if slot == .status {
+            guard (event["enabled"] as? Bool) == mediaIntegrationEnabled else { return }
+        } else {
+            guard mediaDemand.consuming && mediaIntegrationEnabled else { return }
+        }
         run(WebWallpaperProtocol.hostCall(.deliverMedia, "slot", "event"),
-            arguments: ["slot": slot.rawValue, "event": event])
+            arguments: ["slot": slot.rawValue, "event": event], mediaTicket: mediaGeneration)
     }
 
     /// Answers a `wallpaperRequestRandomFileForProperty` call. `token` is the
@@ -1137,11 +1217,13 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     private func refreshDemand() {
         let audio = demand.audio
         if audio != audioDemand {
+            audioGeneration &+= 1
             audioDemand = audio
             onAudioDemandChanged?(audio)
         }
         let media = demand.media
         if media != mediaDemand {
+            mediaGeneration &+= 1
             mediaDemand = media
             onMediaDemandChanged?(media)
         }
@@ -1226,10 +1308,11 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
             """, load: logLoad)
     }
 
-    private func run(_ script: String, arguments: [String: Any]) {
+    private func run(_ script: String, arguments: [String: Any], mediaTicket: UInt64? = nil) {
         let generation = documentGeneration
         Task { @MainActor [weak self] in
             guard let self, self.documentGeneration == generation else { return }
+            if let mediaTicket, mediaTicket != self.mediaGeneration { return }
             do {
                 _ = try await self.webView.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .page)
             } catch {
@@ -1283,6 +1366,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     // those on every commit, including location.reload(), keeping file routes.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard movieScan == nil else { return }
+        retirePendingSnapshot()
         alphaMovies.endDocument()
         isLoaded = false
         documentGeneration += 1
@@ -1330,6 +1414,7 @@ final class WebWallpaperPage: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        retirePendingSnapshot()
         // Neither an earlier scan nor a scheduled restart may bypass
         // the new backoff or the decision to wait for an explicit retry.
         cancelPendingLoad()

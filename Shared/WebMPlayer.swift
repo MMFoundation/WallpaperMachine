@@ -200,6 +200,12 @@ final class WebMPlayer {
   var isReadyForDisplay: Bool { !stopped && layer.isReadyForDisplay }
   var isPlaying: Bool { started && !stopped && !failureLatched && !paused }
 
+  /// An unopened or deliberately released audio renderer has no evidence to
+  /// offer when a second player needs a replacement audio source.
+  var hasConfirmedAudio: Bool {
+    isPlaying && audioActive && audioOnClock && audioRenderer?.status == .rendering
+  }
+
   init(
     file: WebMFile, withAudio: Bool, paused: Bool,
     loopRange: ClosedRange<Double>? = nil,

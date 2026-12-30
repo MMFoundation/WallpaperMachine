@@ -32,15 +32,15 @@ final class LockScreenVideoPlannerTests: XCTestCase {
       scene: scene, resolve: resolved, admission: admission, openWebM: openWebM)
   }
 
-  private func webMFile() throws -> WebMFile {
-    guard case .success(let file) = WebMOpening.open(data: WebMFixture.vp9) else {
+  private func webMFile() async throws -> WebMFile {
+    guard case .success(let file) = try await WebMFixture.opening(WebMFixture.vp9) else {
       throw XCTSkip("the embedded WebM no longer opens")
     }
     return file
   }
 
   func testAMatroskaOrWebMFileAVFoundationCannotOpenIsPlayedByTheWebMPlayerWhenItsReaderTakesIt() async throws {
-    let file = try webMFile()
+    let file = try await webMFile()
     var opened: [URL] = []
     let path = await decide(
       scene(file: "clip.webm"), admission: { _ in .notPlayable("asset reports itself unplayable") },
@@ -61,7 +61,7 @@ final class LockScreenVideoPlannerTests: XCTestCase {
   }
 
   func testOnlyAnUnplayableAnswerIsPassedToTheWebMReader() async throws {
-    let file = try webMFile()
+    let file = try await webMFile()
     for refusal in [NativeVideoRefusal.preparationFailed("busy"), .playbackFailed("decoder")] {
       var asked = false
       let path = await decide(scene(), admission: { _ in refusal }, openWebM: { _ in

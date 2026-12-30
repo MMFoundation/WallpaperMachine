@@ -12,20 +12,40 @@ final class LibraryCollectionLayout: NSCollectionViewLayout {
   static let captionHeight: CGFloat =
     PanelFont.calloutStrong.lineHeight + PanelFont.caption.lineHeight + 8
 
+  static func stripWidth(_ preferredWidth: CGFloat) -> CGFloat {
+    max(106, min(174, preferredWidth * 0.85)).rounded()
+  }
+
+  static func stripHeight(_ preferredWidth: CGFloat) -> CGFloat {
+    ceil(stripWidth(preferredWidth) / LibraryGridGeometry.stripAspect) + PanelFont.calloutStrong.lineHeight + 21
+  }
+
   @discardableResult
-  func configure(viewport: CGSize, preferredWidth: CGFloat, count: Int) -> Bool {
+  func configure(viewport: CGSize, preferredWidth: CGFloat, count: Int, mode: LibraryViewMode = .gallery) -> Bool {
     var next = LibraryGridGeometry()
     next.viewport = viewport
-    next.preferredTileWidth = preferredWidth
+    next.mode = mode
+    next.itemCount = count
+    next.preferredTileWidth = preferredWidth * 1.5
     let columns = next.columns
-    let width = max(0, (viewport.width - LibraryGridGeometry.insets.leading
-      - LibraryGridGeometry.insets.trailing - CGFloat(columns - 1) * LibraryGridGeometry.spacing)
-      / CGFloat(columns))
-    next.cellSize = CGSize(width: width, height: width + Self.captionHeight)
-    let rowCount = (count + columns - 1) / columns
-    next.contentHeight = LibraryGridGeometry.insets.top + LibraryGridGeometry.insets.bottom
-      + CGFloat(rowCount) * next.cellSize.height
-      + CGFloat(max(0, rowCount - 1)) * LibraryGridGeometry.spacing
+    let insets = LibraryGridGeometry.insets
+    if next.isHorizontal {
+      let width = Self.stripWidth(preferredWidth)
+      next.cellSize = CGSize(width: width, height: max(1, viewport.height - next.topInset * 2))
+      next.contentWidth = max(viewport.width, insets.leading + insets.trailing
+        + CGFloat(count) * width + CGFloat(max(0, count - 1)) * next.columnSpacing)
+      next.contentHeight = viewport.height
+    } else {
+      let width = max(0, (viewport.width - insets.leading - insets.trailing
+        - CGFloat(columns - 1) * next.columnSpacing) / CGFloat(columns))
+      let height = mode == .displays ? max(48, min(74, preferredWidth * 0.37).rounded())
+        : width / LibraryGridGeometry.galleryAspect + Self.captionHeight
+      next.cellSize = CGSize(width: width, height: height)
+      let rowCount = (count + columns - 1) / columns
+      next.contentWidth = viewport.width
+      next.contentHeight = next.topInset + insets.bottom + CGFloat(rowCount) * height
+        + CGFloat(max(0, rowCount - 1)) * next.rowSpacing
+    }
     guard next != geometry || itemCount != count else { return false }
     geometry = next
     itemCount = count
@@ -34,7 +54,7 @@ final class LibraryCollectionLayout: NSCollectionViewLayout {
   }
 
   override var collectionViewContentSize: CGSize {
-    CGSize(width: geometry.viewport.width, height: geometry.contentHeight)
+    CGSize(width: geometry.contentWidth, height: geometry.contentHeight)
   }
 
   override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool { false }
@@ -48,11 +68,16 @@ final class LibraryCollectionLayout: NSCollectionViewLayout {
 
   override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
     guard geometry.isMeasured, itemCount > 0 else { return [] }
-    let pitch = geometry.cellSize.height + LibraryGridGeometry.spacing
-    let firstRow = max(0, Int(floor((rect.minY - LibraryGridGeometry.insets.top) / pitch)))
-    let lastRow = max(firstRow, Int(floor((rect.maxY - LibraryGridGeometry.insets.top) / pitch)))
-    let first = min(itemCount, firstRow * geometry.columns)
-    let end = min(itemCount, (lastRow + 1) * geometry.columns)
+    let rect = rect.intersection(CGRect(origin: .zero, size: collectionViewContentSize))
+    guard !rect.isEmpty else { return [] }
+    let horizontal = geometry.isHorizontal
+    let pitch = horizontal ? geometry.cellSize.width + geometry.columnSpacing
+      : geometry.cellSize.height + geometry.rowSpacing
+    let start = horizontal ? rect.minX - geometry.leadingInset : rect.minY - geometry.topInset
+    let finish = horizontal ? rect.maxX - geometry.leadingInset : rect.maxY - geometry.topInset
+    let stride = horizontal ? 1 : geometry.columns
+    let first = min(itemCount, max(0, Int(floor(start / pitch))) * stride)
+    let end = min(itemCount, max(0, Int(floor(finish / pitch)) + 1) * stride)
     return (first..<end).compactMap { index in
       let attributes = layoutAttributesForItem(at: IndexPath(item: index, section: 0))
       return attributes?.frame.intersects(rect) == true ? attributes : nil

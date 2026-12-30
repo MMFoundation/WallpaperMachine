@@ -112,13 +112,20 @@ extension PanelController {
   }
 
   private func mediaDownloadRow(_ job: WorkshopDownload) -> DownloadRow {
-    DownloadRow(job, appliesOnArrival: workshop.appliesOnArrival(job.id))
+    DownloadRow(job, appliesOnArrival: workshop.appliesOnArrival(job.id),
+                resumeMode: job.isPaused && !job.isPending ? workshopResumeMode(job.id) : nil)
+  }
+
+  private func workshopResumeMode(_ id: String) -> WorkshopResumeMode {
+    .paused(isNative: workshop.nativeSession?.isSignedIn == true, isAsset: id == WorkshopStore.sceneAssetsRequestID,
+            hasFiles: workshop.downloader.reusableCheckpoints.contains(id))
   }
 
   private func mediaRequestRow(_ request: WorkshopDownloadRequest) -> DownloadRequestRow {
     DownloadRequestRow(
       request, stage: workshop.stage(for: request),
-      appliesOnArrival: workshop.appliesOnArrival(request.id))
+      appliesOnArrival: workshop.appliesOnArrival(request.id),
+      resumeMode: request.isPaused ? workshopResumeMode(request.id) : nil)
   }
 
   /// Whether a wallpaper is in the library. The ids are read off the library once per change and
@@ -162,8 +169,10 @@ extension PanelController {
         message: L("A collection can’t be downloaded as one. Open it to download its wallpapers."))
     }
     let displayID = navigation.targetDisplayID
+    let physical = apply ? store.physicalDisplayID(displayID) : nil
     if apply { try store.validateActivationTarget(displayID) }
     try await run(.queued) {
+      if apply { try store.validateActivationTarget(displayID, expectedPhysicalID: physical) }
       workshop.requestDownload(
         item: found, rememberSession: remembersSession, bridge: store,
         applyTo: apply ? displayID : nil)
@@ -236,9 +245,10 @@ extension PanelController {
     try await run(.immediate) { workshop.cancelDownload(id: id) }
   }
 
-  /// Pauses a running or queued download, keeping its content.
+  /// Pauses a running or queued download. Only SteamCMD items can keep partial files.
   func pauseDownload(id: String) async throws {
     try await run(.immediate) {
+      if workshop.pauseQueuedRequest(id: id) { return }
       guard let job = workshop.downloader.downloads.first(where: { $0.id == id }) else {
         throw InvalidControlValue()
       }
@@ -246,7 +256,7 @@ extension PanelController {
     }
   }
 
-  /// Resumes a paused request, else a paused job, in a fresh private SteamCMD runtime. An id that
+  /// Resumes a paused request, else a paused job, with the current Steam method. An id that
   /// is neither is refused.
   func resumeDownload(id: String) async throws {
     try await run(.queued) {
@@ -277,6 +287,10 @@ extension PanelController {
   /// **Download next**: moves a Steam download that waits for a slot to the front of the line.
   func prioritizeDownload(id: String) async throws {
     try await run(.immediate) {
+      if workshop.prioritizeQueuedRequest(id: id, bridge: store) {
+        try checkDownloadError()
+        return
+      }
       guard let job = workshop.downloader.downloads.first(where: { $0.id == id }),
         workshop.downloader.canPrioritize(job)
       else { throw InvalidControlValue() }
@@ -306,15 +320,10 @@ extension PanelController {
   /// paused pixiv saves still resume.
   func resumeAllDownloads() async throws {
     try await run(.queued) {
-      let pausedRequestIDs = workshop.downloadRequests.filter(\.isPaused).map(\.id)
       let pausedSteamJobs = workshop.downloader.downloads.filter { $0.isPaused && !$0.isPending }
       let pausedPixivIDs = pixiv.downloads.downloads.filter { $0.status == .paused }.map(\.id)
       var steamError: Error?
-      for id in pausedRequestIDs {
-        guard steamError == nil else { break }
-        _ = workshop.resumeDownloadRequest(id: id, bridge: store)
-        do { try checkDownloadError() } catch { steamError = error }
-      }
+      do { try workshop.resumePausedRequests(bridge: store) } catch { steamError = error }
       for job in pausedSteamJobs {
         guard steamError == nil else { break }
         workshop.resumeDownload(job, bridge: store)

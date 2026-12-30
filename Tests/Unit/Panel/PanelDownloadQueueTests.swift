@@ -120,6 +120,23 @@ final class PanelDownloadQueueTests: MediaPanelTestCase {
       queue(steam: [failed]).buttonLabel, "Downloads: 1 download · needs attention")
   }
 
+  func testSetupAndAuthenticationRemainVisibleAheadOfTheReviewBacklog() {
+    let setup = DownloadRequestRow(id: "setup", title: "Setup", stage: .setup)
+    let consent = DownloadRequestRow(id: "consent", title: "Shared files", stage: .resources)
+    let paused = DownloadRequestRow(id: "later", title: "Later", stage: .account, isPaused: true)
+    let ready = DownloadRequestRow(id: "ready", title: "Ready", stage: .ready)
+    let next = DownloadRow(id: "next", title: "Next", isPending: true, isQueued: true)
+    let asking = DownloadRow(id: "auth", title: "Steam", isPending: true, prompt: .password)
+    let failed = DownloadRow(id: "failed", title: "Failed", errorMessage: "Offline")
+    let state = queue(steam: [failed, next, asking], requests: [ready, setup, paused, consent])
+    XCTAssertEqual(state.entries(showingCompleted: false), [
+      .job(asking), .request(setup), .request(consent), .job(failed),
+      .job(next), .request(ready), .request(paused),
+    ])
+    XCTAssertTrue(queue(requests: [ready, setup]).needsAttention)
+    XCTAssertFalse(queue(requests: [ready, paused]).needsAttention)
+  }
+
   func testPixivSavesJoinTheSharedQueueAndHaveNoSpeedOrEstimate() throws {
     let work = PixivWork(
       id: "301", title: "Sky", authorID: "1", authorName: "Artist", thumbnailURL: nil, width: 1, height: 1,
@@ -206,5 +223,38 @@ final class PanelDownloadQueueTests: MediaPanelTestCase {
     XCTAssertEqual(mixed.queuedCount, 1)
     XCTAssertTrue(mixed.hasBatchActions)
     XCTAssertFalse(queue(steam: [finished], requests: [waitingRequest]).hasBatchActions)
+  }
+
+  func testRestartWarningsUseTheCurrentMethodAndActualFiles() {
+    XCTAssertEqual(WorkshopResumeMode.paused(isNative: false, isAsset: false, hasFiles: true), .checkSavedFiles)
+    XCTAssertEqual(WorkshopResumeMode.paused(isNative: false, isAsset: false, hasFiles: false), .startsOver)
+    XCTAssertEqual(WorkshopResumeMode.paused(isNative: true, isAsset: false, hasFiles: true), .startsOver)
+    XCTAssertEqual(WorkshopResumeMode.paused(isNative: false, isAsset: true, hasFiles: true), .startsOver)
+    let native = DownloadRow(id: "1", title: "Native", isPending: true, signsInWithQRCode: true)
+    let assets = DownloadRow(id: "scene-assets", title: "Assets", isPending: true)
+    let saved = DownloadRow(id: "2", title: "Saved", isPaused: true, resumeMode: .checkSavedFiles)
+    let empty = DownloadRow(id: "3", title: "Empty", isPaused: true, resumeMode: .startsOver)
+    let request = DownloadRequestRow(id: "4", title: "Restored", stage: .account,
+      isPaused: true, resumeMode: .startsOver)
+    let mixed = queue(steam: [native, assets, running(), saved, empty], requests: [request])
+    XCTAssertEqual(mixed.restartAfterPauseCount, 2)
+    XCTAssertEqual(mixed.restartOnResumeCount, 2)
+    XCTAssertEqual(mixed.resumableCount, 3)
+    XCTAssertFalse(mixed.canClearFinished)
+    XCTAssertNotEqual(saved.resumeMode?.hint, empty.resumeMode?.hint)
+  }
+
+  func testSkippedCopiesStayVisibleWithoutSuccessOrRetryAndPagesAreIdentifiable() {
+    let skipped = DownloadRow(id: "77", title: "Already imported", skippedExisting: true)
+    let state = queue(steam: [skipped])
+    XCTAssertEqual(state.entries(showingCompleted: false), [.job(skipped)])
+    XCTAssertTrue(state.succeeded.isEmpty)
+    XCTAssertTrue(state.unresolved.isEmpty)
+    XCTAssertFalse(skipped.canRetry)
+    XCTAssertTrue(state.canClearFinished)
+    let pageTwo = DownloadRow(id: "2", source: .pixiv, title: "Sky", pixivPage: 2, pixivPages: 4)
+    let pageThree = DownloadRow(id: "3", source: .pixiv, title: "Sky", pixivPage: 3, pixivPages: 4)
+    XCTAssertNotEqual(pageTwo.sourceTitle, pageThree.sourceTitle)
+    XCTAssertNotEqual(pageTwo.sourceTitle, skipped.sourceTitle)
   }
 }

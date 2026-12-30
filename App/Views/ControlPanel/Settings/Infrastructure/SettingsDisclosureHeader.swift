@@ -20,17 +20,17 @@ struct SettingsDisclosureHeader: View {
     Button(action: toggle) {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 2) {
-          Text(verbatim: title).font(.system(size: 13))
+          Text(verbatim: title).font(.panel(.body))
           if let note {
             Text(verbatim: note)
-              .font(.system(size: 11.5))
+              .font(.panel(.footnote))
               .foregroundStyle(theme.surface.muted.color)
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         Image(systemName: "chevron.right")
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(theme.surface.faint.color)
+          .font(.panel(.badge))
+          .foregroundStyle(theme.surface.muted.color)
           .rotationEffect(.degrees(isOpen ? 90 : 0))
       }
       .padding(.horizontal, 12)

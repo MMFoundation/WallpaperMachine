@@ -62,4 +62,14 @@ extension PanelController {
 
   /// `importCancel`: stops the running import, which then reports what it had done.
   func cancelImport() { imports.cancel() }
+
+  /// The gallery supplies a temporary result set and a way back to the user's filters.
+  func showImportedWallpapers(_ ids: [String]) {
+    guard library.revealInGallery(ids) else {
+      errors.report(WallpaperActionError(message: L("This wallpaper is no longer installed. Refresh your library.")))
+      return
+    }
+    library.closeImport()
+    shell.open(.wallpaper)
+  }
 }

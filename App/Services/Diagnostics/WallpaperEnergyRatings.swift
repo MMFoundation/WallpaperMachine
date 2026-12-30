@@ -5,24 +5,22 @@ import Foundation
 struct WallpaperEnergyConditions: Codable, Equatable, Sendable {
   /// Displays showing the wallpaper.
   var displays: Int
-  /// Global frame-rate ceiling in force, the battery one included; nil is no limit.
+  /// Effective frame-rate limit, including the target and battery cap. It is not measured FPS.
   var frameRateCap: UInt32?
-  /// Render scale in force, rounded to hundredths.
+  /// Render scale in force, including any wallpaper override.
   var renderScale: Double
   /// The scene settings in force for a scene wallpaper; nil for a video or web page, which
   /// they do not change, and in ratings saved before version 3.
   var scene: WallpaperEnergySceneSettings? = nil
 }
 
-/// The saved settings that change what drawing a scene costs, beyond the frame rate and
+/// The effective settings that change what drawing a scene costs, beyond the frame rate and
 /// render scale: how many pixels a 2D scene is rasterized with, the scene quality and
 /// MetalFX upscaling.
 struct WallpaperEnergySceneSettings: Codable, Equatable, Sendable {
   /// `display` or `canvas`.
   var resolution: String
-  /// `[quality.scene]` as one stable string: MSAA, shadows, volumetrics, reflections and
-  /// post-processing. Levels the renderer does not draw yet are included, so a rating
-  /// taken before it does is not compared with one taken after.
+  /// The renderer's reported quality as one stable string.
   var quality: String
   var metalFXUpscaling: Bool
 
@@ -47,6 +45,60 @@ struct WallpaperEnergySceneSettings: Codable, Equatable, Sendable {
 struct WallpaperEnergyContext: Equatable, Sendable {
   var wallpaperID: String
   var conditions: WallpaperEnergyConditions
+
+  /// Read only the existing desktop reports. The editor may have a completely
+  /// different wallpaper open or a scale that has yet to be applied.
+  @MainActor
+  static func active(
+    assignments: [BridgeMonitorInfoRow], suspendedDisplays: Set<UInt32>,
+    nativeVideoDisplays: Set<UInt32>, settings: BridgeSettingsSnapshot, web: WebWallpaperHost?,
+    resolveDisplay: (String) -> UInt32?
+  ) -> WallpaperEnergyContext? {
+    let webDisplays = web?.activeDisplayIDs ?? []
+    var surfaces = Set(settings.sceneRenderers.map(\.displayId)).union(webDisplays)
+      .union(nativeVideoDisplays).subtracting(suspendedDisplays)
+    var common: WallpaperEnergyConditions?
+    for row in assignments where !row.wallpaperId.isEmpty {
+      guard let display = resolveDisplay(row.displayId) else { return nil }
+      if suspendedDisplays.contains(display) { continue }
+      guard surfaces.remove(display) != nil, !nativeVideoDisplays.contains(display) else { return nil }
+      let scenes = settings.sceneRenderers.filter { $0.displayId == display }
+      let scale: Float
+      let fps: UInt32
+      let scene: WallpaperEnergySceneSettings?
+      if webDisplays.contains(display) {
+        guard scenes.isEmpty,
+          let page = web?.energySettings(on: display, wallpaperID: row.wallpaperId) else { return nil }
+        (scale, fps) = page
+        scene = nil
+      } else {
+        guard scenes.count == 1, let report = scenes.first, report.wallpaperId == row.wallpaperId,
+          report.failureStage == nil, report.backend == "native_metal",
+          let effective = report.effectiveRenderScale, let quality = report.qualityInForce,
+          let target = UInt32(row.targetFps) else { return nil }
+        if let mode = settings.sceneUpdateModes.first(where: { $0.displayId == display }),
+           mode.wallpaperId != row.wallpaperId || ["user_paused", "policy_suspended", "stopped_after_failure"].contains(mode.mode) {
+          return nil
+        }
+        scale = effective
+        fps = min(target, settings.effectiveFrameRateCap ?? target)
+        scene = WallpaperEnergySceneSettings(resolution: settings.sceneResolution,
+          quality: quality, metalFXUpscaling: settings.metalfxUpscalingEnabled)
+      }
+      guard (0.25...1).contains(scale), fps > 0 else { return nil }
+      let profile = WallpaperEnergyConditions(displays: 1, frameRateCap: fps,
+        renderScale: Double(scale), scene: scene)
+      if let common, common != profile { return nil }
+      common = profile
+    }
+    // A second surface during a handover or different settings on two
+    // screens cannot be described by the rating's one set of conditions.
+    guard surfaces.isEmpty, let common else { return nil }
+    return resolve(assignments: assignments.map { ($0.displayId, $0.wallpaperId) },
+      suspendedDisplays: suspendedDisplays, nativeVideoDisplays: nativeVideoDisplays,
+      frameRateCap: common.frameRateCap, renderScale: Float(common.renderScale),
+      scene: common.scene, resolveDisplay: resolveDisplay)
+  }
 
   /// Energy is charged to the whole app, so it can be attributed only while exactly one
   /// wallpaper is presenting. Displays suspended on their own (covered by windows) do
@@ -79,7 +131,7 @@ struct WallpaperEnergyContext: Equatable, Sendable {
       wallpaperID: id,
       conditions: WallpaperEnergyConditions(
         displays: presenting.count, frameRateCap: frameRateCap,
-        renderScale: (Double(renderScale) * 100).rounded() / 100,
+        renderScale: Double(renderScale),
         scene: isScene(id) ? scene : nil))
   }
 }
@@ -91,9 +143,8 @@ struct WallpaperEnergyRating: Codable, Equatable, Sendable {
   /// almost nothing, so a video wallpaper's version 1 rating is not shown. Versions 1
   /// and 2 left the scene settings out of the conditions, so a scene's rating averaged
   /// measurements taken at different scene resolutions, qualities and upscaling.
-  static let currentVersion = 3
-  /// The first version whose video ratings leave the native player out.
-  static let nativeVideoExcludedVersion = 2
+  /// Version 3 used global scale and quality even for a wallpaper with overrides.
+  static let currentVersion = 4
 
   var milliwatts: Double
   /// Measured time behind the mean.
@@ -148,7 +199,8 @@ final class WallpaperEnergyRatings {
 
   /// Nil until the wallpaper has been measured for `minimumSeconds`.
   func rating(for id: String) -> WallpaperEnergyRating? {
-    guard let entry = entries[id], entry.seconds >= Self.minimumSeconds else { return nil }
+    guard let entry = entries[id], entry.version == WallpaperEnergyRating.currentVersion,
+      entry.seconds >= Self.minimumSeconds else { return nil }
     return entry
   }
 
@@ -180,10 +232,8 @@ final class WallpaperEnergyRatings {
 
   /// What the panel shows for one wallpaper, or nil when it has no rating yet. On a Mac
   /// with a battery it adds the share of a full charge the rated power uses per hour.
-  func snapshot(for id: String, kind: BridgeWallpaperKind) -> [String: Any]? {
-    guard let rating = rating(for: id),
-      kind != .video || (rating.version ?? 1) >= WallpaperEnergyRating.nativeVideoExcludedVersion
-    else { return nil }
+  func snapshot(for id: String, kind _: BridgeWallpaperKind) -> [String: Any]? {
+    guard let rating = rating(for: id) else { return nil }
     var result: [String: Any] = [
       "level": rating.level.rawValue,
       "milliwatts": rating.milliwatts,
@@ -197,13 +247,9 @@ final class WallpaperEnergyRatings {
     return result
   }
 
-  /// The wallpaper's rated energy level, or nil until measured long enough (and skipping legacy
-  /// version-1 native-video ratings, matching `snapshot(for:kind:)`).
-  func level(for id: String, kind: BridgeWallpaperKind) -> EnergyLevel? {
-    guard let rating = rating(for: id),
-      kind != .video || (rating.version ?? 1) >= WallpaperEnergyRating.nativeVideoExcludedVersion
-    else { return nil }
-    return rating.level
+  /// The same eligibility governs the inspector, Library sort and smart playlists.
+  func level(for id: String, kind _: BridgeWallpaperKind) -> EnergyLevel? {
+    rating(for: id)?.level
   }
 
   private func save(now: Date) {

@@ -109,6 +109,9 @@ pub struct WallpaperOptionsDraft {
     pending_config: WallpaperConfig,
     saved_assignment: Vec<SerializedSelector>,
     pending_assignment: Vec<SerializedSelector>,
+    /// A replacement surface loaded the saved scale during an edit. Applying a
+    /// scale-only draft now needs to update that surface, too.
+    playback_changed: bool,
 }
 
 impl WallpaperOptionsDraft {
@@ -127,6 +130,7 @@ impl WallpaperOptionsDraft {
             saved_config: committed,
             pending_assignment: enabled_displays.clone(),
             saved_assignment: enabled_displays,
+            playback_changed: false,
         }
     }
 
@@ -156,7 +160,9 @@ impl WallpaperOptionsDraft {
 
     #[must_use]
     pub fn requires_reconcile(&self, active_enabled_displays: &[SerializedSelector]) -> bool {
-        if self.assignment_discrepancy(active_enabled_displays) {
+        if self.assignment_discrepancy(active_enabled_displays)
+            || (self.playback_changed && self.pending_config != self.saved_config)
+        {
             return true;
         }
 
@@ -245,7 +251,7 @@ impl WallpaperOptionsDraft {
     ) -> Result<WallpaperConfig, BridgeError> {
         Self::check_volume(volume)?;
         for config in [&mut self.saved_config, &mut self.pending_config] {
-            Self::monitor_for_audio_edit(config, &selector, displays).volume = Some(volume);
+            Self::monitor_for_display_edit(config, &selector, displays).volume = Some(volume);
         }
         Ok(self.saved_config.clone())
     }
@@ -257,7 +263,7 @@ impl WallpaperOptionsDraft {
         displays: &[wallpaper_core::DisplaySnapshotEntry],
     ) -> WallpaperConfig {
         for config in [&mut self.saved_config, &mut self.pending_config] {
-            Self::monitor_for_audio_edit(config, &selector, displays).muted = Some(muted);
+            Self::monitor_for_display_edit(config, &selector, displays).muted = Some(muted);
         }
         self.saved_config.clone()
     }
@@ -347,6 +353,14 @@ impl WallpaperOptionsDraft {
         if !self.assignment_intent_changed() {
             active_enabled_displays.clone_into(&mut self.saved_assignment);
             active_enabled_displays.clone_into(&mut self.pending_assignment);
+        } else if self.playback_changed
+            && selectors.iter().any(|selector| self.pending_assignment.contains(selector) != enabled)
+        {
+            // Playback may now match a staged checkbox. A new click on that
+            // screen is relative to what is playing now. Keep edits elsewhere.
+            self.follow_assignments(active_enabled_displays.to_vec(), |selector| {
+                !selectors.contains(selector)
+            });
         }
         if enabled {
             for selector in selectors {
@@ -371,7 +385,11 @@ impl WallpaperOptionsDraft {
         active_enabled_displays: &[SerializedSelector],
     ) -> bool {
         self.assignment_intent_changed()
-            && self.pending_assignment.contains(selector) != active_enabled_displays.contains(selector)
+            && (self.pending_assignment.contains(selector)
+                != active_enabled_displays.contains(selector)
+                || (self.playback_changed
+                    && self.pending_assignment.contains(selector)
+                        != self.saved_assignment.contains(selector)))
     }
 
     #[must_use]
@@ -382,6 +400,52 @@ impl WallpaperOptionsDraft {
     pub fn rebase_enabled_displays(&mut self, enabled_displays: Vec<SerializedSelector>) {
         self.saved_assignment.clone_from(&enabled_displays);
         self.pending_assignment = enabled_displays;
+    }
+
+    /// Update unedited displays only. Keep both sides of a checkbox edit even
+    /// when playback temporarily matches it. Revert follows the live assignment.
+    pub(crate) fn follow_playback(&mut self, enabled: Vec<SerializedSelector>) {
+        self.follow_assignments(enabled, |_| true);
+    }
+
+    /// A reconcile on another display also sends this scene its saved scale.
+    /// Applying a pending preview must now update the renderer again.
+    pub(crate) fn note_scene_reconciled(&mut self) {
+        self.playback_changed |= self.pending_config.monitors != self.saved_config.monitors;
+    }
+
+    /// A display reconfiguration may retire some of the draft's targets. Keep
+    /// the edits for unaffected monitors and adopt the new baseline elsewhere.
+    pub(crate) fn follow_assignments(
+        &mut self,
+        enabled: Vec<SerializedSelector>,
+        retain: impl Fn(&SerializedSelector) -> bool,
+    ) {
+        let changed = self.assignment_intent_changed();
+        self.playback_changed |= changed || self.pending_config != self.saved_config;
+        if !changed {
+            self.rebase_enabled_displays(enabled);
+            return;
+        }
+        let mut saved = enabled.clone();
+        let mut pending = enabled;
+        for selector in self.saved_assignment.iter().chain(&self.pending_assignment) {
+            let was = self.saved_assignment.contains(selector);
+            if was == self.pending_assignment.contains(selector) || !retain(selector) {
+                continue;
+            }
+            let (include, exclude) = if was {
+                (&mut saved, &mut pending)
+            } else {
+                (&mut pending, &mut saved)
+            };
+            if !include.contains(selector) {
+                include.push(selector.clone());
+            }
+            exclude.retain(|item| item != selector);
+        }
+        self.saved_assignment = saved;
+        self.pending_assignment = pending;
     }
 
     #[must_use]
@@ -449,11 +513,46 @@ impl WallpaperOptionsDraft {
         selector: SerializedSelector,
         factor: f64,
     ) -> Result<(), BridgeError> {
+        self.set_display_scaling_factor(&selector, factor, &[])
+    }
+
+    pub(crate) fn set_display_scaling_factor(
+        &mut self,
+        selector: &SerializedSelector,
+        factor: f64,
+        displays: &[wallpaper_core::DisplaySnapshotEntry],
+    ) -> Result<(), BridgeError> {
         if !factor.is_finite() || factor <= 0.0 {
             return Err(BridgeError::invalid_input("Scaling factor must be finite and positive"));
         }
-        Self::monitor_for_edit(&mut self.pending_config, Cow::Owned(selector)).scaling_factor = factor;
+        Self::monitor_for_display_edit(&mut self.pending_config, selector, displays).scaling_factor =
+            factor;
         Ok(())
+    }
+
+    /// Prepare both rows on the caller's temporary copy using the same
+    /// primary/identity fallback as playback. A pending scale blocks the edit.
+    pub(crate) fn prepare_immediate_scale(
+        &mut self,
+        selector: &SerializedSelector,
+        displays: &[wallpaper_core::DisplaySnapshotEntry],
+    ) -> Option<f64> {
+        let saved = Self::monitor_for_display_edit(&mut self.saved_config, selector, displays)
+            .scaling_factor;
+        let pending = Self::monitor_for_display_edit(&mut self.pending_config, selector, displays)
+            .scaling_factor;
+        (saved.to_bits() == pending.to_bits()).then_some(saved)
+    }
+
+    pub(crate) fn set_scaling_factor_immediate(
+        &mut self,
+        selector: SerializedSelector,
+        factor: f64,
+    ) -> Result<WallpaperConfig, BridgeError> {
+        self.set_scaling_factor(selector.clone(), factor)?;
+        Self::monitor_for_edit(&mut self.saved_config, Cow::Owned(selector)).scaling_factor =
+            factor;
+        Ok(self.saved_config.clone())
     }
 
     /// Moves the wallpaper on one display and saves the move at once.
@@ -556,12 +655,14 @@ impl WallpaperOptionsDraft {
     }
 
     pub fn cancel(&mut self) {
+        self.playback_changed = false;
         self.pending_config.clone_from(&self.saved_config);
         self.pending_assignment.clone_from(&self.saved_assignment);
     }
 
     #[must_use]
     pub fn apply(&mut self) -> WallpaperConfig {
+        self.playback_changed = false;
         self.saved_config.clone_from(&self.pending_config);
         self.saved_assignment.clone_from(&self.pending_assignment);
         self.saved_config.clone()
@@ -619,8 +720,14 @@ impl WallpaperOptionsDraft {
 
     fn assignment_discrepancy(&self, active: &[SerializedSelector]) -> bool {
         self.assignment_intent_changed()
-            && (self.pending_assignment.iter().any(|selector| !active.contains(selector))
-                || active.iter().any(|selector| !self.pending_assignment.contains(selector)))
+            && (self.playback_changed
+                || self
+                    .pending_assignment
+                    .iter()
+                    .any(|selector| !active.contains(selector))
+                || active
+                    .iter()
+                    .any(|selector| !self.pending_assignment.contains(selector)))
     }
 
     fn monitor_for_edit<'a>(
@@ -641,15 +748,15 @@ impl WallpaperOptionsDraft {
         &mut config.monitors[index]
     }
 
-    fn monitor_for_audio_edit<'a>(
+    fn monitor_for_display_edit<'a>(
         config: &'a mut WallpaperConfig,
         selector: &SerializedSelector,
         displays: &[wallpaper_core::DisplaySnapshotEntry],
     ) -> &'a mut MonitorRender {
         use crate::display::DisplaySelectorExt;
         if !config.monitors.iter().any(|row| &row.selector == selector) {
-            // A primary/identity alias can already carry scaling and position. Copy that
-            // row before adding sound, so an audio edit cannot reset the picture.
+            // Editing one field must keep the others inherited from the same
+            // physical display, including its sound, position and frame rate.
             let inherited = selector
                 .to_selector()
                 .resolve_display(displays)

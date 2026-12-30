@@ -15,6 +15,9 @@ final class LibraryImportStore {
     private(set) var isBusy = false
     private(set) var status = ""
     private(set) var report: WallpaperImportService.Report?
+    /// Kept by the app so an import finishing with the panel closed is still discoverable.
+    private(set) var hasUnseenReport = false
+    private(set) var awaitingRefresh = false
     /// Why the last import stopped early. The next import, or the user dismissing it, clears it.
     private(set) var failure: String?
     /// Rescans the library once the files are in. Set by the app delegate once the bridge exists;
@@ -53,6 +56,8 @@ final class LibraryImportStore {
         isBusy = true
         failure = nil
         report = nil
+        hasUnseenReport = false
+        awaitingRefresh = false
         status = String(localized: "Preparing import…")
         task = Task {
             await run(sources, duplicates: duplicates, linked: linked)
@@ -102,6 +107,35 @@ final class LibraryImportStore {
 
     func dismissFailure() { failure = nil }
 
+    func markReportSeen() {
+        if !isBusy { hasUnseenReport = false }
+    }
+
+    /// Retry only the scan, without copying files again or reopening the picker.
+    func retryRefresh() {
+        guard task == nil, !isShuttingDown, awaitingRefresh, let report else { return }
+        isBusy = true
+        failure = nil
+        hasUnseenReport = false
+        status = String(localized: "Refreshing your library…")
+        task = Task {
+            defer {
+                task = nil
+                isSettling = false
+                isBusy = false
+                hasUnseenReport = true
+            }
+            do {
+                try await settle(report)
+                awaitingRefresh = false
+                status = completionStatus(report)
+            } catch {
+                failure = error.localizedDescription
+                status = String(localized: "Import could not finish")
+            }
+        }
+    }
+
     private func run(_ sources: [URL], duplicates: WallpaperImportService.DuplicatePolicy,
                      linked: WallpaperImportService.LinkedImport?) async {
         defer {
@@ -109,6 +143,7 @@ final class LibraryImportStore {
             isSettling = false
             isBusy = false
             linkedWaiter = nil
+            hasUnseenReport = report != nil
         }
         var copied: WallpaperImportService.Report?
         do {
@@ -120,13 +155,29 @@ final class LibraryImportStore {
             copied = report
             self.report = report
             if !isShuttingDown { try await settle(report) }
-            status = report.cancelled ? String(localized: "Import cancelled") : String(localized: "Import complete")
+            status = completionStatus(report)
             linkedWaiter?.resume(returning: report)
         } catch {
             failure = error.localizedDescription
+            awaitingRefresh = copied != nil
+            if copied == nil {
+                // A library or staging error can occur before the first candidate.
+                // Keep a result even if the panel is closed or its banner dismissed.
+                var failed = WallpaperImportService.Report()
+                for source in sources { failed.recordFailure(error, source: source.lastPathComponent) }
+                report = failed
+            }
             status = String(localized: "Import could not finish")
             linkedWaiter?.resume(with: copied.map { .success($0) } ?? .failure(error))
         }
+    }
+
+    private func completionStatus(_ report: WallpaperImportService.Report) -> String {
+        if report.cancelled { return String(localized: "Import cancelled") }
+        if !report.failures.isEmpty || !report.changedSources.isEmpty {
+            return String(localized: "Import could not finish")
+        }
+        return String(localized: "Import complete")
     }
 
     /// Brings the rest of the app up to date with the files an import put in place: rescans the

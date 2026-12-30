@@ -329,6 +329,9 @@ struct SyncFolderLocalState: Equatable, Sendable {
     /// Map of installed wallpaper ID -> display title (used to populate the Workshop index).
     var libraryTitles: [String: String]
     var installedWallpaperIDs: Set<String>
+    /// Only confirmed origins are portable download suggestions. Numeric local
+    /// IDs remain valid in favorites, playlists, presets and other settings.
+    var verifiedWorkshopIDs: Set<String>
     var favorites: Set<String>
     var collections: [WallpaperCollection]
     var metadata: [String: WallpaperMetadata]
@@ -347,6 +350,7 @@ struct SyncFolderLocalState: Equatable, Sendable {
         displays: [SetupPackTargetDisplay] = [],
         libraryTitles: [String: String] = [:],
         installedWallpaperIDs: Set<String>? = nil,
+        verifiedWorkshopIDs: Set<String> = [],
         favorites: Set<String> = [],
         collections: [WallpaperCollection] = [],
         metadata: [String: WallpaperMetadata] = [:],
@@ -363,6 +367,7 @@ struct SyncFolderLocalState: Equatable, Sendable {
         self.displays = displays
         self.libraryTitles = libraryTitles
         self.installedWallpaperIDs = installedWallpaperIDs ?? Set(libraryTitles.keys)
+        self.verifiedWorkshopIDs = verifiedWorkshopIDs
         self.favorites = favorites
         self.collections = collections
         self.metadata = metadata
@@ -458,6 +463,8 @@ struct SyncFolderPullPreview: Equatable, Sendable {
     var categoryDiffs: [SyncFolderCategoryDiff]
     var installedWorkshopItems: [SetupPackWorkshopItem]
     var missingWorkshopItems: [SetupPackWorkshopItem]
+    var conflictingWorkshopItems: [SetupPackWorkshopItem] = []
+    var categoriesWithIDConflicts: Set<SyncFolderCategory> = []
     var sourceDisplays: [SetupPackDisplayDescriptor]
     /// Best-fit automatic mapping from exported display slot ID to connected target `displayID`.
     var suggestedDisplayMapping: [String: String]

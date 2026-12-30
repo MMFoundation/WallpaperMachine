@@ -9,6 +9,9 @@ struct DisplayLayoutsState: Equatable, Sendable {
   /// Whether the displays as they are now hold something a layout can save: an enabled independent
   /// display with a wallpaper, and an arrangement that is not in flux.
   let canSave: Bool
+  /// Blank independent displays will be omitted from a new layout. They still count when
+  /// matching a later connection, so a partial layout has a different trigger.
+  let omittedDisplayTitles: [String]
   let layouts: [Layout]
 
   /// The limit is reached: Save is disabled and a note says so.
@@ -23,6 +26,18 @@ struct DisplayLayoutsState: Equatable, Sendable {
     /// unavailable layout stays listed, with this reason and no Apply.
     let unavailableReason: String?
     let assignments: [Assignment]
+    /// The exact screen set is required for automatic application only.
+    let matchesCurrentDisplays: Bool?
+
+    @MainActor var triggerDescription: String {
+      let names = assignments.map(\.displayTitle).formatted(.list(type: .and).locale(PanelLocale.shared.locale))
+      return L("Auto-apply requires this exact set of independent displays (\(names)).")
+    }
+  }
+
+  struct Replacement: Equatable, Sendable {
+    let target: WallpaperDisplayLayout
+    let previous: WallpaperDisplayLayout
   }
 
   struct Assignment: Equatable, Sendable {
@@ -43,6 +58,11 @@ extension PanelController {
     _ = revisions.displayLayouts
     let current = store.displayTransferSnapshot()
     let titles = displayTitles.resolved()
+    let topology = DisplayTopologyLayoutAutoApplier.eligibleTopology(in: current)
+    // A saved role such as "primary" can name a different display after docking.
+    // Keep the stored name only as a fallback for a display that is absent.
+    let currentTitles = Dictionary(current.displays.filter(\.eligible).map { ($0.id, $0.title) },
+                                   uniquingKeysWith: { first, _ in first })
     // One pass over the library for the titles the layouts name, not one search per assignment.
     let named = Set(displayLayouts.layouts.flatMap { $0.assignments.map(\.wallpaperID) })
     var libraryTitles: [String: String] = [:]
@@ -54,6 +74,10 @@ extension PanelController {
     return DisplayLayoutsState(
       loadError: displayLayouts.loadError, limit: WallpaperDisplayLayoutStore.limit,
       canSave: (try? WallpaperDisplayTransfer.capture(current)) != nil,
+      omittedDisplayTitles: current.displays.compactMap {
+        guard current.reliable, $0.eligible, $0.wallpaperID == nil else { return nil }
+        return titles.title($0.title, displayId: $0.id)
+      },
       layouts: displayLayouts.layouts.map { layout in
         let unavailable: String?
         do {
@@ -68,10 +92,11 @@ extension PanelController {
           assignments: layout.assignments.map { value in
             DisplayLayoutsState.Assignment(
               displayID: value.displayID,
-              displayTitle: titles.title(value.displayTitle, displayId: value.displayID),
+              displayTitle: titles.title(currentTitles[value.displayID] ?? value.displayTitle, displayId: value.displayID),
               wallpaperID: value.wallpaperID,
               wallpaperTitle: libraryTitles[value.wallpaperID] ?? value.wallpaperID)
-          })
+          },
+          matchesCurrentDisplays: current.reliable ? layout.normalizedDisplayTopology() == topology : nil)
       })
   }
 
@@ -113,6 +138,24 @@ extension PanelController {
   /// At most one layout per normalized display topology stays enabled.
   func setDisplayLayoutAutoApply(_ id: String, enabled: Bool) async throws {
     try await run(.immediate) { try displayLayouts.setAutoApplyOnConnect(enabled, for: id) }
+  }
+
+  /// Recheck both layouts on confirmation. A concurrent import, rename or change of trigger
+  /// cannot silently replace a different automatic layout.
+  func requestLayoutAutoApply(
+    _ id: String, enabled: Bool, confirming: DisplayLayoutsState.Replacement? = nil
+  ) throws -> DisplayLayoutsState.Replacement? {
+    let target = try displayLayouts.layout(id)
+    if enabled, let previous = displayLayouts.autoApplyLayout(for: target.normalizedDisplayTopology()),
+      previous.id != target.id
+    {
+      let conflict = DisplayLayoutsState.Replacement(target: target, previous: previous)
+      guard conflict == confirming else { return conflict }
+    } else if confirming != nil {
+      throw WallpaperDisplayLayoutError.changed
+    }
+    try displayLayouts.setAutoApplyOnConnect(enabled, for: id)
+    return nil
   }
 
   /// `displayLayoutApply`: gives every display of the layout its wallpaper, or none of them. All the

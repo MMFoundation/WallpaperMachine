@@ -153,27 +153,29 @@ actor WallpaperCompatibilityCache {
         libraryRevision: UInt64 = 0
     ) async -> WallpaperCompatibilitySummary? {
         loadIfNeeded()
-        guard let existing = entries[wallpaperID] else { return nil }
-        let version = appVersion()
-        guard existing.appVersion == version else {
-            entries.removeValue(forKey: wallpaperID)
-            persist()
-            return nil
-        }
-        guard let current = await computeStamp(for: wallpaperID, kind: kind, libraryRevision: libraryRevision) else {
-            entries.removeValue(forKey: wallpaperID)
-            persist()
-            return nil
-        }
-        guard existing.assetsStamp == current.assetsStamp,
+        guard entries[wallpaperID] != nil else { return nil }
+        return await lookup(wallpaperID, kind: kind, libraryRevision: libraryRevision).summary
+    }
+
+    /// Reuse the lookup's stamp as the starting point of a fresh check on a miss.
+    private func lookup(
+        _ wallpaperID: String, kind: WallpaperCompatibilityContext.Kind, libraryRevision: UInt64
+    ) async -> (summary: WallpaperCompatibilitySummary?, stamp: InvalidationStamp?) {
+        loadIfNeeded()
+        let existing = entries[wallpaperID]
+        let current = await computeStamp(for: wallpaperID, kind: kind, libraryRevision: libraryRevision)
+        // Another check may already have written a new summary while this scan ran.
+        guard let existing, entries[wallpaperID] == existing else { return (nil, current) }
+        guard let current, existing.appVersion == current.appVersion,
+              existing.assetsStamp == current.assetsStamp,
               existing.projectFingerprint == current.projectFingerprint,
               existing.videoStamp == current.videoStamp
         else {
             entries.removeValue(forKey: wallpaperID)
             persist()
-            return nil
+            return (nil, current)
         }
-        return existing
+        return (existing, current)
     }
 
     /// Runs a lightweight post-download/post-import pre-check for `wallpaperID` unless a valid
@@ -184,9 +186,9 @@ actor WallpaperCompatibilityCache {
         supported: Bool,
         libraryRevision: UInt64 = 0
     ) async -> WallpaperCompatibilitySummary? {
-        if let hit = await cachedSummary(for: wallpaperID, kind: kind, libraryRevision: libraryRevision) {
-            return hit
-        }
+        let (cached, initialStamp) = await lookup(wallpaperID, kind: kind, libraryRevision: libraryRevision)
+        if let cached { return cached }
+        guard let initialStamp else { return nil }
         let context = WallpaperCompatibilityContext(
             wallpaperID: wallpaperID,
             displayID: "precheck",
@@ -202,7 +204,8 @@ actor WallpaperCompatibilityCache {
             wallpaperID: wallpaperID,
             kind: kind,
             checks: checks,
-            libraryRevision: libraryRevision
+            libraryRevision: libraryRevision,
+            expectedStamp: initialStamp
         )
     }
 
@@ -212,9 +215,19 @@ actor WallpaperCompatibilityCache {
         wallpaperID: String,
         kind: WallpaperCompatibilityContext.Kind,
         checks: [WallpaperCompatibilityCheck],
-        libraryRevision: UInt64 = 0
+        libraryRevision: UInt64 = 0,
+        expectedStamp: InvalidationStamp? = nil
     ) async -> WallpaperCompatibilitySummary? {
-        guard let stamp = await computeStamp(for: wallpaperID, kind: kind, libraryRevision: libraryRevision) else {
+        // Interrupted checks and transient volume failures must not become
+        // a persisted verdict on whatever files occupy the folder now.
+        guard !checks.isEmpty, !checks.contains(where: {
+            $0.id == "contentChanged" || $0.id == "resources"
+                || ($0.id == "nativeVideo" && $0.status == .unknown)
+        }) else { return nil }
+        // A replacement can also arrive after the checker returns, especially when the
+        // inspector hands its result to a background task. Never label it with new files.
+        guard let stamp = await computeStamp(for: wallpaperID, kind: kind, libraryRevision: libraryRevision),
+              expectedStamp == nil || expectedStamp == stamp else {
             return nil
         }
         let summarized = WallpaperCompatibilitySummary.summarize(checks)
@@ -286,15 +299,10 @@ actor WallpaperCompatibilityCache {
     }
 
     private func computeVideoStamp(in root: URL) -> CachedVideoFileStamp? {
-        let manifest = root.appendingPathComponent("project.json")
-        guard let data = try? Data(contentsOf: manifest),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let entry = json["file"] as? String, !entry.isEmpty,
-              !entry.hasPrefix("/"), !entry.contains("\0")
-        else { return nil }
-        let file = root.appendingPathComponent(entry).resolvingSymlinksInPath().standardizedFileURL
-        guard file.path.hasPrefix(root.path + "/") else { return nil }
-        guard let stamp = try? VideoFileStamp(url: file) else { return nil }
+        guard let manifest = try? WallpaperPlaybackPreflight.Manifest(folder: root),
+              manifest.kind == "video",
+              let file = WallpaperPlaybackPreflight.readableEntry(manifest.entry, in: root),
+              let stamp = try? VideoFileStamp(url: file) else { return nil }
         return CachedVideoFileStamp(stamp)
     }
 
@@ -385,12 +393,12 @@ final class WallpaperCompatibilityCacheStore {
         kind: WallpaperCompatibilityContext.Kind,
         libraryRevision: UInt64
     ) {
-        guard summaries[wallpaperID] != nil else { return }
+        guard let previous = summaries[wallpaperID] else { return }
         Task.detached(priority: .utility) { [cache] in
             let valid = await cache.cachedSummary(
                 for: wallpaperID, kind: kind, libraryRevision: libraryRevision)
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, self.summaries[wallpaperID] == previous else { return }
                 if let valid {
                     self.summaries[wallpaperID] = valid
                 } else {
@@ -401,19 +409,20 @@ final class WallpaperCompatibilityCacheStore {
     }
 
     /// Records the result of an explicit Compatibility check into the persisted cache and memory.
+    @discardableResult
     func recordManualCheck(
         wallpaperID: String,
         kind: WallpaperCompatibilityContext.Kind,
         checks: [WallpaperCompatibilityCheck],
-        libraryRevision: UInt64
-    ) {
-        Task.detached(priority: .utility) { [cache] in
+        libraryRevision: UInt64,
+        expectedStamp: WallpaperCompatibilityCache.InvalidationStamp? = nil
+    ) -> Task<Void, Never> {
+        Task(priority: .utility) { [weak self, cache] in
             guard let summary = await cache.record(
-                wallpaperID: wallpaperID, kind: kind, checks: checks, libraryRevision: libraryRevision)
+                wallpaperID: wallpaperID, kind: kind, checks: checks, libraryRevision: libraryRevision,
+                expectedStamp: expectedStamp)
             else { return }
-            await MainActor.run { [weak self] in
-                self?.summaries[wallpaperID] = summary
-            }
+            self?.summaries[wallpaperID] = summary
         }
     }
 

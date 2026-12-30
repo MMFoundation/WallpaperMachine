@@ -54,18 +54,24 @@ extension PanelController {
 
   /// `collectionAdd`: every id must be installed, or none is added. Ids already in the collection
   /// keep their place.
-  func addToCollection(_ id: String, wallpaperIDs: [String]) async throws {
+  @discardableResult
+  func addToCollection(_ id: String, wallpaperIDs: [String]) async throws -> Int {
+    var count = 0
     try await run(.immediate) {
-      try collections.add(try organizationIDs(wallpaperIDs, requireInstalled: true), to: id)
+      count = try collections.add(try organizationIDs(wallpaperIDs, requireInstalled: true), to: id)
     }
+    return count
   }
 
   /// `collectionRemove`. Membership can be removed even for a wallpaper that has already left the
   /// library.
-  func removeFromCollection(_ id: String, wallpaperIDs: [String]) async throws {
+  @discardableResult
+  func removeFromCollection(_ id: String, wallpaperIDs: [String]) async throws -> Int {
+    var count = 0
     try await run(.immediate) {
-      try collections.remove(try organizationIDs(wallpaperIDs, requireInstalled: false), from: id)
+      count = try collections.remove(try organizationIDs(wallpaperIDs, requireInstalled: false), from: id)
     }
+    return count
   }
 
   /// A batch of wallpaper ids for a collection, each once, in request order. At most 4,096 of them,

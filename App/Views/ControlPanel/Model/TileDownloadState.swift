@@ -87,7 +87,8 @@ struct TileDownloadState: Equatable {
     if let request {
       return request.isPaused
         ? TileDownloadState(
-          kind: .queued, glyph: .resume, action: .resume, label: L("Resume download"))
+          kind: .queued, glyph: .resume, action: .resume,
+          label: WorkshopResumeMode.actionTitle(request.resumeMode))
         : TileDownloadState(
           kind: .attention, glyph: .shield, action: .continueSetup,
           label: L("Continue setup to download \(title)"))
@@ -103,7 +104,8 @@ struct TileDownloadState: Equatable {
     }
     if job.isPaused {
       return TileDownloadState(
-        kind: .queued, glyph: .resume, action: .resume, label: L("Resume download"))
+        kind: .queued, glyph: .resume, action: .resume,
+        label: WorkshopResumeMode.actionTitle(job.resumeMode))
     }
     if job.needsReview {
       let reason = job.hasError ? job.errorMessage ?? "" : L("Download cancelled.")

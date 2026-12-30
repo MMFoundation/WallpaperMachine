@@ -11,44 +11,21 @@ struct DisplaysPlaylistDisclosure: View {
 
   var body: some View {
     let settings = controller.settings
-    let forced = card.forced
-    let state = controller.playlistState(for: display.id)
-    let busy = controller.isStoreBusy
-    let off = busy || !display.enabled
-    // "Playlist" while it is off, "Playlist: Rotate wallpapers" otherwise.
+    let _ = controller.revisions.playlists
+    let playlist = controller.playlists.playlist(for: display.id)
+    let paused = playlist.mode != .off && controller.playlists.holds[display.id] != nil
+    let saved = playlist.mode == .off ? nil : playlist.planID.flatMap(controller.playlists.plan(id:))?.name
+    // Include the active plan name before opening the editor.
     let title =
-      state.playlist.mode == .off
+      playlist.mode == .off
       ? settings.text(DisplaysSettingsSection.playlist.title)
-      : L("Playlist: \(Self.modeTitle(state.playlist.mode))")
+      : L("Playlist: \(saved ?? Self.modeTitle(playlist.mode))")
 
     DisplaysDisclosure(
       item: DisplaysSettingsSection.playlist, display: display.id, title: title,
-      summary: state.showsResume ? L("Playlist paused") : nil, card: card
+      summary: paused ? L("Playlist paused") : nil, card: card
     ) {
-      DisplaysPlaylistModeRow(display: display, state: state, off: off, forced: forced)
-      if state.showsResume {
-        DisplaysRow(
-          item: DisplaysSettingsSection.playlistHeld, note: state.hold == .userPaused ? "" : nil,
-          forced: forced, identity: display.id,
-          labelsControl: false
-        ) {
-          Button("Resume playlist") {
-            controller.launch(PanelActionCoordinator.key("playlistResume", id: display.id)) {
-              try await controller.resumePlaylist(display: display.id)
-            }
-          }
-          .buttonStyle(.panelSecondary(size: .small))
-          .disabled(off)
-        }
-      }
-      switch state.playlist.mode {
-      case .rotate: DisplaysRotateRows(display: display, state: state, off: off, card: card)
-      case .dayNight: PlaylistDayNightRows(
-        target: display.playlistTarget(controller), playlist: state.playlist,
-        nextChange: state.nextChangeText(locale: PanelLocale.shared.locale), off: off, forced: forced)
-      case .off: EmptyView()
-      }
-      DisplaysPlanRow(display: display, state: state, off: off, forced: forced)
+      DisplaysPlaylistContents(display: display, card: card)
     }
   }
 
@@ -58,6 +35,47 @@ struct DisplaysPlaylistDisclosure: View {
     case .off: L("Off")
     case .rotate: L("Rotate wallpapers")
     case .dayNight: L("Day and night")
+    }
+  }
+}
+
+/// Defer list scans and Smart Playlist measurement until this disclosure is open.
+private struct DisplaysPlaylistContents: View {
+  let display: DisplayRow
+  let card: DisplaysCardSearch
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    let forced = card.forced
+    let off = controller.isStoreBusy || !display.enabled
+    let state = controller.playlistState(for: display.id)
+    DisplaysPlanRow(display: display, state: state, off: off, forced: forced)
+    if let notice = controller.sharedPlaylistNotice(for: display.id) {
+      DisplaysNote(text: notice)
+        .accessibilityIdentifier("displays.shared-playlist.\(display.id)")
+    }
+    DisplaysPlaylistModeRow(display: display, state: state, off: off, forced: forced)
+    if state.showsResume {
+      DisplaysRow(
+        item: DisplaysSettingsSection.playlistHeld, note: state.hold == .userPaused ? "" : nil,
+        forced: forced, identity: display.id,
+        labelsControl: false
+      ) {
+        Button("Resume playlist") {
+          controller.launch(PanelActionCoordinator.key("playlistResume", id: display.id)) {
+            try await controller.resumePlaylist(display: display.id)
+          }
+        }
+        .buttonStyle(.panelSecondary(size: .small))
+        .disabled(off)
+      }
+    }
+    switch state.playlist.mode {
+    case .rotate: DisplaysRotateRows(display: display, state: state, off: off, card: card)
+    case .dayNight: PlaylistDayNightRows(
+      target: display.playlistTarget(controller), playlist: state.playlist,
+      nextChange: state.nextChangeText(locale: PanelLocale.shared.locale), off: off, forced: forced)
+    case .off: EmptyView()
     }
   }
 }
@@ -108,7 +126,6 @@ private struct DisplaysRotateRows: View {
     let forced = card.forced
     let playlist = state.playlist
     let collections = controller.collectionRows
-    let selection = model.intervalDraft(of: display.id).selection(for: playlist)
     let name = { (title: LocalizedStringResource) in
       L("\(controller.settings.text(title)) for \(display.title)")
     }
@@ -207,49 +224,7 @@ private struct DisplaysRotateRows: View {
       .disabled(off)
     }
 
-    DisplaysRow(
-      item: DisplaysSettingsSection.playlistInterval, forced: forced, identity: display.id,
-      controlLabel: name(DisplaysSettingsSection.playlistInterval.title)
-    ) {
-      let interval = model.binding(
-        PanelActionCoordinator.key("playlistSetting", id: display.id, detail: "interval"),
-        current: selection
-      ) { option in try await model.chooseInterval(option, display: display.id) }
-      DisplaysTitleMenu(
-        selection: interval,
-        title: {
-          switch interval.wrappedValue {
-          case .preset(let minutes): IntervalChoice.title(minutes: minutes)
-          case .unlock: L("Each time the Mac is unlocked")
-          case .clipEnd: L("Each time a video finishes")
-          case .custom: L("Custom")
-          }
-        }(), width: 220
-      ) {
-        ForEach(IntervalChoice.presets, id: \.self) { minutes in
-          Text(verbatim: IntervalChoice.title(minutes: minutes)).tag(DisplaysIntervalOption.preset(minutes))
-        }
-        Text("Each time a video finishes").tag(DisplaysIntervalOption.clipEnd)
-        Text("Each time the Mac is unlocked").tag(DisplaysIntervalOption.unlock)
-        Text("Custom").tag(DisplaysIntervalOption.custom)
-      }
-      .disabled(off)
-    }
-
-    if selection == .custom {
-      // A text Return refused stays in the field, and the note turns into the alert that says what
-      // the field accepts.
-      let refused = model.intervalDraft(of: display.id).isInvalid
-      let accepted = L("Any whole number of minutes, up to \(IntervalChoice.range.upperBound).")
-      DisplaysRow(
-        item: DisplaysSettingsSection.playlistCustom, note: refused ? "" : nil,
-        alert: refused ? accepted : nil, forced: forced, identity: display.id
-      ) {
-        DisplaysCustomIntervalField(display: display.id, saved: playlist.interval)
-          .disabled(off)
-      }
-      .announcesChanges(of: refused ? accepted : nil)
-    }
+    PlaylistIntervalRows(target: display.playlistTarget(controller), playlist: playlist, off: off, forced: forced)
 
     // Only a timed change can wait: the unlock's change comes as you sit down to the Mac.
     if playlist.trigger == .interval {
@@ -279,7 +254,9 @@ private struct DisplaysRotateRows: View {
     }
 
     DisplaysRow(
-      item: DisplaysSettingsSection.playlistNext, note: state.nextNote, forced: forced,
+      item: DisplaysSettingsSection.playlistNext,
+      note: state.showsResume ? state.nextNote : (controller.wallpaperChangeStatus(for: display.id).nextLabel ?? state.nextNote),
+      forced: forced,
       identity: display.id, labelsControl: false
     ) {
       Button("Change now") {
@@ -295,13 +272,7 @@ private struct DisplaysRotateRows: View {
   /// Why a source may read as it does: its collection is gone, its Smart Query match count, or
   /// there are no collections to choose from.
   private func sourceNote(_ collections: [CollectionRow]) -> String {
-    if state.source == .smart {
-      switch state.smartCandidateCount {
-      case 0: return L("No installed wallpapers match these rules.")
-      case 1: return L("Matches 1 wallpaper.")
-      case let count: return L("Matches \(count) wallpapers.")
-      }
-    }
+    if state.source == .smart { return PlaylistState.membershipNote(state.smartCandidateCount) }
     if state.source == .missingCollection {
       return L(
         "The collection this rotation used was deleted, so it plays nothing until you choose another source."
@@ -311,11 +282,71 @@ private struct DisplaysRotateRows: View {
   }
 }
 
+/// Both editors offer identical presets, validation and keyboard behavior. A change
+/// to a named plan needs no active display.
+struct PlaylistIntervalRows: View {
+  let target: PlaylistEditTarget
+  let playlist: DisplayPlaylist
+  let off: Bool
+  let forced: Bool
+
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    let model = controller.displaysSettings
+    let selection = model.intervalDraft(of: target.intervalID).selection(for: playlist)
+    DisplaysRow(
+      item: DisplaysSettingsSection.playlistInterval, forced: forced, identity: target.intervalID,
+      controlLabel: L("\(controller.settings.text(DisplaysSettingsSection.playlistInterval.title)) for \(target.title)")
+    ) {
+      let interval = model.binding(
+        PanelActionCoordinator.key("playlistSetting", id: target.intervalID, detail: "interval"),
+        current: selection
+      ) { option in try await model.chooseInterval(option, for: target) }
+      DisplaysTitleMenu(
+        selection: interval,
+        title: {
+          switch interval.wrappedValue {
+          case .preset(let minutes): IntervalChoice.title(minutes: minutes)
+          case .unlock: L("Each time the Mac is unlocked")
+          case .clipEnd: L("Each time a video finishes")
+          case .custom: L("Custom")
+          }
+        }(), width: 220
+      ) {
+        ForEach(IntervalChoice.presets, id: \.self) { minutes in
+          Text(verbatim: IntervalChoice.title(minutes: minutes)).tag(DisplaysIntervalOption.preset(minutes))
+        }
+        Text("Each time a video finishes").tag(DisplaysIntervalOption.clipEnd)
+        Text("Each time the Mac is unlocked").tag(DisplaysIntervalOption.unlock)
+        Text("Custom").tag(DisplaysIntervalOption.custom)
+      }
+      .disabled(off)
+    }
+
+    if selection == .custom {
+      // A text Return refused stays in the field, and the note turns into the alert that says what
+      // the field accepts.
+      let refused = model.intervalDraft(of: target.intervalID).isInvalid
+      let accepted = L("Any whole number of minutes, up to \(IntervalChoice.range.upperBound).")
+      DisplaysRow(
+        item: DisplaysSettingsSection.playlistCustom, note: refused ? "" : nil,
+        alert: refused ? accepted : nil, forced: forced, identity: target.intervalID
+      ) {
+        DisplaysCustomIntervalField(target: target, saved: playlist.interval)
+          .disabled(off)
+      }
+      .announcesChanges(of: refused ? accepted : nil)
+    }
+  }
+}
+
 /// The minutes field of the Custom interval. It shows the saved minutes until something is typed and
 /// commits on Return or when it is left. Return on a text that is not a whole number in range keeps
 /// the text and the keyboard; leaving puts the saved minutes back.
 private struct DisplaysCustomIntervalField: View {
-  let display: String
+  let target: PlaylistEditTarget
+  private var display: String { target.intervalID }
   let saved: Int
 
   @Environment(PanelController.self) private var controller
@@ -338,13 +369,13 @@ private struct DisplaysCustomIntervalField: View {
       .focused($isFocused)
       .onSubmit {
         controller.launch(PanelActionCoordinator.key("playlistSetting", id: display, detail: "interval")) {
-          try await model.commitCustomInterval(display: display)
+          try await model.commitCustomInterval(for: target)
         }
       }
       .onChange(of: isFocused) { _, focused in
         guard !focused else { return }
         controller.launch(PanelActionCoordinator.key("playlistSetting", id: display, detail: "interval")) {
-          try await model.leaveCustomInterval(display: display)
+          try await model.leaveCustomInterval(for: target)
         }
       }
       .onChange(of: model.intervalFocus, initial: true) { _, target in
@@ -410,7 +441,7 @@ private struct DisplaysSkippedDisclosure: View {
 
 private extension DisplayRow {
   @MainActor func playlistTarget(_ controller: PanelController) -> PlaylistEditTarget {
-    PlaylistEditTarget(id: id, title: title) { [id] in try await controller.editPlaylist($0, display: id) }
+    .display(id, title: title, controller: controller)
   }
 }
 
@@ -519,9 +550,7 @@ struct PlaylistDayNightRows: View {
   private func sendWallpaper(
     _ id: String?, key: String, commit: @escaping @MainActor (String?) async throws -> Void
   ) {
-    controller.displaysSettings.setDraft(key, to: id ?? "")
-    controller.launch(key) {
-      defer { controller.displaysSettings.setDraft(key, to: nil) }
+    controller.displaysSettings.submitDraft(key, value: id ?? "") {
       try await commit(id)
     }
   }
@@ -586,7 +615,7 @@ private struct DisplaysPlanRow: View {
         item: DisplaysSettingsSection.playlistPlan, note: note(inUse), forced: forced,
         identity: display.id, labelsControl: false, stacked: true
       ) {
-        HStack(spacing: 8) {
+        DisplaysRowLayout(spacing: 8, fillsControl: true) {
           DisplaysTitleMenu(
             selection: model.binding(
               PanelActionCoordinator.key("playlistPlanApply", id: display.id),
@@ -598,7 +627,7 @@ private struct DisplaysPlanRow: View {
             },
             title: inUse?.name
               ?? (plans.isEmpty ? L("No saved playlists yet") : L("Choose a saved playlist…")),
-            width: 360, alignment: .leading, fitsTitle: true
+            width: 300, alignment: .leading, fitsTitle: true
           ) {
             if plans.isEmpty {
               Text("No saved playlists yet").tag("")
@@ -609,26 +638,28 @@ private struct DisplaysPlanRow: View {
           }
           .disabled(off || plans.isEmpty)
           .accessibilityLabel(Text(verbatim: L("Saved playlist for \(display.title)")))
-          Spacer(minLength: 0)
-          Button("Save as…") { model.beginSavingPlan(of: display.id) }
-            .buttonStyle(.panelSecondary(size: .small))
-            .disabled(off || state.playlist.mode == .off)
+          HStack(spacing: 8) {
+            if let inUse {
+              Button("Edit…") { controller.playlistsPage.openEditor(inUse.id) }
+                .buttonStyle(.panelSecondary(size: .small))
+                .disabled(off)
+                .accessibilityValue(Text(verbatim: inUse.name))
+                .accessibilityIdentifier("displays.playlist-edit.\(display.id)")
+            }
+            Button("Save as…") { model.beginSavingPlan(of: display.id) }
+              .buttonStyle(.panelSecondary(size: .small))
+              .disabled(off || state.playlist.mode == .off)
+          }
         }
       }
     }
   }
 
   private func note(_ inUse: PlaylistPlanRow?) -> String {
-    if let inUse {
-      return L(
-        "Playing “\(inUse.name)”. A change here applies on every display that plays it."
-      )
-    }
+    if inUse != nil { return L("Pause, Resume and Stop affect only this display.") }
     if state.playlist.mode == .off {
       return L("Turn the playlist on to save it, or apply a saved one.")
     }
-    return L(
-      "Choose a saved playlist to play it here. Save as… keeps the settings above under a name."
-    )
+    return L("Save as… keeps a copy of this display’s playlist.")
   }
 }

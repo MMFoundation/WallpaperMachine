@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Settings page's leading column: the search field, and under it the list of sections, each
 /// with its coloured tile. While a search is typed the rows show how many matches each section
-/// has, sections without one fade, and none is highlighted.
+/// has. Rows with no matches stay readable and explain that choosing them exits search.
 ///
 /// The field is the pages' own search field (`PageSearchFieldView`), so Command-F finds it. The
 /// column paints the page's background: a sidebar-style list would otherwise draw its own material,
@@ -31,7 +31,7 @@ struct SettingsSectionList: View {
     }
     .frame(width: Self.width)
     .background(
-      theme.isLiquidGlass && !reduceTransparency ? Color.clear : theme.surface.background.color
+      theme.surfaceFill(reduceTransparency: reduceTransparency)
     )
   }
 
@@ -67,13 +67,25 @@ struct SettingsSectionList: View {
     -> some View
   {
     let count = search.count(in: section)
+    let exitsSearch = search.isActive && count == 0
     return HStack(spacing: 8) {
       SymbolTile(systemImage: section.systemImage, color: section.tileColor, size: .small)
       Text(verbatim: settings.text(section.title))
+        .font(.panel(.body))
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 4)
       if search.isActive && count > 0 { CountBadge(count: count) }
+      if exitsSearch {
+        Image(systemName: "arrow.up.forward")
+          .font(.panel(.caption))
+          .foregroundStyle(theme.surface.muted.color)
+          .accessibilityHidden(true)
+      }
     }
-    .opacity(search.isActive && count == 0 ? 0.4 : 1)
+    .padding(.vertical, 2)
+    .help(exitsSearch ? L("Show section and clear search") : settings.text(section.title))
+    .settingsAccessibilityHint(exitsSearch ? L("Show section and clear search") : nil)
     .tag(section)
     .accessibilityIdentifier("settings-section-\(section.rawValue)")
   }
@@ -82,7 +94,7 @@ struct SettingsSectionList: View {
     -> Binding<SettingsSection?>
   {
     Binding(
-      get: { search.isActive ? settings.searchSection : settings.selectedSection },
+      get: { search.isActive ? search.scope(for: settings.searchSection) : settings.selectedSection },
       set: { if let section = $0 { settings.chooseFromList(section) } })
   }
 }

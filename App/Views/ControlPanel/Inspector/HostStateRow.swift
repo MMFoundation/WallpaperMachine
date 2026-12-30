@@ -13,6 +13,8 @@ struct HostStateRow: Identifiable, Equatable, Sendable {
   var phase: HostWallpaperState.Phase
   /// Why it failed, in the host's words. It is text, never markup: show it with `Text(verbatim:)`.
   var message: String?
+  /// A video can keep presenting frames after the host falls back to silent decoding.
+  var hasAudioWarning: Bool { kind == .nativeVideo && phase == .ready && message?.isEmpty == false }
   /// A failed web page the host can reload. A native video cannot be retried from here.
   var canRetry: Bool
 }

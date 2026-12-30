@@ -11,6 +11,9 @@ final class WallpaperBackupStore {
     private(set) var error: String?
     private(set) var preview: WallpaperBackupPreview?
     private(set) var pendingRestore: Bool
+    /// A failed launch leaves the staged package in place. A later picker error or
+    /// cancellation must never turn that package into a ready restore in the UI.
+    private(set) var restoreFailed = false
     @ObservationIgnored private let service: WallpaperBackupService
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let domainName: String
@@ -33,6 +36,7 @@ final class WallpaperBackupStore {
         self.exportDestination = exportDestination ?? Self.chooseExportDestination
         self.restoreSource = restoreSource ?? Self.chooseRestoreSource
         if error != nil && pendingRestore {
+            restoreFailed = true
             status = String(localized: "A previous restore failed. Preview and confirm the backup again to retry, or cancel the pending restore.")
         }
     }
@@ -58,7 +62,7 @@ final class WallpaperBackupStore {
     }
 
     func choosePreview() async throws {
-        try requireIdle()
+        try requireReviewableRestore()
         busy = true
         onChange?()
         defer { busy = false; cancelOperation = nil; onChange?() }
@@ -81,7 +85,7 @@ final class WallpaperBackupStore {
     }
 
     func stageRestore(policy: WallpaperBackupConflictPolicy) async throws {
-        try requireIdle()
+        try requireReviewableRestore()
         guard let preview, let package = selectedPackage else {
             throw WallpaperBackupFailure(message: String(localized: "Preview a backup before confirming restore."))
         }
@@ -95,6 +99,7 @@ final class WallpaperBackupStore {
         do {
             let service = service
             try await run { try service.stageRestore(package: package, preview: preview, policy: policy) }
+            restoreFailed = false
             status = String(localized: "Restore is ready for the next launch. Current wallpapers and settings have not changed.")
         } catch is CancellationError {
             status = String(localized: "Backup operation cancelled.")
@@ -107,6 +112,7 @@ final class WallpaperBackupStore {
         try requireIdle()
         try service.cancelPendingRestore()
         pendingRestore = false
+        restoreFailed = false
         error = nil
         status = String(localized: "Pending restore cancelled. Current wallpapers and settings have not changed.")
         onChange?()
@@ -115,6 +121,14 @@ final class WallpaperBackupStore {
     private func requireIdle() throws {
         guard !busy else {
             throw WallpaperBackupFailure(message: String(localized: "Another backup operation is already running."))
+        }
+    }
+
+    /// A delayed duplicate action must never replace a healthy confirmed restore.
+    private func requireReviewableRestore() throws {
+        try requireIdle()
+        guard !pendingRestore || restoreFailed else {
+            throw WallpaperBackupFailure(message: String(localized: "Cancel the pending restore before choosing another backup."))
         }
     }
 

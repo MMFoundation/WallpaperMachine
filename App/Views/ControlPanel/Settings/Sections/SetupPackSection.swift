@@ -40,7 +40,8 @@ struct SetupPackSection: View {
           showingExportSheet = true
         }
         .buttonStyle(.panelSecondary(size: .small))
-        .disabled(busy)
+        // The sheet seeds its selection once, so wait for the complete list.
+        .disabled(busy || controller.store.workshopOrigins.isRefreshing || controller.isLibraryLoading)
       }
 
       DisplaysRow(item: Self.setupPackImport, labelsControl: false) {

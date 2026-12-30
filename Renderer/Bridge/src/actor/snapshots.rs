@@ -392,6 +392,8 @@ impl BridgeActorState {
     }
 
     fn scene_backend_reports(
+        &self,
+        candidate: &AppConfig,
         scene_reports: &[SceneRuntimeReport],
         scene_labels: &BTreeMap<u32, SceneReportLabels>,
     ) -> Vec<BridgeSceneBackendReport> {
@@ -417,6 +419,16 @@ impl BridgeActorState {
                     video_path: report.video_path.name().to_string(),
                     optimization_applied: report.optimization_applied,
                     quality_in_force: report.quality_in_force.map(Into::into),
+                    effective_render_scale: labels
+                        .filter(|labels| !labels.wallpaper_id.is_empty())
+                        .map(|labels| {
+                            candidate.effective_render_scale_for_wallpaper(
+                                self.wallpaper_configs
+                                    .get(&labels.wallpaper_id)
+                                    .and_then(|config| config.render_scale),
+                                self.quality_in_force_for_app(candidate),
+                            )
+                        }),
                 }
             })
             .collect()
@@ -502,7 +514,7 @@ impl BridgeActorState {
                 }
             })
             .collect();
-        let scene_renderers = Self::scene_backend_reports(scene_reports, &scene_labels);
+        let scene_renderers = self.scene_backend_reports(candidate, scene_reports, &scene_labels);
         let audio_tuning = candidate.effective_audio_response_tuning();
         let audio_target_app = candidate.effective_audio_response_target_app();
         BridgeSettingsSnapshot {

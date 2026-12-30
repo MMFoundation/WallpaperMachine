@@ -158,6 +158,12 @@ final class SettingsBRenderTests: SettingsBTestCase {
   func testTheDisplaysScaleSliderStepsOnePercentPerKeyAndSendsEachStep() async throws {
     try await withPanel { panel in
       try SettingsBFixtures.populate(panel)
+      let store = panel.store
+      let pending = BridgeSnapshotFixtures.options(wallpaperId: "w2", dirty: true)
+      store.wallpaperOptionsSnapshot = pending
+      panel.bridge.snapshot = BridgeSnapshotBundle(
+        app: store.appSnapshot, library: store.librarySnapshot, wallpaperOptions: pending,
+        monitorInformation: store.monitorInformationSnapshot, settings: store.settingsSnapshot)
       panel.show()
       panel.controller.displaysSettings.setOpen(true, DisplaysSettingsSection.playback, display: "primary")
       let host = SettingsBHost(panel: panel)
@@ -179,11 +185,15 @@ final class SettingsBRenderTests: SettingsBTestCase {
       // Both presses land in one turn of the main actor, so the first save has not started.
       press(123)  // left: 99%
       press(124)  // right: 100%
-      XCTAssertTrue(panel.bridge.scalingFactorCalls.isEmpty)
-      try await panel.waitUntil(timeout: 5) { panel.bridge.scalingFactorCalls.count == 2 }
-      XCTAssertEqual(panel.bridge.scalingFactorCalls.map(\.wallpaperId), ["w1", "w1"])
-      XCTAssertEqual(panel.bridge.scalingFactorCalls.map(\.displayId), ["primary", "primary"])
-      XCTAssertEqual(panel.bridge.scalingFactorCalls.map(\.factor), [0.99, 1], "the newest lands last")
+      XCTAssertTrue(panel.bridge.savedScaleCalls.isEmpty)
+      try await panel.waitUntil(timeout: 5) { panel.bridge.savedScaleCalls.count == 2 && !store.commands.isBusy }
+      XCTAssertEqual(panel.bridge.savedScaleCalls.map(\.wallpaperId), ["w1", "w1"])
+      XCTAssertEqual(panel.bridge.savedScaleCalls.map(\.displayId), ["primary", "primary"])
+      XCTAssertEqual(panel.bridge.savedScaleCalls.map(\.physicalID), [1, 1])
+      XCTAssertEqual(panel.bridge.savedScaleCalls.map(\.factor), [0.99, 1], "the newest lands last")
+      XCTAssertTrue(panel.bridge.scalingFactorCalls.isEmpty, "Settings must not overwrite inspector scale drafts")
+      XCTAssertEqual(store.wallpaperOptionsSnapshot, pending, "A different wallpaper's editor stays untouched")
+      XCTAssertEqual(store.settingsSnapshot.displays.first?.scalingFactor, 1)
       XCTAssertNil(panel.controller.errors.message)
       host.close()
     }

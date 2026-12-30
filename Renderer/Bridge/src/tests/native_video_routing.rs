@@ -373,6 +373,35 @@ async fn replacing_the_media_file_at_the_same_path_changes_the_key() {
     assert_eq!(scenes_for(&engine, "300"), 0);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn replacing_a_clip_with_equal_length_and_time_rechecks_native_playback() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = FakeEngineFacade::default();
+    let bridge = video_bridge(&engine, &temp).await;
+    commit(&bridge, "300", "7").await;
+    let media = BridgePaths::for_home(temp.path().to_path_buf())
+        .steam_workshop_root()
+        .join("300/clip.mp4");
+    let original = fs::metadata(&media).unwrap();
+    let before = admission_key(&bridge, "300").await;
+    let replacement = media.with_extension("incoming");
+    fs::write(&replacement, vec![1; original.len() as usize]).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(original.modified().unwrap())
+        .unwrap();
+    fs::rename(&replacement, &media).unwrap();
+    let current = fs::metadata(&media).unwrap();
+    assert_eq!(original.len(), current.len());
+    assert_eq!(original.modified().unwrap(), current.modified().unwrap());
+    let updated = admission_key(&bridge, "300").await;
+    assert_ne!(before, updated);
+    assert_eq!(updated, admission_key(&bridge, "300").await);
+}
+
 #[tokio::test]
 async fn two_displays_with_two_clips_each_get_their_own_descriptor_and_key() {
     let temp = tempfile::tempdir().unwrap();

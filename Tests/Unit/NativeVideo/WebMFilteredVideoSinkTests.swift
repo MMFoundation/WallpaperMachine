@@ -24,13 +24,6 @@ final class WebMFilteredVideoSinkTests: XCTestCase {
     return pipeline
   }
 
-  private func file() throws -> WebMFile {
-    switch WebMOpening.open(data: WebMFixture.vp9) {
-    case .success(let file): return file
-    case .failure(let error): throw error
-    }
-  }
-
   private func whiteSample(
     gray: UInt8 = 255, width: Int = 4, height: Int = 4,
     time: CMTime = CMTime(value: 7, timescale: 3)
@@ -122,8 +115,9 @@ final class WebMFilteredVideoSinkTests: XCTestCase {
     XCTAssertTrue(firstFormat === nextFormat, "successive same-format frames share one description")
   }
 
-  func testFramesMarkedDoNotDisplayAreDecodedWithoutBeingDisplayedOrPassedThrough() throws {
-    let reader = try file().makeVideoReader()
+  func testFramesMarkedDoNotDisplayAreDecodedWithoutBeingDisplayedOrPassedThrough() async throws {
+    let clip = try await WebMFixture.open()
+    let reader = clip.makeVideoReader()
     let output = FilteredVideoOutput()
     let sink = WebMFilteredVideoSink(output: output, pipeline: pipeline())
     let errors = OSAllocatedUnfairLock(initialState: [String]())
@@ -156,8 +150,9 @@ final class WebMFilteredVideoSinkTests: XCTestCase {
     }
   }
 
-  func testDecoderFailureIsReportedInsteadOfSendingAnUnfilteredPacket() throws {
-    let reader = try file().makeVideoReader()
+  func testDecoderFailureIsReportedInsteadOfSendingAnUnfilteredPacket() async throws {
+    let clip = try await WebMFixture.open()
+    let reader = clip.makeVideoReader()
     let sample = try XCTUnwrap(reader.copyNextSampleBuffer())
     let block = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
     let count = CMBlockBufferGetDataLength(block)

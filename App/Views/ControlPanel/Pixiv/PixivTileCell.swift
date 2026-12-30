@@ -77,8 +77,8 @@ struct PixivTileCell: View {
       workID: work.id, page: page, savedPages: tile.savedPages, pendingJobIDs: pending,
       targetCanShowWallpaper: controller.mediaApplyTarget.canShowWallpaper)
     switch decision {
-    case .apply: return L("Apply wallpaper")
-    case .download: return L("Download")
+    case .apply: return tile.pageCount > 1 ? L("Apply page \(page + 1)") : L("Apply wallpaper")
+    case .download: return tile.pageCount > 1 ? L("Download page \(page + 1)") : L("Download")
     case .nothing: return nil
     }
   }
@@ -121,6 +121,12 @@ private struct PixivTileLeadingMarks: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
       if corners.showsSaved { TileMarkChip(.inLibrary, isCompact: corners.isCompact) }
+      if corners.isCompact, corners.partialCount != nil {
+        CapsuleBadge(style: .overlay) {
+          Image(systemName: "circle.lefthalf.filled").font(.panel(.caption))
+        }
+        .accessibilityHidden(true)
+      }
       if corners.isCompact, corners.showsMature { PixivMatureBadge(isCompact: true) }
     }
   }
@@ -167,7 +173,11 @@ private struct PixivTilePageCount: View {
     if let pages = corners.pageCount {
       CapsuleBadge(style: .overlay) {
         Image(systemName: "square.2.layers.3d.fill").font(.system(size: 9))
-        Text(verbatim: "\(pages)")
+        if let saved = corners.partialCount {
+          Text(verbatim: "\(saved)/\(pages)").monospacedDigit()
+        } else {
+          Text(verbatim: "\(pages)")
+        }
       }
       .accessibilityHidden(true)
     }
@@ -201,7 +211,11 @@ struct PixivTileContextMenu: View {
           try await controller.activate(libraryID)
         }
       } label: {
-        Label("Apply wallpaper", systemImage: ApplyOffer.symbol)
+        if count > 1 {
+          Label("Apply page \(page + 1)", systemImage: ApplyOffer.symbol)
+        } else {
+          Label("Apply wallpaper", systemImage: ApplyOffer.symbol)
+        }
       }
       .disabled(!controller.mediaApplyTarget.canShowWallpaper)
       Button {
@@ -244,7 +258,7 @@ struct PixivTileContextMenu: View {
       Button {
         model.downloadAllPages(of: work)
       } label: {
-        if savedPages.isEmpty && pendingPages.isEmpty {
+        if missingCount == count {
           Label("Download all pages (\(count))", systemImage: "square.and.arrow.down.on.square")
         } else if missingCount == 1 {
           Label("Download 1 missing page", systemImage: "square.and.arrow.down.on.square")

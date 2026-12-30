@@ -29,7 +29,7 @@ final class LibraryMetricsService {
     return service
   }
 
-  struct Metrics: Equatable {
+  struct Metrics: Equatable, Sendable {
     /// Sum of the regular files inside the folder, in bytes.
     var size: Int64
     /// When the folder was added to the library (falls back to its creation date).
@@ -51,9 +51,12 @@ final class LibraryMetricsService {
     /// The folder's content modification date when it was measured.
     var stamp: Date?
     var manifestStamp: Date? = nil
+    /// A failed manifest read is not evidence that a saved tag disappeared.
+    var manifestReadable = true
   }
 
   let libraryURL: URL
+  private let readMeasurement: @Sendable (URL) async -> Metrics?
   /// Called on the main actor after a background walk stored new values.
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
   /// Called on the main actor when a background walk finishes (even if all folders were
@@ -68,8 +71,10 @@ final class LibraryMetricsService {
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var revision: UInt64?
 
-  init(libraryURL: URL = ClientPaths.libraryURL) {
+  init(libraryURL: URL = ClientPaths.libraryURL,
+       readMeasurement: @escaping @Sendable (URL) async -> Metrics? = { await LibraryMetricsService.measure(folder: $0) }) {
     self.libraryURL = libraryURL
+    self.readMeasurement = readMeasurement
   }
 
   deinit { task?.cancel() }
@@ -86,7 +91,8 @@ final class LibraryMetricsService {
     if self.revision != revision {
       self.revision = revision
       unmeasurable.removeAll()
-      queue = wanted.subtracting(pending)
+      // An older walk may still be reading these IDs. It must not settle a newer rescan.
+      queue = wanted
     } else {
       queue = wanted.filter {
         measured[$0] == nil && !pending.contains($0) && !unmeasurable.contains($0)
@@ -98,15 +104,18 @@ final class LibraryMetricsService {
     return measured
   }
 
+  /// A failed read is a settled result too. A caller that needs to prove a tag is absent
+  /// also checks the individual manifests' readability.
+  func isSettled(for ids: [String], revision: UInt64) -> Bool {
+    ids.isEmpty || (self.revision == revision && pending.isEmpty
+      && ids.allSatisfy { measured[$0] != nil || unmeasurable.contains($0) })
+  }
+
   /// Total bytes of the measured folders among `ids`, or nil while any of them is still waiting to
   /// be measured (or has not yet been queued for `revision`). Performs no disk I/O.
   func totalBytes(for ids: [String], revision: UInt64) -> UInt64? {
     guard !ids.isEmpty else { return 0 }
-    guard self.revision == revision, pending.isEmpty else { return nil }
-    let wanted = Set(ids)
-    guard wanted.allSatisfy({ measured[$0] != nil || unmeasurable.contains($0) }) else {
-      return nil
-    }
+    guard isSettled(for: ids, revision: revision) else { return nil }
     let sum = ids.reduce(Int64(0)) { $0 + max(0, measured[$1]?.size ?? 0) }
     return UInt64(max(0, sum))
   }
@@ -126,31 +135,39 @@ final class LibraryMetricsService {
   private func schedule() {
     guard task == nil else { return }
     let generation = generation
+    let revision = revision
     let root = libraryURL
     let batch = pending
     let known = measured
+    let read = readMeasurement
     task = Task { [weak self] in
       let walk = Task.detached(priority: .utility) { () -> [String: Metrics?] in
         var results: [String: Metrics?] = [:]
         for id in batch.sorted() {
           guard !Task.isCancelled else { break }
           let folder = root.appendingPathComponent(id, isDirectory: true)
-          if let kept = known[id], kept.stamp != nil, Self.stamp(of: folder) == kept.stamp,
+          if let kept = known[id], kept.manifestReadable, kept.stamp != nil, Self.stamp(of: folder) == kept.stamp,
              Self.stamp(of: folder.appendingPathComponent("project.json")) == kept.manifestStamp {
             results[id] = kept
           } else {
             // `.some(nil)` keeps the key: a folder that cannot be measured is an answer too.
-            results[id] = .some(await Self.measure(folder: folder))
+            results[id] = .some(await read(folder))
           }
         }
         return results
       }
       let results = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
       guard let self, !Task.isCancelled, self.generation == generation else { return }
+      self.task = nil
+      guard self.revision == revision else {
+        if !self.pending.isEmpty { self.schedule() }
+        return
+      }
       var changed = false
       for (id, metrics) in results {
-        self.pending.remove(id)
+        guard self.pending.remove(id) != nil else { continue }
         guard let metrics else {
+          if self.measured.removeValue(forKey: id) != nil { changed = true }
           self.unmeasurable.insert(id)
           continue
         }
@@ -159,7 +176,6 @@ final class LibraryMetricsService {
           changed = true
         }
       }
-      self.task = nil
       if !self.pending.isEmpty {
         self.schedule()
       } else if !changed {
@@ -185,14 +201,16 @@ final class LibraryMetricsService {
     else { return nil }
     let size = folderSize(folder)
     let manifestURL = folder.appendingPathComponent("project.json")
-    let project = LibraryResolution.readObject(manifestURL) ?? [:]
+    let manifest = LibraryResolution.readObject(manifestURL)
+    let project = manifest ?? [:]
     let approved = approved(project: project)
     let tags = tags(project: project, approved: approved)
     let resolution = await LibraryResolution.read(project: project, folder: folder)
     return Metrics(
       size: size, addedAt: values.addedToDirectoryDate ?? values.creationDate,
       approved: approved, tags: tags, resolution: resolution, searchText: searchText(project: project, tags: tags),
-      stamp: values.contentModificationDate, manifestStamp: stamp(of: manifestURL))
+      stamp: values.contentModificationDate, manifestStamp: stamp(of: manifestURL),
+      manifestReadable: manifest != nil)
   }
 
   nonisolated private static func folderSize(_ folder: URL) -> Int64 {

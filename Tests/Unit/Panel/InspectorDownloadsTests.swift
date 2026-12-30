@@ -20,9 +20,11 @@ final class InspectorDownloadsTests: MediaPanelTestCase {
     addTeardownBlock { stub.invalidate() }
     let panel = try makeBrowsingPanel(service: stub.service)
     panel.store.librarySnapshot.wallpapers = [entry("123"), entry("456")]
+    try await makeWorkshopVideo("123", in: panel.root.appendingPathComponent("Library"), store: panel.store)
     let controller = panel.controller
     XCTAssertFalse(controller.offersShowInDownloads(for: "123"), "nothing of it is in the list")
     XCTAssertTrue(controller.canReinstall("123"))
+    XCTAssertFalse(controller.canReinstall("456"))
 
     panel.dialogs.confirmAnswer = true
     try await controller.reinstallWorkshopItem(id: "123")

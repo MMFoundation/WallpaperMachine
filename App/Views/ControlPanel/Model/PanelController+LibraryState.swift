@@ -60,6 +60,7 @@ extension PanelController {
       metrics: libraryMetrics.contentRevision, covers: libraryCovers.contentRevision,
       updates: workshop.updates.availableRevision,
       details: workshop.updates.detailsRevision,
+      origins: store.workshopOrigins.revision,
       // Background ratings are recorded only while the window is away; returning to it calls
       // `refreshEnergyRatings()`, so Installed (including Energy use sort) and the inspector update.
       energy: store.wallpaperEnergyRatings?.revision ?? 0,
@@ -77,13 +78,16 @@ extension PanelController {
     let covers = libraryCovers.stamps(for: previews, revision: refresh)
     let metrics = libraryMetrics.metrics(for: entries.map(\.id), revision: refresh)
     let updates = workshop.updates.available
+    let details = workshop.updates.details
+    let verified = store.workshopOrigins.ids
     let target = navigation.targetDisplayID
     let ratings = store.wallpaperEnergyRatings
     return entries.map { entry in
-      LibraryRow.make(
+      let isWorkshop = verified.contains(entry.id)
+      return LibraryRow.make(
         entry, isActive: store.isWallpaperActive(id: entry.id, displayId: target), covers: covers,
-        metrics: metrics[entry.id], update: updates[entry.id],
-        details: workshop.updates.details[entry.id],
+        metrics: metrics[entry.id], update: isWorkshop ? updates[entry.id] : nil,
+        details: isWorkshop ? details[entry.id] : nil,
         energy: ratings?.snapshot(for: entry.id, kind: entry.kind))
     }
   }
@@ -172,7 +176,8 @@ extension PanelController {
       paused: isPlaybackPaused,
       properties: options?.properties ?? [],
       engineOptions: options?.engineOptions?.rows ?? [],
-      missingFiles: checked.first { $0.id == "missingFiles" }?.missingFiles ?? [])
+      missingFiles: checked.first { $0.id == "missingFiles" }?.missingFiles ?? [],
+      workshopOrigin: store.workshopOrigins.contains(id))
   }
 
   // MARK: Host states and held wallpapers
@@ -217,8 +222,8 @@ extension PanelController {
       report: imports.report.map {
         LibraryImportState.Report(
           imported: $0.importedIDs.count, skipped: $0.skipped.count, failures: $0.failures,
-          cancelled: $0.cancelled)
-      })
+          cancelled: $0.cancelled, outcomes: $0.outcomes, awaitingRefresh: imports.awaitingRefresh)
+      }, hasUnseenReport: imports.hasUnseenReport)
   }
 
   // MARK: Target display and Now Playing
@@ -262,19 +267,47 @@ extension PanelController {
     return target.shortLabel(among: displays)
   }
 
-  /// The Now Playing card. The bar reads it on every redraw, so what Next and Random could pick is
-  /// asked with `contains`, never by listing the candidates.
+  /// The scheduler owns eligibility, including playlist membership and
+  /// failure cooldowns. Retain just its answer for repeated sidebar redraws.
+  struct NextPlaylistInputs: Equatable {
+    let display: String
+    let shown: String?
+    let library, refresh, playlists, collections, metadata, history, energy, manifests: UInt64
+    let held, favorites: Set<String>
+  }
+
+  private func canAdvanceRotation(on display: String, shown: String?, held: Set<String>) -> Bool? {
+    let revision = revisions.playlists
+    guard playlists.playlist(for: display).mode == .rotate, let check = playlists.canSkipHandler else { return nil }
+    // Failure deadlines can expire between two otherwise identical reads.
+    if playlists.skipped[display]?.isEmpty == false { return check(display) }
+    let key = NextPlaylistInputs(
+      display: display, shown: shown, library: store.libraryPresentationRevision,
+      refresh: store.libraryRefreshRevision, playlists: revision, collections: revisions.collections,
+      metadata: revisions.metadata, history: store.history.revision, energy: energyRatingsRevision,
+      manifests: revisions.libraryMetrics, held: held, favorites: favoriteIDs)
+    if let cached = nextPlaylistCheck, cached.key == key { return cached.result }
+    let result = check(display)
+    nextPlaylistCheck = (key, result)
+    return result
+  }
+
+  /// The Now Playing card. The library's Next and Random operations can
+  /// stop at the first viable item. A rotating playlist uses its own scope.
   var nowPlaying: NowPlayingState {
     _ = revisions.metadata
     let displays = targetDisplays
     let id = targetDisplayID
     let target = displays.first { $0.id == id }
     let wallpapers = store.librarySnapshot.wallpapers
-    let held = store.heldWallpaperIDs
+    let held = store.allHeldWallpaperIDs
+    let playback = displayPlayback(for: id)
     return NowPlayingState.make(
       target: target, item: target?.wallpaperID.flatMap(libraryRow(id:)),
-      hasWallpaper: displays.contains { $0.wallpaperID != nil },
-      hasOtherWallpaper: wallpapers.contains { $0.supported && $0.id != target?.wallpaperID },
+      hasWallpaper: store.hasControllablePlayback(including: playback),
+      hasOtherWallpaper: canAdvanceRotation(on: id, shown: target?.wallpaperID, held: held) ?? wallpapers.contains {
+        $0.supported && $0.id != target?.wallpaperID && !held.contains($0.id)
+      },
       // `AutomationCommand.RandomPool.all.candidates` less the one on show: a pick never reopens a
       // wallpaper held back after a crash or excluded from rotation.
       hasRandomCandidate: wallpapers.contains {
@@ -282,7 +315,7 @@ extension PanelController {
           && !metadata.isExcluded($0.id)
       },
       previousID: store.previousWallpaperID(displayId: id), isPaused: isPlaybackPaused,
-      isBusy: isStoreBusy)
+      isBusy: isStoreBusy, playback: playback)
   }
 
   // MARK: Sidebar

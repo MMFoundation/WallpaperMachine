@@ -257,11 +257,11 @@ struct SyncFolderService: Sendable {
         localState: SyncFolderLocalState
     ) throws -> SyncFolderPullPreview {
         let validated = try validatedContents(data: data)
-        let snapshot = validated.document
-
-        let allWorkshopItems = validated.workshopItems
-        let installed = allWorkshopItems.filter { localState.installedWallpaperIDs.contains($0.id) }
-        let missing = allWorkshopItems.filter { !localState.installedWallpaperIDs.contains($0.id) }
+        var snapshot = validated.document
+        let inventory = PortableWorkshopInventory(
+            validated.workshopItems, occupied: localState.installedWallpaperIDs, verified: localState.verifiedWorkshopIDs
+        )
+        let affected = snapshot.excludeWorkshopConflicts(Set(inventory.conflicts.map(\.id)))
 
         let sourceDisplays = validated.displays
         let suggested = SetupPackService.suggestDisplayMapping(
@@ -275,6 +275,7 @@ struct SyncFolderService: Sendable {
         )
 
         var notes = validated.importWarnings
+        if !inventory.conflicts.isEmpty { notes.append(PortableWorkshopInventory.conflictNote) }
         if let sanitization = snapshot.sanitization {
             notes.append(contentsOf: Self.sanitizationNotes(for: sanitization))
         }
@@ -285,8 +286,10 @@ struct SyncFolderService: Sendable {
             byteCount: data.count,
             digest: WallpaperBackupFiles.digest(data),
             categoryDiffs: diffs,
-            installedWorkshopItems: installed,
-            missingWorkshopItems: missing,
+            installedWorkshopItems: inventory.installed,
+            missingWorkshopItems: inventory.missing,
+            conflictingWorkshopItems: inventory.conflicts,
+            categoriesWithIDConflicts: affected,
             sourceDisplays: sourceDisplays,
             suggestedDisplayMapping: suggested,
             notes: notes

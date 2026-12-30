@@ -1215,6 +1215,53 @@ final class PlaylistSchedulerTests: XCTestCase {
         XCTAssertEqual(applied, ["b"])
     }
 
+    func testManualChoiceSupersedesAnAdmittedRotationAndKeepsItsGraceDeadline() async throws {
+        store.update("primary") { $0.mode = .rotate; $0.interval = 30 }
+        var release: CheckedContinuation<Void, Never>?
+        var waiting = true
+        let scheduler = makeScheduler(activate: { display, choose in
+            if waiting { await withCheckedContinuation { release = $0 } }
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            self.applied.append(id)
+            return id
+        })
+        scheduler.start()
+        defer { scheduler.stop() }
+        clock.addTimeInterval(30 * 60)
+        scheduler.evaluate(); await settle()
+        let gate = try XCTUnwrap(release)
+        shown["primary"] = "c"
+        scheduler.noteManualChoice("primary")
+        waiting = false
+        gate.resume(); await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertEqual(shown["primary"], "c")
+        XCTAssertEqual(store.nextChange["primary"], clock.addingTimeInterval(PlaylistScheduler.manualGrace))
+        clock.addTimeInterval(PlaylistScheduler.manualGrace)
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(applied, ["a"])
+    }
+
+    func testManualChoiceMadeAfterAPausedDayNightBoundarySettlesTheNewPeriod() async {
+        store.update("primary") { $0.mode = .dayNight; $0.dayWallpaperID = "b"; $0.nightWallpaperID = "c" }
+        let scheduler = makeScheduler()
+        scheduler.start(); defer { scheduler.stop() }; await settle()
+        XCTAssertEqual(applied, ["b"])
+        running = false
+        clock.addTimeInterval(8 * 3600)
+        scheduler.evaluate()
+        shown["primary"] = "a"
+        scheduler.noteManualChoice("primary")
+        running = true
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(applied, ["b"])
+        XCTAssertEqual(shown["primary"], "a")
+        clock.addTimeInterval(12 * 3600)
+        scheduler.evaluate(); await settle()
+        XCTAssertEqual(applied, ["b", "b"])
+    }
+
     func testManualChoiceIgnoresOffAndDayNightPlaylists() async {
         let scheduler = makeScheduler()
         scheduler.start()
@@ -1280,6 +1327,26 @@ final class PlaylistSchedulerTests: XCTestCase {
         await settle()
         XCTAssertEqual(applied, ["b"])
         XCTAssertNil(store.holds["primary"])
+    }
+
+    func testRestoredPausedDayAndNightWaitsForResumeEvenAcrossTheNextBoundary() async {
+        let scheduler = makeScheduler()
+        scheduler.start()
+        defer { scheduler.stop() }
+        var playlist = DisplayPlaylist()
+        playlist.mode = .dayNight
+        playlist.dayWallpaperID = "b"
+        playlist.nightWallpaperID = "c"
+        store.restore(playlist, on: "primary", now: clock, userPaused: true)
+        clock.addTimeInterval(9 * 3600)
+        scheduler.evaluate()
+        await settle()
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertNil(store.nextChange["primary"])
+        scheduler.resume("primary")
+        await settle()
+        XCTAssertEqual(applied, ["c"])
+        XCTAssertNotNil(store.nextChange["primary"])
     }
 
     /// Whoever puts a wallpaper on the display again ends the wait, and the rotation then counts
@@ -1568,6 +1635,39 @@ final class PlaylistSchedulerTests: XCTestCase {
         scheduler.evaluate()
         await settle()
         XCTAssertTrue(applied.isEmpty, "the unlock was over before anything waited for it")
+    }
+
+    func testAnUnlockForOneDisplayNeverChangesANewlyEnabledPlaylistOnAnother() async {
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .unlock }
+        store.update("second") { $0.mode = .rotate; $0.trigger = .interval }
+        shown["second"] = "a"
+        displayIDs = ["primary", "second"]
+        let scheduler = makeScheduler()
+        scheduler.start(); defer { scheduler.stop() }
+        scheduler.noteUnlock(); await settle()
+        store.update("second") { $0.trigger = .unlock }
+        await settle()
+        XCTAssertEqual(shown["primary"], "b")
+        XCTAssertEqual(shown["second"], "a")
+        clock.addTimeInterval(PlaylistScheduler.unlockDebounce + 1)
+        scheduler.noteUnlock(); await settle()
+        XCTAssertEqual(shown["second"], "b")
+    }
+
+    func testAnUnlockWaitingForItsQueueTurnExpiresWithoutAnotherEvaluation() async throws {
+        store.update("primary") { $0.mode = .rotate; $0.trigger = .unlock }
+        var release: CheckedContinuation<Void, Never>?
+        let scheduler = makeScheduler(activate: { display, choose in
+            await withCheckedContinuation { release = $0 }
+            guard let id = choose() else { return nil }
+            self.shown[display] = id
+            return id
+        })
+        scheduler.start(); defer { scheduler.stop() }
+        scheduler.noteUnlock(); await settle()
+        clock.addTimeInterval(PlaylistScheduler.unlockGrace + 1)
+        try XCTUnwrap(release).resume(); await settle()
+        XCTAssertEqual(shown["primary"], "a")
     }
 
     /// Every display that waits for the unlock changes once, including one that shows up while

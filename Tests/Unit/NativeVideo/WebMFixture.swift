@@ -1,9 +1,42 @@
+import CoreMedia
 import Foundation
+import VideoToolbox
+import WallpaperMedia
+import XCTest
+
+@testable import WallpaperMachine
 
 /// Small WebM files for the tests of the WebM reader and player, as base64 (no encoder or muxer
 /// runs in a test, the same way `SyntheticVideoFixture` ships its Matroska clip). Each was made once
 /// by a standalone `ffmpeg` command from generated pictures and a generated tone.
 enum WebMFixture {
+  /// Even the first in-memory clip can register a supplemental decoder.
+  /// Keep the work local to tests that actually open a clip, in any order.
+  static func read<Value: Sendable>(
+    _ operation: @escaping @Sendable () throws -> Value
+  ) async throws -> Value {
+    try await NativeVideoDeadline.readBlocking {
+      XCTAssertFalse(Thread.isMainThread, "Fixture reads and codec setup belong on a worker")
+      return try operation()
+    }
+  }
+
+  static func opening(_ data: Data) async throws -> Result<WebMFile, WebMOpenFailure> {
+    try await read { WebMOpening.open(data: data) }
+  }
+
+  static func open(_ data: Data = vp9) async throws -> WebMFile {
+    try await opening(data).get()
+  }
+
+  /// Only tests that already check decoder availability request this probe.
+  static func supportsVP9() async throws -> Bool {
+    try await read {
+      VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
+      return VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9)
+    }
+  }
+
   /// 128x96 VP9, 30 frames at 30 per second (one second), profile 0, key frames at 0 and at
   /// frame 15, hidden alt-ref frames inside superframes, no audio. (128x96 is about the smallest
   /// picture VideoToolbox's VP9 decoder accepts.)

@@ -51,7 +51,12 @@ struct DownloadsPopover: View {
     .frame(width: 360)
     .foregroundStyle(theme.surface.text.color)
     .onAppear {
-      if fixedQueue == nil { controller.downloads.refreshAvailableDiskSpace() }
+      if fixedQueue == nil {
+        controller.downloads.refreshAvailableDiskSpace()
+        let paused = Set(queue.requests.filter(\.isPaused).map(\.id))
+          .union(queue.downloads.filter { $0.source == .steam && $0.canResume }.map(\.id))
+        controller.workshop.downloader.refreshCheckpoints(for: paused)
+      }
     }
   }
 
@@ -84,6 +89,16 @@ struct DownloadsPopover: View {
       }
       if queue.hasBatchActions {
         batchActions(queue, model: model)
+        if queue.restartOnResumeCount > 0 {
+          Text(verbatim: L("Resume all will start \(queue.restartOnResumeCount) from the beginning."))
+            .font(.panel(.caption))
+            .foregroundStyle(theme.surface.muted.color)
+        }
+        if queue.restartAfterPauseCount > 0 {
+          Text(verbatim: L("Pause all will discard progress for \(queue.restartAfterPauseCount)."))
+            .font(.panel(.caption))
+            .foregroundStyle(theme.surface.muted.color)
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,12 +315,15 @@ struct DownloadsPopoverRequestRow: View {
     RowFrame(image: request.image, title: request.title, needsAttention: !request.isQueued) {
       Text(verbatim: request.isPaused ? L("Download paused") : request.stage.hint)
         .statusLine(theme.surface.muted.color)
+      if let mode = request.resumeMode {
+        Text(verbatim: mode.hint).statusLine(theme.surface.muted.color)
+      }
       HStack(spacing: 8) {
         if request.isPaused {
           Button {
             model.perform(.resume, forItem: request.id)
           } label: {
-            Label("Resume download", systemImage: DownloadRowAction.resume.systemImage)
+            Label(WorkshopResumeMode.actionTitle(request.resumeMode), systemImage: DownloadRowAction.resume.systemImage)
           }
           .buttonStyle(.panelPrimary(size: .compact))
         } else if request.stage != .ready {
@@ -315,10 +333,26 @@ struct DownloadsPopoverRequestRow: View {
             Label("Continue setup", systemImage: "checkmark.shield")
           }
           .buttonStyle(.panelPrimary(size: .compact))
+        } else {
+          Button("Pause download") {
+            controller.launch(DownloadRowAction.pause.key(.steam, id: request.id)) { [controller] in
+              try await controller.pauseDownload(id: request.id)
+            }
+          }
+          .buttonStyle(.panelSecondary(size: .compact))
+          if controller.workshop.canPrioritizeRequest(id: request.id) {
+            Button("Download next") {
+              controller.launch(PanelActionCoordinator.key("downloadPrioritize", id: request.id)) { [controller] in
+                try await controller.prioritizeDownload(id: request.id)
+              }
+            }
+            .buttonStyle(.panelSecondary(size: .compact))
+          }
         }
         Spacer(minLength: 0)
         Button {
-          model.removeRequest(request)
+          if request.isQueued { model.perform(.cancel, forItem: request.id) }
+          else { model.removeRequest(request) }
         } label: {
           Image(systemName: "xmark")
             .font(.system(size: 10.5, weight: .semibold))
@@ -347,9 +381,15 @@ struct DownloadsPopoverJobRow: View {
     RowFrame(
       image: row.image, title: row.title, needsAttention: row.needsAuthentication || review
     ) {
+      Text(verbatim: row.sourceTitle).font(.panel(.caption)).foregroundStyle(theme.surface.muted.color)
       Text(verbatim: Self.statusLine(for: row, locale: locale))
         .statusLine(theme.surface.muted.color)
         .accessibilityAddTraits(running ? .updatesFrequently : [])
+      if let mode = row.resumeMode {
+        Text(verbatim: mode.hint).statusLine(theme.surface.muted.color)
+      } else if row.restartsAfterPause {
+        Text("If paused, this download will start over.").statusLine(theme.surface.muted.color)
+      }
       if running {
         // Determinate once the job has a figure, a sweeping bar until then.
         ProgressView(value: row.clampedProgress)
@@ -376,7 +416,8 @@ struct DownloadsPopoverJobRow: View {
   }
 
   private func actions(model: DownloadsModel, setupReady: Bool, review: Bool) -> some View {
-    let installed = controller.mediaLibraryContains(row.id)
+    let installed = row.source == .steam
+      ? controller.hasWorkshopInstallation(row.id) : controller.mediaLibraryContains(row.id)
     return TagFlow(spacing: 8) {
       if row.needsAuthentication {
         Button {
@@ -390,7 +431,7 @@ struct DownloadsPopoverJobRow: View {
         Button {
           model.resume(row)
         } label: {
-          Label("Resume download", systemImage: DownloadRowAction.resume.systemImage)
+          Label(WorkshopResumeMode.actionTitle(row.resumeMode), systemImage: DownloadRowAction.resume.systemImage)
         }
         .buttonStyle(.panelPrimary(size: .compact))
         .disabled(controller.isBusy(DownloadsModel.key(.resume, row: row)))

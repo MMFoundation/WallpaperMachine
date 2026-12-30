@@ -557,8 +557,7 @@ struct PropertyRowView: View {
   }
 
   private func commitText() {
-    guard let text = controller.propertyTextDraft(row.id, in: id) else { return }
-    commit(.string(value: text))
+    controller.commitPropertyText(row.id, in: id)
   }
 
   // MARK: Slider

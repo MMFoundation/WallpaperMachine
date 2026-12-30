@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Settings › Quick Settings: the switches people change most as tiles, and the three choices they
-/// reach for most as segments, each leading to its full section. Every tile and segment is the
-/// same setting as its full row, so the two stay in step. A choice another setting overrides right
+/// Settings › Quick Settings: grouped switches and choices, each linked to the same
+/// preference as its full row, so the two stay in step. A choice another setting overrides right
 /// now says so under its segments: Quality and On battery name the condition holding quality down,
 /// and On battery also names a low-battery, Low Power Mode or heat rule that pauses or stops
 /// wallpapers on battery.
@@ -83,7 +82,7 @@ struct QuickSettingsSection: View {
     SettingsPage(.quick) {
       SettingsUnavailableNotice()
       if !tiles.isEmpty {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+        SettingsRows {
           ForEach(tiles) { tile in
             if let item = Self.tileItems[tile.key] {
               QuickTileView(
@@ -108,7 +107,7 @@ struct QuickSettingsSection: View {
     let search = settings.search
     let showsAny = [Self.quality, Self.onBattery, Self.covered, Self.appearance].contains(where: search.shows)
     if showsAny {
-      VStack(spacing: 10) {
+      SettingsRows {
         if search.shows(Self.quality) {
           QuickModule(
             item: Self.quality, section: .performance, status: controller.qualityReport.inForceText
@@ -170,18 +169,17 @@ private struct QuickModule<Control: View>: View {
     let settings = controller.settings
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        SymbolTile(systemImage: section.systemImage, color: section.tileColor, size: .small)
         Text(verbatim: settings.text(item.title))
-          .font(.system(size: 13, weight: .semibold))
-          .lineLimit(1)
+          .font(.panel(.sectionHeader))
+          .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 4)
         Button {
           settings.select(section)
         } label: {
           Image(systemName: "chevron.right")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(theme.surface.faint.color)
-            .frame(width: 22, height: 22)
+            .font(.panel(.badge))
+            .foregroundStyle(theme.surface.muted.color)
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,17 +190,12 @@ private struct QuickModule<Control: View>: View {
         .accessibilityLabel(Text(verbatim: settings.text(item.title)))
       if let line = status ?? item.note.map(settings.text) {
         Text(verbatim: line)
-          .font(.system(size: 11.5))
+          .font(.panel(.footnote))
           .foregroundStyle(theme.surface.muted.color)
       }
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(theme.surface.card.color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(theme.surface.divider.color, lineWidth: 0.5)
-    }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier(item.id)
   }

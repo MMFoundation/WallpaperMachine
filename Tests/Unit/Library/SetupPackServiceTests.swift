@@ -39,6 +39,62 @@ final class SetupPackServiceTests: XCTestCase {
 
   // MARK: - Export sanitization
 
+  func testNumericLocalReferencesCannotEnterTheWorkshopIndexOrWidenAWidgetScope() throws {
+    let pack = service()
+    var widget = DesktopWidget(id: UUID().uuidString, kind: .time)
+    widget.scope = .wallpapers(["123", "456"])
+    var privateWidget = DesktopWidget(id: UUID().uuidString, kind: .time)
+    privateWidget.scope = .wallpapers(["123"])
+    let layout = WallpaperDisplayLayout(name: "Desk", assignments: [
+      WallpaperDisplayAssignment(displayID: "primary", displayTitle: "Main", wallpaperID: "123"),
+      WallpaperDisplayAssignment(displayID: "other", displayTitle: "Other", wallpaperID: "456"),
+    ])
+    let preset = WallpaperPropertyPreset(id: UUID().uuidString, wallpaperID: "123", name: "Private", properties: [])
+    let result = try pack.buildDocument(from: SetupPackExportInput(
+      libraryTitles: ["123": "Local project", "456": "Steam project"],
+      verifiedWorkshopIDs: ["456"], activeWallpaperIDs: ["123", "456"],
+      presets: [preset], widgets: [widget, privateWidget], layouts: [layout]))
+    XCTAssertEqual(result.document.workshopItems.map(\.id), ["456"])
+    XCTAssertEqual(result.document.widgets.map(\.scope), [.wallpapers(["456"])])
+    XCTAssertTrue(result.document.presets.isEmpty)
+    XCTAssertEqual(result.document.layouts.flatMap(\.assignments).map(\.wallpaperID), ["456"])
+    XCTAssertFalse(String(decoding: result.data, as: UTF8.self).contains("Local project"))
+    XCTAssertThrowsError(try pack.buildDocument(from: SetupPackExportInput(activeWallpaperIDs: ["123"])))
+  }
+
+  func testImportSkipsNumericLocalCollisionsBeforeAndAfterThePreview() throws {
+    let pack = service()
+    var widget = DesktopWidget(id: UUID().uuidString, kind: .time)
+    widget.scope = .wallpapers(["123", "456"])
+    let layout = WallpaperDisplayLayout(name: "Desk", assignments: [
+      WallpaperDisplayAssignment(displayID: "primary", displayTitle: "Mac", wallpaperID: "123"),
+      WallpaperDisplayAssignment(displayID: "second", displayTitle: "Monitor", wallpaperID: "456"),
+    ])
+    let preset = WallpaperPropertyPreset(
+      id: UUID().uuidString, wallpaperID: "123", name: "Public",
+      properties: [WallpaperPresetProperty(id: "rate", kind: "slider", value: .number(1), usesDefault: false)])
+    let built = try pack.buildDocument(from: .init(
+      verifiedWorkshopIDs: ["123", "456", "789"], activeWallpaperIDs: ["789"],
+      presets: [preset], widgets: [widget], layouts: [layout]))
+    let displays = [SetupPackTargetDisplay(displayID: "primary", title: "Mac", isPrimary: true)]
+    let preview = try pack.preview(
+      data: built.data, fileName: "collision.wmpack", installedWallpaperIDs: ["123", "456"],
+      verifiedWorkshopIDs: ["456"], connectedDisplays: displays)
+    XCTAssertEqual(preview.installedWorkshopItems.map(\.id), ["456"])
+    XCTAssertEqual(preview.missingWorkshopItems.map(\.id), ["789"])
+    XCTAssertEqual(preview.conflictingWorkshopItems.map(\.id), ["123"])
+    XCTAssertTrue(preview.document.presets.isEmpty)
+    XCTAssertEqual(preview.document.widgets.map(\.scope), [.wallpapers(["456"])])
+    XCTAssertEqual(preview.document.layouts.flatMap(\.assignments).map(\.wallpaperID), ["456"])
+    let plan = try pack.prepareImportPlan(
+      preview: preview, options: .init(queueMissingDownloadsConfirmed: true),
+      connectedDisplays: displays, localProjectIDs: ["123", "456"])
+    XCTAssertTrue(plan.presets.isEmpty)
+    XCTAssertTrue(plan.widgets.isEmpty)
+    XCTAssertTrue(plan.layouts.isEmpty)
+    XCTAssertEqual(plan.confirmedDownloadWorkshopIDs.map(\.id), ["789"])
+  }
+
   func testExportStripsCredentialsSpaceUUIDsLocalPathsAndMediaBinaries() throws {
     let packService = service()
     let secretSpaceUUID = "SPACE-UUID-PRIVATE-9999"
@@ -94,6 +150,7 @@ final class SetupPackServiceTests: XCTestCase {
           isPrimary: true, width: 2560, height: 1440),
       ],
       libraryTitles: ["2841234567": "Cyberpunk Rain"],
+      verifiedWorkshopIDs: ["2841234567"],
       activeWallpaperIDs: ["2841234567", "pixiv-12345"],
       presets: [localPreset, nonWorkshopPreset],
       widgets: [spaceWidget, stickerWidget],
@@ -166,7 +223,7 @@ final class SetupPackServiceTests: XCTestCase {
 
     // 4. Symlink rejected on file read
     let validPack = exportDir.appendingPathComponent("valid.wmpack")
-    let validInput = SetupPackExportInput(activeWallpaperIDs: ["123456789"])
+    let validInput = SetupPackExportInput(verifiedWorkshopIDs: ["123456789"], activeWallpaperIDs: ["123456789"])
     _ = try packService.export(to: validPack, input: validInput)
     let symlinkURL = exportDir.appendingPathComponent("link.wmpack")
     try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: validPack)
@@ -281,6 +338,7 @@ final class SetupPackServiceTests: XCTestCase {
     let (_, data, _) = try packService.buildDocument(
       from: SetupPackExportInput(
         displays: sourceDisplays,
+        verifiedWorkshopIDs: ["1001", "2002"],
         widgets: [pinnedWidget],
         layouts: [layout]))
 
@@ -294,7 +352,7 @@ final class SetupPackServiceTests: XCTestCase {
     ]
 
     let preview = try packService.preview(
-      data: data, fileName: "desk.wmpack", installedWallpaperIDs: ["1001"],
+      data: data, fileName: "desk.wmpack", installedWallpaperIDs: ["1001"], verifiedWorkshopIDs: ["1001"],
       connectedDisplays: recipientDisplays)
 
     // Primary maps to primary; secondary maps to secondary.
@@ -324,6 +382,7 @@ final class SetupPackServiceTests: XCTestCase {
     let singleDisplay = [recipientDisplays[0]]
     let singlePreview = try packService.preview(
       data: data, fileName: "desk.wmpack", installedWallpaperIDs: ["1001", "2002"],
+      verifiedWorkshopIDs: ["1001", "2002"],
       connectedDisplays: singleDisplay)
     let singlePlan = try packService.prepareImportPlan(
       preview: singlePreview, options: SetupPackImportOptions(), connectedDisplays: singleDisplay)
@@ -377,12 +436,13 @@ final class SetupPackServiceTests: XCTestCase {
         name: "Focus Pack",
         displays: [target],
         libraryTitles: ["555001": "Rainy Loft"],
+        verifiedWorkshopIDs: ["555001"],
         presets: [preset],
         widgets: [widget],
         layouts: [layout]))
 
     let preview = try packService.preview(
-      fileAt: packURL, installedWallpaperIDs: ["555001"], connectedDisplays: [target])
+      fileAt: packURL, installedWallpaperIDs: ["555001"], verifiedWorkshopIDs: ["555001"], connectedDisplays: [target])
     XCTAssertEqual(preview.installedWorkshopItems.map(\.id), ["555001"])
     XCTAssertTrue(preview.missingWorkshopItems.isEmpty)
 
@@ -441,11 +501,62 @@ final class SetupPackServiceTests: XCTestCase {
 
 @MainActor
 final class SetupPackControllerTests: PanelTestCase {
+  func testSetupPackChecksAgeAndUnavailabilityWithoutResumingAPausedTransfer() async throws {
+    let steam = WorkshopDetailsStub()
+    defer { steam.invalidate() }
+    steam.rows = [
+      "101": WorkshopDetailsStub.row("101", title: "Allowed", tags: ["Video", "Everyone"]),
+      "102": WorkshopDetailsStub.row("102", title: "Hidden", tags: ["Video", "mAtUrE"]),
+      "103": WorkshopDetailsStub.row("103", title: "Paused", tags: ["Video"]),
+      "105": WorkshopDetailsStub.row("105", title: "Application", tags: ["Application"]),
+    ]
+    try await withRecordingPanel(workshopService: steam.service) { panel, _ in
+      let ids = ["101", "102", "103", "104", "105", "106"]
+      let service = SetupPackService(supportRoot: panel.root)
+      let document = try service.buildDocument(from: .init(verifiedWorkshopIDs: Set(ids), activeWallpaperIDs: ids))
+      let preview = try service.preview(
+        data: document.data, fileName: "review.wmpack", installedWallpaperIDs: [], connectedDisplays: [])
+      let paused = WorkshopItem(
+        id: "103", title: "Paused", creator: "", summary: "", previewURL: nil,
+        tags: ["Video"], size: 1, subscriptions: 0)
+      let manager = panel.workshop.downloader
+      manager.start(item: paused, username: "fixture", executable: panel.executable, library: panel.library) {
+        XCTFail("The fixture is paused before its first transfer.")
+      }
+      let job = try XCTUnwrap(manager.download(for: paused.id))
+      manager.pause(job)
+      try await panel.waitUntil { !job.isPending }
+      XCTAssertTrue(job.isPaused)
+      panel.dialogs.confirmAnswer = true
+      panel.dialogs.onConfirm = {
+        panel.store.librarySnapshot.wallpapers = [OrganizationFixtures.wallpaper("106", title: "Imported")]
+      }
+      defer { panel.dialogs.onConfirm = nil }
+      let receipt = try await panel.controller.applySetupPack(
+        preview, options: .init(queueMissingDownloadsConfirmed: true), service: service)
+      XCTAssertEqual(steam.requests, [["101", "102", "104", "105"]])
+      XCTAssertEqual(receipt.queuedDownloadsCount, 1)
+      XCTAssertEqual(panel.workshop.downloadRequests.map(\.id), ["101"])
+      XCTAssertTrue(manager.download(for: paused.id) === job)
+      XCTAssertTrue(job.isPaused)
+      XCTAssertTrue(receipt.notes.contains(L("Hidden by age filters") + " · 1"))
+      XCTAssertTrue(receipt.notes.contains(L("Unavailable or unsupported") + " · 2"))
+      XCTAssertTrue(receipt.notes.contains(L("\(2) skipped. Already installed or queued during review.")))
+    }
+  }
+
   func testImportRequiresExplicitConfirmationBeforeQueueingMissingWorkshopDownloads() async throws {
-    try await withRecordingPanel { panel, _ in
+    let steam = WorkshopDetailsStub()
+    defer { steam.invalidate() }
+    steam.rows = [
+      "200002": WorkshopDetailsStub.row("200002", title: "One", tags: ["Everyone", "Video"]),
+      "300003": WorkshopDetailsStub.row("300003", title: "Two", tags: ["Video"]),
+    ]
+    try await withRecordingPanel(workshopService: steam.service) { panel, _ in
       panel.store.librarySnapshot.wallpapers = [
         OrganizationFixtures.wallpaper("100001", title: "Already Installed"),
       ]
+      panel.store.workshopOrigins.setVerifiedForTesting(["100001"])
       let target = SetupPackTargetDisplay(
         displayID: "primary", displayUUID: "MAIN-UUID", title: "Main Display", isPrimary: true)
       let service = SetupPackService(supportRoot: panel.root, storageRoot: panel.root)
@@ -464,6 +575,7 @@ final class SetupPackControllerTests: PanelTestCase {
           name: "Confirmation Pack",
           displays: [target],
           libraryTitles: ["100001": "Already Installed", "200002": "Missing One", "300003": "Missing Two"],
+          verifiedWorkshopIDs: ["100001", "200002", "300003"],
           activeWallpaperIDs: ["100001", "200002", "300003"],
           presets: [preset]))
 
@@ -489,6 +601,7 @@ final class SetupPackControllerTests: PanelTestCase {
         service: service)
       XCTAssertEqual(reportDeclined.queuedDownloadsCount, 0)
       XCTAssertTrue(panel.workshop.downloadRequests.isEmpty)
+      XCTAssertTrue(steam.requests.isEmpty, "Previewing or declining must not send IDs to Steam.")
 
       // 3. Explicit confirmation granted: queues ONLY missing Workshop items (never already-installed 100001).
       panel.dialogs.confirmAnswer = true
@@ -500,6 +613,9 @@ final class SetupPackControllerTests: PanelTestCase {
         service: service)
       XCTAssertEqual(reportConfirmed.queuedDownloadsCount, 2)
       XCTAssertEqual(Set(panel.workshop.downloadRequests.map(\.id)), Set(["200002", "300003"]))
+      XCTAssertEqual(steam.requests, [["200002", "300003"]])
+      XCTAssertTrue(panel.workshop.downloadRequests.allSatisfy { $0.missingOnly == true && $0.ageFilter != nil })
+      XCTAssertEqual(panel.workshop.downloadRequests.first?.item?.title, "One")
     }
   }
 
@@ -531,6 +647,7 @@ final class SetupPackControllerTests: PanelTestCase {
         input: SetupPackExportInput(
           name: "Shared Pack",
           displays: [target],
+          verifiedWorkshopIDs: ["100001"],
           layouts: [sharedAutoLayout]))
 
       let loadedPreview = try await panel.controller.previewSetupPack(at: exportFile, service: service)

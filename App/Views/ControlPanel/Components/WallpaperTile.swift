@@ -21,7 +21,7 @@ enum TileEmphasis: Equatable, Sendable {
   case checked
 }
 
-/// One wallpaper in a grid: square artwork with its title and a line of detail beneath.
+/// One wallpaper in a grid. The Library can request a wide frame. Other grids stay square.
 ///
 /// The tile only draws. It has no gestures of its own: the page that shows it decides what a click,
 /// a double click or a modifier click does, and puts its buttons in the badge slots. The artwork is
@@ -34,6 +34,7 @@ struct WallpaperTile<Artwork: View>: View {
   /// What the wallpaper is ("Video", "Scene"), read after the title by VoiceOver.
   var kind: String
   var isSelected = false
+  let artworkAspect: CGFloat
   @ViewBuilder var artwork: Artwork
 
   private var topLeading: AnyView?
@@ -51,13 +52,14 @@ struct WallpaperTile<Artwork: View>: View {
   static var cornerRadius: CGFloat { TileGridLayout.pictureCornerRadius }
 
   init(
-    title: String, subtitle: String? = nil, kind: String, isSelected: Bool = false,
+    title: String, subtitle: String? = nil, kind: String, isSelected: Bool = false, artworkAspect: CGFloat = 1,
     @ViewBuilder artwork: () -> Artwork
   ) {
     self.title = title
     self.subtitle = subtitle
     self.kind = kind
     self.isSelected = isSelected
+    self.artworkAspect = artworkAspect
     self.artwork = artwork()
   }
 
@@ -96,7 +98,7 @@ struct WallpaperTile<Artwork: View>: View {
     let emphasis = emphasisOverride ?? (isSelected ? .selected : .none)
     VStack(alignment: .leading, spacing: 7) {
       Color.clear
-        .aspectRatio(1, contentMode: .fit)
+        .aspectRatio(artworkAspect, contentMode: .fit)
         .overlay { artwork }
         // A ticked tile's artwork darkens by the same 18 % the web panel's `brightness(.82)` took,
         // beneath its own controls so they stay as bright as on any other tile.
@@ -116,7 +118,7 @@ struct WallpaperTile<Artwork: View>: View {
       VStack(alignment: .leading, spacing: 1) {
         Text(verbatim: title)
           .font(.panel(.calloutStrong))
-          .foregroundStyle(theme.surface.text.color)
+          .foregroundStyle(artworkAspect > 1 && isSelected ? theme.accent.accent.color : theme.surface.text.color)
           .lineLimit(1)
           // The whole title, for one its line cuts short. Shown on every caption: telling a cut one
           // apart would measure each tile as the grid scrolls.

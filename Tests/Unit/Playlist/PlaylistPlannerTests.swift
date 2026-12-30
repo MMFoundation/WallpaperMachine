@@ -310,6 +310,32 @@ final class PlaylistPlannerTests: XCTestCase {
         )
     }
 
+    func testMembershipUsesLocalFactsAndPrecedesTheDisplaysRecentFilter() {
+        let ids = ["a", "image-b", "c"]
+        var smart = playlist(.smart)
+        smart.skipRecentDays = 7
+        let query = SmartPlaylistQuery(requiredTags: ["Rain"], minimumRating: 4)
+        smart.smartQuery = query
+        var energyReads = 0
+        func readEnergy() -> EnergyLevel? { energyReads += 1; return .low }
+        let facts = Dictionary(uniqueKeysWithValues: ids.map { id in
+            (id, SmartWallpaperFacts.local(id: id, kind: .webpage, query: query,
+                manifestTags: id == "a" ? ["Rain"] : nil, energy: readEnergy()))
+        })
+        let metadata = [
+            "a": WallpaperMetadata(rating: 4),
+            "image-b": WallpaperMetadata(customTags: ["RAIN"], rating: 5),
+            "c": WallpaperMetadata(customTags: ["Rain"], rating: 3)
+        ]
+        XCTAssertEqual(facts["image-b"]?.type, .still)
+        XCTAssertEqual(energyReads, 0)
+        XCTAssertEqual(PlaylistPlanner.members(for: smart, library: ids, favorites: [], collectionIDs: [],
+                                              metadata: metadata, facts: facts), ["a", "image-b"])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(PlaylistPlanner.candidates(for: smart, library: ids, favorites: [], collectionIDs: [],
+            metadata: metadata, facts: facts, lastUsed: ["a": now], now: now), ["image-b"])
+    }
+
     func testOlderPlaylistsDecodeNewFieldsWithDefaultsAndRoundTripSmartQuery() throws {
         let old = try JSONDecoder().decode(
             DisplayPlaylist.self,

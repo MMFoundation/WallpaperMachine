@@ -1,5 +1,45 @@
 import Foundation
 
+/// A colour panel has a quiet period, and a slider's release can still be
+/// waiting for its last preview. Finish those edits before a later action
+/// consumes the draft. Keep only weak references to the inspector's controls.
+@MainActor
+final class InspectorDraftSaves {
+  enum Group: Equatable { case properties, engine }
+
+  private struct Entry {
+    weak var driver: PumpedDrag<PropertyDragValue>?
+    let wallpaperID: String
+    let group: Group
+  }
+  private var entries: [Entry] = []
+
+  func track(_ driver: PumpedDrag<PropertyDragValue>, wallpaperID: String, group: Group) {
+    entries.removeAll { $0.driver == nil }
+    entries.append(Entry(driver: driver, wallpaperID: wallpaperID, group: group))
+  }
+
+  /// Capture the saves synchronously, before the caller joins the command queue.
+  /// A release itself needs the queue, so waiting inside it would deadlock.
+  func finish(_ wallpaperID: String, group: Group? = nil, key: String? = nil) -> Task<Void, Error>? {
+    var pending: [(PumpedDrag<PropertyDragValue>, Task<Void, Never>)] = []
+    for entry in entries where entry.wallpaperID == wallpaperID && (group == nil || group == entry.group) {
+      guard let driver = entry.driver, key == nil || key == driver.key,
+        let task = driver.settle() ?? driver.pendingSave else { continue }
+      pending.append((driver, task))
+    }
+    guard !pending.isEmpty else { return nil }
+    return Task { @MainActor [pending] in
+      var failure: Error?
+      for (driver, task) in pending {
+        await task.value
+        if let error = driver.saveError { failure = error }
+      }
+      if let failure { throw failure }
+    }
+  }
+}
+
 /// Connects one slider or colour to the controller's drag pump, and tells a drag from a key press.
 ///
 /// This is the wiring the controller leaves to the view (`CONTRACTS` section 3). A pointer drag
@@ -12,10 +52,13 @@ import Foundation
 @MainActor
 final class PumpedDrag<Value: Equatable & Sendable> {
   private unowned let controller: PanelController
-  private let key: String
+  fileprivate let key: String
   private let makePump: @MainActor () -> DragStepPump<Value>
   private let commit: @MainActor (Value) async throws -> Void
   private var pump: DragStepPump<Value>?
+  private var lastSave: Task<Void, Never>?
+  fileprivate private(set) var saveError: Error?
+  fileprivate var pendingSave: Task<Void, Never>? { controller.isBusy(key) ? lastSave : nil }
 
   init(
     controller: PanelController, key: String,
@@ -47,7 +90,7 @@ final class PumpedDrag<Value: Equatable & Sendable> {
     let active = pump ?? makePump()
     pump = nil
     let commit = commit
-    return controller.launch(key, policy: .latestWins) {
+    return launchSave {
       try await active.release(value, commit: commit)
     }
   }
@@ -56,7 +99,20 @@ final class PumpedDrag<Value: Equatable & Sendable> {
   @discardableResult
   func step(_ value: Value) -> Task<Void, Never> {
     let commit = commit
-    return controller.launch(key, policy: .latestWins) { try await commit(value) }
+    return launchSave { try await commit(value) }
+  }
+
+  private func launchSave(_ operation: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
+    // Keep the driver alive until the release settles, even when the row disappears.
+    let task = controller.launch(key, policy: .latestWins) { [self] in
+      saveError = nil
+      do { try await operation() } catch {
+        saveError = error
+        throw error
+      }
+    }
+    lastSave = task
+    return task
   }
 
   /// A drag that was cut off (the view went away, the window lost focus): settles with the newest
@@ -75,7 +131,7 @@ extension PumpedDrag where Value == PropertyDragValue {
     controller: PanelController, wallpaperID: String, property propertyID: String,
     sleep: @escaping DragStepPump<PropertyDragValue>.Sleep = { try await Task.sleep(for: $0) }
   ) -> PumpedDrag<PropertyDragValue> {
-    PumpedDrag(
+    let driver = PumpedDrag(
       controller: controller, key: InspectorAction.property(wallpaperID, propertyID),
       makePump: {
         controller.propertyDragPump(wallpaperID, property: propertyID, sleep: sleep)
@@ -84,6 +140,8 @@ extension PumpedDrag where Value == PropertyDragValue {
         try await controller.commitProperty(
           wallpaperID, property: propertyID, value: value.bridgeValue)
       })
+    controller.store.editorState.inspectorDrags.track(driver, wallpaperID: wallpaperID, group: .properties)
+    return driver
   }
 }
 
@@ -94,7 +152,7 @@ extension PumpedDrag where Value == PropertyDragValue {
     controller: PanelController, wallpaperID: String, option: BridgeEngineOptionId,
     sleep: @escaping DragStepPump<PropertyDragValue>.Sleep = { try await Task.sleep(for: $0) }
   ) -> PumpedDrag<PropertyDragValue> {
-    PumpedDrag(
+    let driver = PumpedDrag(
       controller: controller, key: InspectorAction.engineOption(wallpaperID, option),
       makePump: {
         controller.engineOptionDragPump(wallpaperID, option: option, sleep: sleep)
@@ -102,6 +160,8 @@ extension PumpedDrag where Value == PropertyDragValue {
       commit: { value in
         try await controller.commitEngineOption(wallpaperID, option: option, value: value.bridgeValue)
       })
+    controller.store.editorState.inspectorDrags.track(driver, wallpaperID: wallpaperID, group: .engine)
+    return driver
   }
 }
 
@@ -111,18 +171,19 @@ extension PumpedDrag where Value == Double {
   /// key, so their saves go out one after the other.
   static func position(
     controller: PanelController, wallpaperID: String, display displayID: String,
-    axis: PanelController.PositionAxis,
+    axis: PanelController.PositionAxis, target requested: WallpaperDisplayTarget? = nil,
     sleep: @escaping DragStepPump<Double>.Sleep = { try await Task.sleep(for: $0) }
   ) -> PumpedDrag<Double> {
-    PumpedDrag(
+    let target = requested ?? controller.store.wallpaperDisplayTarget(displayID)
+    return PumpedDrag(
       controller: controller, key: InspectorAction.displayPosition(wallpaperID, display: displayID),
       makePump: {
-        controller.displayPositionDragPump(wallpaperID, display: displayID, axis: axis, sleep: sleep)
+        controller.displayPositionDragPump(wallpaperID, display: displayID, axis: axis, target: target, sleep: sleep)
       },
       commit: { value in
         try await controller.setDisplayPosition(
           wallpaperID, display: displayID, x: axis == .horizontal ? value : nil,
-          y: axis == .vertical ? value : nil)
+          y: axis == .vertical ? value : nil, target: target)
       })
   }
 }

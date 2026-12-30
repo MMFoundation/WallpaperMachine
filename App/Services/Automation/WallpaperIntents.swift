@@ -221,6 +221,10 @@ struct CurrentWallpaperEntity: TransientAppEntity {
     @Property(title: "Presentation Mode")
     var isPresentationMode: Bool
 
+    /// A still image, a missing project and a paused surface all have different meanings.
+    @Property(title: "Playback status")
+    var playbackStatus: String?
+
     init() {
         displayID = ""
         displayTitle = ""
@@ -229,6 +233,7 @@ struct CurrentWallpaperEntity: TransientAppEntity {
         wallpaper = nil
         isPlaying = false
         isMuted = false
+        playbackStatus = nil
         isFavorite = false
         isPresentationMode = false
     }
@@ -251,11 +256,12 @@ struct CurrentWallpaperEntity: TransientAppEntity {
         isMuted = status.isMuted
         isFavorite = status.isFavorite
         isPresentationMode = status.isPresentationMode
+        playbackStatus = status.playbackStatus
     }
 
     var displayRepresentation: DisplayRepresentation {
         let title = wallpaperTitle ?? String(localized: "No wallpaper")
-        let playback = isPlaying ? String(localized: "Playing") : String(localized: "Paused")
+        let playback = playbackStatus ?? (isPlaying ? String(localized: "Playing") : String(localized: "Paused"))
         let subtitle = isMuted ? "\(displayTitle) · \(playback) · \(String(localized: "Muted"))" : "\(displayTitle) · \(playback)"
         return DisplayRepresentation(title: "\(title)", subtitle: "\(subtitle)")
     }

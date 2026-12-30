@@ -78,7 +78,11 @@ struct LibraryRow: Identifiable, Equatable, Sendable {
   }
 
   /// The preview file itself, for the inspector's artwork and Now Playing.
-  var previewSource: PanelImageSource? { previewFile.map { .libraryPreview(file: $0) } }
+  var previewSource: PanelImageSource? {
+    guard let previewFile else { return nil }
+    if case .stamped(let stamp) = cover { return .libraryPreview(file: previewFile, stamp: stamp) }
+    return .libraryPreview(file: previewFile)
+  }
 
   /// The preview as an animation, only for a file that can hold one.
   var animationSource: PanelImageSource? { canAnimate ? previewSource : nil }
@@ -176,6 +180,7 @@ final class LibraryRowsCache {
     var covers: UInt64
     var updates: UInt64
     var details: UInt64 = 0
+    var origins: UInt64 = 0
     var energy: UInt64
     var target: String
     var language: String

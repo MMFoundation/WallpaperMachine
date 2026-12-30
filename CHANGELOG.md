@@ -12,6 +12,98 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.26.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.25.0...v1.26.0) (2026-12-29)
+
+### English
+
+Browse your library, build a playlist and see what’s playing on each display without losing your place
+
+#### Highlights
+
+- Switch between Gallery, Preview and Displays while keeping your search, selection, checked items and unfinished edits ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- Search your notes and tags, filter by star rating and turn the results into a playlist in the order you see them ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- Review missing Workshop items, download sizes and free space before queuing a batch. Both download options respect your age filters ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### Features
+
+- Open Playlists to add wallpapers, edit the order and schedule, and see which displays use each playlist ([7e17816](https://github.com/MMFoundation/WallpaperMachine/commit/7e178168e6853b3ebe8f6324d3a64ba9c75ec6fc))
+- Now Playing explains why a display paused, what chose its wallpaper and when it can change next. Retry a failed change from the same panel ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### Improvements
+
+- Drag widgets, wallpapers and schedule rules to reorder them and see nearby rows move aside as you drag ([928784f](https://github.com/MMFoundation/WallpaperMachine/commit/928784f076cc00758097307560eb4cf2ee42b28d))
+- The sidebar adapts to narrow windows, Settings groups related controls and buttons follow the macOS Increase Contrast preference ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e), [f941b2b](https://github.com/MMFoundation/WallpaperMachine/commit/f941b2b9aeda6b92b6026af04bcd4438ce6402b6))
+- Import reports show which files were added, skipped or failed. Reveal the imported copies and return to your previous results ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### Bug Fixes
+
+- Automatic wallpaper changes use saved settings and leave inspector drafts intact, even when a playlist returns to the wallpaper you’re editing ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- Library cleanup, moves and backup recovery recheck files before removing them, protecting copies that have been reinstalled or replaced ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- Turning off media integration for one web wallpaper stops song and artwork updates even if another wallpaper or widget still uses them ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- Fixed black picture layers in scenes that apply effects with background copying turned off (closes [#454](https://github.com/MMFoundation/WallpaperMachine/issues/454)) ([dd2cd8c](https://github.com/MMFoundation/WallpaperMachine/commit/dd2cd8cda1cc3596e423a60885ed6279e79d56a1))
+
+Thanks to [@h00063542](https://github.com/h00063542) and [@michi-onl](https://github.com/michi-onl) for contributing to this release.
+
+### 简体中文
+
+浏览壁纸库、创建播放列表、查看每台显示器的播放状态，随时回到刚才的选择
+
+#### 亮点
+
+- 在画廊、预览和显示器视图之间切换时，保留搜索条件、当前选择、勾选项目和未完成的编辑 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 搜索个人备注和标签，按星级筛选，再按当前顺序将结果创建为播放列表 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 批量下载前可核对尚未安装的创意工坊项目、下载大小和剩余空间。两种下载范围都会遵守年龄分级筛选条件 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 新功能
+
+- 打开播放列表页面即可添加壁纸、调整顺序和时间安排，并查看每个列表用于哪些显示器 ([7e17816](https://github.com/MMFoundation/WallpaperMachine/commit/7e178168e6853b3ebe8f6324d3a64ba9c75ec6fc))
+- “正在播放”会说明显示器暂停的原因、当前壁纸的选择依据及下次切换时间。切换失败时可以直接重试 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 改进
+
+- 拖动小组件、壁纸和定时规则调整顺序时，其他行会实时让出位置 ([928784f](https://github.com/MMFoundation/WallpaperMachine/commit/928784f076cc00758097307560eb4cf2ee42b28d))
+- 侧边栏可适应较窄的窗口，设置中的相关选项会分组显示，按钮也会跟随 macOS 的“增强对比度”设置 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e), [f941b2b](https://github.com/MMFoundation/WallpaperMachine/commit/f941b2b9aeda6b92b6026af04bcd4438ce6402b6))
+- 导入报告会列出已添加、已跳过和导入失败的文件。查看导入的副本后可返回原来的搜索结果 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 问题修复
+
+- 自动切换壁纸时会使用已保存的设置。即使播放列表切回正在编辑的壁纸，详情面板中的草稿也会保留 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 清理或迁移壁纸库以及恢复备份时，会在删除前重新核对文件，保护已重新安装或替换的副本 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 为某张网页壁纸关闭媒体集成后，即使其他壁纸或小组件仍在使用歌曲信息和封面，该壁纸也不会再收到更新 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 修复了场景壁纸中关闭背景复制后，带特效的图片图层显示为黑色的问题 (closes [#454](https://github.com/MMFoundation/WallpaperMachine/issues/454)) ([dd2cd8c](https://github.com/MMFoundation/WallpaperMachine/commit/dd2cd8cda1cc3596e423a60885ed6279e79d56a1))
+
+感谢 [@h00063542](https://github.com/h00063542) 和 [@michi-onl](https://github.com/michi-onl) 为本版本做出的贡献。
+
+### 한국어
+
+보관함을 둘러보고 재생목록을 만들거나 디스플레이별 재생 상태를 확인해도 기존 선택이 유지됩니다
+
+#### 주요 변경 사항
+
+- 갤러리, 미리보기, 디스플레이 보기를 전환해도 검색 조건, 현재 선택, 체크한 항목과 편집 중인 내용이 유지됩니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 메모와 태그를 검색하고 별점으로 필터링한 뒤, 결과를 표시된 순서대로 재생목록에 담을 수 있습니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 창작마당에서 일괄 다운로드하기 전에 미설치 항목, 다운로드 크기와 여유 공간을 확인할 수 있습니다. 두 다운로드 범위 모두 연령 등급 필터를 따릅니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 새로운 기능
+
+- 재생목록 페이지에서 배경화면을 추가하고 순서와 일정을 편집하며 각 재생목록을 사용하는 디스플레이를 확인할 수 있습니다 ([7e17816](https://github.com/MMFoundation/WallpaperMachine/commit/7e178168e6853b3ebe8f6324d3a64ba9c75ec6fc))
+- 지금 재생 중에서 디스플레이가 일시 정지된 이유, 현재 배경화면을 선택한 규칙과 다음 변경 시점을 확인하고 실패한 변경을 다시 시도할 수 있습니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 개선 사항
+
+- 위젯, 배경화면, 일정 규칙을 드래그해 순서를 바꾸면 주변 항목이 실시간으로 자리를 내줍니다 ([928784f](https://github.com/MMFoundation/WallpaperMachine/commit/928784f076cc00758097307560eb4cf2ee42b28d))
+- 좁은 창에 맞게 사이드바가 조정되고 관련 설정이 함께 표시됩니다. 버튼에는 macOS의 대비 증가 설정이 적용됩니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e), [f941b2b](https://github.com/MMFoundation/WallpaperMachine/commit/f941b2b9aeda6b92b6026af04bcd4438ce6402b6))
+- 가져오기 결과에서 추가하거나 건너뛴 파일과 실패한 파일을 확인할 수 있습니다. 가져온 항목을 확인한 뒤 이전 검색 결과로 돌아갈 수 있습니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+
+#### 버그 수정
+
+- 자동 전환 시 저장한 설정이 적용되며, 재생목록이 편집 중인 배경화면으로 돌아와도 세부사항의 미저장 변경 사항이 유지됩니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 보관함 정리, 이동 및 백업 복구 시 삭제 전에 파일을 다시 확인해 재설치하거나 교체한 사본을 보호합니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 웹 배경화면의 미디어 연동을 끄면 다른 배경화면이나 위젯이 사용 중이어도 해당 배경화면에는 곡 정보와 앨범 표지 업데이트가 중단됩니다 ([b4c547d](https://github.com/MMFoundation/WallpaperMachine/commit/b4c547d54b7df9d845e4e404159f2dbe29621f0e))
+- 장면 배경화면에서 배경 복사를 끄고 효과를 적용할 때 이미지 레이어가 검게 표시되던 문제를 해결했습니다 (closes [#454](https://github.com/MMFoundation/WallpaperMachine/issues/454)) ([dd2cd8c](https://github.com/MMFoundation/WallpaperMachine/commit/dd2cd8cda1cc3596e423a60885ed6279e79d56a1))
+
+이번 릴리스에 기여해 주신 [@h00063542](https://github.com/h00063542), [@michi-onl](https://github.com/michi-onl) 님께 감사드립니다.
+
 ## [1.25.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.24.0...v1.25.0) (2026-12-27)
 
 ### English

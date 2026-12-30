@@ -73,6 +73,14 @@ final class DesktopWallpaperFrames {
         self.sleep = sleep
     }
 
+    /// A paused web page can borrow the panel's already scaled, nonblank
+    /// frame if WebKit cannot produce one. Never request a new capture here.
+    func confirmedFrame(display: UInt32, wallpaperID: String) -> CGImage? {
+        guard let frame = kept[display], frame.look.display == String(display),
+              frame.look.wallpaperID == wallpaperID, surface(display)?.look == frame.look else { return nil }
+        return frame.image
+    }
+
     /// A picture of what `display` shows, its longer edge at most `maxPixelSize` pixels: settled
     /// when it can be. A wallpaper that has settled is asked for the frame it draws now; the frame
     /// kept for its look, then the sync's settled poster, stand in for one that has not, does not
@@ -84,7 +92,12 @@ final class DesktopWallpaperFrames {
             return .unavailable
         }
         if surface.isSettled, let image = await grab(surface.layer, maxPixelSize: maxPixelSize) {
-            if let look = surface.look { kept[display] = (look, image) }
+            // A new assignment or a draft edit can land during readback. A
+            // picture of uncertain origin must never stand in for a saved look.
+            if let look = surface.look, let current = self.surface(display),
+               current.layer === surface.layer, current.look == look, current.isSettled {
+                kept[display] = (look, image)
+            }
             return .frame(image)
         }
         if let look = surface.look, let frame = kept[display], frame.look == look {
