@@ -309,7 +309,7 @@ private struct PixivInspectorDetail: View {
         Button {
           ExternalLink.open(profile)
         } label: {
-          Label("View artist on pixiv", systemImage: "person.crop.circle")
+          Label("View artist on pixiv", brand: .pixiv)
         }
         .buttonStyle(.panelLink)
         .labelStyle(.panelLinkRow)

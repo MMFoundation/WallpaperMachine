@@ -295,7 +295,7 @@ struct PixivTileContextMenu: View {
       Button {
         ExternalLink.open(profile, using: model.openURL)
       } label: {
-        Label("View artist on pixiv", systemImage: "arrow.up.right.square")
+        Label("View artist on pixiv", brand: .pixiv)
       }
     }
   }
