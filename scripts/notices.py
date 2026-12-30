@@ -78,6 +78,7 @@ VENDORED_FILES = {
                  THIRD_PARTY / "freetype/docs/GPLv2.TXT"],
     "msdfgen": [THIRD_PARTY / "msdfgen/LICENSE"],
     "mediaremote-adapter": [THIRD_PARTY / "mediaremote-adapter/LICENSE"],
+    "simple-icons": [THIRD_PARTY / "simple-icons/LICENSE.md"],
     "phosphene abi reference": [ROOT / "Extension/Phosphene-LICENSE.txt"],
 }
 VENDORED_HEADERS = {
@@ -87,6 +88,7 @@ VENDORED_HEADERS = {
 EXTRAS = (
     ("mediaremote-adapter", "BSD-3-Clause", "ThirdParty/mediaremote-adapter, embedded framework"),
     ("Phosphene ABI reference", "MIT", "notice for the lock screen extension (Extension/Phosphene-LICENSE.txt)"),
+    ("simple-icons", "CC0-1.0", "website logos in the asset catalog (ThirdParty/simple-icons)"),
 )
 SOURCE_NOTE = {
     "crate": "https://crates.io/crates/{name}/{version}",

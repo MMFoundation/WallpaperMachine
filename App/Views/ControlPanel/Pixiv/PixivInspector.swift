@@ -299,7 +299,7 @@ private struct PixivInspectorDetail: View {
         Button {
           ExternalLink.open(url)
         } label: {
-          Label("View on pixiv", systemImage: "arrow.up.right.square")
+          Label("View on pixiv", brand: .pixiv)
         }
         .buttonStyle(.panelLink)
         .labelStyle(.panelLinkRow)

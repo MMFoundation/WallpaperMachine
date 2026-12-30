@@ -11,6 +11,8 @@ struct WelcomeActionRow: View {
   /// `chevron.right` for what stays in the app, `arrow.up.right` for what opens a link.
   let trailingSymbol: String
   var isSuggested = false
+  /// The logo of the website the row opens, drawn in place of the symbol.
+  var brand: BrandMark?
   var action: () -> Void
 
   @Environment(\.panelTheme) private var theme
@@ -18,7 +20,7 @@ struct WelcomeActionRow: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 12) {
-        SymbolTile(systemImage: symbol, color: color)
+        SymbolTile(systemImage: symbol, color: color, brand: brand)
         WelcomeColumn(spacing: 2) {
           title.font(.system(size: 13, weight: .semibold))
           note

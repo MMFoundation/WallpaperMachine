@@ -232,7 +232,7 @@ struct WorkshopTileContextMenu: View {
       Button {
         model.viewOnSteam(item)
       } label: {
-        Label("View on Steam Workshop", systemImage: "arrow.up.right.square")
+        Label("View on Steam Workshop", brand: .steam)
       }
       Button {
         model.copyLink(for: item)

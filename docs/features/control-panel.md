@@ -674,6 +674,10 @@ height; the links under an inspector's notes (**Show in downloads**, **View on S
 working? Report on GitHub**) are set in the notes' type with their symbols in one column, the
 same in all three inspectors.
 
+A link that opens Steam, pixiv, GitHub, Discord or Open Collective by name shows that website's
+logo (`BrandMark`) in the colours its brand allows, never in the accent. An action such as
+**Subscribe on Steam** or **Report this problem on GitHub** keeps a symbol for what it does.
+
 Below the compatibility note, an installed Workshop wallpaper links its Workshop page
 with **View on Steam Workshop** (a saved pixiv illustration links its work with **View on
 pixiv** instead), and an installed wallpaper that can run (not

@@ -87,6 +87,14 @@
     "modified": true,
     "note": "Updated 2026-10-25 from 2.26 to upstream 2.30 (git blob 9eedabedc45b3e6fd88fae6f14a160b4d53272ec) for the decoder fixes since 2.26, including the JPEG Huffman bounds check (CVE-2021-37789, CVE-2022-28042). Patched here, as ThirdParty/stb_image/PATCHES.md lists: the out-of-memory paths of the 16/8-bit conversions free their input and post-processing stops on a failed conversion (carried over from the 2.26 copy; not upstream), and an uncompressed TGA shorter than its pixels is refused instead of returning uninitialised memory (CVE-2023-45663). A JPEG whose markers fail before any scan is decoded is refused instead of returning its uninitialised component buffers as pixels. Result 283403 bytes, SHA-256 1753a46cc2e2fb0219b1c97a525c156165757d4679d8adabb197cae26f32a506. Renderer/Engine/src/Scene/Parse/WPTexImageParser.cpp, its only production user, compiles it with STBI_ONLY_PNG/JPEG/BMP/GIF/TGA and STBI_MAX_DIMENSIONS 16384, so PSD, PIC, PNM and HDR are not built, and with STBI_NEON on arm64 (enabled 2026-10-03, PR #24, after pixel and timing checks). The license notice is at the end of the header. The 2.26 copy arrived with the scene engine import (sceneEngine, c4c36357, 2026-09-14) and moved to ThirdParty/stb_image/stb_image.h on 2026-10-23."
   },
+  "simple-icons": {
+    "repository": "https://github.com/simple-icons/simple-icons",
+    "version": "16.42.0",
+    "license": "CC0-1.0",
+    "directory": "ThirdParty/simple-icons",
+    "modified": true,
+    "note": "The github, discord, opencollective, steam and pixiv icons only, as the Brand*.imageset folders of App/Resources/Assets.xcassets; ThirdParty/simple-icons holds the license. Each SVG gained a width, a height and a fill (black or, for pixiv, its blue on light surfaces, white on dark ones); the paths are unchanged. CC0 does not cover the trademarks, which belong to their owners."
+  },
   "sceneMediaChanges": "2026-09-21: media delivery follows the effective consumer set (pause, power policy, presentation suspend, per-display suspend) while consent stays a separate question; cover updates replace one texture instead of rebuilding the render graph, and an unchanged cover is a true no-op. 2026-09-20: SceneScript video.isPlaying, vector.mix and MediaPlaybackEvent compatibility; native host media snapshots routed through the bridge and core actor to scene scripts, $mediaThumbnail and $mediaPreviousThumbnail. Effect shaders receive owner layer and screen projection matrices; empty scenes initialize their camera pointer. Shader pipeline revision 6 reserves array varying locations, narrows unambiguous vector function arguments, and shares compatible custom uniform vector prefixes across stages. Synthetic media events/artwork and asset inspection options added to the offscreen probe. Regression coverage in Swift, bridge, shader and C++ tests.",
   "project": "WallpaperMachine",
   "recorded": "2026-10-23",

@@ -118,6 +118,7 @@ component, with its version, is listed in the bundled `THIRD-PARTY-NOTICES.txt`.
 | [Sparkle](https://github.com/sparkle-project/Sparkle/tree/2.10.0) | SwiftPM binary distribution, embedded framework and updater helpers | MIT; its external notices include BSD-2-Clause and Zlib | Compatible; packaging includes the distribution's complete `LICENSE` in `THIRD-PARTY-NOTICES.txt` |
 | miniaudio | `ThirdParty/miniaudio` | Public domain or MIT-0 | Compatible |
 | stb_image, stb_vorbis | `ThirdParty/stb_image`, `ThirdParty/stb_vorbis`, patched (`PATCHES.md` in each) | Public domain or MIT | Compatible |
+| [Simple Icons](https://github.com/simple-icons/simple-icons/tree/16.42.0) | `App/Resources/Assets.xcassets/Brand*.imageset`, 16.42.0, five logos with a size and fill added; license in `ThirdParty/simple-icons` | CC0-1.0 | Compatible; covers no trademark rights |
 | HarfBuzz | `ThirdParty/harfbuzz`, 15.0.0 (harfbuzz/harfbuzz tag `15.0.0`, commit `66946f52`), `src/` unchanged (build files and tests left out), linked statically (`harfbuzz`, from `src/harfbuzz.cc`) | Old MIT, SPDX MIT-Modern-Variant (`LICENSE` there, the release's `COPYING`) | Compatible |
 | msdfgen | `ThirdParty/msdfgen`, 1.13 (Chlumsky/msdfgen tag `v1.13`, commit `1874bcf7`), `core/`, `ext/import-font.*` and `msdfgen.h` unchanged, linked statically (`msdfgen`) | MIT (`LICENSE` there, the release's `LICENSE.txt`) | Compatible |
 | nlohmann-json, argparse | Homebrew, header-only | MIT | Compatible |
@@ -149,6 +150,9 @@ proc-macros run inside the compiler and are not linked.
 - **Not affiliated.** WallpaperMachine is an independent project, not affiliated with or
   endorsed by Wallpaper Engine, its developers or Valve. Steam and Valve are trademarks
   of Valve Corporation.
+- **Logos of linked websites.** The Discord, GitHub, Open Collective, pixiv and Steam logos
+  only mark links to those websites. They are trademarks of their owners, none of whom made
+  or endorses WallpaperMachine.
 
 ## Signing and notarization
 
