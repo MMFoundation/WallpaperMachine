@@ -212,6 +212,15 @@ def non_stdlib_imports(path, local_modules):
     return bad
 
 
+def arc_flags_are_spaced(path):
+    """Whether the fourth and fifth of every seven numbers of the path's arcs are a flag of their own."""
+    for arc in re.findall(r"[aA]([^a-zA-Z]*)", path):
+        numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)", arc)
+        if len(numbers) % 7 or not {*numbers[3::7], *numbers[4::7]} <= {"0", "1"}:
+            return False
+    return True
+
+
 class RepoInvariantTests(unittest.TestCase):
     def test_claude_md_is_a_relative_symlink_to_agents_md(self):
         claude = ROOT / "CLAUDE.md"
@@ -277,6 +286,19 @@ class RepoInvariantTests(unittest.TestCase):
         )
         swift_in_third_party = [relative(p) for p in sorted(THIRD_PARTY.rglob("*.swift"))]
         self.assertEqual(swift_in_third_party, [], "No first-party Swift code belongs under ThirdParty/.")
+
+    def test_svg_images_space_out_their_arc_flags(self):
+        # `0 01.5` is valid SVG, but Apple's reader draws a path wrong from the first command that
+        # chains three or more such arcs. Shorter chains are refused too, to keep the rule simple.
+        self.assertTrue(arc_flags_are_spaced("M0 0a1 1 0 0 1-1.5.5 1 1 0 1 0 1 1z"))
+        for compact in ("a1 1 0 011 1", "a1 1 0 0 1.5 1", "a" + " ".join(["1 1 0 011 1"] * 7)):
+            self.assertFalse(arc_flags_are_spaced(compact), compact)
+        bad = [
+            relative(svg)
+            for svg in sorted((ROOT / "App/Resources/Assets.xcassets").rglob("*.svg"))
+            if not all(map(arc_flags_are_spaced, re.findall(r' d="([^"]+)"', svg.read_text(encoding="utf-8"))))
+        ]
+        self.assertEqual(bad, [], "Put a space after each arc flag of these images.")
 
     def test_every_renderer_cmake_test_binary_is_registered_in_check_renderer(self):
         checker = (SCRIPTS / "check_renderer.py").read_text(encoding="utf-8")

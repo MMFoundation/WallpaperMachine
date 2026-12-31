@@ -445,7 +445,7 @@ private struct PixivAuthorBar: View {
         Button {
           ExternalLink.open(profileURL, using: controller.pixivBrowser.openURL)
         } label: {
-          Label("View on pixiv", systemImage: "arrow.up.right.square")
+          Label("View on pixiv", brand: .pixiv)
             .font(.panel(.callout))
         }
         .buttonStyle(.panelLink)

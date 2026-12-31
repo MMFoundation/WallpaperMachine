@@ -67,7 +67,7 @@ struct WallpaperActionItems: View {
       Button {
         ExternalLink.open(page)
       } label: {
-        Label("View on Steam Workshop", systemImage: "arrow.up.right.square")
+        Label("View on Steam Workshop", brand: .steam)
       }
     }
     if placement == .inspector {

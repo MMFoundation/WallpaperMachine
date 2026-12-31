@@ -237,8 +237,10 @@ struct SupportPromptSheet: View {
       ) { choose(.importSubscriptions) }
     case .discord:
       WelcomeActionRow(
-        symbol: "bubble.left.and.bubble.right", color: .indigo, title: Text("Join Discord"),
-        note: Text("Opens the invite to MMFoundation’s server."), trailingSymbol: "arrow.up.right"
+        symbol: "bubble.left.and.bubble.right", color: PanelColor(rgb: 0x5865F2).color,
+        title: Text("Join Discord"),
+        note: Text("Opens the invite to MMFoundation’s server."), trailingSymbol: "arrow.up.right",
+        brand: .discord
       ) { choose(.joinDiscord) }
     case .sponsor:
       WelcomeActionRow(

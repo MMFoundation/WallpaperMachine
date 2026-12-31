@@ -54,7 +54,7 @@ struct WorkspaceNavigation: View {
           if !current { controller.shell.open(page) }
         } label: {
           HStack(spacing: 9) {
-            Image(systemName: PanelTabs.symbol(of: page))
+            PanelPageIcon(page: page, logoSize: 16)
               .font(.panel(.headline))
               .frame(width: 21)
               .accessibilityHidden(true)

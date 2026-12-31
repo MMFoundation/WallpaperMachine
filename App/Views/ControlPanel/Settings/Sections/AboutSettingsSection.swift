@@ -204,16 +204,20 @@ private struct AboutShareRow: View {
           Text("Share WallpaperMachine…")
         }
         .buttonStyle(.panelSecondary(size: .small))
-        Button("Star on GitHub") {
+        Button {
           controller.launch(PanelActionCoordinator.key("starRepository")) {
             try await controller.starRepository()
           }
+        } label: {
+          Label("Star on GitHub", brand: .gitHub)
         }
         .buttonStyle(.panelSecondary(size: .small))
-        Button("Sponsor on Open Collective") {
+        Button {
           controller.launch(PanelActionCoordinator.key("sponsorOnOpenCollective")) {
             try await controller.sponsorOnOpenCollective()
           }
+        } label: {
+          Label("Sponsor on Open Collective", brand: .openCollective)
         }
         .buttonStyle(.panelSecondary(size: .small))
         .help(ExternalLink.openCollective.absoluteString)
@@ -291,10 +295,12 @@ private struct AboutCreditsRow: View {
           .buttonStyle(.panelSecondary(size: .small))
           .help(ExternalLink.mmfoundation.absoluteString)
           // Its Discord server, which also answers the one-time Discord invitation.
-          Button("Join Discord") {
+          Button {
             controller.launch(PanelActionCoordinator.key("joinDiscord")) {
               try await controller.joinDiscord()
             }
+          } label: {
+            Label("Join Discord", brand: .discord)
           }
           .buttonStyle(.panelSecondary(size: .small))
           .help(ExternalLink.discord.absoluteString)

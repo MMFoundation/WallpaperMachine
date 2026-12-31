@@ -94,7 +94,7 @@ struct WorkshopItemActions: View {
         Button {
           model.viewOnSteam(item)
         } label: {
-          Label("View on Steam Workshop", systemImage: "arrow.up.right.square")
+          Label("View on Steam Workshop", brand: .steam)
         }
         .buttonStyle(.panelSecondary(size: .regular, expands: true))
         if let share = controller.workshopShare(item) {

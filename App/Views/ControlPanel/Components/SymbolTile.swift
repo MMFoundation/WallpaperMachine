@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A white filled SF Symbol on a coloured rounded square: the tile of a Settings section, as in
-/// System Settings.
+/// System Settings. A `brand` is drawn in white in place of the symbol.
 struct SymbolTile: View {
   /// The three sizes in use: the section list's row, a compact row and the page header.
   enum Size: CGFloat {
@@ -13,6 +13,7 @@ struct SymbolTile: View {
   let systemImage: String
   let color: Color
   var size: Size = .medium
+  var brand: BrandMark?
 
   var body: some View {
     let side = size.rawValue
@@ -20,10 +21,19 @@ struct SymbolTile: View {
       .fill(color.gradient)
       .frame(width: side, height: side)
       .overlay {
-        Image(systemName: systemImage)
-          .symbolVariant(.fill)
-          .font(.panel(.proportional(to: side, ratio: 0.54, weight: .medium)))
-          .foregroundStyle(.white)
+        if let brand {
+          Image(decorative: brand.rawValue)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: side * 0.6)
+            .foregroundStyle(.white)
+        } else {
+          Image(systemName: systemImage)
+            .symbolVariant(.fill)
+            .font(.panel(.proportional(to: side, ratio: 0.54, weight: .medium)))
+            .foregroundStyle(.white)
+        }
       }
       .accessibilityHidden(true)
   }

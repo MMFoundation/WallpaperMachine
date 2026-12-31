@@ -299,7 +299,7 @@ private struct PixivInspectorDetail: View {
         Button {
           ExternalLink.open(url)
         } label: {
-          Label("View on pixiv", systemImage: "arrow.up.right.square")
+          Label("View on pixiv", brand: .pixiv)
         }
         .buttonStyle(.panelLink)
         .labelStyle(.panelLinkRow)
@@ -309,7 +309,7 @@ private struct PixivInspectorDetail: View {
         Button {
           ExternalLink.open(profile)
         } label: {
-          Label("View artist on pixiv", systemImage: "person.crop.circle")
+          Label("View artist on pixiv", brand: .pixiv)
         }
         .buttonStyle(.panelLink)
         .labelStyle(.panelLinkRow)

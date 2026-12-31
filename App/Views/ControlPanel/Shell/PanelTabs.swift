@@ -28,7 +28,7 @@ struct PanelTabs: View {
           if page != shell.selection { shell.open(page) }
         } label: {
           if isCompact {
-            Image(systemName: Self.symbol(of: page))
+            PanelPageIcon(page: page, logoSize: 14)
               .frame(width: 18)
           } else {
             Text(verbatim: Self.name(of: page))
@@ -99,6 +99,15 @@ struct PanelTabs: View {
     }
   }
 
+  /// The website a page browses, whose logo stands in for the page's symbol.
+  static func brand(of page: SidebarSelection) -> BrandMark? {
+    switch page {
+    case .workshop: .steam
+    case .pixiv: .pixiv
+    case .wallpaper, .playlists, .settings: nil
+    }
+  }
+
   static func identifier(of page: SidebarSelection) -> String {
     switch page {
     case .wallpaper: "library"
@@ -106,6 +115,23 @@ struct PanelTabs: View {
     case .workshop: "workshop"
     case .pixiv: "pixiv"
     case .settings: "settings"
+    }
+  }
+}
+
+/// A page's icon in the sidebar and the compact toolbar: its symbol, in the colour and type of the
+/// text around it, or the logo of the website it browses, in the logo's own colours.
+struct PanelPageIcon: View {
+  let page: SidebarSelection
+  let logoSize: CGFloat
+
+  var body: some View {
+    if let brand = PanelTabs.brand(of: page) {
+      Image(decorative: brand.rawValue)
+        .resizable()
+        .frame(width: logoSize, height: logoSize)
+    } else {
+      Image(systemName: PanelTabs.symbol(of: page))
     }
   }
 }

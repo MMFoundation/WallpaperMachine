@@ -262,7 +262,7 @@ class NoticeTests(unittest.TestCase):
 
     def test_the_embedded_notices_are_listed_even_when_the_walk_did_not_reach_them(self):
         noticeset = self.build([])
-        self.assertEqual([notice.name for notice in noticeset.notices], ["mediaremote-adapter", "Phosphene ABI reference"])
+        self.assertEqual([notice.name for notice in noticeset.notices], ["mediaremote-adapter", "Phosphene ABI reference", "simple-icons"])
         self.assertEqual(noticeset.missing, [])
 
     def test_an_embedded_notice_the_walk_found_is_not_listed_twice(self):

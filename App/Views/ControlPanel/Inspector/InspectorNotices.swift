@@ -235,7 +235,7 @@ struct TypeNoteView: View {
         Button {
           ExternalLink.open(page)
         } label: {
-          Label("View on Steam Workshop", systemImage: "arrow.up.right.square")
+          Label("View on Steam Workshop", brand: .steam)
             .labelStyle(.panelLinkRow)
         }
         .buttonStyle(.panelLink)
@@ -245,7 +245,7 @@ struct TypeNoteView: View {
         Button {
           ExternalLink.open(artwork)
         } label: {
-          Label("View on pixiv", systemImage: "arrow.up.right.square")
+          Label("View on pixiv", brand: .pixiv)
             .labelStyle(.panelLinkRow)
         }
         .buttonStyle(.panelLink)

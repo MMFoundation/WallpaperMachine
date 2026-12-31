@@ -68,7 +68,7 @@ struct WorkshopSummaryLine: View {
           Button {
             model.openOnSteam()
           } label: {
-            Label("Open on Steam", systemImage: "arrow.up.right.square")
+            Label("Open on Steam", brand: .steam)
           }
           .buttonStyle(.panelLink)
           .font(.system(size: 12))

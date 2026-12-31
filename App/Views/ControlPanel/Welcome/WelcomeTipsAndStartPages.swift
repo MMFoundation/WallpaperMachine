@@ -122,14 +122,14 @@ struct WelcomeStartPage: View {
       }
       .welcomeSurface()
       WelcomeColumn(spacing: 8) {
-        // Match the symbol in the sidebar and the compact toolbar.
+        // Match the icon in the sidebar and the compact toolbar.
         WelcomeActionRow(
           symbol: PanelTabs.symbol(of: .workshop), color: theme.accent.control.color,
           title: Text("Browse the Workshop"),
           note: Text(
             "Choose Steam Workshop in the sidebar or toolbar to find more wallpapers."
           ),
-          trailingSymbol: "chevron.right", isSuggested: true
+          trailingSymbol: "chevron.right", isSuggested: true, brand: PanelTabs.brand(of: .workshop)
         ) { model.browse() }
         WelcomeActionRow(
           symbol: "plus", color: .gray, title: Text("Import wallpapers"),

@@ -274,7 +274,7 @@ struct PixivTileContextMenu: View {
       Button {
         model.viewOnPixiv(work)
       } label: {
-        Label("View on pixiv", systemImage: "arrow.up.right.square")
+        Label("View on pixiv", brand: .pixiv)
       }
       Button {
         model.copyLink(for: work)
@@ -295,7 +295,7 @@ struct PixivTileContextMenu: View {
       Button {
         ExternalLink.open(profile, using: model.openURL)
       } label: {
-        Label("View artist on pixiv", systemImage: "arrow.up.right.square")
+        Label("View artist on pixiv", brand: .pixiv)
       }
     }
   }
