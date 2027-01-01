@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The Playlists page: every playlist along the leading edge, and beside it the one on show with the
 /// displays it plays on, its wallpapers and when it changes. A change here reaches every display that
@@ -453,8 +452,6 @@ private struct PlaylistAddButton: View {
 /// handle or anywhere else on it; the right-click menu moves it by a place. Shuffled, the order says
 /// nothing, so there is no handle. Delete asks for confirmation like the trash button.
 private struct PlaylistWallpapers: View {
-  static let rowHeight: CGFloat = 44
-
   let plan: PlaylistPlanRow
   let rows: [LibraryRow]
 
@@ -464,33 +461,18 @@ private struct PlaylistWallpapers: View {
   @State private var selectedID: String?
   /// The wallpaper whose trash button was pressed and asks once more, as a widget's row does.
   @State private var removingID: String?
-  /// Where a dragged row would land: above the row of this number, or after the last one.
-  @State private var gap: Int?
 
   private var isOrdered: Bool { plan.playlist.order == .sequential }
 
   var body: some View {
-    LazyVStack(spacing: 0) {
-      ForEach(rows) { row in
-        if isOrdered {
-          wallpaper(row).draggable(
-            PlaylistDrag(plan: plan.id, id: row.id, expected: plan.playlist.wallpaperIDs)
-          ) {
-            face(row).padding(.horizontal, 12).frame(width: 260, height: Self.rowHeight, alignment: .leading)
-          }
-        } else {
-          wallpaper(row)
-        }
-      }
+    ReorderableRows(
+      items: rows, order: plan.playlist.wallpaperIDs, isDivided: false, isEnabled: isOrdered, rowHeight: 44
+    ) { _, order, expected in
+      // Behind a move that still runs: the playlist then refuses the drop and says so.
+      reorder(to: order, expected: expected, policy: .latestWins)
+    } row: { row in
+      wallpaper(row)
     }
-    .overlay(alignment: .top) {
-      if let gap {
-        Capsule().fill(theme.accent.accent.color).frame(height: 2).padding(.horizontal, 8)
-          .offset(y: CGFloat(gap) * Self.rowHeight - 1)
-          .allowsHitTesting(false)
-      }
-    }
-    .onDrop(of: isOrdered ? [.data] : [], delegate: PlaylistDrop(count: rows.count, gap: $gap, move: move))
     .focusable()
     .focused($isFocused)
     .focusEffectDisabled()
@@ -541,7 +523,7 @@ private struct PlaylistWallpapers: View {
       removal(row)
     }
     .padding(.horizontal, 12)
-    .frame(height: Self.rowHeight)
+    .frame(maxHeight: .infinity)
     .background(isSelected ? theme.surface.selected.color : .clear)
     .contentShape(Rectangle())
     .onTapGesture {
@@ -601,60 +583,12 @@ private struct PlaylistWallpapers: View {
     if let order = stepped(row, by: step) { reorder(to: order, expected: plan.playlist.wallpaperIDs) }
   }
 
-  private func move(_ drop: PlaylistDrag, to gap: Int) {
-    guard drop.plan == plan.id, let last = rows.last else { return }
-    let isLast = gap >= rows.count
-    let order = PlaylistOrdering.reordered(
-      drop.expected, moving: drop.id, relativeTo: isLast ? last.id : rows[gap].id, after: isLast)
-    reorder(to: order, expected: drop.expected)
-  }
-
-  private func reorder(to order: [String], expected: [String]) {
-    guard order != expected else { return }
-    controller.launch(PanelActionCoordinator.key("playlistReorder", id: plan.id)) {
+  @discardableResult private func reorder(
+    to order: [String], expected: [String], policy: PanelActionCoordinator.Policy = .dropDuplicates
+  ) -> Task<Void, Never> {
+    controller.launch(PanelActionCoordinator.key("playlistReorder", id: plan.id), policy: policy) {
       try await controller.reorderPlaylist(plan.id, to: order, expected: expected)
     }
-  }
-}
-
-/// What a dragged row carries. `expected` is the order it was picked up from, so a playlist that
-/// changed meanwhile refuses the drop.
-private struct PlaylistDrag: Codable, Transferable {
-  let plan: String
-  let id: String
-  let expected: [String]
-
-  static var transferRepresentation: some TransferRepresentation {
-    CodableRepresentation(contentType: .data, encoder: JSONEncoder(), decoder: JSONDecoder())
-  }
-}
-
-/// Follows a dragged row over the list and reports the gap it was let go in.
-private struct PlaylistDrop: DropDelegate {
-  let count: Int
-  @Binding var gap: Int?
-  let move: @MainActor (PlaylistDrag, Int) -> Void
-
-  private func gap(at info: DropInfo) -> Int {
-    min(count, max(0, Int((info.location.y / PlaylistWallpapers.rowHeight).rounded())))
-  }
-
-  func dropUpdated(info: DropInfo) -> DropProposal? {
-    gap = gap(at: info)
-    return DropProposal(operation: .move)
-  }
-
-  func dropExited(info: DropInfo) { gap = nil }
-
-  func performDrop(info: DropInfo) -> Bool {
-    let target = gap(at: info)
-    gap = nil
-    guard let provider = info.itemProviders(for: [.data]).first else { return false }
-    _ = provider.loadTransferable(type: PlaylistDrag.self) { [move] result in
-      guard case .success(let drop) = result else { return }
-      Task { @MainActor in move(drop, target) }
-    }
-    return true
   }
 }
 

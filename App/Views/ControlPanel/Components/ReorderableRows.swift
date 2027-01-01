@@ -13,6 +13,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   let order: [String]
   var isDivided = true
   var isEnabled = true
+  /// The height every row has, for a list of thousands: only the rows near the screen are made.
+  var rowHeight: CGFloat?
   /// Whether a row can be picked up; one with fields to edit cannot.
   var canMove: (Item) -> Bool = { _ in true }
   /// Saves the order after a drop. `expected` is the order the drag started from, so a list that
@@ -25,18 +27,23 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
   @Environment(\.panelTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var heights: [String: CGFloat] = [:]
-  /// The top of the list in the window; it moves when the page scrolls under a drag.
+  /// The top of the list in the window, kept up only during a drag: once a drag has read it, each
+  /// change makes the list again, which a page that scrolls cannot afford.
   @State private var top: CGFloat = 0
   @State private var drag: ReorderDrag?
   /// The rows the list has now. One that was removed keeps its gesture, and the `items` it was made
   /// with, while it fades out.
   @State private var present: Set<String> = []
-  /// The row dragged last, which stays above the others while it settles.
+  /// The row dragged last, which stays above the others while it settles. In a lazy list it is drawn
+  /// apart from them until it has.
   @State private var raised: String?
   /// The order of a drop that is being saved.
   @State private var pending: [String]?
   /// Turns false when a drag ends in any way, also one the system cancels without a drop.
   @GestureState private var isPressed = false
+  /// Whether this press has dragged a row. It does not pick one up again when the rows change and end
+  /// the drag.
+  @State private var isSpent = false
   @State private var scroller = ReorderScroller()
 
   private var shown: [Item] {
@@ -49,17 +56,37 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
 
   var body: some View {
     let shown = shown
+    Group {
+      if let rowHeight { lazyRows(shown, height: rowHeight) } else { rows(shown) }
+    }
+    .background { ReorderScrollAnchor(scroller: scroller) }
+    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+      scroller.top = $0
+      guard drag != nil else { return }
+      top = $0
+      retarget()
+    }
+    .animation(animation, value: shown.map(\.id))
+    .onChange(of: items.map(\.id), initial: true) { _, ids in
+      present = Set(ids)
+      // Its places are those of the rows it began with.
+      if let drag, drag.rows != ids { finish(drops: false) }
+    }
+    .onChange(of: isPressed) { _, pressed in
+      guard !pressed else { return }
+      finish(drops: false)
+      isSpent = false
+    }
+    .onDisappear { scroller.stop() }
+  }
+
+  private func rows(_ shown: [Item]) -> some View {
     VStack(spacing: 0) {
       ForEach(shown) { item in
         let isDragged = drag?.id == item.id
         row(item)
           .frame(maxWidth: .infinity)
-          .background {
-            RoundedRectangle(cornerRadius: PanelCardSurface.cornerRadius, style: .continuous)
-              .fill(theme.surface.card.color)
-              .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-              .opacity(isDragged ? 1 : 0)
-          }
+          .background { lift(isDragged) }
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
           .offset(y: drag?.offset(of: item.id, listTop: top) ?? 0)
           // The dragged row keeps to the pointer while the others slide.
@@ -67,25 +94,56 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
           .zIndex(raised == item.id ? 1 : 0)
           // Ahead of the row's buttons, which still take a click that does not move.
           .highPriorityGesture(
-            gesture(item, among: shown),
+            gesture(among: shown) { _ in item },
             including: isEnabled && pending == nil && shown.count > 1 && canMove(item) ? .all : .subviews)
       }
     }
     .background(alignment: .top) {
       if isDivided { dividers(between: drag?.slots ?? shown.map { heights[$0.id] ?? 0 }) }
     }
-    .background { ReorderScrollAnchor(scroller: scroller) }
-    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-      top = $0
-      retarget()
+  }
+
+  /// A lazy stack may discard a row whose place scrolls away, and with it a drag the row holds. So the
+  /// list takes the drag, its rows really change places, and the dragged one is drawn over them.
+  private func lazyRows(_ shown: [Item], height: CGFloat) -> some View {
+    let rows = Self.arranged(shown, during: drag)
+    return LazyVStack(spacing: 0) {
+      ForEach(rows) { item in
+        row(item)
+          .frame(maxWidth: .infinity)
+          .frame(height: height)
+          .opacity(raised == item.id ? 0 : 1)
+          .animation(nil, value: raised)
+      }
     }
-    .animation(animation, value: shown.map(\.id))
-    .onChange(of: items.map(\.id), initial: true) { _, ids in
-      present = Set(ids)
-      if let drag, !present.contains(drag.id) { finish(drops: false) }
+    .overlay(alignment: .top) {
+      if let raised, let place = rows.firstIndex(where: { $0.id == raised }) {
+        row(rows[place])
+          .frame(maxWidth: .infinity)
+          .frame(height: height)
+          .background { lift(drag != nil) }
+          .offset(y: drag?.position(listTop: top) ?? CGFloat(place) * height)
+          .transaction { if drag != nil { $0.animation = nil } }
+          .transition(.identity)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
     }
-    .onChange(of: isPressed) { _, pressed in if !pressed { finish(drops: false) } }
-    .onDisappear { scroller.stop() }
+    .highPriorityGesture(
+      gesture(among: shown) { start in
+        let place = Int(((start.y - scroller.top) / height).rounded(.down))
+        guard shown.indices.contains(place), canMove(shown[place]) else { return nil }
+        return shown[place]
+      },
+      including: isEnabled && pending == nil && shown.count > 1 ? .all : .subviews)
+  }
+
+  /// The card under a row that is lifted.
+  private func lift(_ isLifted: Bool) -> some View {
+    RoundedRectangle(cornerRadius: PanelCardSurface.cornerRadius, style: .continuous)
+      .fill(theme.surface.card.color)
+      .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+      .opacity(isLifted ? 1 : 0)
   }
 
   /// The lines belong to the places in the list, not to the rows, so they stay while rows move.
@@ -99,29 +157,35 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     }
   }
 
-  private func gesture(_ item: Item, among shown: [Item]) -> some Gesture {
+  /// `picked` is the row a drag that starts at a point of the window takes.
+  private func gesture(among shown: [Item], picked: @escaping (CGPoint) -> Item?) -> some Gesture {
     DragGesture(minimumDistance: 4, coordinateSpace: .global)
       .updating($isPressed) { _, pressed, _ in pressed = true }
       .onChanged { value in
         if drag == nil {
-          guard present.contains(item.id) else { return }
+          guard !isSpent, let item = picked(value.startLocation), present.contains(item.id) else { return }
           let ids = shown.map(\.id)
           guard let index = ids.firstIndex(of: item.id) else { return }
-          let sizes = ids.map { heights[$0] ?? 0 }
-          let rowTop = top + sizes.prefix(index).reduce(0, +)
+          let sizes = ids.map { rowHeight ?? heights[$0] ?? 0 }
+          top = scroller.top
+          let rowTop = scroller.top + sizes.prefix(index).reduce(0, +)
           raised = item.id
+          isSpent = true
           withAnimation(animation) {
             drag = ReorderDrag(
               rows: ids, heights: sizes, index: index, expected: order, grab: value.startLocation.y - rowTop,
               pointer: value.startLocation.y)
           }
-          scroller.start()
+          scroller.start { finish(drops: false) }
         }
         scroller.event = NSApp.currentEvent
         drag?.pointer = value.location.y
         retarget()
       }
-      .onEnded { _ in finish(drops: true) }
+      .onEnded { _ in
+        finish(drops: true)
+        isSpent = false
+      }
   }
 
   /// Slides the other rows to where the dragged one would land now.
@@ -138,6 +202,8 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     withAnimation(animation) {
       self.drag = nil
       if saves { pending = moved }
+    } completion: {
+      if rowHeight != nil, self.drag == nil { raised = nil }
     }
     guard saves else { return }
     let save = move(drag.id, moved, drag.expected)
@@ -153,6 +219,15 @@ struct ReorderableRows<Item: Identifiable, Row: View>: View where Item.ID == Str
     let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let arranged = ids.compactMap { byID[$0] }
     return arranged.count == items.count ? arranged : items
+  }
+
+  /// `items` as they would lie if the dragged row were let go now.
+  static func arranged(_ items: [Item], during drag: ReorderDrag?) -> [Item] {
+    guard let drag, let index = items.firstIndex(where: { $0.id == drag.id }) else { return items }
+    var arranged = items
+    let item = arranged.remove(at: index)
+    arranged.insert(item, at: min(drag.target, arranged.count))
+    return arranged
   }
 }
 
@@ -206,7 +281,7 @@ struct ReorderDrag {
   }
 
   /// The dragged row's top in the list, which it does not leave.
-  private func position(listTop: CGFloat) -> CGFloat {
+  func position(listTop: CGFloat) -> CGFloat {
     min(max(0, pointer - listTop - grab), edges[rows.count] - heights[index])
   }
 
@@ -229,18 +304,25 @@ struct ReorderDrag {
   }
 }
 
-/// Scrolls the page while a drag is held past its edge, as AppKit does for a dragged selection.
+/// Scrolls the page while a drag is held past its edge, as AppKit does for a dragged selection, and
+/// ends the drag on Escape.
 @MainActor
 final class ReorderScroller {
   weak var view: NSView?
+  /// The top of the list in the window, also while nothing is dragged.
+  var top: CGFloat = 0
   /// The pointer's last event, repeated while it rests.
   var event: NSEvent?
   private var task: Task<Void, Never>?
+  /// AppKit hands out no key events while the mouse button is held, so the key itself is read. Tests
+  /// replace this.
+  static var isEscapeDown: () -> Bool = { CGEventSource.keyState(.combinedSessionState, key: 53) }
 
-  func start() {
+  func start(cancel: @escaping @MainActor () -> Void) {
     task?.cancel()
     task = Task { [weak self] in
       while !Task.isCancelled {
+        if Self.isEscapeDown() { return cancel() }
         if let self, let event, event.type == .leftMouseDragged { view?.autoscroll(with: event) }
         try? await Task.sleep(for: .milliseconds(16))
       }

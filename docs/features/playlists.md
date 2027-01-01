@@ -25,10 +25,12 @@ yet. Clicking ticks them, and **Add** puts them at the end in the order they wer
 The pencil and trash buttons beside the title rename and delete the playlist. The trash button asks once more
 in place, and says so when the playlist stops on a display. **Rename…** is in a playlist's right-click menu too.
 A name is saved on Return, or when the field is left or another playlist opens; Escape keeps the old one.
-Chosen wallpapers are dragged into order, by the handle or anywhere on the row, and a line shows where one
-lands. **Move up** and **Move down** are in a wallpaper's right-click menu. Its trash button and
-`Delete` ask before removing a wallpaper. After pressing Delete, press Return to confirm or
-Escape to cancel. Shuffled playlists have no handles, because their order says nothing.
+Chosen wallpapers are dragged into order, by the handle or anywhere on the row: the row follows the pointer
+while the others make room, and holding it past the edge scrolls. Escape puts it back. A drop is refused if
+the playlist's wallpapers or their order changed since the drag began. **Move up** and **Move down** are in a
+wallpaper's right-click menu. Its trash button and `Delete` ask before removing a wallpaper. After pressing
+Delete, press Return to confirm or Escape to cancel. Shuffled playlists have no handles, because
+their order says nothing.
 
 When a playlist runs on several displays, the editor and the display controls show how
 many displays an edit affects. Each display's row shows its own next trigger or pause.
