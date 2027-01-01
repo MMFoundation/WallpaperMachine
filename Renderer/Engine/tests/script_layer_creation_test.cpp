@@ -208,6 +208,25 @@ TEST(ScriptLayerPosition, RelativeInsertionUsesTheOwnerPositionAfterReadingOptio
     EXPECT_EQ(rt.LayerIndex("front"), 3);
 }
 
+TEST(ScriptLayerPosition, AnEarlierSortCanMoveTheOwnerPastItsFutureSiblings)
+{
+    ParseRig rig(SoundAssets());
+    auto scene = Stage(rig, R"JS(
+        thisScene.sortLayer('owner', 999);
+        thisScene.createLayer({name:'back', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
+        thisScene.createLayer({name:'ahead', sound:['sounds/cue.wav'], startsilent:true}, IScene.AFTER);
+        export function update(value) { return value; }
+    )JS", "front");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    EXPECT_EQ(rt.LayerIndex("front"), 0);
+    EXPECT_EQ(rt.LayerIndex("back"), 1);
+    EXPECT_EQ(rt.LayerIndex("owner"), 2);
+    EXPECT_EQ(rt.LayerIndex("ahead"), 3);
+}
+
 TEST(ScriptLayerPosition, InsertBeforeAnExistingImageByIndex)
 {
     ParseRig rig(BasicAssets());

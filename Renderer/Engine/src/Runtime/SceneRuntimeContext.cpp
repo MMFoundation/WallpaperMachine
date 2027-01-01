@@ -5339,7 +5339,10 @@ void SceneRuntimeContext::ReplayInitialPlacements() {
     if (!m_initial_placements) return;
     for (const auto& placement : *m_initial_placements) {
         if (!m_nodes.contains(placement.key)) continue;
-        const int owner = placement.anchor.empty() ? -1 : LayerIndex(placement.anchor);
+        int owner = placement.anchor.empty() ? -1 : LayerIndex(placement.anchor);
+        // SortLayer takes a final index. Removing an earlier sibling first
+        // shifts the anchor one position toward the start of the list.
+        if (owner > 0 && LayerIndex(placement.key) < owner) --owner;
         SortLayer(placement.key, owner < 0 ? placement.index : owner + static_cast<int>(placement.after));
     }
     m_initial_placements.reset();
