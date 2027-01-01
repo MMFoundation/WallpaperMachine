@@ -2436,6 +2436,7 @@ struct MetalRender::Impl
     } image_source;
     ImportedImages held_images;
     bool canHoldImages() const;
+    bool reacquireImage(id<MTLTexture> texture);
     void holdImagesForRebuild();
     void beginImageImports(const Scene& scene);
     id<MTLTexture> takeHeldImage(const Scene& scene, const std::string& key, id<MTLSamplerState>* sampler);
@@ -2838,7 +2839,7 @@ struct MetalRender::Impl
     std::pair<render::RasterAxisPlacement, render::RasterAxisPlacement>
     coverPlacement(const Scene& scene, double zoom) const;
     void selectSampleCounts(Scene& scene);
-    bool prepareTargets(Scene& scene);
+    bool prepareTargets(Scene& scene, bool defer_clears);
     /// One scene target's image, labelled with its key; nil if Metal refuses it.
     id<MTLTexture> newSceneTarget(const std::string& name, const SceneRenderTarget& target);
     bool prepareDepthTargets();
@@ -3155,8 +3156,6 @@ struct MetalRender::Impl
     /// Targets a resize made, to be cleared by the next frame's own command buffer
     /// ahead of every pass in it: nothing waits on the GPU for a resize.
     std::vector<std::pair<id<MTLTexture>, MTLClearColor>> pending_target_clears;
-    /// Set while `resizeTargets` allocates, so `prepareTargets` leaves the clear to the frame.
-    bool defer_target_clears { false };
     bool prepareDraw(Scene& scene, std::size_t index, PreparedPass& out);
     /// Collects finished optional builds and starts the ones now wanted.
     ///
@@ -4521,19 +4520,33 @@ bool MetalRender::Impl::canHoldImages() const
     // Optional mip trimming depends on the set of sampling passes, not just
     // the dimensions of the surface, so that path must re-evaluate each file.
     if (metal::Trim2DMipmapsEnabled()) return false;
-    return graph_ready && !suspended_trimmed && pending_image_reuploads.empty();
+    if (!graph_ready || suspended_trimmed) return false;
+    if (!pending_image_reuploads.empty()) return false;
+    // A failed wake may already have removed the volatile marker but
+    // still owe the texture its pixels. Never carry that debt to a new graph.
+    return std::ranges::none_of(dormant_images, [](const auto& entry) {
+        return !entry.pending_reupload_slots.empty();
+    });
+}
+
+bool MetalRender::Impl::reacquireImage(id<MTLTexture> texture)
+{
+    if (!dormant_volatile_textures.erase((__bridge const void*)texture)) return true;
+    // The lease becomes active even if its contents were discarded. In
+    // that case releaseGraph drops it and the new graph imports fresh pixels.
+    bool purged = false;
+    SharedImageCache::shared().setReaderSuspended(texture, false, &purged);
+    return !purged;
 }
 
 void MetalRender::Impl::holdImagesForRebuild()
 {
     dropHeldImages();
     if (!canHoldImages()) return;
-    // Leave volatile slots with the ordinary release path. It knows which
-    // readers have already been suspended, and their pixels can be gone.
     for (auto it = images.begin(); it != images.end();) {
         const auto current = it++;
         const auto& slots = current->second;
-        if (slots.size() != 1 || dormant_volatile_textures.contains((__bridge const void*)slots.front())) continue;
+        if (slots.size() != 1 || !reacquireImage(slots.front())) continue;
         held_images.insert(images.extract(current));
     }
 }
@@ -4627,7 +4640,7 @@ void MetalRender::Impl::selectSampleCounts(Scene& scene)
         scene.effective_msaa = found->second;
 }
 
-bool MetalRender::Impl::prepareTargets(Scene& scene)
+bool MetalRender::Impl::prepareTargets(Scene& scene, bool defer_clears)
 {
     targets.clear();
     ms_targets.clear();
@@ -4731,7 +4744,7 @@ bool MetalRender::Impl::prepareTargets(Scene& scene)
     if (targets.find(scene.ResolveRenderTargetName(SpecTex_Default)) == targets.end()) {
         return fail("the scene has no output image");
     }
-    return clearTargetsOnce(scene);
+    return defer_clears || clearTargetsOnce(scene);
 }
 
 bool MetalRender::Impl::prepareDepthTargets()
@@ -5630,7 +5643,7 @@ void MetalRender::Impl::queueInitialTargetClears(const Scene& scene)
         for (const auto& [name, texture] : *table) {
             if (texture == nil) continue;
             const void* ptr = (__bridge const void*)texture;
-            if (heap_backed_targets.contains(ptr)) continue;
+            if (heap_backed_targets.contains(ptr) || preserved_targets.contains(ptr)) continue;
             if (! seen.insert(ptr).second) continue;
             pending_target_clears.emplace_back(texture, SceneTargetInitialClear(scene, name));
         }
@@ -7090,7 +7103,6 @@ id<MTLDepthStencilState> MetalRender::Impl::depthStencilFor(bool test, bool writ
 /// memory, which is neither black nor the same twice.
 bool MetalRender::Impl::clearTargetsOnce(const Scene& scene)
 {
-    if (defer_target_clears) return true;
     id<MTLCommandBuffer> command = [queue commandBuffer];
     if (command == nil) return fail("a Metal command buffer could not be created");
     std::unordered_set<const void*> cleared;
@@ -9193,7 +9205,10 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     // analysis below sees.
     planCopyElision(scene);
 
-    if (! prepareTargets(scene)) return false;
+    // As on resize, clear newly allocated targets in the next draw instead
+    // of stalling a live rebuild on a synchronous GPU round trip.
+    const bool defer_clears = !held_images.empty();
+    if (!prepareTargets(scene, defer_clears)) return false;
     if (! prepareDepthTargets()) return false;
 
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
@@ -9291,6 +9306,7 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     // targets, so both have to exist before a target can be called reusable.
     compileStaticCache(scene);
     finalizePostTargetLayout(scene, true);
+    if (defer_clears) queueInitialTargetClears(scene);
     optimization_applied = render::SceneOptimizationEnabled();
     graph_ready = true;
     framing_scene = &scene;
@@ -9595,10 +9611,7 @@ bool MetalRender::Impl::resizeTargets(Scene& scene)
     }
 
     planCopyElision(scene);
-    defer_target_clears = true;
-    const bool allocated = prepareTargets(scene) && prepareDepthTargets();
-    defer_target_clears = false;
-    if (! allocated) return false;
+    if (!prepareTargets(scene, true) || !prepareDepthTargets()) return false;
 
     for (std::size_t i = 0; i < descriptions.size(); ++i) {
         if (descriptions[i].kind != MetalPassKind::Copy) continue;

@@ -1064,6 +1064,9 @@ private:
         m_scene->render_scale = m_render_scale;
         m_scene->resolution   = CurrentSceneResolution();
         if (auto failure = compileGraph()) {
+            // Building the graph itself can fail before the compiler gets
+            // a chance to release the resources held for this rebuild.
+            m_render->clearLastRenderGraph();
             holdFailedScene(SceneFailureStage::Compile, std::move(*failure));
             return false;
         }

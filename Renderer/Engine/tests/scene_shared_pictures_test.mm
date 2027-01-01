@@ -336,6 +336,7 @@ public:
 
     std::shared_ptr<wallpaper::Image> Parse(const std::string& name) override {
         ++reads[name];
+        if (fail_reads) return {};
         return source_->Parse(name);
     }
     wallpaper::ImageHeader ParseHeader(const std::string& name) override {
@@ -345,6 +346,7 @@ public:
         source_->SetTextureSurfaceSize(w, h);
     }
 
+    bool fail_reads { false };
     std::unordered_map<std::string, int> reads;
 private:
     std::unique_ptr<wallpaper::IImageParser> source_;
@@ -380,6 +382,51 @@ TEST_F(SharedPictures, RebuildingTheSameSceneReusesItsPackedTextureButReleasesIt
     ASSERT_TRUE(display.Resume()) << display.error();
     EXPECT_EQ(reads[name], 2) << "suspension did release the image";
     EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, ARebuildRetriesAFailedWakeOfAPurgedPackageImage)
+{
+    ScenePackage package;
+    const std::string name = "asleep";
+    MakePictureScene(package, name, Pattern(64, 64, 1));
+    const auto archive = textest::pkgBytes({ { "materials/asleep.tex", MakeTex(Pattern(64, 64, 1)) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& source = *counter;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild());
+    const auto first = display.Run(2);
+    ASSERT_FALSE(first.empty());
+    auto& rt = *display.scene().runtime;
+    ASSERT_TRUE(rt.SetNodeVisible("layer", false));
+    ASSERT_TRUE(display.Step(62)) << display.error();
+    ASSERT_TRUE(display.renderer().PurgeStaticImagesForTests());
+    ASSERT_TRUE(rt.SetNodeVisible("layer", true));
+    source.fail_reads = true;
+    EXPECT_FALSE(display.renderer().drawFrame(display.scene()));
+    const int failed = source.reads[name];
+    ASSERT_GT(failed, 1);
+    source.fail_reads = false;
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    EXPECT_GT(source.reads[name], failed);
+    EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, AbandoningARebuildReleasesTheHeldReaderWithoutACompile)
+{
+    ScenePackage package;
+    MakePictureScene(package, "abandoned", Pattern(64, 64, 7));
+    GpuScene display(package), other(package);
+    ASSERT_TRUE(display.ok() && other.ok());
+    ASSERT_EQ(HandleOf(display, "abandoned"), HandleOf(other, "abandoned"));
+    other.renderer().TrimForSuspension();
+    ASSERT_TRUE(display.renderer().clearLastRenderGraphForRebuild());
+    EXPECT_FALSE(other.renderer().PurgeStaticImagesForTests()) << "the rebuild still owns a reader";
+    ASSERT_TRUE(display.renderer().clearLastRenderGraph());
+    EXPECT_TRUE(other.renderer().PurgeStaticImagesForTests()) << "no display needs the pixels";
 }
 
 TEST_F(SharedPictures, RebuildingRereadsLooseTextureFilesEvenWhenTheirNameAndSizeMatch)

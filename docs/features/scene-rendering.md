@@ -1104,9 +1104,11 @@ Toggling an effect can rebuild the render graph many times during playback. A li
 rebuild transfers a bound static texture directly to its next use in the same scene, avoiding
 another image decode, pixel comparison and upload. This applies to single-image package entries
 without variants. The scene, parser, surface mip limit and compression policy must still match.
-Loose files, runtime artwork, sprite sheets and volatile resources keep their normal loading
-paths. The optional geometry-dependent mip trimming path also reloads. Every unused reader is
-released at the end of compilation, including on failure. Suspension still releases static images.
+A hidden texture is reused only after its reader is active and its pixels are known to be intact.
+Loose files, runtime artwork, sprite sheets, purged images and geometry-dependent mip trimming
+keep the normal loading path. Every unused reader is released on completion or failure.
+New render targets on this path are cleared before the first draw in that frame’s command
+buffer. Targets carrying history keep their previous contents. Suspension still releases images.
 
 A render graph built again under a playing video (a text layer
 whose card changes size in texels, a property that shows or hides a layer, a change of the
