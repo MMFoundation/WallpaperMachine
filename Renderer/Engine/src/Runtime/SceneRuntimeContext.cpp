@@ -5217,8 +5217,11 @@ int SceneRuntimeContext::LayerIndex(std::string_view name) const {
 
 bool SceneRuntimeContext::PlaceLayer(LayerInsertion placement) {
     const bool changed = SortLayer(placement.key, placement.index);
-    if (m_initial_placements && m_script_created_layers.contains(placement.key)) {
-        m_initial_placements->push_back(std::move(placement));
+    if (m_initial_placements) {
+        // A later sort of an authored layer can supersede an insertion.
+        // Resolve the key now in case a subsequent script renames it.
+        placement.key = ResolveLayerName(placement.key);
+        if (m_nodes.contains(placement.key)) m_initial_placements->push_back(std::move(placement));
     }
     return changed;
 }
@@ -5335,7 +5338,7 @@ void SceneRuntimeContext::ReplayInitialPlacements() {
     // are attached. Relative positions follow the owner's final index.
     if (!m_initial_placements) return;
     for (const auto& placement : *m_initial_placements) {
-        if (!m_script_created_layers.contains(placement.key)) continue;
+        if (!m_nodes.contains(placement.key)) continue;
         const int owner = placement.anchor.empty() ? -1 : LayerIndex(placement.anchor);
         SortLayer(placement.key, owner < 0 ? placement.index : owner + static_cast<int>(placement.after));
     }

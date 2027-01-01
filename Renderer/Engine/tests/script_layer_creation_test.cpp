@@ -167,6 +167,23 @@ TEST(ScriptLayerPosition, TopLevelCreationSurvivesTheFinalAuthoredLayerOrder)
     EXPECT_EQ(rt.LayerIndex("front"), 3);
 }
 
+TEST(ScriptLayerPosition, ATopLevelSortOfAnAuthoredLayerCanOverrideAnEarlierInsertion)
+{
+    ParseRig rig(SoundAssets());
+    auto scene = Stage(rig, R"JS(
+        thisScene.createLayer({name:'cue', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
+        thisScene.sortLayer('owner', 0);
+        export function update(value) { return value; }
+    )JS", "front");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    EXPECT_EQ(rt.LayerIndex("owner"), 0);
+    EXPECT_EQ(rt.LayerIndex("cue"), 1);
+    EXPECT_EQ(rt.LayerIndex("front"), 2);
+}
+
 TEST(ScriptLayerPosition, InsertBeforeAnExistingImageByIndex)
 {
     ParseRig rig(BasicAssets());
