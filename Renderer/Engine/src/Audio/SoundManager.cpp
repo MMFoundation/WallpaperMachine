@@ -21,11 +21,11 @@ using namespace wallpaper::audio;
 
 // One mounted stream, decoded ahead of the device on its own worker so a slow or failing
 // stream never delays the audio thread or the other streams. The decoded audio waits in a
-// small set of equal blocks (together just under half a second at the device rate). The
+// small set of equal blocks (12 for authored layers, 2 for scripted cues). The
 // worker fills a block that nobody reads and then publishes it; the audio thread consumes
 // published blocks from the front. Neither side waits for the other.
+template <size_t kBlockCount>
 class Channel_Impl : public miniaudio::Channel {
-    static constexpr size_t kBlockCount   = 12;
     static constexpr size_t kBlocksPerSec = 25; // a block is 1/25 s of device time
 
 public:
@@ -186,12 +186,16 @@ public:
         device.reset();
         if (context_inited) ma_context_uninit(&context);
     }
+    // Serializes a script mount on the render thread with scene replacement
+    // on the control thread. The audio callback never takes this lock.
+    std::mutex                       scene_mutex;
+    uint64_t                         scene_generation { 0 };
     ma_context                       context {};
     bool                             context_inited { false };
     std::optional<miniaudio::Device> device;
 };
 
-SoundManager::SoundManager(OutputBackend backend): pImpl(std::make_unique<impl>(backend)) {}
+SoundManager::SoundManager(OutputBackend backend): pImpl(std::make_shared<impl>(backend)) {}
 SoundManager::~SoundManager() {}
 
 void SoundManager::MountStream(std::unique_ptr<SoundStream>&& ss) {
@@ -199,13 +203,46 @@ void SoundManager::MountStream(std::unique_ptr<SoundStream>&& ss) {
 }
 
 void SoundManager::MountStream(std::shared_ptr<SoundStream> ss) {
-    pImpl->device->MountChannel(std::make_unique<Channel_Impl>(std::move(ss)));
+    pImpl->device->MountChannel(std::make_unique<Channel_Impl<12>>(std::move(ss)));
 }
 
 void SoundManager::Play() { pImpl->device->Start(); }
 void SoundManager::Pause() { pImpl->device->Stop(); }
 
-void  SoundManager::UnMountAll() { pImpl->device->UnmountAll(); }
+SoundManager::SceneMount SoundManager::MountForCurrentScene() {
+    struct Mount {
+        std::weak_ptr<impl> owner;
+        std::weak_ptr<miniaudio::Channel> channel;
+
+        ~Mount() {
+            auto device = owner.lock();
+            auto active = channel.lock();
+            if (device && active) device->device->UnmountChannel(active);
+        }
+    };
+    std::lock_guard lock { pImpl->scene_mutex };
+    return [weak = std::weak_ptr(pImpl), generation = pImpl->scene_generation](
+               std::shared_ptr<SoundStream> stream) -> std::shared_ptr<void> {
+        auto owner = weak.lock();
+        if (!owner || !stream) return {};
+        std::lock_guard guard { owner->scene_mutex };
+        if (generation != owner->scene_generation) return {};
+        auto mount = std::make_shared<Mount>();
+        // Interactive sound effects should not queue half a second of audio
+        // ahead of the script's next play, stop or volume change.
+        auto channel = std::make_shared<Channel_Impl<2>>(std::move(stream));
+        mount->owner = owner;
+        mount->channel = channel;
+        owner->device->MountChannel(std::move(channel));
+        return mount;
+    };
+}
+
+void SoundManager::UnMountAll() {
+    std::lock_guard lock { pImpl->scene_mutex };
+    ++pImpl->scene_generation;
+    pImpl->device->UnmountAll();
+}
 float SoundManager::Volume() const { return pImpl->device->Volume(); }
 
 bool SoundManager::Muted() const { return pImpl->device->Muted(); }

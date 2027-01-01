@@ -132,6 +132,7 @@ private:
 
 class WPSoundParser {
 public:
+    static void InstallScriptSounds(SceneRuntimeContext&, fs::VFS&, audio::SoundManager&);
     /// `layer_name` is the name the runtime knows the sound's layer by (the object's own name
     /// when empty); sounds that share a name are layers of different names.
     static void Parse(const wpscene::WPSoundObject&, fs::VFS&, audio::SoundManager&,

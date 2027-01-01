@@ -1092,7 +1092,7 @@ constexpr const char* kLibFnNames[kLibFnCount] = {
     X(setColor) X(alpha) X(setAlpha) X(text) X(setText) X(alignment) X(setAlignment) X(textStyle)  \
     X(setTextStyle) X(parent) X(setParent) X(attachmentIndex) X(attachmentMatrix) X(attachmentTexture) \
     X(setSize) X(parallax) X(setParallax) X(matrix)                                             \
-    X(createFromTemplate) X(createText) X(renameLayer) X(destroyLayer) X(hasSound) X(soundPlay)     \
+    X(createFromTemplate) X(createText) X(createSound) X(renameLayer) X(destroyLayer) X(hasSound) X(soundPlay)     \
     X(soundPause) X(soundStop) X(soundPlaying) X(soundVolume) X(soundSetVolume) X(soundMuted)     \
     X(soundSetMuted) X(puppet) X(puppetName) X(puppetCreate) X(timeline) X(sheet) X(sheetInfo) X(video) \
     X(audioMark) X(audioGeneration) X(audio) X(shortcutValue) X(requestShortcut) X(timeOfDay)       \
@@ -1934,6 +1934,19 @@ bool ScriptEngineContext::EnsureReady() {
     return true;
 }
 
+// The script drops cached wrappers for every descendant as well as the root.
+static JSValue DestroyScriptLayer(JSContext* ctx, SceneRuntimeContext* runtime, const std::string& key) {
+    std::vector<std::string> destroyed;
+    const bool ok = runtime && runtime->DestroyLayer(key, &destroyed);
+    JSValue out = JS_NewArray(ctx);
+    JS_SetPropertyUint32(ctx, out, 0, JS_NewBool(ctx, ok));
+    uint32_t index = 1;
+    for (const auto& name : destroyed) {
+        JS_SetPropertyUint32(ctx, out, index++, JS_NewStringLen(ctx, name.data(), name.size()));
+    }
+    return out;
+}
+
 JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     ++g_call_counts.native_calls;
     SceneRuntimeContext* rt_ = runtime;
@@ -2298,18 +2311,12 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         return text(rt_ ? rt_->CreateLayerFromTemplate(str(0), str(1), str(2),
                     { str(3), optional_vec(4), optional_vec(7), optional_vec(10) }, flag(13)) : std::string());
     }
+    case kNative_createSound:
+        return text(rt_ ? rt_->CreateSoundLayer(str(0)) : std::string());
     case kNative_createText:
         return text(rt_ != nullptr ? rt_->CreateTextLayer(str(0), str(1)) : std::string());
     case kNative_renameLayer: return boolean(rt_ != nullptr && rt_->RenameLayer(str(0), str(1)));
-    case kNative_destroyLayer: {
-        std::vector<std::string> destroyed;
-        const bool               ok = rt_ != nullptr && rt_->DestroyLayer(str(0), &destroyed);
-        JSValue out = JS_NewArray(ctx);
-        JS_SetPropertyUint32(ctx, out, 0, boolean(ok));
-        uint32_t index = 1;
-        for (const auto& name : destroyed) JS_SetPropertyUint32(ctx, out, index++, text(name));
-        return out;
-    }
+    case kNative_destroyLayer: return DestroyScriptLayer(ctx, rt_, str(0));
     case kNative_hasParticles: return boolean(rt_ != nullptr && rt_->HasParticleLayer(str(0)));
     case kNative_particle: {
         int32_t count = 0;

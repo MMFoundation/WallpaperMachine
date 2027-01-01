@@ -186,6 +186,16 @@ unchanged pictures return to the normal idle path.
 its `angles` are radians, as in `scene.json`, while a layer's `angles` member reads
 and writes degrees. Passing a color and size without a layer type creates a
 solid card. Calling `createLayer()` also creates a solid that can be resized.
+The optional second argument chooses the insertion index, or `IScene.BEFORE` or
+`IScene.AFTER` relative to the script’s layer. The script list and sibling draw order
+both follow that position. Omitted, negative and past-the-end indices append.
+
+A `sound` array creates a named sound layer from scene-relative files. The layer uses
+the playback modes, volume and mute controls of scene-file sounds. A `startsilent` layer
+waits for `play()` before mounting a decoder. Pausing, stopping or destroying it releases
+its channel independently. Replacing the scene invalidates old mount requests. Each playing
+layer uses a decoder worker, so a runtime accepts up to 32 live script-created sound layers.
+
 Scripts can read the authored `alignment` of an image when positioning a new
 background to match it.
 When a script can also load a template from its Workshop folder, a missing
@@ -590,6 +600,11 @@ dragged onto the desktop before the button is let go. A press the wallpaper did 
 always released, wherever the pointer ends up. As in Wallpaper Engine, the press brings
 `cursorDown` and the release `cursorUp`, then `cursorClick` only when the pointer is still
 over the layer that was pressed: letting go elsewhere cancels the click.
+
+A solid input layer that lets clicks pass through to other layers can use a fully transparent
+image as its controller. When every texel was checked and all are transparent, the script
+uses the layer’s transformed rectangle. Partially transparent artwork, downsampled masks
+and layers that block propagation keep their normal coverage tests.
 
 Cursor events include a detached `localPosition` Vec3 in layer pixels, measured
 from the image's top-left with y down and z zero. Parent transforms, mirrored

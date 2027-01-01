@@ -253,8 +253,10 @@ std::size_t WPSoundStream::LoopIndex() {
     return index;
 }
 
-void WPSoundParser::Parse(const wpscene::WPSoundObject& obj, fs::VFS& vfs, audio::SoundManager& sm,
-                          SceneRuntimeContext* runtime, const std::string& layer_name) {
+namespace
+{
+std::shared_ptr<WPSoundStream> MakeSound(const wpscene::WPSoundObject& obj, fs::VFS& vfs,
+                                         SceneRuntimeContext* runtime) {
     // The user's own slider wins over the author's default when the author
     // bound one: that binding is the whole point of the slider.
     float volume = obj.volume;
@@ -278,7 +280,29 @@ void WPSoundParser::Parse(const wpscene::WPSoundObject& obj, fs::VFS& vfs, audio
     config.muteineditor      = obj.muteineditor;
     config.spatialization    = obj.spatialization;
 
-    auto stream = std::make_shared<WPSoundStream>(obj.sound, vfs, config);
+    return std::make_shared<WPSoundStream>(obj.sound, vfs, config);
+}
+
+bool RelativeSoundPath(const std::string& path) {
+    if (path.empty() || path.front() == '/') return false;
+    if (path.find_first_of("\\:") != std::string::npos || path.find('\0') != std::string::npos) return false;
+    return ("/" + path + "/").find("/../") == std::string::npos;
+}
+} // namespace
+
+void WPSoundParser::InstallScriptSounds(SceneRuntimeContext& runtime, fs::VFS& vfs, audio::SoundManager& sm) {
+    runtime.SetSoundLayerFactory([&vfs](std::string_view config) -> std::shared_ptr<WPSoundStream> {
+        const auto json = nlohmann::json::parse(config, nullptr, false);
+        wpscene::WPSoundObject sound;
+        if (!sound.FromJson(json, vfs) || sound.sound.empty()) return {};
+        if (!std::ranges::all_of(sound.sound, RelativeSoundPath)) return {};
+        return MakeSound(sound, vfs, nullptr);
+    }, sm.MountForCurrentScene());
+}
+
+void WPSoundParser::Parse(const wpscene::WPSoundObject& obj, fs::VFS& vfs, audio::SoundManager& sm,
+                          SceneRuntimeContext* runtime, const std::string& layer_name) {
+    auto stream = MakeSound(obj, vfs, runtime);
     if (runtime != nullptr) {
         runtime->RegisterSoundLayer(layer_name.empty() ? obj.name : layer_name, stream);
         BindVolumeProperty(*runtime, stream, obj.volume_user, obj.volume);

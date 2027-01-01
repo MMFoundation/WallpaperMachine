@@ -2233,6 +2233,13 @@ uint8_t TexelAlpha(const ImageData& mip, TextureFormat format, i32 x, i32 y) {
     return TexelRgba(mip, format, x, y)[3];
 }
 
+// A transparent controller can cover an input area without drawing anything.
+// Only trust a fully sampled mask. Downsampling may miss small opaque details.
+bool TransparentInputLayer(const wpscene::WPImageObject& image, const NodeHitMask& mask, i32 step) {
+    if (step != 1 || image.disablepropagation) return false;
+    return std::ranges::all_of(mask.alpha, [](uint8_t alpha) { return alpha == 0; });
+}
+
 // Builds a coverage mask for an image object's albedo texture. Returns nullopt
 // for textures the runtime should keep hit testing by rectangle: videos,
 // sprite sheets, opaque formats and anything the parser cannot decode.
@@ -2281,6 +2288,7 @@ std::optional<NodeHitMask> BuildImageHitMask(ParseContext& context,
                 TexelAlpha(mip, format, texel_x, texel_y);
         }
     }
+    if (TransparentInputLayer(wpimgobj, mask, step)) return std::nullopt;
     return mask;
 }
 
@@ -8662,6 +8670,14 @@ struct ParseSession {
 };
 
 
+// Install scene-scoped services before the first script can use them, even at top level.
+void ConfigureScriptServices(Scene& scene, const SceneParseRequest& request, fs::VFS& vfs, audio::SoundManager& sm) {
+    scene.runtime->AttachScene(&scene);
+    WPSoundParser::InstallScriptSounds(*scene.runtime, vfs, sm);
+    scene.runtime->ScriptStorage().Configure(request.storage_directory, request.storage_screen_key,
+                                             request.storage_read_only);
+}
+
 std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, const std::string& buf,
                                           fs::VFS& vfs, audio::SoundManager& sm) {
     nlohmann::json json;
@@ -8753,10 +8769,7 @@ std::shared_ptr<Scene> ParseSceneDocument(const SceneParseRequest& request, cons
     // Without a property table there is nothing to bind to, and no runtime.
     if (request.project_properties != nullptr) {
         scene->runtime = std::make_unique<SceneRuntimeContext>(std::move(bootstrap));
-        scene->runtime->AttachScene(scene.get());
-        // Before any program is created: a script may read localStorage as it starts.
-        scene->runtime->ScriptStorage().Configure(request.storage_directory, request.storage_screen_key,
-                                                  request.storage_read_only);
+        ConfigureScriptServices(*scene, request, vfs, sm);
         // A texture's variant records (TEXB0004) are answered from the user properties as the
         // texture loads (`sub_14015C8D0` asks the loader's callback per record).
         Scene* owner = scene.get();

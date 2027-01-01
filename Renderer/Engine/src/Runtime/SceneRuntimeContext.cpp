@@ -1177,6 +1177,7 @@ void SceneRuntimeContext::UnregisterNode(std::string_view view) {
     m_layer_effects.erase(name);
     m_node_template_paths.erase(name);
     m_sound_layers.erase(name);
+    m_script_sounds.erase(name);
     std::erase_if(m_text_values,
                   [&name](const TextValueBinding& binding) { return binding.name == name; });
     m_script_created_layers.erase(name);
@@ -2952,6 +2953,39 @@ void SceneRuntimeContext::RegisterSoundLayer(std::string                    name
     m_sound_layers[std::move(name)] = stream;
 }
 
+bool SceneRuntimeContext::CanCreateSoundLayer() const {
+    // Each playing layer owns a decoder worker. Keep a script creating a
+    // new sound on every update from exhausting the host's threads.
+    constexpr std::size_t max_script_sounds = 32;
+    if (m_scripts_torn_down || m_script_sounds.size() >= max_script_sounds) return false;
+    if (!m_sound_layer_factory || !m_mount_sound) return false;
+    return m_scene && m_scene->sceneGraph;
+}
+
+std::string SceneRuntimeContext::CreateSoundLayer(std::string_view config) {
+    if (!CanCreateSoundLayer()) return {};
+    ScriptSound sound { m_sound_layer_factory(config), {} };
+    if (!sound.stream) return {};
+    if (sound.stream->IsPlaying()) {
+        sound.mount = m_mount_sound(sound.stream);
+        if (!sound.mount) return {};
+    }
+    const std::string key = "__generated_layer_" + std::to_string(m_next_generated_layer_key++) + ":sound";
+
+    auto node = std::make_shared<SceneNode>();
+    node->SetName(key);
+    node->ID() = m_next_generated_layer_id++;
+    m_scene->sceneGraph->AppendChild(node);
+    RegisterNode(key, node.get());
+    RegisterLayerId(node->ID(), key);
+    RegisterLayerAuthoredName(key, "");
+    SetNodeCursorTarget(key, false, false, false);
+    m_script_created_layers.insert(key);
+    RegisterSoundLayer(key, sound.stream);
+    m_script_sounds.emplace(key, std::move(sound));
+    return key;
+}
+
 std::size_t SceneRuntimeContext::sceneScriptCount() const {
     std::size_t count = static_cast<std::size_t>(
         std::count_if(m_scripted_values.begin(), m_scripted_values.end(),
@@ -3106,7 +3140,18 @@ bool SceneRuntimeContext::PlaySoundLayer(std::string_view name) {
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
     stream->Play();
-    return true;
+    const auto dynamic = m_script_sounds.find(found->first);
+    if (dynamic == m_script_sounds.end() || dynamic->second.mount) return true;
+    dynamic->second.mount = m_mount_sound(stream);
+    if (dynamic->second.mount) return true;
+    stream->Stop();
+    return false;
+}
+
+void SceneRuntimeContext::UnmountScriptSound(const std::string& key) {
+    if (auto found = m_script_sounds.find(key); found != m_script_sounds.end()) {
+        found->second.mount.reset();
+    }
 }
 
 bool SceneRuntimeContext::PauseSoundLayer(std::string_view name) {
@@ -3114,6 +3159,7 @@ bool SceneRuntimeContext::PauseSoundLayer(std::string_view name) {
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
     stream->Pause();
+    UnmountScriptSound(found->first);
     return true;
 }
 
@@ -3122,6 +3168,7 @@ bool SceneRuntimeContext::StopSoundLayer(std::string_view name) {
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
     stream->Stop();
+    UnmountScriptSound(found->first);
     return true;
 }
 
@@ -3369,6 +3416,27 @@ std::vector<SceneNode*> SubtreeOf(SceneNode& root) {
 }
 } // namespace
 
+void SceneRuntimeContext::RetireScriptLayer(const std::string& layer_name) {
+    m_script_created_layers.erase(layer_name);
+    // The name a script gave the layer goes with it.
+    std::erase_if(m_layer_aliases,
+                  [&layer_name](const auto& alias) { return alias.second == layer_name; });
+    if (m_text_layers.contains(layer_name)) {
+        auto& textures = PendingRetirements().text_textures;
+        textures.push_back(TextAtlasName(layer_name));
+        textures.push_back(TextColorAtlasName(layer_name));
+    }
+    // The scripts and clocks of a layer that is gone are over with it.
+    ForgetLayerScripts(layer_name);
+    for (const auto& binding : m_scalar_animations) {
+        if (binding.layer_name == layer_name) m_registered_clocks.erase(binding.playback.get());
+    }
+    std::erase_if(m_scalar_animations, [&layer_name](const ScalarAnimationBinding& binding) {
+        return binding.layer_name == layer_name;
+    });
+    UnregisterNode(layer_name);
+}
+
 bool SceneRuntimeContext::DestroyLayer(std::string_view name, std::vector<std::string>* destroyed) {
     const auto created = m_script_created_layers.find(std::string(name));
     if (created == m_script_created_layers.end()) return false;
@@ -3387,27 +3455,9 @@ bool SceneRuntimeContext::DestroyLayer(std::string_view name, std::vector<std::s
             if (layer_name != key && below.contains(layer_node)) doomed.push_back(layer_name);
         }
     }
-    for (const auto& layer_name : doomed) {
-        m_script_created_layers.erase(layer_name);
-        // The name a script gave the layer goes with it.
-        std::erase_if(m_layer_aliases,
-                      [&layer_name](const auto& alias) { return alias.second == layer_name; });
-        if (m_text_layers.contains(layer_name)) {
-            auto& textures = PendingRetirements().text_textures;
-            textures.push_back(TextAtlasName(layer_name));
-            textures.push_back(TextColorAtlasName(layer_name));
-        }
-        // The scripts and clocks of a layer that is gone are over with it.
-        ForgetLayerScripts(layer_name);
-        for (const auto& binding : m_scalar_animations) {
-            if (binding.layer_name == layer_name) m_registered_clocks.erase(binding.playback.get());
-        }
-        std::erase_if(m_scalar_animations, [&layer_name](const ScalarAnimationBinding& binding) {
-            return binding.layer_name == layer_name;
-        });
-        UnregisterNode(layer_name);
-        if (destroyed != nullptr) destroyed->push_back(layer_name);
-    }
+    const bool sound_only = doomed.size() == 1 && m_script_sounds.contains(key);
+    for (const auto& layer : doomed) RetireScriptLayer(layer);
+    if (destroyed) destroyed->insert(destroyed->end(), doomed.begin(), doomed.end());
     if (node == nullptr || node->Parent() == nullptr) return true;
 
     auto&      siblings = node->Parent()->GetChildren();
@@ -3417,7 +3467,7 @@ bool SceneRuntimeContext::DestroyLayer(std::string_view name, std::vector<std::s
     if (entry == siblings.end()) return true;
     PendingRetirements().nodes.push_back(*entry);
     siblings.erase(entry);
-    MarkSceneGraphMutated("destroy-layer");
+    if (!sound_only) MarkSceneGraphMutated("destroy-layer");
     return true;
 }
 

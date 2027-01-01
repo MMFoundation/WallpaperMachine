@@ -544,7 +544,7 @@ TEST(FailedLayerBuilds, APuppetLayerWhoseMaterialCannotBeBuiltLeavesItsAnimation
 // ---- cursor hit tests --------------------------------------------------------------------------
 
 // A texture file with a 4x2 allocation holding a 2x1 picture; the picture's two texels have alpha 15 and 16.
-std::string PaddedPictureTexture()
+std::string PaddedPictureTexture(bool transparent = false)
 {
     ByteWriter out;
     out.Stamp("TEXV", 5).Stamp("TEXI", 1);
@@ -553,7 +553,7 @@ std::string PaddedPictureTexture()
     out.I32(1).I32(-1).I32(1);
     out.I32(4).I32(2).I32(0).I32(0).I32(32);
     for (int texel = 0; texel < 8; ++texel) {
-        const std::uint8_t alpha = texel == 0 ? 15 : texel == 1 ? 16 : 0;
+        const std::uint8_t alpha = transparent ? 0 : (texel == 0 ? 15 : texel == 1 ? 16 : 0);
         out.U8(255).U8(255).U8(255).U8(alpha);
     }
     return out.Take();
@@ -589,6 +589,31 @@ TEST(CursorHitTest, AHitMaskCoversTheAuthoredRegionOfAPaddedTextureOnly)
     rt.SetCursorWorldPosition(linalg::Vector3f(110.0f, 100.0f, 0.0f));
     rt.DispatchCursorFrameEvents(true);
     EXPECT_FALSE(rt.NodeVisible("puppet image")) << "the next texel is covered, so the click ran";
+    EXPECT_EQ(rt.scriptErrorCount(), 0u);
+}
+
+TEST(CursorHitTest, AFullyTransparentNonBlockingControllerStillReceivesClicksInsideItsRectangle)
+{
+    FileMap files = PuppetAssets();
+    PutJson(files, "/controller.json", { { "material", "mat/base.json" }, { "width", 40 }, { "height", 20 } });
+    files["/materials/base.tex.tex"] = PaddedPictureTexture(true);
+    ParseRig rig(files);
+    const std::string click = "export function cursorClick() { thisLayer.visible = false; }";
+    Json layer = { { "id", 1 }, { "name", "controller" }, { "image", "controller.json" },
+                   { "origin", V3(100, 100, 0) }, { "scale", V3(3, 3, 1) }, { "disablepropagation", false },
+                   { "visible", { { "value", true }, { "script", click } } } };
+    auto scene = rig.Parse(Canvas(Json::array({ layer })), ParseOptions { .live = true });
+    ASSERT_NE(scene, nullptr);
+    auto& rt = *scene->runtime;
+    rt.Tick(0.0);
+    rt.SetCursorEnter(true);
+    rt.SetCursorButtons(0, 1, 1);
+    rt.SetCursorWorldPosition(linalg::Vector3f(170, 100, 0));
+    rt.DispatchCursorFrameEvents(false);
+    EXPECT_TRUE(rt.NodeVisible("controller")) << "outside the scaled controller";
+    rt.SetCursorWorldPosition(linalg::Vector3f(140, 100, 0));
+    rt.DispatchCursorFrameEvents(true);
+    EXPECT_FALSE(rt.NodeVisible("controller")) << "inside a transparent input layer";
     EXPECT_EQ(rt.scriptErrorCount(), 0u);
 }
 

@@ -95,10 +95,10 @@ function make(factory, kind, layerName, animIndex, effectRef, animRef, programId
   var hooks = {};
   var scene = Object.create(sceneProxy);
   Object.defineProperty(scene, 'createLayer', {
-    value: function (cfg) {
+    value: function (cfg, index) {
       var id;
       try { id = hooks.wid === undefined ? undefined : hooks.wid(); } catch (_) { id = undefined; }
-      return createLayer(cfg, layerKey, id);
+      return createLayer(cfg, layerKey, id, index);
     },
     writable: true, configurable: true, enumerable: false
   });

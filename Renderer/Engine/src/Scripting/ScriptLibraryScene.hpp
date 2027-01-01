@@ -1044,7 +1044,7 @@ var sceneApi = {
     return json ? JSON.parse(json) : null;
   },
   getAnimation: sceneAnimation,
-  createLayer: function (cfg) { return createLayer(cfg, '', ''); },
+  createLayer: function (cfg, index) { return createLayer(cfg, '', '', index); },
   createModelData: createModelData,
   destroyModelData: function (model) { n.modelDataDestroy(model); },
   destroyLayer: destroyLayer,

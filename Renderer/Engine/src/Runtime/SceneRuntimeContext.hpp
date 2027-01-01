@@ -660,6 +660,13 @@ public:
     void RegisterSceneScript(std::string script_source, std::string layer_name);
     void RegisterNodeVideoTexture(std::string name, std::string texture_key, double duration_seconds = 0.0);
     void RegisterSoundLayer(std::string name, std::shared_ptr<WPSoundStream> stream);
+    using SoundLayerFactory = std::function<std::shared_ptr<WPSoundStream>(std::string_view)>;
+    using SoundMount = std::function<std::shared_ptr<void>(std::shared_ptr<WPSoundStream>)>;
+    void SetSoundLayerFactory(SoundLayerFactory factory, SoundMount mount) {
+        m_sound_layer_factory = std::move(factory);
+        m_mount_sound = std::move(mount);
+    }
+    std::string CreateSoundLayer(std::string_view config);
     /// A sound layer's script members (we_ss_reg_SoundLayer 0x1401F7090, decompiles/A-7j.md):
     /// `mintime`, `maxtime` and `playbackmode` reach the stream; `attenuation`, `mindistance`,
     /// `muteineditor`, `startsilent` and `spatialization` are kept (flags 0 or 1). Unknown
@@ -1472,6 +1479,16 @@ private:
     std::unordered_map<std::string, VideoTexturePlaybackBinding, StringHash, std::equal_to<>>
         m_video_texture_playback;
     std::unordered_map<std::string, std::weak_ptr<WPSoundStream>>  m_sound_layers;
+    SoundLayerFactory                                              m_sound_layer_factory;
+    SoundMount                                                     m_mount_sound;
+    struct ScriptSound {
+        std::shared_ptr<WPSoundStream> stream;
+        std::shared_ptr<void> mount;
+    };
+    std::unordered_map<std::string, ScriptSound> m_script_sounds;
+    bool CanCreateSoundLayer() const;
+    void UnmountScriptSound(const std::string& key);
+    void RetireScriptLayer(const std::string& layer_name);
     std::shared_ptr<void>                                          m_scripted_value_registry { std::make_shared<char>() };
     std::vector<ScriptedDynamicValue*>                             m_scripted_values;
     // `m_scripted_values` in the scene's order, which is the order their `update`s run in each

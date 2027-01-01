@@ -50,6 +50,10 @@ public:
     ~SoundManager();
     void MountStream(std::unique_ptr<SoundStream>&&);
     void MountStream(std::shared_ptr<SoundStream>);
+    // A script can add and remove sounds while a scene plays. The returned
+    // handle owns just that mount. UnMountAll invalidates the old scene's factory.
+    using SceneMount = std::function<std::shared_ptr<void>(std::shared_ptr<SoundStream>)>;
+    SceneMount MountForCurrentScene();
     void UnMountAll();
     void Play();
     void Pause();
@@ -66,7 +70,7 @@ public:
 
 private:
     class impl;
-    std::unique_ptr<impl> pImpl;
+    std::shared_ptr<impl> pImpl;
 };
 } // namespace audio
 } // namespace wallpaper
