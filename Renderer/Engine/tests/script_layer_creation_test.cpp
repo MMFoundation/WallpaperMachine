@@ -6,6 +6,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <initializer_list>
+#include <string_view>
 #include <thread>
 
 namespace
@@ -148,46 +150,43 @@ TEST(ScriptMadeSound, DestroyingTheParentAlsoRetiresItsSound)
     EXPECT_FALSE(rig.sound().OutputStarted());
 }
 
-TEST(ScriptLayerPosition, TopLevelCreationSurvivesTheFinalAuthoredLayerOrder)
+void ExpectSoundOrder(const std::string& script, std::initializer_list<std::string_view> expected)
 {
     ParseRig rig(SoundAssets());
-    auto scene = Stage(rig, R"JS(
-        thisScene.createLayer({name:'back', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
-        thisScene.createLayer({name:'middle', sound:['sounds/cue.wav'], startsilent:true}, IScene.AFTER);
-        export function update(value) { return value; }
-    )JS", "front");
+    auto scene = Stage(rig, script, "front");
     ASSERT_TRUE(scene && scene->runtime);
     auto& rt = *scene->runtime;
     rt.Tick(0);
     ASSERT_EQ(rt.scriptErrorCount(), 0u);
-    ASSERT_EQ(rt.LayerCount(), 4u);
-    EXPECT_EQ(rt.LayerIndex("back"), 0);
-    EXPECT_EQ(rt.LayerIndex("owner"), 1);
-    EXPECT_EQ(rt.LayerIndex("middle"), 2);
-    EXPECT_EQ(rt.LayerIndex("front"), 3);
+    ASSERT_EQ(rt.LayerCount(), expected.size());
+    int index = 0;
+    for (const auto name : expected) {
+        EXPECT_EQ(rt.LayerIndex(name), index) << name;
+        ++index;
+    }
+}
+
+TEST(ScriptLayerPosition, TopLevelCreationSurvivesTheFinalAuthoredLayerOrder)
+{
+    ExpectSoundOrder(R"JS(
+        thisScene.createLayer({name:'back', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
+        thisScene.createLayer({name:'middle', sound:['sounds/cue.wav'], startsilent:true}, IScene.AFTER);
+        export function update(value) { return value; }
+    )JS", { "back", "owner", "middle", "front" });
 }
 
 TEST(ScriptLayerPosition, ATopLevelSortOfAnAuthoredLayerCanOverrideAnEarlierInsertion)
 {
-    ParseRig rig(SoundAssets());
-    auto scene = Stage(rig, R"JS(
+    ExpectSoundOrder(R"JS(
         thisScene.createLayer({name:'cue', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
         thisScene.sortLayer('owner', 0);
         export function update(value) { return value; }
-    )JS", "front");
-    ASSERT_TRUE(scene && scene->runtime);
-    auto& rt = *scene->runtime;
-    rt.Tick(0);
-    ASSERT_EQ(rt.scriptErrorCount(), 0u);
-    EXPECT_EQ(rt.LayerIndex("owner"), 0);
-    EXPECT_EQ(rt.LayerIndex("cue"), 1);
-    EXPECT_EQ(rt.LayerIndex("front"), 2);
+    )JS", { "owner", "cue", "front" });
 }
 
 TEST(ScriptLayerPosition, RelativeInsertionUsesTheOwnerPositionAfterReadingOptions)
 {
-    ParseRig rig(SoundAssets());
-    auto scene = Stage(rig, R"JS(
+    ExpectSoundOrder(R"JS(
         export function init() {
             const cue = {name:'outer', sound:['sounds/cue.wav'], startsilent:true,
                 get playbackmode() {
@@ -197,34 +196,30 @@ TEST(ScriptLayerPosition, RelativeInsertionUsesTheOwnerPositionAfterReadingOptio
                 }};
             thisScene.createLayer(cue, IScene.AFTER);
         }
-    )JS", "front");
-    ASSERT_TRUE(scene && scene->runtime);
-    auto& rt = *scene->runtime;
-    rt.Tick(0);
-    ASSERT_EQ(rt.scriptErrorCount(), 0u);
-    EXPECT_EQ(rt.LayerIndex("inner"), 0);
-    EXPECT_EQ(rt.LayerIndex("owner"), 1);
-    EXPECT_EQ(rt.LayerIndex("outer"), 2);
-    EXPECT_EQ(rt.LayerIndex("front"), 3);
+    )JS", { "inner", "owner", "outer", "front" });
 }
 
 TEST(ScriptLayerPosition, AnEarlierSortCanMoveTheOwnerPastItsFutureSiblings)
 {
-    ParseRig rig(SoundAssets());
-    auto scene = Stage(rig, R"JS(
+    ExpectSoundOrder(R"JS(
         thisScene.sortLayer('owner', 999);
         thisScene.createLayer({name:'back', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
         thisScene.createLayer({name:'ahead', sound:['sounds/cue.wav'], startsilent:true}, IScene.AFTER);
         export function update(value) { return value; }
-    )JS", "front");
-    ASSERT_TRUE(scene && scene->runtime);
-    auto& rt = *scene->runtime;
-    rt.Tick(0);
-    ASSERT_EQ(rt.scriptErrorCount(), 0u);
-    EXPECT_EQ(rt.LayerIndex("front"), 0);
-    EXPECT_EQ(rt.LayerIndex("back"), 1);
-    EXPECT_EQ(rt.LayerIndex("owner"), 2);
-    EXPECT_EQ(rt.LayerIndex("ahead"), 3);
+    )JS", { "front", "back", "owner", "ahead" });
+}
+
+TEST(ScriptLayerPosition, AnOptionCanMoveTheNewLayerBeforeItsOwner)
+{
+    ExpectSoundOrder(R"JS(
+        export function init() {
+            thisScene.createLayer({name:'cue', sound:['sounds/cue.wav'], startsilent:true,
+                get visible() {
+                    thisScene.sortLayer('cue', 0);
+                    return true;
+                }}, IScene.BEFORE);
+        }
+    )JS", { "cue", "owner", "front" });
 }
 
 TEST(ScriptLayerPosition, InsertBeforeAnExistingImageByIndex)

@@ -5187,6 +5187,17 @@ namespace
 // A template a script's `createLayer` copies from is loaded as a hidden layer
 // of this name. It is never part of the scene.
 bool IsHiddenTemplateName(const std::string& name) { return name.starts_with("__template:"); }
+
+// A configuration getter or a previous startup sort can move either
+// sibling. SortLayer takes a final index, excluding the moving layer.
+bool ApplyLayerInsertion(SceneRuntimeContext& runtime, const SceneRuntimeContext::LayerInsertion& placement) {
+    if (placement.anchor.empty()) return runtime.SortLayer(placement.key, placement.index);
+    int owner = runtime.LayerIndex(placement.anchor);
+    const int moving = runtime.LayerIndex(placement.key);
+    if (owner < 0 || moving < 0) return false;
+    if (moving < owner) --owner;
+    return runtime.SortLayer(placement.key, owner + static_cast<int>(placement.after));
+}
 } // namespace
 
 std::size_t SceneRuntimeContext::LayerCount() const {
@@ -5216,7 +5227,7 @@ int SceneRuntimeContext::LayerIndex(std::string_view name) const {
 }
 
 bool SceneRuntimeContext::PlaceLayer(LayerInsertion placement) {
-    const bool changed = SortLayer(placement.key, placement.index);
+    const bool changed = ApplyLayerInsertion(*this, placement);
     if (m_initial_placements) {
         // A later sort of an authored layer can supersede an insertion.
         // Resolve the key now in case a subsequent script renames it.
@@ -5339,11 +5350,7 @@ void SceneRuntimeContext::ReplayInitialPlacements() {
     if (!m_initial_placements) return;
     for (const auto& placement : *m_initial_placements) {
         if (!m_nodes.contains(placement.key)) continue;
-        int owner = placement.anchor.empty() ? -1 : LayerIndex(placement.anchor);
-        // SortLayer takes a final index. Removing an earlier sibling first
-        // shifts the anchor one position toward the start of the list.
-        if (owner > 0 && LayerIndex(placement.key) < owner) --owner;
-        SortLayer(placement.key, owner < 0 ? placement.index : owner + static_cast<int>(placement.after));
+        ApplyLayerInsertion(*this, placement);
     }
     m_initial_placements.reset();
 }
