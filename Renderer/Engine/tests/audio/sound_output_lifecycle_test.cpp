@@ -113,6 +113,73 @@ TEST(SoundOutputLifecycleTest, DeviceRunsOnlyWithChannelsWhilePlayingUnmuted) {
     EXPECT_FALSE(sm.OutputStarted()) << "reload unmounts previous layers";
 }
 
+TEST(SoundOutputLifecycleTest, ScriptSoundsRetireIndividuallyAndCannotSurviveASceneChange) {
+    SoundManager sm(SoundManager::OutputBackend::Null);
+    sm.Play();
+    auto mount = sm.MountForCurrentScene();
+    auto first = std::make_shared<CountingStream>();
+    auto second = std::make_shared<CountingStream>();
+    auto firstMount = mount(first);
+    auto secondMount = mount(second);
+    ASSERT_TRUE(firstMount && secondMount);
+    EXPECT_TRUE(StreamAdvances(*first));
+    firstMount.reset();
+    EXPECT_EQ(first.use_count(), 1);
+    EXPECT_TRUE(sm.OutputStarted());
+    EXPECT_TRUE(StreamAdvances(*second));
+    secondMount.reset();
+    EXPECT_EQ(second.use_count(), 1);
+    EXPECT_FALSE(sm.OutputStarted());
+
+    auto stale = mount(first);
+    sm.UnMountAll();
+    EXPECT_EQ(first.use_count(), 1);
+    EXPECT_FALSE(mount(first)) << "the former scene cannot add channels to its replacement";
+    auto next = sm.MountForCurrentScene()(second);
+    ASSERT_TRUE(next);
+    stale.reset();
+    EXPECT_TRUE(sm.OutputStarted());
+    EXPECT_TRUE(StreamAdvances(*second));
+}
+
+TEST(SoundOutputLifecycleTest, ScriptPausePreservesTheUnreadBlocksAndStopsOnSceneChange) {
+    SoundManager sm(SoundManager::OutputBackend::Null);
+    auto stream = std::make_shared<CountingStream>();
+    auto cue = sm.MountForCurrentScene()(stream);
+    ASSERT_TRUE(cue);
+    // The device is stopped. Two full blocks are queued without consuming any samples.
+    ASSERT_TRUE(StreamSettles(*stream));
+    const auto buffered = stream->Frames();
+    ASSERT_GT(buffered, 0u);
+    cue->Pause();
+    EXPECT_FALSE(cue->Playing());
+    ASSERT_TRUE(cue->Resume());
+    ASSERT_TRUE(StreamSettles(*stream));
+    EXPECT_EQ(stream->Frames(), buffered) << "resume must not skip the queued audio";
+    sm.Play();
+    EXPECT_TRUE(StreamAdvances(*stream));
+    cue->Pause();
+    EXPECT_FALSE(sm.OutputStarted());
+    sm.UnMountAll();
+    EXPECT_FALSE(cue->Resume());
+    EXPECT_FALSE(sm.OutputStarted());
+}
+
+TEST(SoundOutputLifecycleTest, ScriptMountHandlesDoNotKeepAnOutputDeviceAlive) {
+    SoundManager::SceneMount mount;
+    auto stream = std::make_shared<CountingStream>();
+    std::shared_ptr<void> handle;
+    {
+        SoundManager sm(SoundManager::OutputBackend::Null);
+        mount = sm.MountForCurrentScene();
+        handle = mount(stream);
+        ASSERT_TRUE(handle);
+    }
+    EXPECT_EQ(stream.use_count(), 1);
+    EXPECT_FALSE(mount(stream));
+    handle.reset();
+}
+
 TEST(SoundOutputLifecycleTest, MutedHostNeverStartsOutput) {
     // Lock-screen extension: muted before the scene loads.
     SoundManager sm(SoundManager::OutputBackend::Null);

@@ -165,7 +165,26 @@ function templateLayer(template, creatorKey, workshopId, options, solid) {
     throw error;
   }
 }
-function createLayer(cfg, creatorKey, workshopId) {
+G.IScene = Object.freeze({ BEFORE: 'before', AFTER: 'after' });
+function insertionIndex(index, creatorKey) {
+  if (index === undefined) return -1;
+  if (typeof index === 'number' && Number.isFinite(index)) return Math.floor(index);
+  if (index !== 'before' && index !== 'after') return null;
+  const owner = n.layerIndex(creatorKey);
+  if (owner < 0) return null;
+  return index === 'after' ? owner + 1 : owner;
+}
+function createLayer(cfg, creatorKey, workshopId, index) {
+  const at = insertionIndex(index, creatorKey);
+  if (at === null) return null;
+  const made = makeLayer(cfg, creatorKey, workshopId);
+  if (!made || at < 0) return made;
+  // The runtime resolves relative positions after all getters have run.
+  const anchor = typeof index === 'string' ? creatorKey : '';
+  n.sortLayer(keyOf(made), at, anchor, index === 'after');
+  return made;
+}
+function makeLayer(cfg, creatorKey, workshopId) {
   if (cfg === undefined) return templateLayer(solidLayerModel, creatorKey, workshopId, {}, true);
   if (typeof cfg === 'string') return templateLayer(cfg, creatorKey, workshopId, {}, false);
   if (cfg === null || typeof cfg !== 'object') throw new Error('Unable to create layer: ' + String(cfg));
@@ -173,9 +192,31 @@ function createLayer(cfg, creatorKey, workshopId) {
   return layerFromOptions(cfg, creatorKey, workshopId);
 }
 
+function soundFile(path) {
+  return typeof path === 'string' && path.length > 0;
+}
+function soundLayer(cfg) {
+  const files = cfg.sound;
+  if (!Array.isArray(files) || !files.length) return null;
+  if (!files.every(soundFile)) return null;
+  const options = { sound: files };
+  for (const key of ['playbackmode', 'mintime', 'maxtime', 'volume', 'muted', 'startsilent',
+                     'muteineditor', 'spatialization', 'attenuation', 'mindistance'])
+    options[key] = unwrapped(cfg[key]);
+  const key = n.createSound(JSON.stringify(options));
+  if (!key) return null;
+  try {
+    return configuredLayer(key, cfg);
+  } catch (error) {
+    destroyLayer(layerFor(key));
+    throw error;
+  }
+}
+
 function layerFromOptions(cfg, creatorKey, workshopId) {
   if (cfg.model != null) return configuredLayer(createModelLayer(cfg.model, cfg, creatorKey), cfg);
   if (cfg.image != null) return templateLayer(String(cfg.image), creatorKey, workshopId, cfg, false);
+  if (cfg.sound != null) return soundLayer(cfg);
   if (cfg.text === undefined) return templateLayer(solidLayerModel, creatorKey, workshopId, solidConfiguration(cfg), true);
   var key = n.createText(textConfig(cfg), creatorKey);
   if (!key) throw new Error('Unable to create text layer');

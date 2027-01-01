@@ -111,6 +111,16 @@ public:
         }
         UpdateOutputLocked();
     }
+    // The caller keeps the channel alive until both locks have been released.
+    // Joining its decoder must not stall the mixer's other channels.
+    void UnmountChannel(const std::shared_ptr<Channel>& channel) {
+        std::lock_guard control { m_control_mutex };
+        {
+            std::lock_guard lock { m_mutex };
+            std::erase(m_channels, channel);
+        }
+        UpdateOutputLocked();
+    }
     void UnmountAll() {
         std::lock_guard<std::mutex> control { m_control_mutex };
         UnmountAllLocked();
