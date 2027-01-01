@@ -1133,9 +1133,11 @@ same resolution; mirror displays keep their own existing sound settings.
 A plain video that cannot be heard does not decode its sound at all ([below](#background-work-only-while-it-has-a-consumer)):
 one that is muted or at volume 0, muted by **Mute all wallpapers** or a rule (another app in front,
 other-app sound, Focus), or a mirror member that does not carry its group's sound. The
-AVFoundation player switches the clip's audio track off on every copy of the item the loop
-plays, before the platform prepares it; the WebM player stops feeding its audio renderer and takes
-it off the clock. Being heard again switches the same track back on, or feeds the WebM sound from
+AVFoundation player clears the audio selection before preparing a loop with a single selectable
+audio option, then keeps each copy silent. This prevents automatic selection from starting an
+output for muted MP4s. Other clips with one enabled track use the track switch on each copy.
+The WebM player stops feeding its audio renderer and takes it off the clock.
+Being heard again restores audio selection, switches the track back on, or feeds the WebM sound from
 where the clock is, without reopening the clip. A clip with several audio tracks the file marks
 enabled keeps its sound running muted, because which of them the platform plays is its own choice.
 

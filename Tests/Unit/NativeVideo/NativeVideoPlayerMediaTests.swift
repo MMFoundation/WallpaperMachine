@@ -746,14 +746,20 @@ final class NativeVideoPlayerMediaTests: XCTestCase {
     /// which is what makes a started audio path observable without a real device.
     private func silentCandidate(
         name: String, volume: Float, muted: Bool, audioTracks: [Bool] = [true], audioFirst: Bool = false,
-        releasesSilentAudio: Bool = true
+        releasesSilentAudio: Bool = true, aacMP4: Bool = false
     ) async throws -> (NativeVideoPlayer, dropped: () -> String?, failure: () -> String?) {
         var request = SyntheticVideoFixture.Request.constantRate(
             name: name, numerator: 30, denominator: 1, frames: 30)
         request.withAudio = true
         request.audioTracksEnabled = audioTracks
         request.audioTrackFirst = audioFirst
+        request.aacMP4 = aacMP4
         let url = try await SyntheticVideoFixture.write(request, into: directory)
+        if aacMP4 {
+            let group = try await AVURLAsset(url: url).loadMediaSelectionGroup(for: .audible)
+            XCTAssertEqual(group?.options.count, 1, "the fixture must exercise automatic audio selection")
+            XCTAssertEqual(group?.allowsEmptySelection, true)
+        }
         let player = NativeVideoPlayer(
             surface: surface, counters: counters, paused: false, releasesSilentAudio: releasesSilentAudio)
         var dropped: String?
@@ -819,6 +825,53 @@ final class NativeVideoPlayerMediaTests: XCTestCase {
             counters = RuntimeCounters()
             counters.startSession(duration: .seconds(120))
         }
+    }
+
+    /// A selectable AAC track can start the output even when every copy reports its track
+    /// disabled. A failed output silently rebuilds the picture, so readiness alone cannot catch it.
+    func testMutedMP4KeepsSelectableAudioOffUntilUnmute() async throws {
+        let (player, dropped, failure) = try await silentCandidate(
+            name: "selectable-audio", volume: 1, muted: true, aacMP4: true)
+        let ready = await wait { player.layerIsReadyForDisplayForTest || player.audioDroppedForTest }
+        XCTAssertTrue(ready, player.stateSummary)
+        guard !player.audioDroppedForTest else { return XCTFail("muted preparation started audio") }
+
+        player.setPresentationSuspended(true)
+        player.setAudioOutputDeviceForTest("org.wallpapermachine.tests.another-missing-output")
+        player.setPresentationSuspended(false)
+        player.setVolume(1, muted: true)
+        let played = await play(player, wraps: 2)
+        XCTAssertGreaterThanOrEqual(played.wraps, 2)
+        XCTAssertFalse(played.audioSeen)
+        XCTAssertNil(dropped())
+        XCTAssertNil(failure())
+        XCTAssertEqual(counters.snapshot().value(.nativeVideoItemCreated, for: surface), 1)
+
+        let item = try XCTUnwrap(player.currentItemForTest)
+        player.setVolume(1, muted: false)
+        XCTAssertTrue(player.currentItemForTest === item)
+        let started = await wait { dropped() != nil }
+        XCTAssertTrue(started, "unmuting should start the missing output")
+        XCTAssertNil(failure())
+    }
+
+    func testZeroVolumeMP4KeepsSelectableAudioOffAcrossARebuild() async throws {
+        let (player, dropped, failure) = try await silentCandidate(
+            name: "selectable-rebuild", volume: 0, muted: false, aacMP4: true)
+        let ready = await wait { player.layerIsReadyForDisplayForTest }
+        XCTAssertTrue(ready, player.stateSummary)
+        let first = try XCTUnwrap(player.currentItemForTest)
+        XCTAssertTrue(player.restartPlayback(reason: "test"))
+        let restarted = await wait {
+            player.currentItemForTest.map { $0 !== first } == true && player.layerIsReadyForDisplayForTest
+        }
+        XCTAssertTrue(restarted)
+        let played = await play(player, wraps: 1)
+        XCTAssertGreaterThanOrEqual(played.wraps, 1)
+        XCTAssertFalse(played.audioSeen)
+        XCTAssertNil(dropped())
+        XCTAssertNil(failure())
+        XCTAssertEqual(counters.snapshot().value(.nativeVideoItemCreated, for: surface), 2)
     }
 
     func testWithTheSwitchOffAMutedClipStillStartsItsAudio() async throws {

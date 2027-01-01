@@ -8,7 +8,7 @@ import VideoToolbox
 /// against AVFoundation rather than against a hand-made probe value.
 ///
 /// Every clip is silent — most carry no audio track at all, and `withAudio`
-/// adds one that holds linear PCM silence, written as file I/O, so nothing here
+/// adds one that holds PCM or AAC silence, written as file I/O, so nothing here
 /// can touch audio hardware — and tiny, so writing one costs milliseconds. The
 /// generator records the rate it was *asked* for; what a test reports is what
 /// `NativeVideoAdmission.probe` reads back from the finished file, because the
@@ -27,6 +27,8 @@ enum SyntheticVideoFixture {
         /// Adds an audio track of silence covering the whole clip, for the
         /// cases that are about a clip with sound.
         var withAudio = false
+        /// An MP4 with a selectable AAC track, instead of the default MOV with linear PCM.
+        var aacMP4 = false
         /// With `withAudio`, one audio track per entry, each marked enabled or
         /// not in the container, for a clip with several to choose from.
         var audioTracksEnabled = [true]
@@ -111,9 +113,9 @@ enum SyntheticVideoFixture {
 
     /// Writes the clip and returns its URL. The caller owns the directory.
     static func write(_ request: Request, into directory: URL) async throws -> URL {
-        let url = directory.appendingPathComponent("\(request.name).mov")
+        let url = directory.appendingPathComponent(request.name).appendingPathExtension(request.aacMP4 ? "mp4" : "mov")
         try? FileManager.default.removeItem(at: url)
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let writer = try AVAssetWriter(outputURL: url, fileType: request.aacMP4 ? .mp4 : .mov)
         defer { if writer.status == .writing { writer.cancelWriting() } }
         var settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -154,7 +156,13 @@ enum SyntheticVideoFixture {
             ])
         let audioInputs: [AVAssetWriterInput] = request.withAudio
             ? request.audioTracksEnabled.map { enabled in
-                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil)
+                let settings: [String: Any]? = request.aacMP4 ? [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: silenceSampleRate,
+                    AVNumberOfChannelsKey: 2,
+                    AVEncoderBitRateKey: 96_000,
+                ] : nil
+                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
                 input.marksOutputTrackAsEnabled = enabled
                 input.expectsMediaDataInRealTime = false
                 return input
@@ -165,6 +173,11 @@ enum SyntheticVideoFixture {
         for each in inputs {
             guard writer.canAdd(each) else { throw FixtureError.noInput }
             writer.add(each)
+        }
+        if request.aacMP4, let audio = audioInputs.first {
+            let group = AVAssetWriterInputGroup(inputs: audioInputs, defaultInput: audio)
+            guard writer.canAdd(group) else { throw FixtureError.noInput }
+            writer.add(group)
         }
         guard writer.startWriting() else {
             throw FixtureError.writerFailed(writer.error?.localizedDescription ?? "startWriting")
