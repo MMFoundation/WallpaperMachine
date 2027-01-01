@@ -608,7 +608,10 @@ the choice while the desktop is covered prevents a full-volume burst: switching 
 any already-paused wallpaper, without another settle, even if another display only
 just became covered. The same ordering applies when a display reconnects with a
 retained pause or an unacknowledged resume. This still requires every wallpaper in
-view to be covered. A refused sound setting leaves the paused wallpapers paused until it is applied.
+view to be covered. If the renderer refuses a sound change, the next evaluation retries it.
+A hidden display can still pause. A visible display can resume if the current sound cannot exceed
+the requested level, including when restoring full volume. A required mute or lower volume must
+take effect before playback can resume at that level.
 **Mute** to **Reduce volume** sets the level
 before it lifts the mute, and **Mute** or **Reduce volume** to
 **Pause** keeps the wallpapers silent while the covered display waits out the settle,

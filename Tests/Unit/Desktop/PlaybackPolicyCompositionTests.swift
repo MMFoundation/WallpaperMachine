@@ -5,6 +5,7 @@ import XCTest
 private final class CompositionProbe {
     var presentations: [GlobalPresentation] = []
     var audio: [Bool] = []
+    var muteFailures = 0
     var sessionLocked = false
     var sleepAction = DisplaySleepAction.pause
     var rules: Set<AppRuleAction> = []
@@ -35,6 +36,14 @@ private final class CompositionProbe {
     var displays: [(display: UInt32, suspended: Bool)] = []
     var displayFailures = 0
     var onDisplay: ((UInt32, Bool) -> Void)?
+
+    func receiveMute(_ suppressed: Bool, completion: WallpaperPresentationPolicy.ApplyCompletion) {
+        audio.append(suppressed)
+        order.append(.audio(suppressed: suppressed))
+        guard muteFailures > 0 else { return completion(.success(())) }
+        muteFailures -= 1
+        completion(.failure(DeliveryRefused()))
+    }
 
     func setVisible(_ visible: Bool, display: UInt32) {
         surfaces = surfaces.map {
@@ -96,9 +105,7 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
                 }
             },
             applyAudio: { suppressed, completion in
-                probe.audio.append(suppressed)
-                probe.order.append(.audio(suppressed: suppressed))
-                completion(.success(()))
+                probe.receiveMute(suppressed, completion: completion)
             },
             applyAudioGain: { gain, completion in
                 probe.gains.append(gain)
@@ -375,6 +382,68 @@ final class PlaybackPolicyCompositionTests: XCTestCase {
         XCTAssertEqual(probe.gains, [0.3, 0.3], "The level the bridge never took is sent again")
         policy.evaluate()
         XCTAssertEqual(probe.gains, [0.3, 0.3], "Once taken it is not sent a third time")
+    }
+
+    func testARefusedGainDoesNotDelayPausesOrAFullVolumeResume() {
+        let probe = CompositionProbe()
+        probe.otherAudioAction = .reduceVolume
+        probe.surfaces.append(WallpaperSurfaceVisibility(displayID: 2, isVisible: true))
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+
+        probe.otherAudio = true
+        probe.gainFailures = 1
+        probe.setVisible(false, display: 1)
+        probe.setVisible(false, display: 2)
+        policy.evaluate()
+        XCTAssertEqual(probe.displays.map(\.display), [1, 2])
+        XCTAssertEqual(probe.displays.map(\.suspended), [true, true])
+        XCTAssertEqual(probe.gains, [0.3], "display acknowledgements must not retry the refusal")
+        policy.evaluate()
+        XCTAssertEqual(probe.gains, [0.3, 0.3])
+
+        probe.otherAudio = false
+        probe.gainFailures = 1
+        probe.setVisible(true, display: 1)
+        policy.evaluate()
+        XCTAssertEqual(probe.displays.map(\.suspended), [true, true, false])
+        XCTAssertEqual(probe.displays.last?.display, 1)
+        XCTAssertEqual(probe.gains, [0.3, 0.3, 1])
+        policy.evaluate()
+        XCTAssertEqual(probe.gains, [0.3, 0.3, 1, 1])
+        XCTAssertEqual(probe.displays.count, 3)
+    }
+
+    func testARefusedMuteAllowsOnlyThePauseWhenDisplaysExchangeVisibility() {
+        let probe = CompositionProbe()
+        probe.surfaces.append(WallpaperSurfaceVisibility(displayID: 2, isVisible: true))
+        probe.setVisible(false, display: 1)
+        let policy = makePolicy(probe)
+        policy.start()
+        defer { policy.stop() }
+        XCTAssertEqual(probe.displays.map(\.display), [1])
+
+        probe.userMuted = true
+        probe.muteFailures = 1
+        probe.setVisible(true, display: 1)
+        probe.setVisible(false, display: 2)
+        policy.evaluate()
+        XCTAssertEqual(probe.audio, [true])
+        XCTAssertEqual(probe.displays.map(\.display), [1, 2], "a blocked resume must not block a later pause")
+        XCTAssertEqual(probe.displays.map(\.suspended), [true, true])
+        policy.evaluate()
+        XCTAssertEqual(probe.audio, [true, true])
+        XCTAssertEqual(probe.displays.map(\.display), [1, 2, 1])
+        XCTAssertEqual(probe.displays.last?.suspended, false)
+
+        probe.userMuted = false
+        probe.muteFailures = 1
+        probe.setVisible(true, display: 2)
+        policy.evaluate()
+        XCTAssertEqual(probe.audio, [true, true, false])
+        XCTAssertEqual(probe.displays.map(\.display), [1, 2, 1, 2])
+        XCTAssertEqual(probe.displays.last?.suspended, false)
     }
 
     func testTeardownRestoresEveryWallpapersOwnVolume() {
