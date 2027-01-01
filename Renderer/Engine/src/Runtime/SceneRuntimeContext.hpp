@@ -2,6 +2,7 @@
 
 #include "Project/ProjectProperties.hpp"
 #include "Audio/include/Audio/AudioResponseService.h"
+#include "Audio/include/Audio/SoundManager.h"
 #include "Runtime/CameraPath.hpp"
 #include "Runtime/GlobalCameraPath.hpp"
 #include "Runtime/ScalarAnimation.hpp"
@@ -105,6 +106,7 @@ struct NodeHitMask {
     uint32_t             width { 0 };
     uint32_t             height { 0 };
     std::vector<uint8_t> alpha;
+    bool fully_transparent { false };
 
     static constexpr uint8_t kOpaqueThreshold = 16;
 
@@ -216,6 +218,15 @@ public:
     /// puts it among its siblings in the scene graph where the order now says,
     /// which is the order it is drawn in. False when nothing changed.
     bool          SortLayer(std::string_view name, int index);
+    // Top-level scripts run while some authored layers are still missing.
+    struct LayerInsertion {
+        std::string key;
+        int index;
+        std::string anchor;
+        bool after;
+    };
+    void          BeginLayerOrder() { m_initial_placements.emplace(); }
+    bool          PlaceLayer(LayerInsertion placement);
     /// The name the scene file gives the layer registered as `runtime_name`,
     /// which is what a script's `layer.name` reads. A layer whose authored name is
     /// shared or empty is registered under a generated key; this is its own
@@ -661,7 +672,7 @@ public:
     void RegisterNodeVideoTexture(std::string name, std::string texture_key, double duration_seconds = 0.0);
     void RegisterSoundLayer(std::string name, std::shared_ptr<WPSoundStream> stream);
     using SoundLayerFactory = std::function<std::shared_ptr<WPSoundStream>(std::string_view)>;
-    using SoundMount = std::function<std::shared_ptr<void>(std::shared_ptr<WPSoundStream>)>;
+    using SoundMount = audio::SoundManager::SceneMount;
     void SetSoundLayerFactory(SoundLayerFactory factory, SoundMount mount) {
         m_sound_layer_factory = std::move(factory);
         m_mount_sound = std::move(mount);
@@ -1343,6 +1354,8 @@ private:
     bool                                                           m_project_properties_changing { false };
     std::vector<std::unique_ptr<DynamicValue>>                     m_owned_values;
     std::unordered_map<std::string, SceneNode*, StringHash, std::equal_to<>> m_nodes;
+    void ReplayInitialPlacements();
+    std::optional<std::vector<LayerInsertion>> m_initial_placements;
     /// Registration order of `m_nodes`, which `SetLayerOrder` reorders to the
     /// scene file's and `SortLayer` changes.
     std::vector<std::string>                                       m_node_order;
@@ -1483,7 +1496,7 @@ private:
     SoundMount                                                     m_mount_sound;
     struct ScriptSound {
         std::shared_ptr<WPSoundStream> stream;
-        std::shared_ptr<void> mount;
+        std::shared_ptr<audio::SoundManager::SceneChannel> mount;
     };
     std::unordered_map<std::string, ScriptSound> m_script_sounds;
     bool CanCreateSoundLayer() const;

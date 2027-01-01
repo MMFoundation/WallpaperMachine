@@ -5,6 +5,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <thread>
+
 namespace
 {
 using namespace we_schema;
@@ -83,13 +86,85 @@ TEST(ScriptMadeSound, AStartSilentLayerOpensItsChannelOnlyForPlayback)
     ASSERT_TRUE(rt.PlaySoundLayer(key));
     EXPECT_TRUE(rig.sound().OutputStarted());
     ASSERT_TRUE(rt.PauseSoundLayer(key));
+    EXPECT_FALSE(rt.SoundLayerPlaying(key));
     EXPECT_FALSE(rig.sound().OutputStarted());
     ASSERT_TRUE(rt.PlaySoundLayer(key));
+    EXPECT_TRUE(rt.SoundLayerPlaying(key));
     ASSERT_TRUE(rt.StopSoundLayer(key));
     EXPECT_FALSE(rig.sound().OutputStarted());
     ASSERT_TRUE(rt.PlaySoundLayer(key));
     ASSERT_TRUE(rt.DestroyLayer(key));
     EXPECT_FALSE(rig.sound().OutputStarted());
+}
+
+TEST(ScriptMadeSound, AOneShotDrainsRetiresAndCanPlayAgainWithoutFurtherSceneTicks)
+{
+    using namespace std::chrono_literals;
+    ParseRig rig(SoundAssets());
+    rig.sound().Play();
+    auto scene = Stage(rig, R"JS(
+        export function init() {
+            thisScene.createLayer({name:'tap', sound:['sounds/cue.wav'], playbackmode:'single'});
+        }
+    )JS");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    const auto key = rt.ResolveLayerName("tap");
+    ASSERT_TRUE(rt.HasSoundLayer(key));
+    for (unsigned play = 1; play <= 2; ++play) {
+        if (play == 2) ASSERT_TRUE(rt.PlaySoundLayer(key));
+        ASSERT_TRUE(rt.SoundLayerPlaying(key));
+        EXPECT_EQ(rig.sound().OutputStarts(), play);
+        const auto until = std::chrono::steady_clock::now() + 3s;
+        while (rig.sound().OutputStarted() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(10ms);
+        }
+        EXPECT_FALSE(rig.sound().OutputStarted());
+        EXPECT_FALSE(rt.SoundLayerPlaying(key));
+    }
+}
+
+TEST(ScriptMadeSound, DestroyingTheParentAlsoRetiresItsSound)
+{
+    ParseRig rig(SoundAssets());
+    rig.sound().Play();
+    auto scene = Stage(rig, R"JS(
+        export function init() {
+            const parent = thisScene.createLayer({image: 'image.json', name:'group'});
+            thisScene.createLayer({name:'child', sound:['sounds/cue.wav'], parent});
+        }
+    )JS");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    const auto child = rt.ResolveLayerName("child");
+    const auto group = rt.ResolveLayerName("group");
+    ASSERT_TRUE(rt.HasSoundLayer(child));
+    EXPECT_EQ(rt.NodeParentName(child), group);
+    EXPECT_TRUE(rig.sound().OutputStarted());
+    ASSERT_TRUE(rt.DestroyLayer(group));
+    EXPECT_FALSE(rt.HasSoundLayer(child));
+    EXPECT_FALSE(rig.sound().OutputStarted());
+}
+
+TEST(ScriptLayerPosition, TopLevelCreationSurvivesTheFinalAuthoredLayerOrder)
+{
+    ParseRig rig(SoundAssets());
+    auto scene = Stage(rig, R"JS(
+        thisScene.createLayer({name:'back', sound:['sounds/cue.wav'], startsilent:true}, IScene.BEFORE);
+        thisScene.createLayer({name:'middle', sound:['sounds/cue.wav'], startsilent:true}, IScene.AFTER);
+        export function update(value) { return value; }
+    )JS", "front");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    ASSERT_EQ(rt.LayerCount(), 4u);
+    EXPECT_EQ(rt.LayerIndex("back"), 0);
+    EXPECT_EQ(rt.LayerIndex("owner"), 1);
+    EXPECT_EQ(rt.LayerIndex("middle"), 2);
+    EXPECT_EQ(rt.LayerIndex("front"), 3);
 }
 
 TEST(ScriptLayerPosition, InsertBeforeAnExistingImageByIndex)

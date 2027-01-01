@@ -11,6 +11,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <dispatch/dispatch.h>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -49,19 +50,23 @@ public:
         return frameCount;
     }
 
+    void OnDrained(std::function<void()> done) { m_done = std::move(done); }
+    bool Drained() const { return m_drained.load(std::memory_order_acquire); }
+    bool Ready() const { return m_width.load(std::memory_order_relaxed) != 0; }
+
+    // Called after leaving the mix. The decoder may be ahead of the last
+    // sample the device consumed, so keep both the blocks and read offset.
+    void Pause() {
+        HaltWorker();
+        m_paused = true;
+    }
+
     void PassDeviceDesc(const miniaudio::DeviceDesc& desc) override {
         HaltWorker();
-        if (m_ss) m_ss->PassDesc({ desc.phyChannels, desc.sampleRate });
         const bool usable = desc.phyChannels != 0 && desc.sampleRate != 0;
-        {
-            std::lock_guard<std::mutex> layout { m_layout_mutex };
-            m_ready.store(0, std::memory_order_relaxed);
-            m_read_block = m_write_block = m_read_offset = 0;
-            m_width_laid_out                            = desc.phyChannels;
-            m_block_frames = usable ? std::max<size_t>(desc.sampleRate / kBlocksPerSec, 1) : 0;
-            m_storage.assign(usable ? kBlockCount * m_block_frames * desc.phyChannels : 0, 0.0f);
-        }
-        m_width.store(desc.phyChannels, std::memory_order_relaxed);
+        if (!CanResume(desc)) ResetLayout(desc, usable);
+        m_paused = false;
+        m_width.store(usable ? desc.phyChannels : 0, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> wake { m_wake_mutex };
             m_halt = false;
@@ -70,6 +75,22 @@ public:
     }
 
 private:
+    bool CanResume(const miniaudio::DeviceDesc& desc) const {
+        if (!m_paused) return false;
+        return desc.sampleRate == m_rate && desc.phyChannels == m_width_laid_out;
+    }
+
+    void ResetLayout(const miniaudio::DeviceDesc& desc, bool usable) {
+        if (m_ss) m_ss->PassDesc({ desc.phyChannels, desc.sampleRate });
+        m_rate = desc.sampleRate;
+        std::lock_guard<std::mutex> layout { m_layout_mutex };
+        m_ready.store(0, std::memory_order_relaxed);
+        m_read_block = m_write_block = m_read_offset = 0;
+        m_width_laid_out = desc.phyChannels;
+        m_block_frames = usable ? std::max<size_t>(desc.sampleRate / kBlocksPerSec, 1) : 0;
+        m_storage.assign(usable ? kBlockCount * m_block_frames * desc.phyChannels : 0, 0.0f);
+    }
+
     // Audio side. Moves up to `want` buffered frames into dst; returns how many.
     size_t Drain(float* dst, size_t want, size_t width) {
         size_t got = 0;
@@ -108,11 +129,26 @@ private:
         if (m_worker.joinable()) m_worker.join();
     }
 
+    // Only the decoder waits for the final block. A control queue removes
+    // the exact channel that finished, never a subsequent replay. In
+    // particular, neither the decoder nor the mixer joins its own thread.
+    void FinishWhenDrained() {
+        std::unique_lock lock { m_wake_mutex };
+        m_wake.wait(lock, [this] { return m_halt || m_ready.load(std::memory_order_acquire) == 0; });
+        if (m_halt) return;
+        m_drained.store(true, std::memory_order_release);
+        auto* done = new std::function<void()>(std::move(m_done));
+        dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), done, [](void* context) {
+            std::unique_ptr<std::function<void()>> callback(static_cast<std::function<void()>*>(context));
+            (*callback)();
+        });
+    }
+
     // Worker thread: runs while the layout is usable. It sleeps, with no timer, while every
     // block is full.
     void DecodeBlocks() {
         const size_t width = m_width_laid_out;
-        for (;;) {
+        while (!m_finishing) {
             {
                 std::unique_lock<std::mutex> wake { m_wake_mutex };
                 m_wake.wait(wake, [this] {
@@ -129,10 +165,17 @@ private:
             std::fill(slot + read * width, slot + m_block_frames * width, 0.0f);
             m_write_block = (m_write_block + 1) % kBlockCount;
             m_ready.fetch_add(1, std::memory_order_release);
+            m_finishing = m_done && m_ss->Finished();
         }
+        FinishWhenDrained();
     }
 
     std::shared_ptr<SoundStream> m_ss;
+    std::function<void()> m_done;
+    std::atomic<bool> m_drained { false };
+    bool m_finishing { false };
+    bool m_paused { false };
+    uint32_t m_rate { 0 };
 
     std::thread m_worker;
 
@@ -171,6 +214,7 @@ wallpaper::audio::CreateSoundStream(std::shared_ptr<wallpaper::fs::IBinaryStream
 
 class SoundManager::impl : NoCopy, NoMove {
 public:
+    struct Mount;
     explicit impl(OutputBackend backend) {
         if (backend == OutputBackend::Null) {
             const ma_backend backends[] = { ma_backend_null };
@@ -209,30 +253,66 @@ void SoundManager::MountStream(std::shared_ptr<SoundStream> ss) {
 void SoundManager::Play() { pImpl->device->Start(); }
 void SoundManager::Pause() { pImpl->device->Stop(); }
 
-SoundManager::SceneMount SoundManager::MountForCurrentScene() {
-    struct Mount {
-        std::weak_ptr<impl> owner;
-        std::weak_ptr<miniaudio::Channel> channel;
+// The mixer owns a playing channel. Only a paused channel needs an
+// additional owner, and it holds neither the device nor a running worker.
+struct SoundManager::impl::Mount final : SceneChannel {
+    using Cue = Channel_Impl<2>;
+    std::weak_ptr<impl> owner;
+    std::weak_ptr<Cue> channel;
+    std::shared_ptr<Cue> paused;
+    uint64_t generation {};
 
-        ~Mount() {
-            auto device = owner.lock();
-            auto active = channel.lock();
-            if (device && active) device->device->UnmountChannel(active);
-        }
-    };
+    static void Remove(std::weak_ptr<impl> weak, std::weak_ptr<Cue> cue) {
+        auto output = weak.lock();
+        if (!output) return;
+        std::lock_guard guard { output->scene_mutex };
+        if (auto active = cue.lock()) output->device->UnmountChannel(active);
+    }
+    ~Mount() override {
+        if (!paused) Remove(owner, channel);
+    }
+    void Pause() override {
+        auto output = owner.lock();
+        if (!output || paused) return;
+        std::lock_guard guard { output->scene_mutex };
+        paused = channel.lock();
+        if (!paused) return;
+        output->device->UnmountChannel(paused);
+        paused->Pause();
+        if (paused->Drained()) paused.reset();
+    }
+    bool Resume() override {
+        auto output = owner.lock();
+        if (!output) return false;
+        std::lock_guard guard { output->scene_mutex };
+        if (generation != output->scene_generation) return false;
+        if (!paused) return Playing();
+        output->device->MountChannel(std::move(paused));
+        return Playing();
+    }
+    bool Playing() const override {
+        auto active = channel.lock();
+        if (paused || !active) return false;
+        // A failed device open supplies an unusable layout. Keep the layer
+        // addressable, but make the next play attempt a new mount.
+        return active->Ready() && !active->Drained();
+    }
+};
+
+SoundManager::SceneMount SoundManager::MountForCurrentScene() {
     std::lock_guard lock { pImpl->scene_mutex };
     return [weak = std::weak_ptr(pImpl), generation = pImpl->scene_generation](
-               std::shared_ptr<SoundStream> stream) -> std::shared_ptr<void> {
+               std::shared_ptr<SoundStream> stream) -> std::shared_ptr<SceneChannel> {
         auto owner = weak.lock();
         if (!owner || !stream) return {};
         std::lock_guard guard { owner->scene_mutex };
         if (generation != owner->scene_generation) return {};
-        auto mount = std::make_shared<Mount>();
-        // Interactive sound effects should not queue half a second of audio
-        // ahead of the script's next play, stop or volume change.
-        auto channel = std::make_shared<Channel_Impl<2>>(std::move(stream));
+        auto mount = std::make_shared<impl::Mount>();
+        auto channel = std::make_shared<impl::Mount::Cue>(std::move(stream));
         mount->owner = owner;
+        mount->generation = generation;
         mount->channel = channel;
+        channel->OnDrained([weak, cue = mount->channel] { impl::Mount::Remove(weak, cue); });
         owner->device->MountChannel(std::move(channel));
         return mount;
     };

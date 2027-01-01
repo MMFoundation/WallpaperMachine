@@ -32,6 +32,8 @@ public:
 
     virtual uint64_t NextPcmData(void* pData, uint32_t frameCount) = 0;
     virtual void     PassDesc(const Desc&)                         = 0;
+    // End of a finite stream, distinct from a temporary short read.
+    virtual bool     Finished() const { return false; }
 };
 std::unique_ptr<SoundStream> CreateSoundStream(std::shared_ptr<fs::IBinaryStream>,
                                                const SoundStream::Desc&,
@@ -52,7 +54,14 @@ public:
     void MountStream(std::shared_ptr<SoundStream>);
     // A script can add and remove sounds while a scene plays. The returned
     // handle owns just that mount. UnMountAll invalidates the old scene's factory.
-    using SceneMount = std::function<std::shared_ptr<void>(std::shared_ptr<SoundStream>)>;
+    class SceneChannel {
+    public:
+        virtual ~SceneChannel() = default;
+        virtual void Pause() = 0;
+        virtual bool Resume() = 0;
+        virtual bool Playing() const = 0;
+    };
+    using SceneMount = std::function<std::shared_ptr<SceneChannel>(std::shared_ptr<SoundStream>)>;
     SceneMount MountForCurrentScene();
     void UnMountAll();
     void Play();

@@ -3139,11 +3139,18 @@ bool SceneRuntimeContext::PlaySoundLayer(std::string_view name) {
     const auto found = m_sound_layers.find(std::string(name));
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
-    stream->Play();
     const auto dynamic = m_script_sounds.find(found->first);
-    if (dynamic == m_script_sounds.end() || dynamic->second.mount) return true;
-    dynamic->second.mount = m_mount_sound(stream);
-    if (dynamic->second.mount) return true;
+    if (dynamic == m_script_sounds.end()) {
+        stream->Play();
+        return true;
+    }
+    auto& mount = dynamic->second.mount;
+    if (mount && mount->Resume()) return true;
+    mount.reset();
+    stream->Play();
+    mount = m_mount_sound(stream);
+    if (mount && mount->Playing()) return true;
+    mount.reset();
     stream->Stop();
     return false;
 }
@@ -3158,8 +3165,9 @@ bool SceneRuntimeContext::PauseSoundLayer(std::string_view name) {
     const auto found = m_sound_layers.find(std::string(name));
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
-    stream->Pause();
-    UnmountScriptSound(found->first);
+    const auto dynamic = m_script_sounds.find(found->first);
+    if (dynamic == m_script_sounds.end()) stream->Pause();
+    else if (dynamic->second.mount) dynamic->second.mount->Pause();
     return true;
 }
 
@@ -3167,14 +3175,19 @@ bool SceneRuntimeContext::StopSoundLayer(std::string_view name) {
     const auto found = m_sound_layers.find(std::string(name));
     const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
     if (stream == nullptr) return false;
-    stream->Stop();
     UnmountScriptSound(found->first);
+    stream->Stop();
     return true;
 }
 
 bool SceneRuntimeContext::SoundLayerPlaying(std::string_view name) const {
     const auto found = m_sound_layers.find(std::string(name));
-    const auto stream = found != m_sound_layers.end() ? found->second.lock() : nullptr;
+    if (found == m_sound_layers.end()) return false;
+    if (const auto dynamic = m_script_sounds.find(found->first); dynamic != m_script_sounds.end()) {
+        const auto& mount = dynamic->second.mount;
+        return mount && mount->Playing();
+    }
+    const auto stream = found->second.lock();
     return stream != nullptr && stream->IsPlaying();
 }
 
@@ -4696,6 +4709,11 @@ bool SceneRuntimeContext::CursorHitsLayerGeometry(std::string_view name) const {
     // left-top is texture 0, 0.
     const auto mask = m_node_hit_masks.find(name);
     if (mask == m_node_hit_masks.end() || ! (half_x > 0.0) || ! (half_y > 0.0)) return true;
+    // Scripts may change propagation after loading. A clear controller
+    // accepts clicks by rectangle only while it lets them through.
+    if (mask->second.fully_transparent) {
+        return !NodeCursorTargetOf(name).value_or(NodeCursorTarget{}).blocks;
+    }
     const double u = (across + half_x) / static_cast<double>(size.x());
     const double v = (half_y - down) / static_cast<double>(size.y());
     return mask->second.covers(static_cast<float>(u), static_cast<float>(v));
@@ -5197,6 +5215,14 @@ int SceneRuntimeContext::LayerIndex(std::string_view name) const {
     return -1;
 }
 
+bool SceneRuntimeContext::PlaceLayer(LayerInsertion placement) {
+    const bool changed = SortLayer(placement.key, placement.index);
+    if (m_initial_placements && m_script_created_layers.contains(placement.key)) {
+        m_initial_placements->push_back(std::move(placement));
+    }
+    return changed;
+}
+
 bool SceneRuntimeContext::SortLayer(std::string_view name, int index) {
     const std::string key   = ResolveLayerName(name);
     const auto        found = m_nodes.find(key);
@@ -5296,9 +5322,24 @@ void SceneRuntimeContext::SetLayerOrder(const std::vector<std::string>& names) {
     for (const auto& name : m_node_order) {
         if (placed.insert(name).second) order.push_back(name);
     }
-    m_node_order      = std::move(order);
+    m_node_order                = std::move(order);
     m_node_rank_valid           = false;
     m_scripted_tick_order_dirty = true;
+    m_cursor_blocker_cached     = false;
+
+    ReplayInitialPlacements();
+}
+
+void SceneRuntimeContext::ReplayInitialPlacements() {
+    // Repeat explicit placements in script order once all authored siblings
+    // are attached. Relative positions follow the owner's final index.
+    if (!m_initial_placements) return;
+    for (const auto& placement : *m_initial_placements) {
+        if (!m_script_created_layers.contains(placement.key)) continue;
+        const int owner = placement.anchor.empty() ? -1 : LayerIndex(placement.anchor);
+        SortLayer(placement.key, owner < 0 ? placement.index : owner + static_cast<int>(placement.after));
+    }
+    m_initial_placements.reset();
 }
 
 void SceneRuntimeContext::RegisterLayerId(int32_t id, std::string name) {

@@ -2235,8 +2235,8 @@ uint8_t TexelAlpha(const ImageData& mip, TextureFormat format, i32 x, i32 y) {
 
 // A transparent controller can cover an input area without drawing anything.
 // Only trust a fully sampled mask. Downsampling may miss small opaque details.
-bool TransparentInputLayer(const wpscene::WPImageObject& image, const NodeHitMask& mask, i32 step) {
-    if (step != 1 || image.disablepropagation) return false;
+bool FullyTransparent(const NodeHitMask& mask, i32 step) {
+    if (step != 1) return false;
     return std::ranges::all_of(mask.alpha, [](uint8_t alpha) { return alpha == 0; });
 }
 
@@ -2288,7 +2288,7 @@ std::optional<NodeHitMask> BuildImageHitMask(ParseContext& context,
                 TexelAlpha(mip, format, texel_x, texel_y);
         }
     }
-    if (TransparentInputLayer(wpimgobj, mask, step)) return std::nullopt;
+    mask.fully_transparent = FullyTransparent(mask, step);
     return mask;
 }
 
@@ -8673,6 +8673,7 @@ struct ParseSession {
 // Install scene-scoped services before the first script can use them, even at top level.
 void ConfigureScriptServices(Scene& scene, const SceneParseRequest& request, fs::VFS& vfs, audio::SoundManager& sm) {
     scene.runtime->AttachScene(&scene);
+    scene.runtime->BeginLayerOrder();
     WPSoundParser::InstallScriptSounds(*scene.runtime, vfs, sm);
     scene.runtime->ScriptStorage().Configure(request.storage_directory, request.storage_screen_key,
                                              request.storage_read_only);

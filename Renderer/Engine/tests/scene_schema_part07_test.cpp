@@ -612,6 +612,10 @@ TEST(CursorHitTest, AFullyTransparentNonBlockingControllerStillReceivesClicksIns
     rt.DispatchCursorFrameEvents(false);
     EXPECT_TRUE(rt.NodeVisible("controller")) << "outside the scaled controller";
     rt.SetCursorWorldPosition(linalg::Vector3f(140, 100, 0));
+    rt.SetNodeCursorTarget("controller", true, true, true);
+    rt.DispatchCursorFrameEvents(true);
+    EXPECT_TRUE(rt.NodeVisible("controller")) << "a clear layer cannot block the scene behind it";
+    rt.SetNodeCursorTarget("controller", true, true, false);
     rt.DispatchCursorFrameEvents(true);
     EXPECT_FALSE(rt.NodeVisible("controller")) << "inside a transparent input layer";
     EXPECT_EQ(rt.scriptErrorCount(), 0u);

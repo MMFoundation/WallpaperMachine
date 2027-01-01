@@ -178,7 +178,10 @@ function createLayer(cfg, creatorKey, workshopId, index) {
   const at = insertionIndex(index, creatorKey);
   if (at === null) return null;
   const made = makeLayer(cfg, creatorKey, workshopId);
-  if (made && at >= 0) n.sortLayer(keyOf(made), at);
+  if (made && at >= 0) {
+    const anchor = typeof index === 'string' ? creatorKey : '';
+    n.sortLayer(keyOf(made), at, anchor, index === 'after');
+  }
   return made;
 }
 function makeLayer(cfg, creatorKey, workshopId) {
@@ -200,11 +203,14 @@ function soundLayer(cfg) {
   for (const key of ['playbackmode', 'mintime', 'maxtime', 'volume', 'muted', 'startsilent',
                      'muteineditor', 'spatialization', 'attenuation', 'mindistance'])
     options[key] = unwrapped(cfg[key]);
-  const title = String(cfg.name ?? '');
   const key = n.createSound(JSON.stringify(options));
   if (!key) return null;
-  n.renameLayer(key, title);
-  return layerFor(key);
+  try {
+    return configuredLayer(key, cfg);
+  } catch (error) {
+    destroyLayer(layerFor(key));
+    throw error;
+  }
 }
 
 function layerFromOptions(cfg, creatorKey, workshopId) {

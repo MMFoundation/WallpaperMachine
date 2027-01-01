@@ -68,6 +68,7 @@ public:
     void Pause();
     void Stop();
     bool IsPlaying() const;
+    bool Finished() const override { return m_finished.load(std::memory_order_acquire); }
 
     void  SetVolume(float volume);
     float Volume() const;

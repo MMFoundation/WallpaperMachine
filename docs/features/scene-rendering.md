@@ -188,13 +188,16 @@ and writes degrees. Passing a color and size without a layer type creates a
 solid card. Calling `createLayer()` also creates a solid that can be resized.
 The optional second argument chooses the insertion index, or `IScene.BEFORE` or
 `IScene.AFTER` relative to the script’s layer. The script list and sibling draw order
-both follow that position. Omitted, negative and past-the-end indices append.
+both follow that position, even for top-level script code that runs before the parser finishes
+attaching the authored layers. Omitted, negative and past-the-end indices append.
 
 A `sound` array creates a named sound layer from scene-relative files. The layer uses
 the playback modes, volume and mute controls of scene-file sounds. A `startsilent` layer
-waits for `play()` before mounting a decoder. Pausing, stopping or destroying it releases
-its channel independently. Replacing the scene invalidates old mount requests. Each playing
-layer uses a decoder worker, so a runtime accepts up to 32 live script-created sound layers.
+waits for `play()` before mounting a decoder. Pausing stops its worker and preserves unread
+audio for a resume in the same format. A one-shot unmounts after its last block drains and
+can be played again. Stopping or destroying the layer, including through its parent, removes
+its channel. Replacing the scene invalidates old mount requests. Each playing layer uses
+a decoder worker, so a runtime accepts up to 32 live script-created sound layers.
 
 Scripts can read the authored `alignment` of an image when positioning a new
 background to match it.

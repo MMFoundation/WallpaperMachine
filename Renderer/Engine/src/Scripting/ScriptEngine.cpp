@@ -2110,7 +2110,8 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     }
     case kNative_layerIndex: return number(rt_ != nullptr ? rt_->LayerIndex(str(0)) : -1);
     case kNative_sortLayer:
-        return boolean(rt_ != nullptr && rt_->SortLayer(str(0), static_cast<int>(std::min(num(1), 1.0e9))));
+        return boolean(rt_ != nullptr && rt_->PlaceLayer(
+            { str(0), static_cast<int>(std::min(num(1), 1.0e9)), str(2), flag(3) }));
     case kNative_layerById: {
         const double id = num(0);
         const bool   ok = rt_ != nullptr && id >= -2147483648.0 && id <= 2147483647.0;
