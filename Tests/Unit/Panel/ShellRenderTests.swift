@@ -625,6 +625,43 @@ final class ShellRenderTests: PanelTestCase {
     }
   }
 
+  func testAnEmptyPlaylistPageOffersCreationInTheMessage() async throws {
+    try await withPanel { panel in
+      panel.show()
+      panel.controller.shell.open(.playlists)
+      let hosted = HostedPanel(panel, size: NSSize(width: 1240, height: 800))
+      defer { hosted.close() }
+      try await hosted.settle()
+      let view = hosted.hosting.view
+      let buttons = AccessibilityElement.everything(in: view).filter {
+        $0.role == "AXButton" && $0.identifier == "playlist-new"
+      }
+      XCTAssertEqual(buttons.count, 1)
+      let button = try XCTUnwrap(buttons.first)
+      let bounds = hosted.window.convertToScreen(view.convert(view.bounds, to: nil))
+      XCTAssertGreaterThan(button.frame.midX, bounds.midX)
+      XCTAssertGreaterThan(button.frame.midY, bounds.minY + bounds.height * 0.25)
+    }
+  }
+
+  func testChoosingWorkshopKeepsTheFollowingTabInPlace() async throws {
+    try await withShellHost(store: try await busyStore(), language: "en") { host in
+      host.layout(at: NSSize(width: 1440, height: 800))
+      try await host.settle()
+      @MainActor func tab() throws -> CGRect {
+        try XCTUnwrap(AccessibilityElement.everything(in: host.hosting.view).first {
+          $0.identifier == "tab-pixiv"
+        }).frame
+      }
+      let before = try tab()
+      XCTAssertFalse(before.isEmpty)
+      host.navigation.selection = .workshop
+      try await host.settle { host.window.title == "Steam Workshop" }
+      try await host.settle()
+      XCTAssertEqual(try tab().midY, before.midY, accuracy: 0.5)
+    }
+  }
+
   func testPlaylistsPageShowsThePlaylistItsDisplaysAndItsWallpapers() async throws {
     try await withPanel { panel in
       try await ShellFixtures.seed(panel.store, bridge: panel.bridge)

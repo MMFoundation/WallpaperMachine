@@ -244,9 +244,7 @@ struct PixivHeaderRow: View {
       PixivFilterButton()
       PixivListingMenu(browse: browse)
       Spacer(minLength: 0)
-      if !model.isSignedIn {
-        signIn(Self.signInStyle(forWidth: width))
-      }
+      signIn(Self.signInStyle(forWidth: width))
       Button {
         model.refresh()
       } label: {
@@ -276,16 +274,18 @@ struct PixivHeaderRow: View {
 
   @ViewBuilder
   private func signIn(_ style: SignInStyle) -> some View {
-    let isSigningIn = controller.pixivAccount.isSigningIn
-    switch style {
-    case .text:
-      PixivSignInButton(isSigningIn: isSigningIn).buttonStyle(.link).controlSize(.small)
-    case .short:
-      PixivSignInButton(isSigningIn: isSigningIn, isShort: true)
-        .buttonStyle(.link)
-        .controlSize(.small)
-    case .hidden:
-      EmptyView()
+    if !browse.isSignedIn && !browse.requiresSignIn {
+      let isSigningIn = controller.pixivAccount.isSigningIn
+      switch style {
+      case .text:
+        PixivSignInButton(isSigningIn: isSigningIn).buttonStyle(.link).controlSize(.small)
+      case .short:
+        PixivSignInButton(isSigningIn: isSigningIn, isShort: true)
+          .buttonStyle(.link)
+          .controlSize(.small)
+      case .hidden:
+        EmptyView()
+      }
     }
   }
 }
@@ -308,7 +308,7 @@ private struct PixivFilterButton: View {
         if count > 0 { CountBadge(count: count, style: .attention) }
       }
     }
-    .buttonStyle(.panelCapsule(isActive: count > 0 || shell.areFiltersShown))
+    .buttonStyle(.panelCapsule(isActive: count > 0))
     .help(shell.areFiltersShown ? L("Hide filters") : L("Show filters"))
     .accessibilityValue(count > 0 ? L("\(count) active") : "")
     .accessibilityIdentifier("pixiv-filter-button")
@@ -579,7 +579,7 @@ private struct PixivEmptyView: View {
           if account.isSigningIn {
             Label("Show sign-in window", systemImage: "macwindow")
           } else {
-            Label("Sign in to Pixiv", systemImage: "person.crop.circle")
+            Label("Sign in to pixiv…", systemImage: "person.crop.circle")
           }
         }
         .buttonStyle(.panelPrimary)

@@ -23,9 +23,10 @@ struct DiscoverLinkButtonStyle: ButtonStyle {
     DiscoverLinkButtonBody(configuration: configuration, isCardLink: isCardLink)
   }
 
-  /// A link's colour: the accent, or the danger colour for a `.destructive` role.
-  static func foreground(role: ButtonRole?, in theme: PanelTheme) -> PanelColor {
-    role == .destructive ? theme.surface.danger : theme.accent.accent
+  /// Disabled actions lose their accent even on a tinted panel.
+  static func foreground(role: ButtonRole?, isEnabled: Bool = true, in theme: PanelTheme) -> PanelColor {
+    guard isEnabled else { return theme.surface.muted }
+    return role == .destructive ? theme.surface.danger : theme.accent.accent
   }
 }
 
@@ -39,7 +40,7 @@ private struct DiscoverLinkButtonBody: View {
 
   var body: some View {
     label
-      .foregroundStyle(DiscoverLinkButtonStyle.foreground(role: configuration.role, in: theme).color)
+      .foregroundStyle(DiscoverLinkButtonStyle.foreground(role: configuration.role, isEnabled: isEnabled, in: theme).color)
       .underline(isHovering && isEnabled)
       .opacity(configuration.isPressed ? 0.6 : 1)
       .panelDisabledOpacity(isEnabled)

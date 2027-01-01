@@ -53,8 +53,8 @@ struct NowPlayingBar: View {
     let shell = controller.shell
     return HStack(spacing: 12) {
       NowPlayingSummary(state: state)
-        .frame(maxWidth: 420, alignment: .leading)
-      Spacer(minLength: 8)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 20)
       HStack(spacing: 2) {
         NowPlayingControl(
           systemImage: "backward.fill", label: L("Previous wallpaper"),

@@ -27,7 +27,7 @@ struct StorageSettingsSection: View {
     id: "storage.user-files-clear", section: .storage, group: userFiles,
     title: "Clear unused caches…",
     note:
-      "Files you pick in a wallpaper’s settings are copied here. “Clear unused caches” only removes caches that can be rebuilt, never files you added.",
+      "“Clear unused caches” only removes caches that can be rebuilt, never files you added. Files you pick in a wallpaper’s settings are copied here.",
     keywords: ["Clear…", "Last clear released \("1 MB")."])
 
   static let shaderCache = SettingsItem(
@@ -264,9 +264,7 @@ private struct StorageUserFilesRows: View {
     let released = state.lastClearNote(locale: locale)
     DisplaysRow(
       item: StorageSettingsSection.userFilesClear, title: L("Clear unused caches"),
-      note: released.map {
-        "\(L("Files you pick in a wallpaper’s settings are copied here. “Clear unused caches” only removes caches that can be rebuilt, never files you added.")) \($0)"
-      }, labelsControl: false
+      details: [released].compactMap { $0 }, labelsControl: false
     ) {
       Button("Clear…") {
         controller.launch(PanelActionCoordinator.key("purgeUnreferencedUserAssets")) {

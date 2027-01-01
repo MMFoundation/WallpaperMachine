@@ -217,7 +217,7 @@ its search field (**Search settings**), each with a System Settings-style tile: 
 square. Settings opens on **Quick Settings** in every window; a section the app asks
 for (**Check for Updates…**, an update notice) is shown once, even when the window
 opens afterwards. The sections, in order, are Quick Settings, General, Appearance,
-Desktop & Lock Screen, Desktop Widgets, Playback & Power, Performance, Displays, Keyboard shortcuts,
+Desktop & Lock Screen, Desktop Widgets, Playback & Power, Performance, Displays, Keyboard Shortcuts,
 Library & Steam, Storage and About. Each section opens with its name and a
 summary that wraps to fit the available width. Related controls share a titled
 card. Each row has its title and description on the left and its control on the
@@ -245,13 +245,14 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   every matching section or repeating its system-state reads; clearing it returns to the
   selected section with the person's disclosure choices intact.
 - **Quick Settings** groups native switches that control the same
-  preferences as their full rows and stay in sync with them: **Open at Login**,
-  **Mute All**, **Lock Screen** and **Screen Saver** (both experimental),
-  **Desktop Picture**, **Wallpaper per Desktop** (the display the Library applies
-  wallpapers to, named in its state line when there are several; **Unavailable** without
-  desktop information or for a mirrored or disabled display), **Active Display Only**
-  (shown with two or more enabled displays, or while on), **Hide After Applying** and
-  **Live Edits**. A switch that
+  preferences as their full rows. **Launch at login**, **Mute all wallpapers**,
+  **Different wallpaper for each desktop**, **Only play on the display I’m using**
+  and **Show property edits on the desktop as I make them** share those rows’ names.
+  The previous short names still work in search. The desktop switch names the target when
+  there are several displays and explains when Space choices are unavailable. The active
+  display switch appears with two or more enabled displays or while on. Other switches include
+  **Lock screen** and **Screen Saver** (both experimental), **Desktop Picture** and
+  **Hide After Applying**. A switch that
   cannot be switched is disabled with its reason (Desktop Picture leaves the reason to
   its row). Below the switches are modules with
   segmented controls: the **Quality** preset (Low, Medium, High; Custom shows when
@@ -270,10 +271,11 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
 - **General** starts with the [Language](#language) picker, **Play animated previews in the
   wallpaper carousel** ([wallpaper carousel](wallpaper-carousel.md#pictures)), **Clicking the
   menu bar icon** ([menu bar panel](#menu-bar-panel)) and **Show energy use in the menu bar**
-  ([below](#energy-use-in-the-menu-bar)) under Interface, then Translation
+  ([below](#energy-use-in-the-menu-bar)) and **Hide window after applying a wallpaper**
+  under Interface, then Translation
   (**Translate Workshop searches into English**, see
   [Workshop](workshop-downloads.md#searching-in-another-language)), then Startup
-  (**Launch at login** and **Hide window after applying a wallpaper**), Help (the
+  (**Launch at login**), Help (the
   [welcome guide](first-run.md), **Show again**) and Reset (**Reset all settings**,
   **Reset…**). Reset asks first; once confirmed, every setting the Settings pages
   offer returns to a fresh install's default: language, appearance, shortcuts, launch
@@ -335,7 +337,7 @@ canvas, the widgets' layers and an inspector with tabs, which do not scroll as o
   A mismatched separator leaves the saved value unchanged. Custom rotation takes whole minutes.
   Its sound controls save volume and mute for that wallpaper on that independent
   display; another display showing the same wallpaper keeps its own sound.
-- **Keyboard shortcuts** holds the shortcut rows and the **Shortcuts app and
+- **Keyboard Shortcuts** holds the shortcut rows and the **Shortcuts app and
   links** disclosure (see [automation](automation.md)).
 - **About** opens with the app icon, name and version (`MARKETING_VERSION` in
   `project.yml`) and the Git revision. **Check Now** opens Sparkle; **Show Update** brings
@@ -1181,12 +1183,11 @@ button opens and closes it: a funnel symbol, the label "Filter" and, when filter
 active, their count in a badge; on Installed the button's badge and tint count only
 narrowing filters beyond the active view scope (excluding the Favorites and collection
 view scopes themselves), while the sidebar header's count and **Clear** button still
-include them. The button is tinted with the accent while any such filter
-applies or the sidebar is open, and VoiceOver reads the count and whether it is open.
+include them. The accent indicates that a filter applies. Opening the sidebar alone
+leaves the button untinted. Disabled links use a neutral color.
 The sidebar is a 260-point column at the page's leading edge, a floating panel (glass
-from macOS 26), with the search bar and grid narrowing beside it. It slides out from
-the window's leading edge and back
-(immediately under Reduce Motion). Its header holds **Filters**, the count, **Clear** and,
+from macOS 26), with the search bar and grid narrowing beside it. The page resizes once.
+The new column fades in within its own bounds unless Reduce Motion is on. Its header holds **Filters**, the count, **Clear** and,
 at its top-right corner, the sidebar button that closes it. One sidebar serves the
 window: it stays open from one library page to the next, showing that page's
 filters, and waits out Settings, which has none. Below 1,060 points, opening
@@ -1215,7 +1216,7 @@ tags are not claimed to be represented by the sum of visible group counts.
 - **Installed:** the sidebar opens with the **Collections** group
   ([Local collections](#local-collections)), then carries Discover's boxes and rules
   (see below), applied in the page to each wallpaper. **Show only** starts with Favorites,
-  Active on target display and Update available, then Approved, Audio responsive
+  Assigned to target display and Update available, then Approved, Audio responsive
   and Customizable; **Type** (Scene, Video, Web) reads the wallpaper's kind; **Age
   rating** and **Tags** read cached Workshop details when known, joined with its
   `project.json`, which `LibraryMetricsService` turns into Steam's tags
@@ -1265,7 +1266,8 @@ tags are not claimed to be represented by the sum of visible group counts.
   The sort and filters of the last search are kept across relaunches and app
   updates (`WorkshopStore.browseFiltersKey`); the search text is not.
 - **pixiv:** the sidebar starts with the pixiv account (sign in, or who is signed
-  in and **Log out**), then Orientation, Minimum size, Age rating and
+  in and **Log out**). Signed-out Bookmarks and Following show the sign-in action only in the
+  page message. The filters include Orientation, Minimum size, Age rating and
   AI-generated; its Mature (R-18) box waits for a sign-in. The page's menu lists
   rankings while the search field is empty and search orders once it is not. See
   [pixiv](pixiv.md#browsing).

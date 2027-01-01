@@ -238,22 +238,16 @@ private struct ShortcutsRow: View {
             .accessibilityLabel(Text(verbatim: shortcuts[index]))
           }
           if recorder.recording == next {
-            HStack(spacing: 8) {
-              prompt(next)
-              clearSlot
-            }
+            prompt(next)
           } else if shortcuts.isEmpty {
             HStack(spacing: 8) {
               Text("Not set").font(.panel(.callout)).foregroundStyle(theme.surface.muted.color)
               recordButton("Record…", slot: next)
-              clearSlot
             }
           }
         }
         if !shortcuts.isEmpty && recorder.recording != next {
           addButton(next).focused(focus, equals: next)
-        } else {
-          addButton(next).hidden().accessibilityHidden(true)
         }
       }
       .disabled(controller.isBusy(owner.setKey) || controller.isBusy(owner.clearKey))
@@ -261,7 +255,7 @@ private struct ShortcutsRow: View {
     .announcesChanges(of: error)
   }
 
-  // Reserve the same columns before and after a recording.
+  // Keep Change and Cancel aligned when editing an existing shortcut.
   private var clearSlot: some View {
     Button {} label: { slotTitle("Clear") }
       .buttonStyle(.panelSecondary(size: .small))

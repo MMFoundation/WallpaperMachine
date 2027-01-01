@@ -278,7 +278,7 @@ private struct DisplaysRotateRows: View {
         "The collection this rotation used was deleted, so it plays nothing until you choose another source."
       )
     }
-    return collections.isEmpty ? L("Collections you make in Installed appear here too.") : ""
+    return collections.isEmpty ? L("Collections you make in Library appear here too.") : ""
   }
 }
 
@@ -615,7 +615,7 @@ private struct DisplaysPlanRow: View {
         item: DisplaysSettingsSection.playlistPlan, note: note(inUse), forced: forced,
         identity: display.id, labelsControl: false, stacked: true
       ) {
-        DisplaysRowLayout(spacing: 8, fillsControl: true) {
+        DisplaysRowLayout(spacing: 8, keepsTextWidth: true) {
           DisplaysTitleMenu(
             selection: model.binding(
               PanelActionCoordinator.key("playlistPlanApply", id: display.id),

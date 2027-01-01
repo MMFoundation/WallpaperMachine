@@ -227,14 +227,10 @@ struct WorkshopSourceTabs: View {
     } label: {
       let symbol = Image(systemName: current?.systemImage ?? "square.stack")
       if showsTitle {
-        Label {
-          if let current {
-            Text(verbatim: current.panelTitle)
-          } else {
-            Text("Workshop lists")
-          }
-        } icon: {
-          symbol
+        HStack(spacing: 4) {
+          symbol.accessibilityHidden(true)
+          Text(verbatim: current?.panelTitle ?? L("Workshop lists"))
+          PanelMenuChevron()
         }
       } else {
         symbol
@@ -242,7 +238,7 @@ struct WorkshopSourceTabs: View {
     }
     .menuStyle(.button)
     .buttonStyle(.panelCapsule)
-    .menuIndicator(.visible)
+    .menuIndicator(.hidden)
     .fixedSize()
     .help(current?.panelTitle ?? L("Workshop lists"))
     .accessibilityValue(current.map { Text(verbatim: $0.panelTitle) } ?? Text(verbatim: ""))
@@ -299,7 +295,7 @@ private struct FilterButton: View {
         if count > 0 { CountBadge(count: count, style: .attention) }
       }
     }
-    .buttonStyle(.panelCapsule(isActive: count > 0 || shell.areFiltersShown))
+    .buttonStyle(.panelCapsule(isActive: count > 0))
     .help(shell.areFiltersShown ? L("Hide filters") : L("Show filters"))
     .accessibilityLabel(Text("Filter"))
     .accessibilityValue(count > 0 ? Text(verbatim: L("\(count) active")) : Text(verbatim: ""))
@@ -332,12 +328,13 @@ private struct SortMenu: View {
           Image(systemName: "arrow.up.arrow.down").font(.system(size: 11.5, weight: .semibold))
         } else {
           Text(verbatim: model.sort.panelTitle)
+          PanelMenuChevron()
         }
       }
     }
     .menuStyle(.button)
     .buttonStyle(.panelCapsule)
-    .menuIndicator(iconOnly ? .hidden : .visible)
+    .menuIndicator(.hidden)
     .fixedSize()
     .help(L("Sort wallpapers"))
     .accessibilityLabel(Text("Sort wallpapers"))

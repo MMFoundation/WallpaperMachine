@@ -8,11 +8,11 @@ struct PanelDetail: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.panelIsVisible) private var isVisible
 
-  /// The slide of the Filters sidebar and the inspector, close to a system sidebar's own.
-  private static let columnSlide = Animation.smooth(duration: 0.32)
-
-  private var columnAnimation: Animation? {
-    isVisible && !reduceMotion ? Self.columnSlide : nil
+  /// Resize the page once. Animating its width would lay out the grids at every intermediate
+  /// column count and carry the outgoing page over the next one.
+  private var columnTransition: AnyTransition {
+    guard isVisible, !reduceMotion else { return .identity }
+    return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16)), removal: .identity)
   }
 
   var body: some View {
@@ -37,10 +37,8 @@ struct PanelDetail: View {
           WorkspaceNavigation(width: columns.navigationWidth)
         }
         if columns.showsFilters {
-          // It slides out from the window's leading edge.
           FilterSidebar(selection: selection)
-            .transition(
-              reduceMotion ? .identity : .move(edge: .leading).combined(with: .opacity))
+            .transition(columnTransition)
         }
         page(for: selection)
           .animation(nil, value: selection)
@@ -53,12 +51,9 @@ struct PanelDetail: View {
         // come back.
         if columns.showsInspector {
           InspectorColumn(maximumWidth: columns.maximumInspectorWidth) { inspector(for: selection) }
-            .transition(
-              reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+            .transition(columnTransition)
         }
       }
-      .animation(columnAnimation, value: shell.areFiltersShown)
-      .animation(columnAnimation, value: shell.isInspectorShown)
     }
     // Under the first-run guide the bare title bar names nothing: the guide is what is on show.
     // The title names the window (the Window menu, Mission Control) but is not drawn in the

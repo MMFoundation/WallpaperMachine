@@ -114,6 +114,15 @@ struct PanelButtonBody: View {
   }
 }
 
+/// Capsule buttons draw their own label, including the menu indicator.
+struct PanelMenuChevron: View {
+  var body: some View {
+    Image(systemName: "chevron.down")
+      .font(.panel(.mark))
+      .accessibilityHidden(true)
+  }
+}
+
 /// A quiet capsule button for the bars above a page: Filter, Sort, Select, and the pills that
 /// report activity. `isActive` tints it with the accent, as a Filter that has filters set; a bar
 /// short of room passes less `horizontalPadding` (`HeaderTier.capsulePadding`).

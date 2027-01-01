@@ -60,16 +60,37 @@ struct DisplaysBasicRows: View {
 
   @Environment(PanelController.self) private var controller
 
+  private var enableNote: String? {
+    display.isPrimary ? L("The primary display always has wallpaper enabled.") : nil
+  }
+
+  private var modeNote: String? {
+    display.isPrimary ? L("The primary display is always independent. Other displays can mirror it.") : nil
+  }
+
   var body: some View {
-    let model = controller.displaysSettings
     let busy = controller.isStoreBusy
     let off = busy || !display.enabled
-    let label = { (title: LocalizedStringResource) in
-      L("\(controller.settings.text(title)) for \(display.title)")
+    enableRow(busy: busy)
+    modeRow(off: off)
+    if display.isMirror {
+      mirrorSource(off: off)
+    } else {
+      wallpaper(off: off)
+      DisplaysDesktopRows(display: display, forced: forced)
     }
+  }
 
-    DisplaysRow(
-      item: DisplaysSettingsSection.enable, forced: forced, identity: display.id,
+  private func label(_ title: LocalizedStringResource) -> String {
+    L("\(controller.settings.text(title)) for \(display.title)")
+  }
+
+  private func enableRow(busy: Bool) -> some View {
+    let model = controller.displaysSettings
+    return DisplaysRow(
+      item: DisplaysSettingsSection.enable,
+      note: enableNote,
+      forced: forced, identity: display.id,
       controlLabel: label(DisplaysSettingsSection.enable.title)
     ) {
       Toggle(
@@ -83,9 +104,14 @@ struct DisplaysBasicRows: View {
       .labelsHidden()
       .disabled(busy || display.isPrimary)
     }
+  }
 
-    DisplaysRow(
-      item: DisplaysSettingsSection.mode, forced: forced, identity: display.id,
+  private func modeRow(off: Bool) -> some View {
+    let model = controller.displaysSettings
+    return DisplaysRow(
+      item: DisplaysSettingsSection.mode,
+      note: modeNote,
+      forced: forced, identity: display.id,
       controlLabel: label(DisplaysSettingsSection.mode.title)
     ) {
       let mode = model.binding(
@@ -101,55 +127,57 @@ struct DisplaysBasicRows: View {
       }
       .disabled(off || display.isPrimary)
     }
+  }
 
-    if display.isMirror {
-      DisplaysRow(
-        item: DisplaysSettingsSection.mirrorSource,
-        note: display.mirrorTargets.isEmpty ? nil : "", forced: forced, identity: display.id,
-        controlLabel: label(DisplaysSettingsSection.mirrorSource.title)
+  private func mirrorSource(off: Bool) -> some View {
+    let model = controller.displaysSettings
+    return DisplaysRow(
+      item: DisplaysSettingsSection.mirrorSource,
+      note: display.mirrorTargets.isEmpty ? nil : "", forced: forced, identity: display.id,
+      controlLabel: label(DisplaysSettingsSection.mirrorSource.title)
+    ) {
+      DisplaysTitleMenu(
+        selection: model.binding(
+          PanelActionCoordinator.key("displaySetting", id: display.id, detail: "mirrorTarget"),
+          current: display.mirrorTarget ?? ""
+        ) { target in
+          // The empty entry is a prompt, not a choice: it sends nothing.
+          guard !target.isEmpty else { return }
+          try await controller.setDisplay(display, .mirrorTarget(target))
+        },
+        title: display.mirrorTargets.first { $0.id == display.mirrorTarget }?.title
+          ?? L("Choose display"), width: 300, fitsTitle: true
       ) {
-        DisplaysTitleMenu(
-          selection: model.binding(
-            PanelActionCoordinator.key("displaySetting", id: display.id, detail: "mirrorTarget"),
-            current: display.mirrorTarget ?? ""
-          ) { target in
-            // The empty entry is a prompt, not a choice: it sends nothing.
-            guard !target.isEmpty else { return }
-            try await controller.setDisplay(display, .mirrorTarget(target))
-          },
-          title: display.mirrorTargets.first { $0.id == display.mirrorTarget }?.title
-            ?? L("Choose display")
-        ) {
-          Text("Choose display").tag("")
-          ForEach(display.mirrorTargets) { Text(verbatim: $0.title).tag($0.id) }
-        }
-        .disabled(off || display.mirrorTargets.isEmpty)
+        Text("Choose display").tag("")
+        ForEach(display.mirrorTargets) { Text(verbatim: $0.title).tag($0.id) }
       }
-    } else {
-      DisplaysRow(
-        item: DisplaysSettingsSection.wallpaper, note: "",
-        details: [display.wallpaperTitle ?? L("None selected")], forced: forced, identity: display.id,
-        controlLabel: label(DisplaysSettingsSection.wallpaper.title), labelsControl: false
-      ) {
-        HStack(spacing: 8) {
-          Button("Choose…") {
-            controller.launch(PanelActionCoordinator.key("chooseDisplayWallpaper", id: display.id)) {
-              try await controller.chooseDisplayWallpaper(on: display.id)
-            }
+      .disabled(off || display.mirrorTargets.isEmpty)
+    }
+  }
+
+  private func wallpaper(off: Bool) -> some View {
+    DisplaysRow(
+      item: DisplaysSettingsSection.wallpaper, note: "",
+      details: [display.wallpaperTitle ?? L("None selected")], forced: forced, identity: display.id,
+      controlLabel: label(DisplaysSettingsSection.wallpaper.title), labelsControl: false
+    ) {
+      HStack(spacing: 8) {
+        Button("Choose…") {
+          controller.launch(PanelActionCoordinator.key("chooseDisplayWallpaper", id: display.id)) {
+            try await controller.chooseDisplayWallpaper(on: display.id)
           }
-          .buttonStyle(.panelSecondary(size: .small))
-          .disabled(off)
-          Button("Eject") {
-            guard let wallpaper = display.wallpaperID else { return }
-            controller.launch(PanelActionCoordinator.key("eject", id: display.id)) {
-              try await controller.eject(wallpaper, from: display.id)
-            }
-          }
-          .buttonStyle(.panelSecondary(size: .small))
-          .disabled(off || display.wallpaperID == nil)
         }
+        .buttonStyle(.panelSecondary(size: .small))
+        .disabled(off)
+        Button("Eject") {
+          guard let wallpaper = display.wallpaperID else { return }
+          controller.launch(PanelActionCoordinator.key("eject", id: display.id)) {
+            try await controller.eject(wallpaper, from: display.id)
+          }
+        }
+        .buttonStyle(.panelSecondary(size: .small))
+        .disabled(off || display.wallpaperID == nil)
       }
-      DisplaysDesktopRows(display: display, forced: forced)
     }
   }
 }

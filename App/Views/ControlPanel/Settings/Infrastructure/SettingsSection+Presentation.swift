@@ -12,7 +12,7 @@ extension SettingsSection {
     case .playback: "Playback & Power"
     case .performance: "Performance"
     case .displays: "Displays"
-    case .shortcuts: "Keyboard shortcuts"
+    case .shortcuts: "Keyboard Shortcuts"
     case .library: "Library & Steam"
     case .storage: "Storage"
     case .about: "About"

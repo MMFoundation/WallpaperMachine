@@ -137,7 +137,7 @@ private struct PixivAccountGroup: View {
         }
         .buttonStyle(.link)
         .accessibilityIdentifier("pixiv-sign-out")
-      } else {
+      } else if !controller.pixivBrowse.requiresSignIn {
         Text(
           account.isSigningIn
             ? "Finish signing in in the pixiv window."

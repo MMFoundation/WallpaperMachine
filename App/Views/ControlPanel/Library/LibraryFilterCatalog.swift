@@ -91,7 +91,7 @@ enum LibraryFilterCatalog {
   /// What Installed can require, in order: the two facts only a library has, then Discover's three.
   static let showOnly: [RequiredTag] = [
     required("Favorite", "Favorites", "heart"),
-    required("Active", "Active on target display", "play"),
+    required("Active", "Assigned to target display", "display"),
     required("Update", "Update available", "arrow.down.circle"),
     required("Approved", "Approved", "trophy"),
     required("Audio responsive", "Audio responsive", "waveform"),
@@ -223,7 +223,7 @@ enum LibraryFilterCatalog {
   /// Catalog tags whose localized catalog key differs from the English tag spelling.
   private static let localizedKeyOverrides: [String: String] = [
     "favorite": "Favorites",
-    "active": "Active on target display",
+    "active": "Assigned to target display",
     "update": "Update available",
     "everyone": "Everyone (G)",
     "questionable": "Questionable (PG-13)",
