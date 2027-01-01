@@ -154,31 +154,7 @@ enum SyntheticVideoFixture {
                 kCVPixelBufferWidthKey as String: request.width,
                 kCVPixelBufferHeightKey as String: request.height,
             ])
-        let audioInputs: [AVAssetWriterInput] = request.withAudio
-            ? request.audioTracksEnabled.map { enabled in
-                let settings: [String: Any]? = request.aacMP4 ? [
-                    AVFormatIDKey: kAudioFormatMPEG4AAC,
-                    AVSampleRateKey: silenceSampleRate,
-                    AVNumberOfChannelsKey: 2,
-                    AVEncoderBitRateKey: 96_000,
-                ] : nil
-                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
-                input.marksOutputTrackAsEnabled = enabled
-                input.expectsMediaDataInRealTime = false
-                return input
-            }
-            : []
-        // Tracks are numbered in the order they are added.
-        let inputs = request.audioTrackFirst ? audioInputs + [input] : [input] + audioInputs
-        for each in inputs {
-            guard writer.canAdd(each) else { throw FixtureError.noInput }
-            writer.add(each)
-        }
-        if request.aacMP4, let audio = audioInputs.first {
-            let group = AVAssetWriterInputGroup(inputs: audioInputs, defaultInput: audio)
-            guard writer.canAdd(group) else { throw FixtureError.noInput }
-            writer.add(group)
-        }
+        let audioInputs = try addInputs(to: writer, video: input, request: request)
         guard writer.startWriting() else {
             throw FixtureError.writerFailed(writer.error?.localizedDescription ?? "startWriting")
         }
@@ -230,6 +206,37 @@ enum SyntheticVideoFixture {
                 writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")
         }
         return url
+    }
+
+    /// Track numbers follow input order. Grouping the AAC track gives the MP4 an audible
+    /// selection group even though there is only one option, as in a typical Workshop video.
+    private static func addInputs(
+        to writer: AVAssetWriter, video: AVAssetWriterInput, request: Request
+    ) throws -> [AVAssetWriterInput] {
+        let settings: [String: Any]? = request.aacMP4 ? [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: silenceSampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 96_000,
+        ] : nil
+        let tracks = request.withAudio ? request.audioTracksEnabled : []
+        let audio = tracks.map { enabled in
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+            input.marksOutputTrackAsEnabled = enabled
+            input.expectsMediaDataInRealTime = false
+            return input
+        }
+        let inputs = request.audioTrackFirst ? audio + [video] : [video] + audio
+        for input in inputs {
+            guard writer.canAdd(input) else { throw FixtureError.noInput }
+            writer.add(input)
+        }
+        if request.aacMP4, let first = audio.first {
+            let group = AVAssetWriterInputGroup(inputs: audio, defaultInput: first)
+            guard writer.canAdd(group) else { throw FixtureError.noInput }
+            writer.add(group)
+        }
+        return audio
     }
 
     /// A real movie with an audio track and no video track.

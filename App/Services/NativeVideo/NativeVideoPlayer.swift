@@ -1145,22 +1145,17 @@ final class NativeVideoPlayer {
         guard releasesSilentAudio, !stopped, !audioDropped, silenceableAudioTrack != nil, let looper else { return }
         // A copy the looper no longer holds is forgotten, so a new copy at a reused address
         // is followed afresh rather than taken for one already switched off.
-        let current = Set(looper.loopingPlayerItems.map(ObjectIdentifier.init))
+        let copies = looper.loopingPlayerItems
+        let current = Set(copies.map(ObjectIdentifier.init))
         if let audioGroup {
-            // Select once per copy and audibility change, leaving automatic caption and video
-            // selection alone. A fresh copy may inherit the template's original mute state.
-            selectedCopies.formIntersection(current)
-            for item in looper.loopingPlayerItems where selectedCopies.insert(ObjectIdentifier(item)).inserted {
-                if audible { item.selectMediaOptionAutomatically(in: audioGroup) }
-                else { item.select(nil, in: audioGroup) }
-            }
+            selectAudio(in: audioGroup, for: copies, current: current)
             return
         }
         for key in copyObservations.keys where !current.contains(key) {
             copyObservations.removeValue(forKey: key)?.invalidate()
             silencedCopies.remove(key)
         }
-        for item in looper.loopingPlayerItems where copyObservations[ObjectIdentifier(item)] == nil {
+        for item in copies where copyObservations[ObjectIdentifier(item)] == nil {
             copyObservations[ObjectIdentifier(item)] = item.observe(\.tracks, options: [.new]) {
                 [weak self] item, _ in
                 if Thread.isMainThread {
@@ -1170,6 +1165,18 @@ final class NativeVideoPlayer {
                 }
             }
             applyAudibility(to: item)
+        }
+    }
+
+    /// Select once per copy and audibility change. A fresh copy may inherit the template's
+    /// original mute state. The player's automatic caption and video choices stay intact.
+    private func selectAudio(
+        in group: AVMediaSelectionGroup, for copies: [AVPlayerItem], current: Set<ObjectIdentifier>
+    ) {
+        selectedCopies.formIntersection(current)
+        for item in copies where selectedCopies.insert(ObjectIdentifier(item)).inserted {
+            if audible { item.selectMediaOptionAutomatically(in: group) }
+            else { item.select(nil, in: group) }
         }
     }
 
