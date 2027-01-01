@@ -85,3 +85,30 @@ fn a_malformed_suffix_fails_with_a_diagnostic_on_that_declaration() {
         assert_eq!((span.start(), span.end()), (at, at + declaration.len()), "{declaration}: {e}");
     }
 }
+
+#[test]
+fn a_disabled_combo_may_remove_both_the_body_and_the_only_call_of_a_value_helper() {
+    let fragment = r#"
+        vec3 shade(vec2 uv) {
+        #if USE_SHADE
+            return vec3(uv, 0.0);
+        #endif
+        }
+        varying vec2 v_TexCoord;
+        void main() {
+            vec3 value = vec3(1.0, 1.0, 1.0);
+        #if USE_SHADE
+            value *= shade(v_TexCoord);
+        #endif
+            gl_FragColor = vec4(value, 1.0);
+        }
+    "#;
+    let off = Req::new(PASS_VERTEX, fragment).combo("USE_SHADE", "0").ok();
+    assert!(!glsl_of(&off, StageKind::Fragment).contains("shade("));
+    let on = Req::new(PASS_VERTEX, fragment).combo("USE_SHADE", "1").ok();
+    assert!(glsl_of(&on, StageKind::Fragment).contains("shade("));
+
+    // Never invent a value or hide an invalid function that the shader can still call.
+    let called = fragment.replace("#if USE_SHADE\n            value", "#if 1\n            value");
+    Req::new(PASS_VERTEX, &called).combo("USE_SHADE", "0").err();
+}

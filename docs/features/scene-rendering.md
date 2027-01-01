@@ -627,6 +627,10 @@ shaders are the ones compiled: the flipped screen coordinate of the compositing
 pass, a brace-listed sample kernel, and a light falloff that stays defined beyond a
 light's radius.
 
+After evaluating shader options, the compiler omits an empty value-returning helper
+only if no call to that name remains. An enabled branch keeps its implementation, and a
+call to a helper with no return still reports a validation error.
+
 Shader `dot` calls follow Wallpaper Engine's argument conversions: vectors of different
 widths use their shared leading components, a scalar beside a vector is repeated, and
 two scalars multiply. Fog effects can use a four-component sampled colour with three
@@ -1095,6 +1099,14 @@ An `init()` that caches `getVideoTexture().duration` therefore sees the clip's
 length, including when it initially hides the layer for a delayed start. Registering
 another layer using the same video preserves its running clock. This uses the
 existing load-time metadata and adds no per-frame probe or decode.
+
+Toggling an effect can rebuild the render graph many times during playback. A live Metal
+rebuild transfers a bound static texture directly to its next use in the same scene, avoiding
+another image decode, pixel comparison and upload. This applies to single-image package entries
+without variants. The scene, parser, surface mip limit and compression policy must still match.
+Loose files, runtime artwork, sprite sheets and volatile resources keep their normal loading
+paths. The optional geometry-dependent mip trimming path also reloads. Every unused reader is
+released at the end of compilation, including on failure. Suspension still releases static images.
 
 A render graph built again under a playing video (a text layer
 whose card changes size in texels, a property that shows or hides a layer, a change of the

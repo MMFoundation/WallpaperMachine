@@ -12,6 +12,7 @@ struct SceneTexture {
     TextureSample   sample;
     bool            isVideo { false };
     bool            isSprite { false };
+    bool            fixedPackageImage { false };
     SpriteAnimation spriteAnim;
 };
 } // namespace wallpaper

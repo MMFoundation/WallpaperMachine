@@ -2423,7 +2423,23 @@ struct MetalRender::Impl
     /// Every slot of an imported image, in file order. A plain image has one;
     /// a sprite sheet spread over several images has one per sheet, and the
     /// frame's `imageId` chooses between them.
-    std::unordered_map<std::string, std::vector<id<MTLTexture>>> images;
+    using ImportedImages = std::unordered_map<std::string, std::vector<id<MTLTexture>>>;
+    ImportedImages images;
+    // A live rebuild can move existing reader leases to the next graph without
+    // decoding or comparing the pixels again. Nothing is kept across suspension.
+    struct ImageSource {
+        const Scene* scene {};
+        const IImageParser* parser {};
+        uint32_t surface_limit {};
+        bool compression {};
+        bool operator==(const ImageSource&) const = default;
+    } image_source;
+    ImportedImages held_images;
+    bool canHoldImages() const;
+    void holdImagesForRebuild();
+    void beginImageImports(const Scene& scene);
+    id<MTLTexture> takeHeldImage(const Scene& scene, const std::string& key, id<MTLSamplerState>* sampler);
+    void dropHeldImages();
     bool cookie_sources_ready { false }, cookie_binding_ready { false }, cookie_projection_read { false };
 #ifdef WESCENE_BUILD_TESTS
     uint64_t light_feature_updates { 0 };
@@ -4145,6 +4161,7 @@ void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bo
         replaceStaticSlot(key, slots, loadStaticSlots(scene, key, nullptr, enabled));
     }
     texture_compression_applied = enabled;
+    image_source.compression = enabled;
     if (cookie_sources_ready) {
         cookie_binding_ready = false;
         refreshLightCookie(scene);
@@ -4157,6 +4174,7 @@ id<MTLTexture> MetalRender::Impl::importStaticImage(Scene& scene, const std::str
                                                     id<MTLSamplerState>* sampler_out,
                                                     int                  image_slot)
 {
+    if (auto texture = takeHeldImage(scene, key, sampler_out)) return texture;
     auto loaded = loadStaticSlots(scene, key, sampler_out, texture_compression_applied);
     if (loaded.empty()) return nil;
     const auto& slots = images.emplace(key, std::move(loaded)).first->second;
@@ -4498,8 +4516,68 @@ void MetalRender::Impl::restoreHeldSheets()
     }
 }
 
+bool MetalRender::Impl::canHoldImages() const
+{
+    // Optional mip trimming depends on the set of sampling passes, not just
+    // the dimensions of the surface, so that path must re-evaluate each file.
+    if (metal::Trim2DMipmapsEnabled()) return false;
+    return graph_ready && !suspended_trimmed && pending_image_reuploads.empty();
+}
+
+void MetalRender::Impl::holdImagesForRebuild()
+{
+    dropHeldImages();
+    if (!canHoldImages()) return;
+    // Leave volatile slots with the ordinary release path. It knows which
+    // readers have already been suspended, and their pixels can be gone.
+    for (auto it = images.begin(); it != images.end();) {
+        const auto current = it++;
+        const auto& slots = current->second;
+        if (slots.size() != 1 || dormant_volatile_textures.contains((__bridge const void*)slots.front())) continue;
+        held_images.insert(images.extract(current));
+    }
+}
+
+void MetalRender::Impl::beginImageImports(const Scene& scene)
+{
+    texture_compression_applied = metal::EffectiveSceneTextureCompressionEnabled();
+    const ImageSource source { &scene, scene.imageParser.get(),
+                               scene.display_sized ? 0u : std::max(output_width, output_height),
+                               texture_compression_applied };
+    if (source != image_source) dropHeldImages();
+    image_source = source;
+    // Only consider declarations from the live scene. A stale graph may be
+    // cleared after its source scene has already gone away.
+    std::erase_if(held_images, [&](const auto& entry) {
+        const auto texture = scene.textures.find(entry.first);
+        if (texture != scene.textures.end() && texture->second.fixedPackageImage) return false;
+        SharedImageCache::shared().releaseReader(entry.second.front(), false);
+        return true;
+    });
+}
+
+id<MTLTexture> MetalRender::Impl::takeHeldImage(
+    const Scene& scene, const std::string& key, id<MTLSamplerState>* sampler)
+{
+    auto held = held_images.extract(key);
+    if (held.empty()) return nil;
+    const auto& slots = images.insert(std::move(held)).position->second;
+    if (sampler) *sampler = samplerFor(scene.textures.at(key).sample);
+    return slots.front();
+}
+
+void MetalRender::Impl::dropHeldImages()
+{
+    for (const auto& [key, slots] : held_images) {
+        (void)key;
+        for (auto texture : slots) SharedImageCache::shared().releaseReader(texture, false);
+    }
+    held_images.clear();
+}
+
 void MetalRender::Impl::dropHeldForRebuild()
 {
+    dropHeldImages();
     held_targets.clear();
     held_ms_targets.clear();
     held_sheets.clear();
@@ -9054,12 +9132,12 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
         refreshRenderTargetBytesGauge();
         refreshGeometryBufferBytesGauge();
     });
-    // The videos and carried targets a rebuild set aside and this graph does not
-    // take back are the ones it no longer uses: closed with the compile, however it ends.
+    // Return unused video, target and image resources even if compilation fails.
     AUTO_DELETER(held_videos, [this]() {
         video.closeHeld();
         dropHeldForRebuild();
     });
+    beginImageImports(scene);
     // The image parser decides how many levels of a texture to keep from the size of the
     // surface it ends up on; a display-sized scene has no surface of its own, so no cap.
     if (scene.imageParser != nullptr) {
@@ -9160,7 +9238,6 @@ bool MetalRender::Impl::compile(Scene& scene, rg::RenderGraph& graph)
     video.setPaused(video_paused);
     video.setRate(video_rate);
 
-    texture_compression_applied = metal::EffectiveSceneTextureCompressionEnabled();
     prepared.resize(descriptions.size());
     image_decodes = decodeSuspendedImages(scene);
     AUTO_DELETER(image_decodes_done, [this]() { image_decodes.reset(); });
@@ -9838,6 +9915,7 @@ bool MetalRender::clearLastRenderGraphForRebuild()
         pImpl->video.hold();
         pImpl->holdTargetsForRebuild();
         pImpl->holdSheetsForRebuild();
+        pImpl->holdImagesForRebuild();
         pImpl->releaseGraph();
         return true;
     }

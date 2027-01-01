@@ -5,6 +5,8 @@
 //
 // Each display here is a `GpuScene`: a renderer on a detached layer, with private textures.
 #include "support/font_assets.hpp"
+#include "tex_fixtures.hpp"
+#include "Scene/Scene.h"
 #include "support/gpu_scene.hpp"
 
 #include "MetalRender/MetalRender.hpp"
@@ -323,4 +325,73 @@ TEST_F(SharedPictures, AnOptimizedPictureDrawsTheSameBytesAsOneLeftAsWritten)
     EXPECT_EQ(CountDifferingPixels(a, b), 0u) << "an optimized picture drew other bytes";
     EXPECT_GT(CountDifferingPixels(a, Image::Solid(a.width, a.height, { 0, 0, 0, 255 })), 0u)
         << "nothing was drawn";
+}
+
+// Only an actual package owns the image for the lifetime of the scene. A loose
+// file may change between graph builds, even under an identical texture name.
+class CountingImages final : public wallpaper::IImageParser {
+public:
+    explicit CountingImages(std::unique_ptr<wallpaper::IImageParser> source)
+        : source_(std::move(source)) {}
+
+    std::shared_ptr<wallpaper::Image> Parse(const std::string& name) override {
+        ++reads[name];
+        return source_->Parse(name);
+    }
+    wallpaper::ImageHeader ParseHeader(const std::string& name) override {
+        return source_->ParseHeader(name);
+    }
+    void SetTextureSurfaceSize(uint32_t w, uint32_t h) override {
+        source_->SetTextureSurfaceSize(w, h);
+    }
+
+    std::unordered_map<std::string, int> reads;
+private:
+    std::unique_ptr<wallpaper::IImageParser> source_;
+};
+
+TEST_F(SharedPictures, RebuildingTheSameSceneReusesItsPackedTextureButReleasesItOnSuspension)
+{
+    ScenePackage package;
+    const std::string name = "packed";
+    MakePictureScene(package, name, Pattern(64, 64, 3));
+    const auto archive = textest::pkgBytes({ { "materials/packed.tex", MakeTex(Pattern(64, 64, 3)) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& reads = counter->reads;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    ASSERT_EQ(reads[name], 1) << "a new parser starts with a cold texture";
+    const auto first = display.Run(2);
+    ASSERT_FALSE(first.empty());
+    const auto original = HandleOf(display, name);
+    ASSERT_NE(original, nullptr);
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(display.Rebuild()) << display.error();
+        EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+        EXPECT_EQ(HandleOf(display, name), original);
+    }
+    EXPECT_EQ(reads[name], 1) << "the same package image should not be decoded on every rebuild";
+    ASSERT_TRUE(display.Suspend());
+    EXPECT_EQ(HandleOf(display, name), nullptr);
+    ASSERT_TRUE(display.Resume()) << display.error();
+    EXPECT_EQ(reads[name], 2) << "suspension did release the image";
+    EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, RebuildingRereadsLooseTextureFilesEvenWhenTheirNameAndSizeMatch)
+{
+    ScenePackage package;
+    MakePictureScene(package, "loose", Pattern(64, 64, 2));
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    const auto first = display.Run(1);
+    package.AddTexture("loose", Image::Solid(64, 64, { 11, 22, 33, 255 }));
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    const auto changed = display.Run(1);
+    EXPECT_GT(CountDifferingPixels(first, changed), 0u);
+    EXPECT_TRUE(ExpectPixel(changed, 128, 72, { 11, 22, 33, 255 }, 1));
 }
