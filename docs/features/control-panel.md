@@ -73,7 +73,10 @@ Download. Symbols are SF Symbols. Light/dark mode, surface tone and custom accen
 preferences continue to apply ([appearance](appearance.md)).
 
 Gallery uses landscape artwork at 12∶7 with a title and a line for type and available
-resolution. Portrait and panoramic artwork fit within the frame. The online grids retain
+resolution. Gallery and filmstrip thumbnails fill the frame without stretching the artwork.
+Preview fits the whole image above the filmstrip and plays the selected animation in place of
+the inspector. The filmstrip stays still. Reduce Motion, single frames and over-budget animations
+keep the still image. Hiding the window releases the animation. The online grids retain
 their own cover proportions. A long title appears in full in the caption's tooltip.
 A focus ring follows the keyboard. An accent ring with a small gap marks the
 selected wallpaper, even on artwork in the accent colour. **View → Zoom In**

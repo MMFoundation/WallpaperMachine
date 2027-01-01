@@ -380,6 +380,43 @@ final class InstalledPageRenderTests: PanelTestCase {
     }
   }
 
+  func testPreviewShowsOnlyTheInspectedAnimationAndDropsItWhenHidden() async throws {
+    try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion keeps the still")
+    let panel = try makeController()
+    defer { Task { await panel.shutdown() } }
+    panel.show()
+    try panel.installLibrary([LibrarySpec("moving", preview: .animation), LibrarySpec("still")])
+    panel.configureDisplays()
+    try await panel.loadLibrary()
+    try await panel.settleLibrary()
+    panel.store.appSnapshot.selectedWallpaperId = "moving"
+    let model = panel.controller.library
+    model.setViewMode(.preview)
+    let hosted = HostedPanel(panel, size: Self.sizes[1])
+    defer { hosted.close() }
+    func animations(_ view: NSView) -> [AnimatedPreviewView] {
+      if let player = view as? AnimatedPreviewView { return [player] }
+      return view.subviews.flatMap { animations($0) }
+    }
+    func players() -> [AnimatedPreviewView] { animations(hosted.hosting.view) }
+
+    try await waitFor(hosted) { players().first?.preparedFrameCount == 3 }
+    let player = try XCTUnwrap(players().first, "the large preview should load the selected GIF")
+    XCTAssertEqual(player.preparedFrameCount, 3)
+    XCTAssertEqual(players().count, 1)
+    XCTAssertEqual(player.contentMode, .fit)
+    XCTAssertTrue(model.gridAnimations.isEmpty, "the filmstrip stays still")
+    panel.hide()
+    try await waitFor(hosted) { players().isEmpty }
+    XCTAssertTrue(players().isEmpty)
+    panel.show()
+    try await waitFor(hosted) { players().first?.preparedFrameCount == 3 }
+    XCTAssertEqual(players().count, 1)
+    panel.store.appSnapshot.selectedWallpaperId = "still"
+    try await waitFor(hosted) { players().isEmpty }
+    XCTAssertTrue(players().isEmpty, "a still cannot retain the previous selection's frames")
+  }
+
   func testEmptyFilmstripKeepsArtworkAndOffersRecoveryForTheActualRestriction() async throws {
     let panel = try makeController()
     defer { Task { await panel.shutdown() } }
