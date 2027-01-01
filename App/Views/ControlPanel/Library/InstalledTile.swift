@@ -195,8 +195,10 @@ struct InstalledTile: View {
   /// The cover once its stamp is known, and the quiet placeholder until then and for a wallpaper
   /// with no preview; a tile that plays its animation draws it over the cover.
   private func artwork(_ model: InstalledBrowserModel, size: CGFloat) -> some View {
-    ZStack {
-      PanelImage(source: row.coverSource, pointSize: size, contentMode: .fit)
+    // Crop the still and the moving image identically, so playback never changes the framing.
+    let mode: ContentMode = model.viewMode == .displays ? .fit : .fill
+    return ZStack {
+      PanelImage(source: row.coverSource, pointSize: size, contentMode: mode)
       if LibraryTileChrome.showsPlaceholder(
         hasCover: row.coverSource != nil, hasApplyState: hasApplyState)
       {
@@ -205,7 +207,7 @@ struct InstalledTile: View {
           .foregroundStyle(theme.surface.faint.color)
       }
       if let animation = model.playingAnimation(for: row.id) {
-        AnimatedPreview(data: animation, isPlaying: true, contentMode: .fit)
+        AnimatedPreview(data: animation, isPlaying: true, contentMode: mode)
       }
       applyState
     }

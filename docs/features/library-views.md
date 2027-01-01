@@ -4,11 +4,11 @@
 
 | View | What it shows | What to try |
 | --- | --- | --- |
-| Gallery | Landscape cards with artwork, titles and wallpaper types. Available resolutions appear alongside the type. | Use View → Zoom In or Zoom Out to change how many cards fit. Portrait and panoramic artwork fit inside each frame. |
-| Preview | A fitted still of the inspected wallpaper above a horizontal strip of results. | Click a thumbnail or use Left and Right in the filmstrip to inspect it. Choose **Live Preview** to run a supported wallpaper in a separate [preview window](wallpaper-properties.md#live-preview). |
+| Gallery | Landscape cards with artwork, titles and wallpaper types. Available resolutions appear alongside the type. | Use View → Zoom In or Zoom Out to change how many cards fit. Thumbnails fill each card. Open Preview to see the whole image. |
+| Preview | The full preview image above a strip of thumbnails. Animated artwork plays here when available. | Click a thumbnail or use Left and Right in the filmstrip to inspect it. Choose **Live Preview** to run a supported wallpaper in a separate [preview window](wallpaper-properties.md#live-preview). |
 | Displays | A summary of each monitor above a compact list of wallpapers. | Choose an enabled independent screen to make it the target. The wallpaper you are inspecting and the wallpapers on the displays stay in place. Mirrors follow their source. |
 
-A preview image may be an illustration provided by the wallpaper author. If there is no preview file, Preview can show a previously saved still. That still may reflect earlier settings. Live Preview uses the proportions of the target display chosen when the window opened. You can check your edits there before applying them.
+Preview displays the artwork provided by the wallpaper author. GIF, APNG and animated WebP files play within the app’s animation budget. Reduce Motion keeps the still frame. If there is no preview file, Preview can show a previously saved still. That still may reflect earlier settings. Live Preview uses the proportions of the target display chosen when the window opened. You can check your edits there before applying them.
 
 ## Find a wallpaper and make a playlist
 
