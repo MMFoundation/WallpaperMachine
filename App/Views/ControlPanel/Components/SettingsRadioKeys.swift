@@ -44,3 +44,9 @@ extension View {
     modifier(SettingsRadioKeys(id: id, ids: ids, focus: focus, select: select))
   }
 }
+
+extension KeyEquivalent {
+  /// Delete and Forward Delete. A Mac keyboard's Delete key sends U+007F, which `.delete` (U+0008) does
+  /// not match.
+  static let deleteKeys: Set<KeyEquivalent> = ["\u{7F}", .delete, .deleteForward]
+}

@@ -90,7 +90,7 @@ struct DesktopWidgetPreview: View {
       controller.widgetsSettings.clearSelection()
       return .handled
     }
-    .onKeyPress(keys: [.delete, .deleteForward]) { press in
+    .onKeyPress(keys: KeyEquivalent.deleteKeys) { press in
       deleteSelected(press)
     }
     .accessibilityHidden(true)
@@ -382,7 +382,7 @@ struct DesktopWidgetPreview: View {
     isWorkspaceActive: Bool = true
   ) -> String? {
     guard isWorkspaceActive, limit == nil else { return nil }
-    guard key == .delete || key == .deleteForward else { return nil }
+    guard KeyEquivalent.deleteKeys.contains(key) else { return nil }
     guard modifiers.intersection([.command, .option, .control]).isEmpty else { return nil }
     guard !WidgetsWorkspaceShortcuts.isTextResponder(firstResponder) else { return nil }
     return selectedOnScreen?.id

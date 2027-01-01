@@ -710,6 +710,65 @@ final class ShellRenderTests: PanelTestCase {
     }
   }
 
+  /// Each key with the character a Mac keyboard sends for it, after a click on the row; Return confirms. SwiftUI takes the
+  /// click only in a window that is ordered in, so this one is transparent and below the desktop.
+  func testEitherDeleteKeyRemovesTheSelectedWallpaperFromThePlaylist() async throws {
+    try await withPanel { panel in
+      try await ShellFixtures.seed(panel.store, bridge: panel.bridge)
+      let controller = panel.controller
+      let playlist = try await controller.createPlaylist(with: controller.libraryRows.prefix(3).map(\.id))
+      controller.playlistsPage.show(playlist)
+      let hosting = NSHostingView(
+        rootView: PlaylistsPage()
+          .environment(controller)
+          .environment(\.panelImages, controller.images)
+          .panelTheme(theme: controller.theme, locale: PanelLocale.shared))
+      let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+      let scale = max(1, screen.backingScaleFactor)
+      let window = WebStillWindow.make(pixels: CGSize(width: 760 * scale, height: 900 * scale), on: screen)
+      window.contentView = hosting
+      window.orderFrontRegardless()
+      defer {
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+      }
+      hosting.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(300))
+      @MainActor func listed() -> [String]? { panel.playlists.plan(id: playlist)?.playlist.wallpaperIDs }
+
+      let row = try XCTUnwrap(
+        AccessibilityElement.everything(in: hosting).first { $0.identifier == "playlist-wallpaper-w1" })
+      let middle = window.convertPoint(fromScreen: NSPoint(x: row.frame.midX, y: row.frame.midY))
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(
+          try XCTUnwrap(
+            NSEvent.mouseEvent(
+              with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      @MainActor func press(_ key: String, _ code: UInt16) throws {
+        window.sendEvent(
+          try XCTUnwrap(
+            NSEvent.keyEvent(
+              with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+              windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+              isARepeat: false, keyCode: code)))
+      }
+      // The next wallpaper is selected after each.
+      for (key, code, before, left) in [
+        ("\u{7F}", UInt16(51), ["w0", "w1", "w2"], ["w0", "w2"]), ("\u{F728}", 117, ["w0", "w2"], ["w0"]),
+      ] {
+        try press(key, code)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(listed(), before, "Delete asks first.")
+        try press("\r", 36)
+        try await panel.waitUntil { listed() == left }
+      }
+    }
+  }
+
   func testAPlaylistsWallpaperIsRemovedByItsTrashButtonOnlyOnceConfirmed() async throws {
     try await withPanel { panel in
       try await ShellFixtures.seed(panel.store, bridge: panel.bridge)

@@ -496,7 +496,7 @@ private struct PlaylistWallpapers: View {
     .focusEffectDisabled()
     .onKeyPress(.upArrow) { select(by: -1) }
     .onKeyPress(.downArrow) { select(by: 1) }
-    .onKeyPress(keys: [.delete, .deleteForward], phases: .down) { press in
+    .onKeyPress(keys: KeyEquivalent.deleteKeys, phases: .down) { press in
       guard press.modifiers.isDisjoint(with: [.command, .option, .control]),
         let selectedID, rows.contains(where: { $0.id == selectedID }) else { return .ignored }
       removingID = selectedID
