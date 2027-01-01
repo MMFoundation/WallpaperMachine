@@ -178,10 +178,12 @@ function createLayer(cfg, creatorKey, workshopId, index) {
   const at = insertionIndex(index, creatorKey);
   if (at === null) return null;
   const made = makeLayer(cfg, creatorKey, workshopId);
-  if (made && at >= 0) {
-    const anchor = typeof index === 'string' ? creatorKey : '';
-    n.sortLayer(keyOf(made), at, anchor, index === 'after');
-  }
+  if (!made || at < 0) return made;
+  // A configuration getter can create or move other layers. Resolve the
+  // anchor again after those calls, keeping numeric positions absolute.
+  const anchor = typeof index === 'string' ? creatorKey : '';
+  const position = anchor ? insertionIndex(index, creatorKey) : at;
+  if (position !== null) n.sortLayer(keyOf(made), position, anchor, index === 'after');
   return made;
 }
 function makeLayer(cfg, creatorKey, workshopId) {

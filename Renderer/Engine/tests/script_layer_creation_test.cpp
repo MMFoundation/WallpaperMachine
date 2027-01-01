@@ -184,6 +184,30 @@ TEST(ScriptLayerPosition, ATopLevelSortOfAnAuthoredLayerCanOverrideAnEarlierInse
     EXPECT_EQ(rt.LayerIndex("front"), 2);
 }
 
+TEST(ScriptLayerPosition, RelativeInsertionUsesTheOwnerPositionAfterReadingOptions)
+{
+    ParseRig rig(SoundAssets());
+    auto scene = Stage(rig, R"JS(
+        export function init() {
+            const cue = {name:'outer', sound:['sounds/cue.wav'], startsilent:true,
+                get playbackmode() {
+                    thisScene.createLayer({name:'inner', sound:['sounds/cue.wav'], startsilent:true},
+                                          IScene.BEFORE);
+                    return 'single';
+                }};
+            thisScene.createLayer(cue, IScene.AFTER);
+        }
+    )JS", "front");
+    ASSERT_TRUE(scene && scene->runtime);
+    auto& rt = *scene->runtime;
+    rt.Tick(0);
+    ASSERT_EQ(rt.scriptErrorCount(), 0u);
+    EXPECT_EQ(rt.LayerIndex("inner"), 0);
+    EXPECT_EQ(rt.LayerIndex("owner"), 1);
+    EXPECT_EQ(rt.LayerIndex("outer"), 2);
+    EXPECT_EQ(rt.LayerIndex("front"), 3);
+}
+
 TEST(ScriptLayerPosition, InsertBeforeAnExistingImageByIndex)
 {
     ParseRig rig(BasicAssets());
