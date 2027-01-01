@@ -165,6 +165,9 @@ final class WallpaperPresentationPolicy {
     /// across a disconnect, as an acknowledged suspension is.
     private var failedDisplays: Set<UInt32> = []
     private var deliveryInFlight = false
+    /// A refusal waits for a fresh evaluation. Acknowledging an independent display
+    /// change during this pass must not immediately retry the refused sound setting.
+    private var defersAudio = false
     /// Conditions under which no display at all can present, and how hard.
     private(set) var globalPresentation: GlobalPresentation = .running
     /// Whether desktop-level windows are currently withdrawn (`orderOut`) from WindowServer:
@@ -955,6 +958,11 @@ final class WallpaperPresentationPolicy {
     }
 
     private func deliverPending() {
+        defersAudio = false
+        continueDelivery()
+    }
+
+    private func continueDelivery() {
         defer { onPlaybackChange?() }
         guard !deliveryInFlight else { return }
         // The global condition is the coarser one, so it goes first. Audio (a mute before
@@ -980,39 +988,11 @@ final class WallpaperPresentationPolicy {
                 // Deliveries are serialized, so the rest of the queue — and any
                 // decision that changed while this one was in flight — follows
                 // the acknowledgement.
-                deliverPending()
+                continueDelivery()
             }
             return
         }
-        // A mute goes before a new gain, and its release waits for any gain that could be louder
-        // than the decision, so sound never plays for a moment above it (Mute to Reduce volume,
-        // say). A gain the bridge refused is unknown, so the release waits for it unless the
-        // decision is full volume, which no gain exceeds.
-        let releasesMute = appliedAudio != isAudioSuppressed && !isAudioSuppressed
-        let gainNoLouder = appliedAudioGain.map { $0 <= audioGain } ?? (audioGain >= 1)
-        if appliedAudio != isAudioSuppressed, !releasesMute || gainNoLouder {
-            deliverAudioSuppression()
-            return
-        }
-        if appliedAudioGain != audioGain {
-            let gain = audioGain
-            deliveryInFlight = true
-            applyAudioGain(gain) { [self] result in
-                deliveryInFlight = false
-                guard case .success = result else {
-                    // Kept pending like the others: a later evaluation sends it again.
-                    appliedAudioGain = nil
-                    return
-                }
-                appliedAudioGain = gain
-                deliverPending()
-            }
-            return
-        }
-        if appliedAudio != isAudioSuppressed {
-            deliverAudioSuppression()
-            return
-        }
+        if !defersAudio && deliverAudioIfNeeded() { return }
         if appliedQuality != qualityReductions {
             let reductions = qualityReductions
             deliveryInFlight = true
@@ -1024,43 +1004,96 @@ final class WallpaperPresentationPolicy {
                     return
                 }
                 appliedQuality = reductions
-                deliverPending()
+                continueDelivery()
             }
             return
         }
+        deliverDisplays()
+    }
+
+    private var gainNoLouder: Bool {
+        appliedAudioGain.map { $0 <= audioGain } ?? (audioGain >= 1)
+    }
+
+    private var canResumeAtCurrentSound: Bool {
+        appliedAudio == true || (!isAudioSuppressed && gainNoLouder)
+    }
+
+    private func deferAudioAfterRefusal() {
+        defersAudio = true
+        continueDelivery()
+    }
+
+    private func deliverAudioIfNeeded() -> Bool {
+        // A mute goes before a new gain, and its release waits for any gain that could be louder
+        // than the decision, so sound never plays for a moment above it (Mute to Reduce volume,
+        // say). A gain the bridge refused is unknown, so the release waits for it unless the
+        // decision is full volume, which no gain exceeds.
+        let releasesMute = appliedAudio != isAudioSuppressed && !isAudioSuppressed
+        if appliedAudio != isAudioSuppressed, !releasesMute || gainNoLouder {
+            deliverAudioSuppression()
+            return true
+        }
+        if appliedAudioGain != audioGain {
+            let gain = audioGain
+            deliveryInFlight = true
+            applyAudioGain(gain) { [self] result in
+                deliveryInFlight = false
+                guard case .success = result else {
+                    // Kept pending like the others: a later evaluation sends it again.
+                    appliedAudioGain = nil
+                    deferAudioAfterRefusal()
+                    return
+                }
+                appliedAudioGain = gain
+                continueDelivery()
+            }
+            return true
+        }
+        return false
+    }
+
+    private func deliverDisplays() {
         for displayID in pendingDisplays.sorted() {
             let target = suspendedDisplayIDs.contains(displayID)
             guard appliedDisplays[displayID] != target else {
                 pendingDisplays.remove(displayID)
                 continue
             }
-            // A display never told anything was presenting; one whose last delivery
-            // failed may have been suspended, so its resume counts.
-            let resumes = isRunning && !target
-                && (appliedDisplays[displayID] == true || failedDisplays.contains(displayID))
-            deliveryInFlight = true
-            applyDisplay(displayID, target) { [self] result in
-                deliveryInFlight = false
-                guard case .success = result else {
-                    // Leave it pending. Retrying here would spin on a renderer
-                    // that keeps rejecting the transition.
-                    appliedDisplays[displayID] = nil
-                    failedDisplays.insert(displayID)
-                    onPlaybackChange?()
-                    return
-                }
-                appliedDisplays[displayID] = target
-                failedDisplays.remove(displayID)
-                record(target, for: RuntimeSurfaceKey(kind: .desktopScene, displayID: displayID))
-                if resumes { onResumed?() }
-                // The decision may have changed while this one was in flight,
-                // in which case the display stays pending and is sent again.
-                if appliedDisplays[displayID] == suspendedDisplayIDs.contains(displayID) {
-                    pendingDisplays.remove(displayID)
-                }
-                deliverPending()
-            }
+            // A pause is always safe. Let other displays pause even when this resume
+            // must wait for a lower volume or a mute to be acknowledged.
+            guard target || canResumeAtCurrentSound else { continue }
+            deliverDisplay(displayID, suspended: target)
             return
+        }
+    }
+
+    private func deliverDisplay(_ displayID: UInt32, suspended target: Bool) {
+        // A display never told anything was presenting; one whose last delivery
+        // failed may have been suspended, so its resume counts.
+        let resumes = isRunning && !target
+            && (appliedDisplays[displayID] == true || failedDisplays.contains(displayID))
+        deliveryInFlight = true
+        applyDisplay(displayID, target) { [self] result in
+            deliveryInFlight = false
+            guard case .success = result else {
+                // Leave it pending. Retrying here would spin on a renderer
+                // that keeps rejecting the transition.
+                appliedDisplays[displayID] = nil
+                failedDisplays.insert(displayID)
+                onPlaybackChange?()
+                return
+            }
+            appliedDisplays[displayID] = target
+            failedDisplays.remove(displayID)
+            record(target, for: RuntimeSurfaceKey(kind: .desktopScene, displayID: displayID))
+            if resumes { onResumed?() }
+            // The decision may have changed while this one was in flight,
+            // in which case the display stays pending and is sent again.
+            if appliedDisplays[displayID] == suspendedDisplayIDs.contains(displayID) {
+                pendingDisplays.remove(displayID)
+            }
+            continueDelivery()
         }
     }
 
@@ -1071,10 +1104,11 @@ final class WallpaperPresentationPolicy {
             deliveryInFlight = false
             guard case .success = result else {
                 appliedAudio = nil
+                deferAudioAfterRefusal()
                 return
             }
             appliedAudio = suppressed
-            deliverPending()
+            continueDelivery()
         }
     }
 
