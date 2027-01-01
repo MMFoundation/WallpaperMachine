@@ -15,7 +15,7 @@ final class AnimatedPreviewTests: XCTestCase {
       "UklGRgABAABXRUJQVlA4WAoAAAACAAAAPwAAPwAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAD8AAD8AAGQAAAJWUDhMFAAAAC8/wA8ABxAR/Q8ACeH/ey2i/6kfQU5NRjAAAAAAAAAAAAA/AAA/AABkAAAAVlA4TBcAAAAvP8APAAfQqla1qv8BICH8f69F9D/1AwBBTk1GMAAAAAAAAAAAAD8AAD8AAGQAAABWUDhMFwAAAC8/wA8AB1DVqla1/wEgIfx/r0X0P/UDAEFOTUYwAAAAAAAAAAAAPwAAPwAAZAAAAFZQOEwXAAAALz/ADwAH0P/+97//ASAh/H+vRfQ/9QMA")!
 
   /// `frames` 64 px frames in `type`, each shown for `delay` seconds.
-  private func animation(_ type: UTType, frames: Int, delay: Double) throws -> Data {
+  private func animation(_ type: UTType, frames: Int, delay: Double, alpha: CGFloat = 1) throws -> Data {
     let output = NSMutableData()
     let destination = try XCTUnwrap(
       CGImageDestinationCreateWithData(output, type.identifier as CFString, frames, nil))
@@ -29,7 +29,7 @@ final class AnimatedPreviewTests: XCTestCase {
         CGContext(
           data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-      context.setFillColor(gray: CGFloat(frame) / CGFloat(max(frames - 1, 1)), alpha: 1)
+      context.setFillColor(gray: CGFloat(frame) / CGFloat(max(frames - 1, 1)), alpha: alpha)
       context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
       CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), properties as CFDictionary)
     }
@@ -175,6 +175,29 @@ final class AnimatedPreviewTests: XCTestCase {
     XCTAssertEqual(view.currentFrameIndex, 0)
     view.set(data: nil)
     XCTAssertFalse(view.isAnimating)
+  }
+
+  func testAnimationMasksTheStillOnlyAfterItsFirstFrameIsReady() async throws {
+    let bounds = NSRect(x: 0, y: 0, width: 64, height: 64)
+    let window = PreviewTrackingFixture.Window(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: true)
+    let player = AnimatedPreviewView(frame: bounds)
+    window.contentView = player
+    defer { window.contentView = nil }
+    let layer = try XCTUnwrap(player.layer?.sublayers?.first)
+    let data = try animation(.png, frames: 2, delay: 0.1, alpha: 0.4)
+    let frames = try XCTUnwrap(AnimatedFrames(data: data))
+    let first = try XCTUnwrap(frames.image(at: 0, maxPixelSize: 64))
+    let pixel = try XCTUnwrap(NSBitmapImageRep(cgImage: first).colorAt(x: 12, y: 12))
+    XCTAssertEqual(pixel.alphaComponent, 0.4, accuracy: 0.01)
+    player.set(data: data)
+    XCTAssertNil(layer.backgroundColor, "keep the still until the animation is ready")
+    player.setPlaying(true)
+    let deadline = Date().addingTimeInterval(3)
+    while layer.contents == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNotNil(layer.contents)
+    XCTAssertEqual(layer.backgroundColor?.alpha, 1, "transparent pixels must not reveal a frozen frame")
+    player.setPlaying(false)
+    XCTAssertNil(layer.backgroundColor, "show the still again")
   }
 
   func testMenuPreviewAdvancesPastItsPrefetchedFrameWhileControlsTrackThePointer() async throws {

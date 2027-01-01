@@ -411,6 +411,7 @@ final class InstalledPageRenderTests: PanelTestCase {
     XCTAssertTrue(players().isEmpty)
     panel.show()
     try await waitFor(hosted) { players().first?.preparedFrameCount == 3 }
+    XCTAssertEqual(try XCTUnwrap(players().first).preparedFrameCount, 3)
     XCTAssertEqual(players().count, 1)
     panel.store.appSnapshot.selectedWallpaperId = "still"
     try await waitFor(hosted) { players().isEmpty }

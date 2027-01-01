@@ -99,6 +99,7 @@ struct AnimatedPreview: NSViewRepresentable {
   let isPlaying: Bool
   var contentMode: ContentMode = .fill
   var playsDuringTracking = false
+  @Environment(\.panelTheme) private var theme
 
   func makeNSView(context: Context) -> AnimatedPreviewView {
     AnimatedPreviewView(frame: .zero, playsDuringTracking: playsDuringTracking)
@@ -106,6 +107,7 @@ struct AnimatedPreview: NSViewRepresentable {
 
   func updateNSView(_ view: AnimatedPreviewView, context: Context) {
     view.contentMode = contentMode
+    view.backdrop = theme.surface.mediaWell
     view.set(data: data)
     view.setPlaying(isPlaying)
   }
@@ -121,6 +123,18 @@ final class AnimatedPreviewView: NSView {
   var contentMode: ContentMode = .fill {
     didSet { if contentMode != oldValue { needsLayout = true } }
   }
+  // Once a frame is ready, transparent pixels should show the panel surface, never
+  // a second, frozen copy of the animation. Keep the still visible during loading.
+  var backdrop: PanelColor? {
+    didSet {
+      if backdrop != oldValue, content.contents != nil { content.backgroundColor = backdropColor }
+    }
+  }
+
+  private var backdropColor: CGColor {
+    backdrop.map { NSColor($0.color).cgColor } ?? NSColor.windowBackgroundColor.cgColor
+  }
+
   private var frames: AnimatedFrames?
   private let playsDuringTracking: Bool
   private let prepareFrames: @Sendable (Data) async -> AnimatedFrames?
@@ -240,7 +254,8 @@ final class AnimatedPreviewView: NSView {
     stopTimer()
     let shown = index
     decodeFrame(shown) { [weak self] image in
-      guard let self, let frames = self.frames else { return }
+      guard let self, let frames = self.frames, let image else { return }
+      self.content.backgroundColor = self.backdropColor
       self.content.contents = image
       guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
       self.prepareUpcoming()
@@ -252,6 +267,7 @@ final class AnimatedPreviewView: NSView {
     stopTimer()
     index = 0
     content.contents = nil
+    content.backgroundColor = nil
   }
 
   /// Stops the clock and drops the frame being decoded or waiting; the frame on show stays.
@@ -283,7 +299,7 @@ final class AnimatedPreviewView: NSView {
       return
     }
     index = (index + 1) % frames.count
-    content.contents = upcoming
+    if let upcoming { content.contents = upcoming }
     upcoming = nil
     hasUpcoming = false
     isOverdue = false
