@@ -231,11 +231,10 @@ enum SyntheticVideoFixture {
             guard writer.canAdd(input) else { throw FixtureError.noInput }
             writer.add(input)
         }
-        if request.aacMP4, let first = audio.first {
-            let group = AVAssetWriterInputGroup(inputs: audio, defaultInput: first)
-            guard writer.canAdd(group) else { throw FixtureError.noInput }
-            writer.add(group)
-        }
+        guard request.aacMP4, let first = audio.first else { return audio }
+        let group = AVAssetWriterInputGroup(inputs: audio, defaultInput: first)
+        guard writer.canAdd(group) else { throw FixtureError.noInput }
+        writer.add(group)
         return audio
     }
 
