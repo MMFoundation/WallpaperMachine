@@ -244,9 +244,7 @@ struct PixivHeaderRow: View {
       PixivFilterButton()
       PixivListingMenu(browse: browse)
       Spacer(minLength: 0)
-      if !model.isSignedIn && !browse.requiresSignIn {
-        signIn(Self.signInStyle(forWidth: width))
-      }
+      signIn(Self.signInStyle(forWidth: width))
       Button {
         model.refresh()
       } label: {
@@ -276,16 +274,18 @@ struct PixivHeaderRow: View {
 
   @ViewBuilder
   private func signIn(_ style: SignInStyle) -> some View {
-    let isSigningIn = controller.pixivAccount.isSigningIn
-    switch style {
-    case .text:
-      PixivSignInButton(isSigningIn: isSigningIn).buttonStyle(.link).controlSize(.small)
-    case .short:
-      PixivSignInButton(isSigningIn: isSigningIn, isShort: true)
-        .buttonStyle(.link)
-        .controlSize(.small)
-    case .hidden:
-      EmptyView()
+    if !browse.isSignedIn && !browse.requiresSignIn {
+      let isSigningIn = controller.pixivAccount.isSigningIn
+      switch style {
+      case .text:
+        PixivSignInButton(isSigningIn: isSigningIn).buttonStyle(.link).controlSize(.small)
+      case .short:
+        PixivSignInButton(isSigningIn: isSigningIn, isShort: true)
+          .buttonStyle(.link)
+          .controlSize(.small)
+      case .hidden:
+        EmptyView()
+      }
     }
   }
 }
