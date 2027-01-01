@@ -102,6 +102,25 @@ final class NativeVideoPlaybackFailureTests: XCTestCase {
         XCTAssertNil(off)
     }
 
+    func testAutomaticSelectionIsManagedOnlyForASingleSelectableAudioOption() async throws {
+        for trackFlags in [[true], [true, false]] {
+            var request = SyntheticVideoFixture.Request.constantRate(
+                name: "selectable-\(trackFlags.count)", numerator: 30, denominator: 1, frames: 10)
+            request.withAudio = true
+            request.aacMP4 = true
+            request.audioTracksEnabled = trackFlags
+            let asset = AVURLAsset(url: try await SyntheticVideoFixture.write(request, into: directory))
+            let group = try await asset.loadMediaSelectionGroup(for: .audible)
+            XCTAssertEqual(group?.options.count, trackFlags.count)
+            let track = await NativeVideoPlayer.silenceableAudioTrack(of: asset)
+            XCTAssertNotNil(track, "even the two-option file has one default track")
+            let manages = await NativeVideoPlayer.canManageAudioSelection(of: asset, track: track)
+            XCTAssertEqual(manages, trackFlags.count == 1, "alternate options stay under system control")
+            let disabled = await NativeVideoPlayer.canManageAudioSelection(of: asset, track: nil)
+            XCTAssertFalse(disabled, "an opted-out player must preserve the default selection policy")
+        }
+    }
+
     func testASilentClipHasNoAudioToLeaveOut() async throws {
         // Its failure is about the picture, so a second attempt would fail the
         // same way; the host is told at once.

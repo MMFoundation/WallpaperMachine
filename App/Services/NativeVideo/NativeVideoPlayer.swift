@@ -136,6 +136,9 @@ final class NativeVideoPlayer {
     /// is not. `nil` when the file has no such track or several the platform
     /// chooses between; that clip keeps its sound running muted, as before.
     private var silenceableAudioTrack: CMPersistentTrackID?
+    /// Only an asset whose sole media choice is its one enabled audio option can opt out of
+    /// automatic selection without changing the system's subtitle, video or language choices.
+    private var managesAudioSelection = false
     /// The `tracks` observation of each copy of the item the looper plays: a
     /// copy's tracks exist only once it has loaded, and its audio track has to
     /// be set before the platform prepares the copy to play. Emptied with the looper.
@@ -582,8 +585,13 @@ final class NativeVideoPlayer {
             var range = await Self.loopRange(of: item.asset, trim: appliedTrim)
             // Every rebuild reopens this same file, so its tracks are read once.
             let audioTrack = releasesSilentAudio ? await Self.silenceableAudioTrack(of: item.asset) : nil
+            let managesSelection = await Self.canManageAudioSelection(of: item.asset, track: audioTrack)
             guard let self, !self.stopped, !Task.isCancelled else { return }
             self.silenceableAudioTrack = audioTrack
+            self.managesAudioSelection = managesSelection
+            // Set this before the looper prepares its first item. Automatic selection could
+            // otherwise start audio even when every copy reports its track disabled (issue 476).
+            self.player.appliesMediaSelectionCriteriaAutomatically = !managesSelection || self.audible
             guard await self.attachComposition(to: item) else { self.rebuild = nil; return }
             guard !self.stopped, !Task.isCancelled else { return }
             // Recompute `loopRange` before first `start` when `setTrimRange` arrived during load
@@ -609,6 +617,17 @@ final class NativeVideoPlayer {
         var enabled: [CMPersistentTrackID] = []
         for track in tracks where (try? await track.load(.isEnabled)) == true { enabled.append(track.trackID) }
         return enabled.count == 1 ? enabled[0] : nil
+    }
+
+    nonisolated static func canManageAudioSelection(
+        of asset: AVAsset, track: CMPersistentTrackID?
+    ) async -> Bool {
+        guard track != nil,
+            let choices = try? await asset.load(.availableMediaCharacteristicsWithMediaSelectionOptions),
+            choices == [.audible],
+            let audio = try? await asset.loadMediaSelectionGroup(for: .audible)
+        else { return false }
+        return audio.options.count == 1
     }
 
     /// The stretch of the file one pass of the loop plays: the video track's
@@ -1109,6 +1128,9 @@ final class NativeVideoPlayer {
         let audible = !muted && volume > 0
         guard audible != self.audible else { return }
         self.audible = audible
+        // Changing a selected option on a live looper replica can disrupt playback. Keep
+        // selection policy on the player and use the existing track switch for its copies.
+        if managesAudioSelection { player.appliesMediaSelectionCriteriaAutomatically = audible }
         followLoopCopies()
         for item in looper?.loopingPlayerItems ?? [] { applyAudibility(to: item) }
     }
