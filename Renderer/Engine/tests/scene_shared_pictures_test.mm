@@ -10,6 +10,7 @@
 #include "support/gpu_scene.hpp"
 
 #include "MetalRender/MetalRender.hpp"
+#include "MetalRender/MetalTextureCompression.hpp"
 #include "Runtime/SceneRuntimeContext.hpp"
 
 #include <gtest/gtest.h>
@@ -413,6 +414,46 @@ TEST_F(SharedPictures, ARebuildRetriesAFailedWakeOfAPurgedPackageImage)
     ASSERT_TRUE(display.Rebuild()) << display.error();
     EXPECT_GT(source.reads[name], failed);
     EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, AnInterruptedCompressionChangeRetriesOnlyOnTheNextRebuild)
+{
+    using namespace wallpaper::metal;
+    struct RestoreCompression {
+        bool original { MetalSceneTextureCompressionEnabled() };
+        ~RestoreCompression() { SetMetalSceneTextureCompressionEnabled(original); }
+    } restore;
+    SetMetalSceneTextureCompressionEnabled(false);
+    ScenePackage package;
+    const auto picture = Pattern(512, 512, 1);
+    const std::string name = "albedo";
+    MakePictureScene(package, name, picture);
+    const auto archive = textest::pkgBytes({ { "materials/albedo.tex", MakeTex(picture) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package, { .width = 1024, .height = 640 });
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& source = *counter;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild());
+    ASSERT_TRUE(display.Step());
+    const auto original = HandleOf(display, name);
+    ASSERT_NE(original, nullptr);
+    source.fail_reads = true;
+    SetMetalSceneTextureCompressionEnabled(true);
+    ASSERT_TRUE(display.Step());
+    EXPECT_EQ(HandleOf(display, name), original);
+    const int failed = source.reads[name];
+    ASSERT_GT(failed, 1);
+    source.fail_reads = false;
+    ASSERT_TRUE(display.Step(2));
+    EXPECT_EQ(source.reads[name], failed);
+    ASSERT_TRUE(display.Rebuild());
+    EXPECT_GT(source.reads[name], failed);
+    const int restored = source.reads[name];
+    ASSERT_TRUE(display.Rebuild());
+    EXPECT_EQ(source.reads[name], restored);
 }
 
 TEST_F(SharedPictures, AbandoningARebuildReleasesTheHeldReaderWithoutACompile)

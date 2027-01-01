@@ -4129,6 +4129,9 @@ void MetalRender::Impl::clearImageCaches()
 void MetalRender::Impl::replaceStaticSlot(const std::string& key, StaticSlots& slots, StaticSlots replacement)
 {
     if (replacement.size() != 1) {
+        // Keep drawing the valid slot, but the graph no longer has a
+        // uniform compression policy. Retry on rebuild, never on each frame.
+        image_source = {};
         for (auto texture : replacement) SharedImageCache::shared().releaseReader(texture, false);
         return;
     }
@@ -4151,6 +4154,7 @@ void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bo
 {
     // Dropping a display's last reader may make the old texture volatile.
     drainQueue();
+    image_source.compression = enabled;
     // Never evict a valid texture until its replacement is available. In
     // particular, a sheet or a failed cookie import is not a compression target.
     for (auto& [key, slots] : images) {
@@ -4160,7 +4164,6 @@ void MetalRender::Impl::refreshStaticImagesForCompressionChange(Scene& scene, bo
         replaceStaticSlot(key, slots, loadStaticSlots(scene, key, nullptr, enabled));
     }
     texture_compression_applied = enabled;
-    image_source.compression = enabled;
     if (cookie_sources_ready) {
         cookie_binding_ready = false;
         refreshLightCookie(scene);
@@ -4521,7 +4524,7 @@ bool MetalRender::Impl::canHoldImages() const
     // the dimensions of the surface, so that path must re-evaluate each file.
     if (metal::Trim2DMipmapsEnabled()) return false;
     if (!graph_ready || suspended_trimmed) return false;
-    if (!pending_image_reuploads.empty()) return false;
+    if (!image_source.scene || !pending_image_reuploads.empty()) return false;
     // A failed wake may already have removed the volatile marker but
     // still owe the texture its pixels. Never carry that debt to a new graph.
     return std::ranges::none_of(dormant_images, [](const auto& entry) {

@@ -1106,7 +1106,9 @@ another image decode, pixel comparison and upload. This applies to single-image 
 without variants. The scene, parser, surface mip limit and compression policy must still match.
 A hidden texture is reused only after its reader is active and its pixels are known to be intact.
 Loose files, runtime artwork, sprite sheets, purged images and geometry-dependent mip trimming
-keep the normal loading path. Every unused reader is released on completion or failure.
+keep the normal loading path. If a compression change fails to replace an image, the current
+graph keeps drawing it and the next rebuild retries the import. Every unused reader is released
+on completion or failure.
 New render targets on this path are cleared before the first draw in that frame’s command
 buffer. Targets carrying history keep their previous contents. Suspension still releases images.
 
