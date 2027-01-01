@@ -15,6 +15,7 @@
 #include "SpriteAnimation.hpp"
 #include "Utils/Algorism.h"
 #include "Fs/VFS.h"
+#include "Fs/LimitedBinaryStream.h"
 #include "Utils/BitFlags.hpp"
 #include "Fs/CBinaryStream.h"
 #include "Media/ByteSource.hpp"
@@ -870,12 +871,22 @@ std::optional<video::VideoMetadata> ProbeBytes(const uint8_t* data, i64 size)
 
 // ---- describing a container ---------------------------------------------------
 
+// WPPkgFs supplies bounded entry streams. Loose files can be replaced while
+// the scene runs, and property variants can change without a file change.
+bool FixedPackageImage(const fs::IBinaryStream& file, const Container& c)
+{
+    if (c.sprite() || c.video()) return false;
+    if (!c.variants.empty()) return false;
+    return dynamic_cast<const fs::LimitedBinaryStream*>(&file) != nullptr;
+}
+
 ImageHeader DescribeContainer(std::shared_ptr<fs::IBinaryStream> stream, const IImageParser::VariantCondition& holds)
 {
     fs::IBinaryStream& file = *stream;
     Container          c;
     if (! ReadContainer(file, c, holds)) return {};
     ImageHeader h = HeaderOf(c);
+    h.fixedPackageImage = FixedPackageImage(file, c);
 
     if (c.sprite()) {
         // Every level table is walked (payloads are skipped) so the frame table is found.

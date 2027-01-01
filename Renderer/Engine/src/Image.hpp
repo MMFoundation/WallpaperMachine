@@ -53,6 +53,8 @@ struct ImageHeader {
     i32           count { 0 };
 
     bool          isSprite { false };
+    /// A package entry with no property-dependent pixel variants.
+    bool          fixedPackageImage { false };
     TextureSample sample;
 
     SpriteAnimation spriteAnim;

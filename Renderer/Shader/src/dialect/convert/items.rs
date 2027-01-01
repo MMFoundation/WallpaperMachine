@@ -15,29 +15,41 @@ use super::{Converter, FnInfo, ParamInfo, StructInfo, VarKind};
 
 const INTERFACE_WORDS: [&str; 6] = ["uniform", "attribute", "varying", "in", "out", "buffer"];
 
+// Preprocessing can remove every return and every call of a helper together.
+// An empty value function cannot reach Metal validation, but an actual call to
+// one must still be diagnosed. Keep prototypes, void functions and overloads.
+fn empty_value_helper(f: &Function) -> bool {
+    f.name != "main" && f.ret.name != "void" && f.body.as_ref().is_some_and(Vec::is_empty)
+}
+
 impl Converter {
-    pub(super) fn module(&mut self, m: Module) -> Module {
-        let mut defined: HashSet<String> = HashSet::new();
-        let mut has_main = false;
+    fn scan_functions(&mut self, m: &Module) -> HashSet<String> {
+        let mut empty_helpers = HashSet::new();
+        let mut has_lighting = false;
+        self.has_main = false;
         for item in &m.items {
-            if let Item::Function(f) = item {
-                defined.insert(f.name.clone());
-                if f.name == "main" && f.body.is_some() {
-                    has_main = true;
-                }
+            let Item::Function(f) = item else { continue };
+            has_lighting |= f.name == "PerformLighting_V1";
+            self.has_main |= f.name == "main" && f.body.is_some();
+            if empty_value_helper(f) {
+                empty_helpers.insert(f.name.clone());
             }
         }
         let mut calls_lighting = false;
-        walk_module(&m, &mut |e| {
-            if let ExprKind::Call(Callee::Name(n), _) = &e.kind
-                && n == "PerformLighting_V1" {
-                    calls_lighting = true;
-                }
+        walk_module(m, &mut |e| {
+            if let ExprKind::Call(Callee::Name(n), _) = &e.kind {
+                calls_lighting |= n == "PerformLighting_V1";
+                empty_helpers.remove(n);
+            }
         });
-        self.has_main = has_main;
-        if calls_lighting && !defined.contains("PerformLighting_V1") {
+        if calls_lighting && !has_lighting {
             self.register_lighting_stand_in();
         }
+        empty_helpers
+    }
+
+    pub(super) fn module(&mut self, m: Module) -> Module {
+        let empty_helpers = self.scan_functions(&m);
         let mut out: Vec<Item> = Vec::with_capacity(m.items.len());
         for item in m.items {
             match item {
@@ -47,6 +59,7 @@ impl Converter {
                 }
                 Item::Var(decl) => out.extend(self.global_var(decl)),
                 Item::Block(b) => out.push(Item::Block(self.block_decl(b))),
+                Item::Function(f) if empty_helpers.contains(&f.name) && empty_value_helper(&f) => continue,
                 Item::Function(f) => {
                     let converted = self.function(f);
                     out.append(&mut self.pending);

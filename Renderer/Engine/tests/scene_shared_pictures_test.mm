@@ -5,9 +5,12 @@
 //
 // Each display here is a `GpuScene`: a renderer on a detached layer, with private textures.
 #include "support/font_assets.hpp"
+#include "tex_fixtures.hpp"
+#include "Scene/Scene.h"
 #include "support/gpu_scene.hpp"
 
 #include "MetalRender/MetalRender.hpp"
+#include "MetalRender/MetalTextureCompression.hpp"
 #include "Runtime/SceneRuntimeContext.hpp"
 
 #include <gtest/gtest.h>
@@ -323,4 +326,160 @@ TEST_F(SharedPictures, AnOptimizedPictureDrawsTheSameBytesAsOneLeftAsWritten)
     EXPECT_EQ(CountDifferingPixels(a, b), 0u) << "an optimized picture drew other bytes";
     EXPECT_GT(CountDifferingPixels(a, Image::Solid(a.width, a.height, { 0, 0, 0, 255 })), 0u)
         << "nothing was drawn";
+}
+
+// Only an actual package owns the image for the lifetime of the scene. A loose
+// file may change between graph builds, even under an identical texture name.
+class CountingImages final : public wallpaper::IImageParser {
+public:
+    explicit CountingImages(std::unique_ptr<wallpaper::IImageParser> source)
+        : source_(std::move(source)) {}
+
+    std::shared_ptr<wallpaper::Image> Parse(const std::string& name) override {
+        ++reads[name];
+        if (fail_reads) return {};
+        return source_->Parse(name);
+    }
+    wallpaper::ImageHeader ParseHeader(const std::string& name) override {
+        return source_->ParseHeader(name);
+    }
+    void SetTextureSurfaceSize(uint32_t w, uint32_t h) override {
+        source_->SetTextureSurfaceSize(w, h);
+    }
+
+    bool fail_reads { false };
+    std::unordered_map<std::string, int> reads;
+private:
+    std::unique_ptr<wallpaper::IImageParser> source_;
+};
+
+TEST_F(SharedPictures, RebuildingTheSameSceneReusesItsPackedTextureButReleasesItOnSuspension)
+{
+    ScenePackage package;
+    const std::string name = "packed";
+    MakePictureScene(package, name, Pattern(64, 64, 3));
+    const auto archive = textest::pkgBytes({ { "materials/packed.tex", MakeTex(Pattern(64, 64, 3)) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& reads = counter->reads;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    ASSERT_EQ(reads[name], 1) << "a new parser starts with a cold texture";
+    const auto first = display.Run(2);
+    ASSERT_FALSE(first.empty());
+    const auto original = HandleOf(display, name);
+    ASSERT_NE(original, nullptr);
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(display.Rebuild()) << display.error();
+        EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+        EXPECT_EQ(HandleOf(display, name), original);
+    }
+    EXPECT_EQ(reads[name], 1) << "the same package image should not be decoded on every rebuild";
+    ASSERT_TRUE(display.Suspend());
+    EXPECT_EQ(HandleOf(display, name), nullptr);
+    ASSERT_TRUE(display.Resume()) << display.error();
+    EXPECT_EQ(reads[name], 2) << "suspension did release the image";
+    EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, ARebuildRetriesAFailedWakeOfAPurgedPackageImage)
+{
+    ScenePackage package;
+    const std::string name = "asleep";
+    MakePictureScene(package, name, Pattern(64, 64, 1));
+    const auto archive = textest::pkgBytes({ { "materials/asleep.tex", MakeTex(Pattern(64, 64, 1)) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& source = *counter;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild());
+    const auto first = display.Run(2);
+    ASSERT_FALSE(first.empty());
+    auto& rt = *display.scene().runtime;
+    ASSERT_TRUE(rt.SetNodeVisible("layer", false));
+    ASSERT_TRUE(display.Step(62)) << display.error();
+    ASSERT_TRUE(display.renderer().PurgeStaticImagesForTests());
+    ASSERT_TRUE(rt.SetNodeVisible("layer", true));
+    source.fail_reads = true;
+    EXPECT_FALSE(display.renderer().drawFrame(display.scene()));
+    const int failed = source.reads[name];
+    ASSERT_GT(failed, 1);
+    source.fail_reads = false;
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    EXPECT_GT(source.reads[name], failed);
+    EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+}
+
+TEST_F(SharedPictures, AnInterruptedCompressionChangeRetriesOnlyOnTheNextRebuild)
+{
+    using namespace wallpaper::metal;
+    struct RestoreCompression {
+        bool original { MetalSceneTextureCompressionEnabled() };
+        ~RestoreCompression() { SetMetalSceneTextureCompressionEnabled(original); }
+    } restore;
+    SetMetalSceneTextureCompressionEnabled(false);
+    ScenePackage package;
+    const auto picture = Pattern(512, 512, 1);
+    const std::string name = "albedo";
+    MakePictureScene(package, name, picture);
+    const auto archive = textest::pkgBytes({ { "materials/albedo.tex", MakeTex(picture) } });
+    package.Put("scene.pkg", { reinterpret_cast<const char*>(archive.data()), archive.size() });
+    GpuScene display(package, { .width = 1024, .height = 640 });
+    ASSERT_TRUE(display.ok()) << display.error();
+    auto& parser = display.scene().imageParser;
+    auto counter = std::make_unique<CountingImages>(std::move(parser));
+    auto& source = *counter;
+    parser = std::move(counter);
+    ASSERT_TRUE(display.Rebuild());
+    ASSERT_TRUE(display.Step());
+    const auto original = HandleOf(display, name);
+    ASSERT_NE(original, nullptr);
+    source.fail_reads = true;
+    SetMetalSceneTextureCompressionEnabled(true);
+    ASSERT_TRUE(display.Step());
+    EXPECT_EQ(HandleOf(display, name), original);
+    const int failed = source.reads[name];
+    ASSERT_GT(failed, 1);
+    source.fail_reads = false;
+    ASSERT_TRUE(display.Step(2));
+    EXPECT_EQ(source.reads[name], failed);
+    ASSERT_TRUE(display.Rebuild());
+    EXPECT_GT(source.reads[name], failed);
+    const int restored = source.reads[name];
+    ASSERT_TRUE(display.Rebuild());
+    EXPECT_EQ(source.reads[name], restored);
+}
+
+TEST_F(SharedPictures, AbandoningARebuildReleasesTheHeldReaderWithoutACompile)
+{
+    ScenePackage package;
+    MakePictureScene(package, "abandoned", Pattern(64, 64, 7));
+    GpuScene display(package), other(package);
+    ASSERT_TRUE(display.ok() && other.ok());
+    ASSERT_EQ(HandleOf(display, "abandoned"), HandleOf(other, "abandoned"));
+    other.renderer().TrimForSuspension();
+    ASSERT_TRUE(display.renderer().clearLastRenderGraphForRebuild());
+    EXPECT_FALSE(other.renderer().PurgeStaticImagesForTests()) << "the rebuild still owns a reader";
+    ASSERT_TRUE(display.renderer().clearLastRenderGraph());
+    EXPECT_TRUE(other.renderer().PurgeStaticImagesForTests()) << "no display needs the pixels";
+}
+
+TEST_F(SharedPictures, RebuildingRereadsLooseTextureFilesEvenWhenTheirNameAndSizeMatch)
+{
+    ScenePackage package;
+    MakePictureScene(package, "loose", Pattern(64, 64, 2));
+    GpuScene display(package);
+    ASSERT_TRUE(display.ok()) << display.error();
+    const auto first = display.Run(1);
+    package.AddTexture("loose", Image::Solid(64, 64, { 11, 22, 33, 255 }));
+    ASSERT_TRUE(display.Rebuild()) << display.error();
+    const auto changed = display.Run(1);
+    EXPECT_GT(CountDifferingPixels(first, changed), 0u);
+    EXPECT_TRUE(ExpectPixel(changed, 128, 72, { 11, 22, 33, 255 }, 1));
 }

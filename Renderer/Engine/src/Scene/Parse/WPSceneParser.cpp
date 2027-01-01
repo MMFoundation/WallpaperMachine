@@ -1676,6 +1676,7 @@ void RegisterFileTexture(ParseContext& context, const std::string& name, const I
     texture.url         = name;
     texture.sample      = header.sample;
     texture.isVideo     = header.isVideo;
+    texture.fixedPackageImage = header.fixedPackageImage;
     texture.isSprite    = header.isSprite && header.spriteAnim.numFrames() > 0;
     if (header.isSprite && ! texture.isSprite) {
         LOG_ERROR("texture '%s' has no sprite frames; using it as a static texture", name.c_str());

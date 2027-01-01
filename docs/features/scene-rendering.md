@@ -627,6 +627,10 @@ shaders are the ones compiled: the flipped screen coordinate of the compositing
 pass, a brace-listed sample kernel, and a light falloff that stays defined beyond a
 light's radius.
 
+After evaluating shader options, the compiler omits an empty value-returning helper
+only if no call to that name remains. An enabled branch keeps its implementation, and a
+call to a helper with no return still reports a validation error.
+
 Shader `dot` calls follow Wallpaper Engine's argument conversions: vectors of different
 widths use their shared leading components, a scalar beside a vector is repeated, and
 two scalars multiply. Fog effects can use a four-component sampled colour with three
@@ -1095,6 +1099,18 @@ An `init()` that caches `getVideoTexture().duration` therefore sees the clip's
 length, including when it initially hides the layer for a delayed start. Registering
 another layer using the same video preserves its running clock. This uses the
 existing load-time metadata and adds no per-frame probe or decode.
+
+Toggling an effect can rebuild the render graph many times during playback. A live Metal
+rebuild transfers a bound static texture directly to its next use in the same scene, avoiding
+another image decode, pixel comparison and upload. This applies to single-image package entries
+without variants. The scene, parser, surface mip limit and compression policy must still match.
+A hidden texture is reused only after its reader is active and its pixels are known to be intact.
+Loose files, runtime artwork, sprite sheets, purged images and geometry-dependent mip trimming
+keep the normal loading path. If a compression change fails to replace an image, the current
+graph keeps drawing it and the next rebuild retries the import. Every unused reader is released
+on completion or failure.
+New render targets on this path are cleared before the first draw in that frame’s command
+buffer. Targets carrying history keep their previous contents. Suspension still releases images.
 
 A render graph built again under a playing video (a text layer
 whose card changes size in texels, a property that shows or hides a layer, a change of the
