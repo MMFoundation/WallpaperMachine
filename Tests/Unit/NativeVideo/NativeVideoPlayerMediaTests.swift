@@ -850,6 +850,7 @@ final class NativeVideoPlayerMediaTests: XCTestCase {
         let item = try XCTUnwrap(player.currentItemForTest)
         player.setVolume(1, muted: false)
         XCTAssertTrue(player.currentItemForTest === item)
+        XCTAssertTrue(player.queuedAudioTracksEnabledForTest.joined().contains(true))
         let started = await wait { dropped() != nil }
         XCTAssertTrue(started, "unmuting should start the missing output")
         XCTAssertNil(failure())
@@ -872,6 +873,14 @@ final class NativeVideoPlayerMediaTests: XCTestCase {
         XCTAssertNil(dropped())
         XCTAssertNil(failure())
         XCTAssertEqual(counters.snapshot().value(.nativeVideoItemCreated, for: surface), 2)
+    }
+
+    func testAudibleMP4StillOpensItsSelectableAudio() async throws {
+        let (_, dropped, failure) = try await silentCandidate(
+            name: "selectable-audible", volume: 1, muted: false, aacMP4: true)
+        let started = await wait { dropped() != nil }
+        XCTAssertTrue(started, "the audible MP4 must attempt to use the missing output")
+        XCTAssertNil(failure())
     }
 
     func testWithTheSwitchOffAMutedClipStillStartsItsAudio() async throws {

@@ -136,10 +136,9 @@ final class NativeVideoPlayer {
     /// is not. `nil` when the file has no such track or several the platform
     /// chooses between; that clip keeps its sound running muted, as before.
     private var silenceableAudioTrack: CMPersistentTrackID?
-    /// An explicit choice in this group takes precedence over automatic selection, including
-    /// after a route change. The group belongs to this loop's asset.
-    private var audioGroup: AVMediaSelectionGroup?
-    private var selectedCopies: Set<ObjectIdentifier> = []
+    /// Only an asset whose sole media choice is its one enabled audio option can opt out of
+    /// automatic selection without changing the system's subtitle, video or language choices.
+    private var managesAudioSelection = false
     /// The `tracks` observation of each copy of the item the looper plays: a
     /// copy's tracks exist only once it has loaded, and its audio track has to
     /// be set before the platform prepares the copy to play. Emptied with the looper.
@@ -521,8 +520,6 @@ final class NativeVideoPlayer {
             var range = CMTimeRange.invalid
             if let item { range = await Self.loopRange(of: item.asset, trim: appliedTrim) }
             guard let self, !self.stopped, !Task.isCancelled else { return }
-            let group = await self.selectableAudioGroup(for: item)
-            guard !self.stopped, !Task.isCancelled else { return }
             if let item, !(await self.attachComposition(to: item)) { self.rebuild = nil; return }
             guard !self.stopped, !Task.isCancelled else { return }
             if let item {
@@ -539,7 +536,7 @@ final class NativeVideoPlayer {
             // must carry over. `start` also reads the current pause/suspension state.
             let time = self.player.currentItem?.currentTime() ?? .zero
             self.releaseItem()
-            self.start(item, looping: range, audioGroup: group)
+            self.start(item, looping: range)
             let seekTarget = Self.clampedSeekTime(time, within: range)
             if seekTarget.isNumeric {
                 self.player.seek(to: seekTarget, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: { _ in })
@@ -588,10 +585,13 @@ final class NativeVideoPlayer {
             var range = await Self.loopRange(of: item.asset, trim: appliedTrim)
             // Every rebuild reopens this same file, so its tracks are read once.
             let audioTrack = releasesSilentAudio ? await Self.silenceableAudioTrack(of: item.asset) : nil
+            let managesSelection = await Self.canManageAudioSelection(of: item.asset, track: audioTrack)
             guard let self, !self.stopped, !Task.isCancelled else { return }
             self.silenceableAudioTrack = audioTrack
-            let group = await self.selectableAudioGroup(for: item)
-            guard !self.stopped, !Task.isCancelled else { return }
+            self.managesAudioSelection = managesSelection
+            // Set this before the looper prepares its first item. Automatic selection could
+            // otherwise start audio even when every copy reports its track disabled (issue 476).
+            self.player.appliesMediaSelectionCriteriaAutomatically = !managesSelection || self.audible
             guard await self.attachComposition(to: item) else { self.rebuild = nil; return }
             guard !self.stopped, !Task.isCancelled else { return }
             // Recompute `loopRange` before first `start` when `setTrimRange` arrived during load
@@ -604,7 +604,7 @@ final class NativeVideoPlayer {
                 guard !self.stopped, !Task.isCancelled else { return }
             }
             self.rebuild = nil
-            self.start(item, looping: range, audioGroup: group)
+            self.start(item, looping: range)
         }
     }
 
@@ -617,6 +617,17 @@ final class NativeVideoPlayer {
         var enabled: [CMPersistentTrackID] = []
         for track in tracks where (try? await track.load(.isEnabled)) == true { enabled.append(track.trackID) }
         return enabled.count == 1 ? enabled[0] : nil
+    }
+
+    nonisolated static func canManageAudioSelection(
+        of asset: AVAsset, track: CMPersistentTrackID?
+    ) async -> Bool {
+        guard track != nil,
+            let choices = try? await asset.load(.availableMediaCharacteristicsWithMediaSelectionOptions),
+            choices == [.audible],
+            let audio = try? await asset.loadMediaSelectionGroup(for: .audible)
+        else { return false }
+        return audio.options.count == 1
     }
 
     /// The stretch of the file one pass of the loop plays: the video track's
@@ -637,18 +648,7 @@ final class NativeVideoPlayer {
         return VideoTrimRange.effectiveLoopRange(trackRange: range, trim: trim)
     }
 
-    private func selectableAudioGroup(for item: AVPlayerItem?) async -> AVMediaSelectionGroup? {
-        guard silenceableAudioTrack != nil, !audioDropped, let item,
-            let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-            group.options.count == 1, group.allowsEmptySelection else { return nil }
-        return group
-    }
-
-    private func start(_ item: AVPlayerItem, looping range: CMTimeRange, audioGroup: AVMediaSelectionGroup?) {
-        // Automatic selection can start an output even when a copy's track reads as disabled.
-        // Deselect audio on the template before the first copy can be prepared (issue 476).
-        self.audioGroup = audioGroup
-        if !audible, let audioGroup { item.select(nil, in: audioGroup) }
+    private func start(_ item: AVPlayerItem, looping range: CMTimeRange) {
         // AVPlayerLooper takes ownership of the queue, so it is created once
         // per item and replaced wholesale rather than mutated.
         let looper = AVPlayerLooper(player: player, templateItem: item, timeRange: range)
@@ -815,8 +815,6 @@ final class NativeVideoPlayer {
         detachLivenessOutput()
         copyObservations.removeAll()
         silencedCopies.removeAll()
-        audioGroup = nil
-        selectedCopies.removeAll()
         // The looper holds the queue; disabling it first stops it re-filling
         // the queue while the items are being removed.
         looper.disableLooping()
@@ -945,7 +943,7 @@ final class NativeVideoPlayer {
             self.releaseItem()
             self.droppedAudioDetail = detail
             self.onAudioDropped?(detail)
-            self.start(silent, looping: range, audioGroup: nil)
+            self.start(silent, looping: range)
             if self.pendingTrimReload || self.trimRange != requestedTrim {
                 self.reloadItem(reason: "the loop trim range changed during audio-drop rebuild")
             }
@@ -1018,8 +1016,6 @@ final class NativeVideoPlayer {
             var range = CMTimeRange.invalid
             if let item { range = await Self.loopRange(of: item.asset, trim: requestedTrim) }
             guard let self, !self.stopped, !Task.isCancelled else { return }
-            let group = await self.selectableAudioGroup(for: item)
-            guard !self.stopped, !Task.isCancelled else { return }
             if let item, !(await self.attachComposition(to: item)) { self.rebuild = nil; return }
             guard !self.stopped, !Task.isCancelled else { return }
             self.rebuild = nil
@@ -1028,7 +1024,7 @@ final class NativeVideoPlayer {
                 return
             }
             self.releaseItem(cancellingCheck: !keepingCheck)
-            self.start(item, looping: range, audioGroup: group)
+            self.start(item, looping: range)
             if self.pendingTrimReload || self.trimRange != requestedTrim {
                 self.reloadItem(reason: "the loop trim range changed during restart")
             }
@@ -1132,30 +1128,26 @@ final class NativeVideoPlayer {
         let audible = !muted && volume > 0
         guard audible != self.audible else { return }
         self.audible = audible
-        selectedCopies.removeAll(keepingCapacity: true)
+        // Changing a selected option on a live looper replica can disrupt playback. Keep
+        // selection policy on the player and use the existing track switch for its copies.
+        if managesAudioSelection { player.appliesMediaSelectionCriteriaAutomatically = audible }
         followLoopCopies()
-        guard audioGroup == nil else { return }
         for item in looper?.loopingPlayerItems ?? [] { applyAudibility(to: item) }
     }
 
-    /// Applies the current audio choice to new loop copies. Tracks outside a selectable
-    /// group need the choice applied again as they load.
+    /// Follows every copy the looper has made that is not followed yet,
+    /// setting its audio track at once and again whenever its tracks load.
     private func followLoopCopies() {
         // A clip already playing without its audio has none to switch off.
         guard releasesSilentAudio, !stopped, !audioDropped, silenceableAudioTrack != nil, let looper else { return }
         // A copy the looper no longer holds is forgotten, so a new copy at a reused address
         // is followed afresh rather than taken for one already switched off.
-        let copies = looper.loopingPlayerItems
-        let current = Set(copies.map(ObjectIdentifier.init))
-        if let audioGroup {
-            selectAudio(in: audioGroup, for: copies, current: current)
-            return
-        }
+        let current = Set(looper.loopingPlayerItems.map(ObjectIdentifier.init))
         for key in copyObservations.keys where !current.contains(key) {
             copyObservations.removeValue(forKey: key)?.invalidate()
             silencedCopies.remove(key)
         }
-        for item in copies where copyObservations[ObjectIdentifier(item)] == nil {
+        for item in looper.loopingPlayerItems where copyObservations[ObjectIdentifier(item)] == nil {
             copyObservations[ObjectIdentifier(item)] = item.observe(\.tracks, options: [.new]) {
                 [weak self] item, _ in
                 if Thread.isMainThread {
@@ -1165,18 +1157,6 @@ final class NativeVideoPlayer {
                 }
             }
             applyAudibility(to: item)
-        }
-    }
-
-    /// Select once per copy and audibility change. A fresh copy may inherit the template's
-    /// original mute state. The player's automatic caption and video choices stay intact.
-    private func selectAudio(
-        in group: AVMediaSelectionGroup, for copies: [AVPlayerItem], current: Set<ObjectIdentifier>
-    ) {
-        selectedCopies.formIntersection(current)
-        for item in copies where selectedCopies.insert(ObjectIdentifier(item)).inserted {
-            if audible { item.selectMediaOptionAutomatically(in: group) }
-            else { item.select(nil, in: group) }
         }
     }
 
