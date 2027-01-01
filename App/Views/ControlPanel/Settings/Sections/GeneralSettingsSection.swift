@@ -53,7 +53,7 @@ struct GeneralSettingsSection: View {
       "Open Login Items…",
     ])
   static let hideAfterApplying = SettingsItem(
-    id: "general.hide-after-applying", section: .general, group: startup,
+    id: "general.hide-after-applying", section: .general, group: interface,
     title: "Hide window after applying a wallpaper")
   static let welcomeGuide = SettingsItem(
     id: "general.welcome-guide", section: .general, group: help, title: "Welcome guide",
@@ -67,7 +67,8 @@ struct GeneralSettingsSection: View {
     keywords: ["Reset…", "Restore defaults"])
 
   static let items = [
-    language, libraryPreviewsOnHover, carouselAnimatedPreviews, showMenuBarIcon, statusItemClick, menuBarEnergy, translateSearches, launchAtLogin, hideAfterApplying, welcomeGuide,
+    language, libraryPreviewsOnHover, carouselAnimatedPreviews, showMenuBarIcon, statusItemClick, menuBarEnergy,
+    hideAfterApplying, translateSearches, launchAtLogin, welcomeGuide,
     resetAll,
   ]
 
@@ -87,6 +88,7 @@ struct GeneralSettingsSection: View {
         SettingsRow(Self.showMenuBarIcon) { SettingsSwitchControl(key: .showMenuBarIcon) }
         SettingsRow(Self.statusItemClick) { statusItemClickMenu }
         SettingsRow(Self.menuBarEnergy) { SettingsSwitchControl(key: .menuBarEnergy) }
+        SettingsRow(Self.hideAfterApplying) { SettingsSwitchControl(key: .hideAfterActivating) }
       }
       SettingsGroup(Self.translation, in: .general) { SearchTranslationSettingsRow() }
       SettingsGroup(Self.startup, in: .general) {
@@ -106,7 +108,6 @@ struct GeneralSettingsSection: View {
           }
           .accessibilityElement(children: .contain)
         }
-        SettingsRow(Self.hideAfterApplying) { SettingsSwitchControl(key: .hideAfterActivating) }
       }
       SettingsGroup(Self.help, in: .general) {
         SettingsRow(Self.welcomeGuide) {

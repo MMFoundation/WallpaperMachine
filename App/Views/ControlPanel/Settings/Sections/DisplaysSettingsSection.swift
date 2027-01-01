@@ -70,7 +70,7 @@ struct DisplaysSettingsSection: View {
       "All wallpapers", "Favorites", "This display’s list (\(0))", "Smart playlist", "Collections",
       "A collection that no longer exists",
       "The collection this rotation used was deleted, so it plays nothing until you choose another source.",
-      "Collections you make in Installed appear here too.",
+      "Collections you make in Library appear here too.",
     ])
   static let playlistSmartTypes = SettingsItem(
     id: "displays.playlist-smart-types", section: .displays, inside: playlist, title: "Types",

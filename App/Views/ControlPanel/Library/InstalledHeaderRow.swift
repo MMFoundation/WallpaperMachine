@@ -42,7 +42,7 @@ struct InstalledHeaderRow: View {
 
 // MARK: - Filter
 
-/// The Filter capsule: tinted while any narrowing filter applies or the Filters sidebar is open,
+/// The Filter capsule: tinted while any narrowing filter applies,
 /// with the number of narrowing filters in effect beside it. It opens and closes the sidebar.
 private struct FilterButton: View {
   let tier: HeaderTier
@@ -64,7 +64,7 @@ private struct FilterButton: View {
       }
     }
     .buttonStyle(.panelCapsule(
-        isActive: count > 0 || shell.areFiltersShown, horizontalPadding: tier.capsulePadding))
+        isActive: count > 0, horizontalPadding: tier.capsulePadding))
     .help(shell.areFiltersShown ? L("Hide filters") : L("Show filters"))
     .accessibilityLabel(Text("Filter"))
     .accessibilityValue(Text(verbatim: model.filterButtonValue))
@@ -94,7 +94,7 @@ private struct SortControls: View {
         HStack(spacing: 4) {
           if tier.showsLabels {
             Text(verbatim: model.sort.name)
-            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))
+            PanelMenuChevron()
           } else {
             Image(systemName: "arrow.up.arrow.down")
               .font(.system(size: 11.5, weight: .semibold))

@@ -16,6 +16,21 @@ final class QuickSettingsTileTests: PanelTestCase {
     try XCTUnwrap(tiles.first { $0.key == key }, "\(key) has no tile")
   }
 
+  func testQuickSwitchesUseTheirSettingsRowTitles() throws {
+    try pinPanelLanguageToEnglish()
+    let pairs = [
+      (QuickSettingsSection.openAtLogin, GeneralSettingsSection.launchAtLogin),
+      (QuickSettingsSection.muteAll, PlaybackSettingsSection.muteAll),
+      (QuickSettingsSection.activeDisplayOnly, PlaybackSettingsSection.activeDisplayOnly),
+      (QuickSettingsSection.liveEdits, DesktopSettingsSection.livePropertyEdits),
+      (QuickSettingsSection.desktopWallpapers, DisplaysSettingsSection.desktops),
+    ]
+    for (tile, row) in pairs {
+      XCTAssertEqual(PanelLocale.shared.string(resolving: tile.title),
+                     PanelLocale.shared.string(resolving: row.title), tile.id)
+    }
+  }
+
   func testThePageHasTheseTilesInThisOrderAndActiveDisplayOnlyNeedsASecondDisplay() async throws {
     try await withRecordingPanel { panel, _ in
       panel.store.snapshotRevision = 1
@@ -144,7 +159,7 @@ final class QuickSettingsTileTests: PanelTestCase {
     defer { noSpaces.stop(); Task { await unavailable.shutdown() } }
     let desktops = try tile(.desktopWallpapers, in: tiles(unavailable))
     XCTAssertFalse(desktops.isEnabled, "Without desktop information there is nothing to switch on")
-    XCTAssertEqual(desktops.note, "Unavailable")
+    XCTAssertEqual(desktops.note, DisplaysDesktopRows.unavailableText(.noInformation))
   }
 
   func testTheMuteTileChangesItsGlyphWhileMuted() async throws {

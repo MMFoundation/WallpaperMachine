@@ -8,9 +8,11 @@ import SwiftUI
 struct QuickSettingsSection: View {
   // Tiles
   static let openAtLogin = SettingsItem(
-    id: "quick.tile-open-at-login", section: .quick, title: "Open at Login")
+    id: "quick.tile-open-at-login", section: .quick,
+    title: GeneralSettingsSection.launchAtLogin.title, keywords: ["Open at Login"])
   static let muteAll = SettingsItem(
-    id: "quick.tile-mute-all", section: .quick, title: "Mute All")
+    id: "quick.tile-mute-all", section: .quick,
+    title: PlaybackSettingsSection.muteAll.title, keywords: ["Mute All"])
   // The feature's noun, not the status menu's “Lock Screen” command.
   static let lockScreen = SettingsItem(
     id: "quick.tile-lock-screen", section: .quick, title: "Lock screen",
@@ -21,14 +23,16 @@ struct QuickSettingsSection: View {
   static let desktopPicture = SettingsItem(
     id: "quick.tile-desktop-picture", section: .quick, title: "Desktop Picture")
   static let desktopWallpapers = SettingsItem(
-    id: "quick.tile-desktop-wallpapers", section: .quick, title: "Wallpaper per Desktop",
-    keywords: ["Different wallpaper for each desktop", "Spaces"])
+    id: "quick.tile-desktop-wallpapers", section: .quick, title: DisplaysSettingsSection.desktops.title,
+    keywords: ["Wallpaper per Desktop", "Spaces"])
   static let activeDisplayOnly = SettingsItem(
-    id: "quick.tile-active-display-only", section: .quick, title: "Active Display Only")
+    id: "quick.tile-active-display-only", section: .quick,
+    title: PlaybackSettingsSection.activeDisplayOnly.title, keywords: ["Active Display Only"])
   static let hideAfterApplying = SettingsItem(
     id: "quick.tile-hide-after-applying", section: .quick, title: "Hide After Applying")
   static let liveEdits = SettingsItem(
-    id: "quick.tile-live-edits", section: .quick, title: "Live Edits")
+    id: "quick.tile-live-edits", section: .quick,
+    title: DesktopSettingsSection.livePropertyEdits.title, keywords: ["Live Edits"])
 
   // Modules
   static let quality = SettingsItem(

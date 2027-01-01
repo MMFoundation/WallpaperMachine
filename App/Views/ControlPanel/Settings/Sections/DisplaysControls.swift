@@ -331,6 +331,7 @@ struct DisplaysTitleMenu<Value: Hashable, Options: View>: View {
     .menuStyle(.button)
     .buttonStyle(.bordered)
     .modifier(TitleMenuWidth(width: width, alignment: alignment, fitsTitle: fitsTitle))
+    .help(Text(verbatim: title))
     .accessibilityValue(Text(verbatim: title))
   }
 }

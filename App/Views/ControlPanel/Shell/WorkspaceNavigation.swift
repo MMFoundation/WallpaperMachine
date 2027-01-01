@@ -60,7 +60,7 @@ struct WorkspaceNavigation: View {
               .accessibilityHidden(true)
             if !rail {
               Text(verbatim: name)
-                .font(.panel(current ? .sectionHeader : .body))
+                .font(.panel(.body))
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
               Spacer(minLength: 0)

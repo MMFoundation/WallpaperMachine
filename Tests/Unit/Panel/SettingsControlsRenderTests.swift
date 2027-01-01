@@ -58,6 +58,20 @@ final class SettingsControlsRenderTests: PanelTestCase {
   /// The lead of a note: the part under the row's title, which is the control's hint.
   private func lead(_ note: String) -> String { SettingsNote.parts(note).lead }
 
+  func testClearingCachesExplainsFileSafetyBeforeMoreInfo() throws {
+    try pinPanelLanguageToEnglish()
+    let note = try XCTUnwrap(StorageSettingsSection.userFilesClear.note)
+    let message = PanelLocale.shared.string(resolving: note)
+    XCTAssertTrue(lead(message).contains("never files you added"), message)
+    XCTAssertNotNil(SettingsNote.parts(message).more)
+  }
+
+  func testGeneralAndShortcutLabelsMatchTheirSections() throws {
+    try pinPanelLanguageToEnglish()
+    XCTAssertEqual(GeneralSettingsSection.hideAfterApplying.group?.id, GeneralSettingsSection.language.group?.id)
+    XCTAssertEqual(PanelLocale.shared.string(resolving: SettingsSection.shortcuts.title), "Keyboard Shortcuts")
+  }
+
   func testAboutOffersCheckNowOrShowUpdateWithoutStartingEitherOnItsOwn() async throws {
     try pinPanelLanguageToEnglish()
     try await withPanel { panel in

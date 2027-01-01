@@ -21,7 +21,10 @@ struct PlaylistsPage: View {
           } else {
             PanelEmptyState(
               "No playlists yet", systemImage: "list.bullet",
-              description: "Make a playlist to change wallpapers on their own, on any display.")
+              description: "Make a playlist to change wallpapers on their own, on any display."
+            ) {
+              NewPlaylistButton().buttonStyle(.panelPrimary)
+            }
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -29,6 +32,20 @@ struct PlaylistsPage: View {
       .frame(width: proxy.size.width, height: proxy.size.height)
     }
     .background(theme.surfaceFill(reduceTransparency: reduceTransparency))
+  }
+}
+
+private struct NewPlaylistButton: View {
+  @Environment(PanelController.self) private var controller
+
+  var body: some View {
+    Button {
+      controller.playlistsPage.create()
+    } label: {
+      Label("New playlist…", systemImage: "plus")
+    }
+    .disabled(controller.isBusy(PanelActionCoordinator.key("playlistCreate")))
+    .accessibilityIdentifier("playlist-new")
   }
 }
 
@@ -70,15 +87,9 @@ private struct PlaylistsList: View {
       .listStyle(.sidebar)
       .scrollContentBackground(.hidden)
       .accessibilityLabel(Text("Playlists"))
-      Button {
-        model.create()
-      } label: {
-        Label("New playlist…", systemImage: "plus")
+      if shownID != nil {
+        NewPlaylistButton().buttonStyle(.panelSecondary).padding(12)
       }
-      .buttonStyle(.panelSecondary)
-      .disabled(controller.isBusy(PanelActionCoordinator.key("playlistCreate")))
-      .padding(12)
-      .accessibilityIdentifier("playlist-new")
     }
     .frame(width: SettingsSectionList.width)
   }

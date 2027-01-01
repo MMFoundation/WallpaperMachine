@@ -100,6 +100,9 @@ final class PanelButtonStyleTests: XCTestCase {
           XCTAssertEqual(
             DiscoverLinkButtonStyle.foreground(role: role, in: theme), theme.accent.accent,
             "Center: \(context)")
+          XCTAssertEqual(
+            DiscoverLinkButtonStyle.foreground(role: role, isEnabled: false, in: theme), theme.surface.muted,
+            "A disabled link should no longer look actionable: \(context)")
         }
         XCTAssertEqual(
           DiscoverLinkButtonStyle.foreground(role: .destructive, in: theme), theme.surface.danger,

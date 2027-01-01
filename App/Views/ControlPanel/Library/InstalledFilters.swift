@@ -156,7 +156,7 @@ private struct ExclusionSection: View {
           .disabled(included == 0)
       }
     }
-    .buttonStyle(.link)
+    .buttonStyle(.panelLink)
     .font(.system(size: 12))
   }
 }

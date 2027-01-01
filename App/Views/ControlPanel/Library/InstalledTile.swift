@@ -78,7 +78,7 @@ struct InstalledTile: View {
     if checked { words.append(L("Checked")) }
     if let rating { words.append(rating == 1 ? L("1 star") : L("\(rating) stars")) }
     if row.cover == .none { words.append(L("No preview image")) }
-    if row.isActive { words.append(L("Active on target display")) }
+    if row.isActive { words.append(L("Assigned to target display")) }
     else if otherDisplayIDs.contains(row.id) { words.append(L("Other display")) }
     return words.joined(separator: ", ")
   }
@@ -266,7 +266,7 @@ struct InstalledTile: View {
         }
       }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text("Active on target display"))
+      .accessibilityLabel(Text("Assigned to target display"))
       .accessibilityIdentifier("installed-tile-active")
     } else if otherDisplayIDs.contains(row.id) {
       ViewThatFits(in: .horizontal) {

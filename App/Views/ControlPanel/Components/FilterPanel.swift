@@ -16,7 +16,7 @@ struct FilterPanel<Content: View>: View {
         if count > 0 { CountBadge(count: count, style: .attention) }
         Spacer(minLength: 8)
         Button("Clear", action: onClear)
-          .buttonStyle(.link)
+          .buttonStyle(.panelLink)
           .disabled(count == 0)
         FilterSidebarToggle()
       }

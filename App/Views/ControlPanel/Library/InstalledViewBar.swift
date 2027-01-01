@@ -124,13 +124,13 @@ struct LibraryPersonalFilters: View {
           }
         }
       } label: {
-        Label {
-          Text("My tags")
-        } icon: {
-          Image(systemName: "tag")
+        HStack(spacing: 4) {
+          Label("My tags", systemImage: "tag")
+          PanelMenuChevron()
         }
       }
       .menuStyle(.button)
+      .menuIndicator(.hidden)
       .buttonStyle(.panelCapsule(isActive: !selected.isEmpty))
       .disabled(model.availablePersonalTags.isEmpty)
       .accessibilityValue(Text(verbatim: selected.joined(separator: ", ")))
@@ -147,14 +147,15 @@ struct LibraryPersonalFilters: View {
         }
         .pickerStyle(.inline)
       } label: {
-        Label {
+        HStack(spacing: 4) {
+          Image(systemName: "star").accessibilityHidden(true)
           Text(verbatim: rating.map { SmartPlaylistFormatting.minimumRatingTitle($0) } ?? L("Rating"))
             .lineLimit(1)
-        } icon: {
-          Image(systemName: "star")
+          PanelMenuChevron()
         }
       }
       .menuStyle(.button)
+      .menuIndicator(.hidden)
       .buttonStyle(.panelCapsule(isActive: rating != nil))
       .accessibilityLabel(Text("Filter by personal rating"))
       .accessibilityValue(Text(verbatim: SmartPlaylistFormatting.minimumRatingTitle(rating)))

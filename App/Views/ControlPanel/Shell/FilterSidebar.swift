@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// The Filters sidebar: a floating column at the leading edge of the page, holding the filters of
-/// the page on show. `PanelDetail` slides it out from the window's leading edge and back; the page
-/// beside it narrows to make room.
+/// the page on show. The page beside it narrows to make room.
 struct FilterSidebar: View {
   /// The column's width: room for the groups' rows and a few tag chips to a line.
   static let width: CGFloat = 260

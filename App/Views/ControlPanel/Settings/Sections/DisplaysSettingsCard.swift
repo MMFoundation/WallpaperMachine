@@ -60,6 +60,14 @@ struct DisplaysBasicRows: View {
 
   @Environment(PanelController.self) private var controller
 
+  private var enableNote: String? {
+    display.isPrimary ? L("The primary display always has wallpaper enabled.") : nil
+  }
+
+  private var modeNote: String? {
+    display.isPrimary ? L("The primary display is always independent. Other displays can mirror it.") : nil
+  }
+
   var body: some View {
     let model = controller.displaysSettings
     let busy = controller.isStoreBusy
@@ -69,7 +77,9 @@ struct DisplaysBasicRows: View {
     }
 
     DisplaysRow(
-      item: DisplaysSettingsSection.enable, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.enable,
+      note: enableNote,
+      forced: forced, identity: display.id,
       controlLabel: label(DisplaysSettingsSection.enable.title)
     ) {
       Toggle(
@@ -85,7 +95,9 @@ struct DisplaysBasicRows: View {
     }
 
     DisplaysRow(
-      item: DisplaysSettingsSection.mode, forced: forced, identity: display.id,
+      item: DisplaysSettingsSection.mode,
+      note: modeNote,
+      forced: forced, identity: display.id,
       controlLabel: label(DisplaysSettingsSection.mode.title)
     ) {
       let mode = model.binding(
@@ -118,7 +130,7 @@ struct DisplaysBasicRows: View {
             try await controller.setDisplay(display, .mirrorTarget(target))
           },
           title: display.mirrorTargets.first { $0.id == display.mirrorTarget }?.title
-            ?? L("Choose display")
+            ?? L("Choose display"), width: 300, fitsTitle: true
         ) {
           Text("Choose display").tag("")
           ForEach(display.mirrorTargets) { Text(verbatim: $0.title).tag($0.id) }
