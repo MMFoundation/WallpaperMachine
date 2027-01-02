@@ -145,6 +145,17 @@ extension PanelController {
 
   // MARK: Browsing
 
+  /// A caller choosing an explicit sort overrides the default for this search.
+  func searchWorkshop(
+    text: String, sort: WorkshopSort, tags: [String], excludedTags: [String],
+    kind: WorkshopKind = .all
+  ) async throws {
+    var sorting = workshop.sorting
+    sorting.update(for: text, in: workshop.source)
+    sorting.current = sort
+    try await searchWorkshop(text: text, sorting: sorting, tags: tags, excludedTags: excludedTags, kind: kind)
+  }
+
   /// Searches Steam: stores the query and starts it afresh from the first page. A repeat while a
   /// search is pending should use `.latestWins`, so the newest search is the one on show.
   ///
@@ -157,8 +168,8 @@ extension PanelController {
   /// A search whose typing pause or translation ends after the window closed is dropped, so
   /// nothing reads Steam again for a closed panel.
   func searchWorkshop(
-    text: String, sort: WorkshopSort, sortBeforeSearch: WorkshopSort? = nil,
-    tags: [String], excludedTags: [String], kind: WorkshopKind = .all
+    text: String, sorting: WorkshopSortSelection, tags: [String], excludedTags: [String],
+    kind: WorkshopKind = .all
   ) async throws {
     guard text.count <= Self.maxTextLength, tags.count <= 32, tags.allSatisfy({ $0.count <= 128 }),
       excludedTags.count <= 64, excludedTags.allSatisfy({ $0.count <= 128 })
@@ -177,7 +188,10 @@ extension PanelController {
         if workshop.declinedTranslationText != typed { workshop.declinedTranslationText = nil }
       }
       workshop.kind = kind
-      workshop.sorting = WorkshopSortSelection(current: sort, beforeSearch: sortBeforeSearch)
+      // A queued search can outlive a tab change, even while waiting for an earlier translation.
+      var submitted = sorting
+      submitted.update(for: typed, in: workshop.source)
+      workshop.sorting = submitted
       workshop.tags = tags
       workshop.excludedTags = excludedTags
       workshop.search()

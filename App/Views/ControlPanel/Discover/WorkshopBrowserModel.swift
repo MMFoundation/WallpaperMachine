@@ -161,9 +161,7 @@ final class WorkshopBrowserModel {
       PanelActionCoordinator.key("workshopSearch", id: author), policy: .latestWins
     ) { [controller] in
       guard controller.workshop.source.authorID == author else { return }
-      try await controller.searchWorkshop(
-        text: text, sort: sorting.current, sortBeforeSearch: sorting.beforeSearch,
-        tags: tags, excludedTags: excluded)
+      try await controller.searchWorkshop(text: text, sorting: sorting, tags: tags, excludedTags: excluded)
     }
   }
 
