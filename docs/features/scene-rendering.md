@@ -443,8 +443,13 @@ receiver dimensions still return no projection. The
 describes the public overloads; runtime controls establish the edge behavior above.
 
 Property and scene scripts both get the creation budget (250 ms by default)
-for their one-time `init`, which can create and arrange layers. Each `update`
-keeps the shorter call budget (50 ms by default).
+for their one-time `init`, which can create and arrange layers. An `update` normally
+has the shorter call budget (50 ms by default). Some scenes wait until the first
+update to create their meshes. The first direct update that successfully creates
+model data at startup can use the creation budget once per scene. This covers
+the time spent loading materials and compiling shaders. The deadline still runs
+from the start of the call. Further models cannot reset it, and a callback retry
+cannot add another allowance to that call. Later updates keep the ordinary limit.
 
 If a SceneScript `update` function or an individual `update` listener throws on
 16 consecutive calls, the host stops calling the owning script and removes
