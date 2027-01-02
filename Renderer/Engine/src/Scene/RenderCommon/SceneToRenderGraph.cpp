@@ -65,6 +65,13 @@ struct DrawSource {
     SceneNode*  redirect_from { nullptr };
     std::string camera;
     PictureRole role { PictureRole::None };
+    // When copying the backdrop of a nested card, read its enclosing
+    // composition's current picture instead of the scene output.
+    std::string_view background;
+
+    std::string_view sampledTexture(std::string_view name) const {
+        return !background.empty() && name == SpecTex_Default ? background : name;
+    }
 };
 
 // A texture slot waiting for a layer link to be filled in.
@@ -509,6 +516,25 @@ private:
 
     // ---- cards, clears and effect chains -----------------------------------------
 
+    SceneNode* enclosingComposition(SceneNode* start) const {
+        if (!m_compose_enabled) return nullptr;
+        for (SceneNode* node = start; node != nullptr; node = node->Parent()) {
+            if (isCompose(node)) return node;
+        }
+        return nullptr;
+    }
+
+    void routeBackground(DrawSource& source, bool compose) const {
+        if (compose) source.camera = m_active_camera_key;
+        const auto* material = source.node->Mesh()->MaterialForSlot(0);
+        if (!material || material->name != "composelayer") return;
+        auto* outer = enclosingComposition(source.redirect_from);
+        if (!outer) return;
+        auto* camera = cameraOf(outer);
+        source.background = camera->GetImgEffect()->FirstTarget();
+        source.camera = camera->ChildrenUseSceneCamera() ? m_active_camera_key : outer->Camera();
+    }
+
     void drawCard(SceneNode* node, SceneImageEffectLayer* layer, bool compose) {
         DrawSource source;
         source.node            = node;
@@ -521,9 +547,7 @@ private:
         } else {
             source.destination = resolve(layer->FirstTarget());
             source.role        = PictureRole::ChainCard;
-            // A compose layer's card reads the screen behind it, so it is drawn
-            // through the scene's camera.
-            if (compose) source.camera = m_active_camera_key;
+            routeBackground(source, compose);
         }
         drawNode(source);
         if (layer == nullptr || compose) return;
@@ -706,14 +730,12 @@ private:
     // layer encloses it.
     Route redirect(const DrawSource& source) const {
         Route route { source.destination, source.camera };
-        if (! m_compose_enabled || source.destination != SpecTex_Default) return route;
-        for (SceneNode* node = source.redirect_from; node != nullptr; node = node->Parent()) {
-            if (! isCompose(node)) continue;
+        if (source.destination != SpecTex_Default) return route;
+        if (auto* node = enclosingComposition(source.redirect_from)) {
             SceneCamera* camera = cameraOf(node);
             route.dest          = resolve(camera->GetImgEffect()->FirstTarget());
             route.closes_into_composition = source.role == PictureRole::ChainFinal;
             if (! camera->ChildrenUseSceneCamera()) route.camera = node->Camera();
-            return route;
         }
         return route;
     }
@@ -842,7 +864,7 @@ private:
                 links.emplace_back(static_cast<uint32_t>(i), static_cast<i32>(ParseLinkTex(name)));
                 continue;
             }
-            const std::string key = resolve(name);
+            const std::string key = resolve(source.sampledTexture(name));
             if(m_reflection_pass && key==kReflectionTarget && route.dest==kReflectionTarget) {
                 // The native reflection attachment is not simultaneously bound
                 // as an SRV: reads return zero, including alpha. General scene

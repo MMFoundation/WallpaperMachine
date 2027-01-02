@@ -82,6 +82,13 @@ bool SamplesScreenBackground(const SceneMaterial& material) {
     return material.name == "composelayer";
 }
 
+// The graph supplies the enclosing camera for nested copies. A top-level
+// copy uses the scene projection, even when the card has local effects.
+const SceneCamera* ProjectionCamera(const SceneCamera* draw, const SceneCamera* active, bool copy) {
+    if (!copy || !active) return draw;
+    return draw && draw->IsComposeLayer() ? draw : active;
+}
+
 void PutVec4(std::vector<float>& array, std::size_t slot, const Vector3d& xyz, float w) {
     array[slot * 4 + 0] = static_cast<float>(xyz.x());
     array[slot * 4 + 1] = static_cast<float>(xyz.y());
@@ -633,9 +640,7 @@ std::optional<uint64_t> WPShaderValueUpdater::ParallaxStateHash(
     const bool               compose = material != nullptr && SamplesScreenBackground(*material);
     const WPShaderValueData* data    = FindNodeData(node, material_slot);
     if (ParallaxMovesDraw(*info, node, camera_name, data, compose, nullptr)) {
-        const SceneCamera* draw_camera = CameraNamed(camera_name);
-        const SceneCamera* view_camera =
-            compose && m_scene->activeCamera != nullptr ? m_scene->activeCamera : draw_camera;
+        const auto* view_camera = ProjectionCamera(CameraNamed(camera_name), m_scene->activeCamera, compose);
         if (view_camera == nullptr) return std::nullopt;
         const Vector2d offset = DrawParallaxOffset(node, *view_camera, data, compose);
         const std::array<double, 2> displacement {
@@ -986,16 +991,14 @@ void WPShaderValueUpdater::UpdateUniforms(SceneNode* node, uint32_t material_slo
 
     // ---- matrices
     const bool compose_first = SamplesScreenBackground(*material);
-    const SceneCamera* view_camera =
-        compose_first && m_scene->activeCamera != nullptr ? m_scene->activeCamera : draw_camera;
+    const auto* view_camera = ProjectionCamera(draw_camera, m_scene->activeCamera, compose_first);
     const auto projection = [&](const SceneCamera* camera, bool scene_space) {
         return m_scene->display_framed && scene_space
             ? camera->GetRasterViewProjectionMatrix(m_scene->display_clip,
                                                     m_scene->display_clip_generation)
             : camera->GetViewProjectionMatrix();
     };
-    const bool view_scene_space = compose_first ||
-        (camera_name != "effect" && draw_camera->UsesDisplayFraming());
+    const bool view_scene_space = (compose_first || camera_name != "effect") && view_camera->UsesDisplayFraming();
     if (info->has_VP) write(G_VP, ShaderValue::fromMatrix(projection(view_camera, view_scene_space)));
     if (info->has_VVPM) {
         // A caster draws one viewport per pass (instance 0): its view first, the rest identity.

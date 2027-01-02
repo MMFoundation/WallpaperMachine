@@ -1785,7 +1785,10 @@ children clips them to its card even when it has no effects of its own. When
 `copybackground` is on, uncovered parts of that card show the scene behind it.
 Children keep their world transforms inside the card. The display crop and
 zoom apply when the card reaches the scene, once. The background copy still
-uses the framed scene projection to sample the pixels under the card.
+uses the framed scene projection to sample the pixels under the outer card.
+A nested copy reads the current picture in its nearest enclosing composition
+through that composition’s camera. This keeps earlier siblings visible through
+the inner card. Fullscreen compositions retain the scene camera.
 A project layer using the `composelayer` shader samples the screen through the
 world projection. Its UVs fill its own buffer, so moving or shrinking a parent
 does not leave a border of empty pixels around the copy. A composition layer

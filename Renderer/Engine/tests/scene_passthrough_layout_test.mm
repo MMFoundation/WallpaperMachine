@@ -447,3 +447,53 @@ TEST_F(PassThroughLayoutMoved, ACompositionWithoutEffectsStillClipsItsChildrenTo
     EXPECT_TRUE(ExpectPixel(image, 123, 92, expected.At(123, 92), 1)) << "outside the composition";
     EXPECT_TRUE(ExpectPixel(image, 92, 80, expected.At(92, 80), 1)) << "uncovered background";
 }
+
+TEST_F(PassThroughLayoutMoved, ANestedCompositionCopiesTheEarlierSiblingInItsParentSpace)
+{
+    ScenePackage package;
+    World world;
+    AddBackdrop(package, world);
+    AddProjectedShader(package);
+    package.AddTintEffect("util/effectpassthrough");
+    const auto model = package.AddImageModel("util/composelayer", "_rt_FullFrameBuffer",
+                                              { .shader = "composelayer" });
+    package.PutJson(model, { { "passthrough", true }, { "material", "materials/util/composelayer.json" } });
+    const auto white = package.AddImageModel("white", "util/white");
+    ImageLayer outer;
+    outer.id = 2;
+    outer.model = model;
+    outer.origin = { 160, 80, 0 };
+    outer.size = { 128, 88 };
+    world.objects.push_back(ImageLayerJson(outer));
+    ImageLayer sibling;
+    sibling.id = 3;
+    sibling.parent = outer.id;
+    sibling.model = white;
+    sibling.color = "0 1 0";
+    sibling.origin = { -12, 0, 0 };
+    sibling.size = { 24, 20 };
+    world.objects.push_back(ImageLayerJson(sibling));
+    ImageLayer inner;
+    inner.id = 4;
+    inner.parent = outer.id;
+    inner.model = model;
+    inner.origin = { -16, 0, 0 };
+    inner.size = { 64, 40 };
+    world.objects.push_back(ImageLayerJson(inner));
+    ImageLayer child;
+    child.id = 5;
+    child.parent = inner.id;
+    child.model = white;
+    child.origin = { 22, 0, 0 };
+    child.size = { 10, 8 };
+    world.objects.push_back(ImageLayerJson(child));
+    package.SetProject();
+    package.SetScene(SceneJson({}, world.objects));
+    GpuScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    const auto picture = scene.Run(3);
+    ASSERT_FALSE(picture.empty());
+    EXPECT_TRUE(ExpectPixel(picture, 148, 64, { 0, 255, 0, 255 }, 1)) << "outer sibling";
+    EXPECT_TRUE(ExpectPixel(picture, 166, 64, { 255, 255, 255, 255 }, 1)) << "inner child";
+    EXPECT_TRUE(ExpectPixel(picture, 120, 78, Backdrop().At(120, 78), 1)) << "uncovered background";
+}
