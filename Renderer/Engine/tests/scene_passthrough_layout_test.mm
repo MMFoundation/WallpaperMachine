@@ -102,6 +102,22 @@ std::string AddProjectLayerModel(ScenePackage& package, const Flavour& flavour)
     return model;
 }
 
+void AddProjectedShader(ScenePackage& package)
+{
+    // The projection chooses the backdrop sample. UVs place the output in the local target.
+    package.AddShader("composelayer", R"(
+uniform mat4 g_ModelViewProjectionMatrix;
+attribute vec3 a_Position;
+attribute vec2 a_TexCoord;
+varying vec2 v_TexCoord;
+void main() {
+    vec4 p = mul(vec4(a_Position, 1.0), g_ModelViewProjectionMatrix);
+    v_TexCoord = p.xy / p.w * vec2(0.5, -0.5) + 0.5;
+    gl_Position = vec4(a_TexCoord * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+)", kCopyFragment);
+}
+
 struct World {
     std::vector<Json> objects;
     Json              properties { Json::object() };
@@ -371,4 +387,63 @@ export function update(value) {
     EXPECT_EQ(scene.runtime()->PassthroughCardLayoutCount(), layouts + 1);
     EXPECT_EQ(scene.RebuildCount(), rebuilds + 1)
         << "a card nothing was meant to move is fixed geometry: the graph is built again once";
+}
+
+TEST_F(PassThroughLayoutMoved, AProjectedCopyFillsItsLocalBufferWhenItsParentShrinks)
+{
+    ScenePackage package;
+    World world;
+    AddBackdrop(package, world);
+    AddProjectedShader(package);
+    Json group = Group({ 112.0f, 68.0f, 0.0f });
+    group["scale"] = PropertyBinding("scale", "0.5 0.5 1");
+    world.objects.push_back(group);
+    const auto layer = PassThroughLayer(package, flavour, kGroupId, false);
+    package.PutJson("materials/projectlayer.json", { { "passes", Json::array({
+        { { "shader", "composelayer" }, { "textures", Json::array({ "_rt_FullFrameBuffer" }) },
+          { "blending", "normal" }, { "cullmode", "nocull" } }
+    }) } });
+    world.objects.push_back(layer);
+    package.SetProject({ { "scale", SliderProperty(0.5, 0.25, 2.0) } });
+    package.SetScene(SceneJson({}, world.objects));
+    GpuScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    const auto expected = BackdropAlone();
+    EXPECT_TRUE(SameAwayFromTheSeams(scene.Run(3), expected));
+    ASSERT_TRUE(scene.SetProperty("scale", 0.75));
+    EXPECT_TRUE(SameAwayFromTheSeams(scene.Run(2), expected));
+}
+
+TEST_F(PassThroughLayoutMoved, ACompositionWithoutEffectsStillClipsItsChildrenToItsCard)
+{
+    ScenePackage package;
+    World world;
+    AddBackdrop(package, world);
+    AddProjectedShader(package);
+    package.AddTintEffect("util/effectpassthrough");
+    ImageLayer parent;
+    parent.id = kGroupId;
+    parent.origin = { 92, 52, 0 };
+    parent.size = { 48, 32 };
+    parent.model = package.AddImageModel("util/composelayer", "_rt_FullFrameBuffer",
+                                          { .shader = "composelayer" });
+    package.PutJson(parent.model, { { "passthrough", true }, { "material", "materials/util/composelayer.json" } });
+    world.objects.push_back(ImageLayerJson(parent));
+    ImageLayer child;
+    child.id = kLayerId;
+    child.parent = kGroupId;
+    child.origin = { 16, 0, 0 };
+    child.size = { 64, 12 };
+    child.model = package.AddImageModel("child", "util/white");
+    world.objects.push_back(ImageLayerJson(child));
+    package.SetProject();
+    package.SetScene(SceneJson({}, world.objects));
+    GpuScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    const auto image = scene.Run(2);
+    const auto expected = BackdropAlone();
+    ASSERT_FALSE(image.empty());
+    EXPECT_TRUE(ExpectPixel(image, 92, 92, { 255, 255, 255, 255 }, 1));
+    EXPECT_TRUE(ExpectPixel(image, 123, 92, expected.At(123, 92), 1)) << "outside the composition";
+    EXPECT_TRUE(ExpectPixel(image, 92, 80, expected.At(92, 80), 1)) << "uncovered background";
 }

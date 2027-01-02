@@ -458,10 +458,6 @@ struct PassthroughCardShape {
     float canvas_width { 1.0f };
     float canvas_height { 1.0f };
     bool  clip_space { false };
-    /// The card's shader finds the screen position it samples through the projection
-    /// (`composelayer`, see `SamplesScreenBackground`) rather than at its texture coordinates,
-    /// which then only place the card in its own buffer.
-    bool  screen_through_projection { false };
 };
 
 /// The font files of one scene's file system. A file is read once however many text layers name
@@ -875,10 +871,8 @@ void LayOutPassthroughCard(SceneMesh& mesh, const PassthroughCardShape& shape, c
     std::array<float, 12> positions {};
     std::array<float, 8>  uvs {};
     PassthroughCardVertices(shape, world, positions, uvs);
-    // A card that samples the screen at its texture coordinates samples the framed raster, so
-    // they follow the framing. One that finds its screen position through the projection
-    // already gets the framed projection; its coordinates place it in its own buffer.
-    if (scene.display_framed && ! shape.screen_through_projection) {
+    // These UVs sample the framed scene raster.
+    if (scene.display_framed) {
         const auto& clip = scene.display_clip;
         for (std::size_t corner = 0; corner < 4; ++corner) {
             uvs[corner*2] = clip[0]*uvs[corner*2] + (1.0-clip[0]+clip[2])*0.5;
@@ -4201,12 +4195,11 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         blend_pass = true;
     }
     const std::size_t built_effects = chain_sources.size();
-    // A passthrough layer with effects draws its children into its own buffer, whatever
-    // its model's path (sub_1401E8AA0: with +772 & 2 the children go through
-    // sub_1401ECB20 into the layer's buffer instead of its own picture).
+    // A composition bounds its children even with no filters of its own. The
+    // background copy fills the card behind them. Other passthrough models
+    // collect their children only when running effects (sub_1401ECB20).
     const bool composition =
-        (kind.compose_model && kind.children && (! image.copybackground || built_effects > 0)) ||
-        (kind.passthrough && kind.children && built_effects > 0);
+        kind.children && (kind.compose_model || (kind.passthrough && built_effects > 0));
     // A sampled layer whose effects all failed to load still renders into its own base buffer.
     const bool failed_effects = built_effects == 0 && referenced && entry.contains("effects") &&
                                 entry.at("effects").is_array() && ! entry.at("effects").empty();
@@ -4397,8 +4390,10 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
     std::vector<std::shared_ptr<SceneMaterial>> tinted;
     std::vector<std::shared_ptr<SceneMaterial>> all_materials;
 
-    // The own pass and its mesh.
-    const bool passthrough_card = kind.passthrough && ! kind.compose_model && has_effects;
+    // Projected copies fill their local target with unit UVs. Only a pass
+    // that samples through UVs needs a mesh that follows the world transform.
+    const bool passthrough_card = kind.passthrough && ! kind.compose_model && has_effects &&
+                                  image.material.shader != "composelayer";
     std::shared_ptr<SceneMesh> mesh;
     std::optional<PassthroughCardShape> passthrough_shape;
     std::vector<PuppetSlot>    puppet_slots;
@@ -4432,7 +4427,6 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         shape.canvas_width  = static_cast<float>(std::max(1, context.ortho_w));
         shape.canvas_height = static_cast<float>(std::max(1, context.ortho_h));
         shape.clip_space    = image.material.shader == "passthrough";
-        shape.screen_through_projection = image.material.shader == "composelayer";
         // A card that something in the scene can move is rewritten in place by an event; any
         // other is fixed, and rewritten (with the graph built again) only if it moves anyway.
         mesh = MakePassthroughMesh(shape, local,
@@ -4522,9 +4516,9 @@ bool LoadImageEntry(ParseContext& context, std::size_t at, const nlohmann::json&
         // Only its composite is drawn: its card covers the whole target.
         node->SetCompositeOnly(true);
     } else if (composition && built_effects == 0) {
-        // A composition with no effect of its own draws nothing, or only its composite.
-        if (referenced) node->SetCompositeOnly(true);
-        else node->SetSkipRenderPass(true);
+        // A transparent composition starts with just its children. The chain
+        // below already skips its screen copy when copybackground is off.
+        if (! image.copybackground && referenced) node->SetCompositeOnly(true);
     }
     if (arealess && ! draws_nothing) node->SetCompositeOnly(true);
 
