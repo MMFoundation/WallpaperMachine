@@ -365,10 +365,13 @@ struct SystemPinnableWindow: WallpaperPinnableWindow {
 
     /// The window a `wallpaperLayerInstalled` notification announces: its layer is hosted by the
     /// window's content view. A window that is not ordered in yet is already among the app's.
+    static func host(of layer: CALayer) -> NSWindow? {
+        (layer.delegate as? NSView)?.window
+            ?? NSApp.windows.first(where: { $0.contentView?.layer === layer })
+    }
+
     static func opened(_ note: Notification) -> (any WallpaperPinnableWindow)? {
-        guard let layer = note.object as? CALayer,
-              let window = (layer.delegate as? NSView)?.window
-                ?? NSApp.windows.first(where: { $0.contentView?.layer === layer }) else { return nil }
+        guard let layer = note.object as? CALayer, let window = host(of: layer) else { return nil }
         return SystemPinnableWindow(window: window,
             wallpaperID: note.userInfo?[WallpaperSwitchHoldNotification.wallpaperIDKey] as? String)
     }

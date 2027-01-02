@@ -89,6 +89,47 @@ final class WebWallpaperWindowCompositionTests: XCTestCase {
     }
   }
 
+  /// Reproduce the renderer's synchronous install, before ordering its window.
+  func testNewAndPreloadedSceneLayersKeepLiveSurfacesDuringTransitions() async throws {
+    let center = NotificationCenter()
+    let policy = WallpaperPresentationPolicy(
+      workspaceCenter: NotificationCenter(), lockCenter: NotificationCenter(), windowCenter: center,
+      surfaces: { [] }, sessionState: { .init(locked: false, onConsole: true) },
+      screenLayout: { [] }, applyGlobal: { _, done in done(.success(())) },
+      applyDisplay: { _, _, done in done(.success(())) })
+    policy.start()
+    defer { policy.stop() }
+    for reason in [WallpaperSwitchHoldNotification.Reason.open, .preload] {
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 120),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.isOpaque = false
+      window.alphaValue = 0.995
+      window.ignoresMouseEvents = true
+      window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+      let layer = CAMetalLayer()
+      let view = try XCTUnwrap(window.contentView)
+      view.layer = layer
+      view.wantsLayer = true
+      // Wait for the initial collection behavior and mouse policy, just
+      // as we wait for WindowServer after submitting the transition tag.
+      CATransaction.flush()
+      try await Task.sleep(for: .milliseconds(20))
+      let before = try readTags(window)
+      center.post(name: WallpaperSwitchHoldNotification.layerInstalled, object: layer,
+                  userInfo: ["displayID": 1, "reason": reason.rawValue])
+      try await assertLiveSurfaces(window)
+      let after = try readTags(window)
+      XCTAssertEqual(after[0], before[0])
+      XCTAssertEqual(after[1] & ~(1 << 23), before[1] & ~(1 << 23))
+      try invokeLiveResize("_startLiveResize", on: window)
+      center.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+      try invokeLiveResize("_endLiveResize", on: window)
+      try await assertLiveSurfaces(window)
+    }
+  }
+
   func testDesktopWebSurfaceOptsOutOfTransitionFlattening() async throws {
     let window = makeWindow()
     defer { window.close() }
@@ -212,7 +253,7 @@ final class WebWallpaperWindowCompositionTests: XCTestCase {
     CATransaction.flush()
     try await Task.sleep(for: .milliseconds(20))
     let before = try readTags(window)
-    WebWallpaperWindowComposition.preserveLiveSurfaces(in: window)
+    WallpaperWindowComposition.preserveLiveSurfaces(in: window)
     try await assertLiveSurfaces(window)
     let after = try readTags(window)
     XCTAssertEqual(after[0], before[0], "Input and window-management policy are preserved")

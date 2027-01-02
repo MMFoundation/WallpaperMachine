@@ -405,6 +405,16 @@ final class WallpaperPresentationPolicy {
                 MainActor.assumeIsolated { self?.sessionLockChanged() }
             }))
         }
+        observePresentationWindows()
+        evaluatedScreenLayout = screenLayout()
+        if let probe = displaysAsleepProbe {
+            displaysAsleep = probe()
+        }
+        evaluate()
+    }
+
+    private func observePresentationWindows() {
+        observers += WallpaperWindowComposition.observeScenes(on: windowCenter)
         // object: nil — the control panel appearing over the desktop is exactly
         // what changes a wallpaper window's occlusion, and evaluate() recomputes
         // from every wallpaper window anyway.
@@ -427,11 +437,6 @@ final class WallpaperPresentationPolicy {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.screenParametersChanged() }
         }))
-        evaluatedScreenLayout = screenLayout()
-        if let probe = displaysAsleepProbe {
-            displaysAsleep = probe()
-        }
-        evaluate()
     }
 
     private func spaceChanged() {
