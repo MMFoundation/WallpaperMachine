@@ -155,7 +155,8 @@ export function init(value) {
     for (const dynamic of [false, true]) {
         const model = thisScene.createModelData({ vertexBuffer:vertices,
             vertexFormat:FORMAT, material, isVertexBufferDynamic:dynamic });
-        thisScene.createLayer({model, origin:new Vec3(0, dynamic ? 72 : 0, 0)});
+        const layer = thisScene.createLayer({model, origin:new Vec3(0, dynamic ? 72 : 0, 0)});
+        if (!dynamic) layer.size = new Vec2(144, 52);
     }
     return value;
 }
@@ -165,9 +166,12 @@ export function init(value) {
     const Image picture = scene.Run(3);
     ASSERT_FALSE(picture.empty()) << scene.error();
     ASSERT_EQ(Errors(scene), "");
+    // Shrinking the static layer moves its right edge from x=212 to x=188.
+    EXPECT_TRUE(ExpectPixel(picture, 195, Row(20), kBlack, 2));
+    EXPECT_TRUE(ExpectPixel(picture, 195, Row(92), kBlue, 2));
     for (const auto y : { 20u, 92u }) {
-        EXPECT_TRUE(ExpectPixel(picture, 60, Row(y), kRed, 2));
-        EXPECT_TRUE(ExpectPixel(picture, 195, Row(y), kBlue, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 66, Row(y), kRed, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 181, Row(y), kBlue, 2));
         EXPECT_TRUE(ExpectPixel(picture, 105, Row(y), kBlack, 2))
             << "the next three vertices must start a separate triangle";
     }

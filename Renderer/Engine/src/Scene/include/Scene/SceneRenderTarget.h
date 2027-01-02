@@ -56,6 +56,20 @@ struct SceneRenderTarget {
 
     bool keepsPixels() const { return carriesPreviousFrame || preserveUnwrittenPixels; }
 
+    bool NeedsSwapBack(bool reads_before_write) const {
+        return preserveUnwrittenPixels || reads_before_write;
+    }
+
+    /// A scratch image borrows the target's format and size. Its first
+    /// operation writes the whole image and it has no history of its own.
+    SceneRenderTarget ScratchCopy() const {
+        auto copy = *this;
+        copy.allowReuse              = true;
+        copy.carriesPreviousFrame    = false;
+        copy.preserveUnwrittenPixels = false;
+        return copy;
+    }
+
     /// Both the authored order and the sorted draw order start a reusable
     /// composite fresh, even if an earlier reader needed its previous frame.
     enum class FirstLoad { Discard, Clear, Preserve };

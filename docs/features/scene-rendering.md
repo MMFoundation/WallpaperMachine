@@ -269,7 +269,8 @@ nonzero byte offsets. The vertex format selects position, normal, signed tangent
 UV and colour components in that canonical order. Coordinates are pixels in a 2D
 scene and scene units in a 3D scene. Triangles use counter-clockwise winding.
 Without an index buffer each group of three vertices forms an independent
-triangle. Metal uses this layout for both static and dynamic script models,
+triangle. Resizing a layer keeps that topology. Metal uses this layout for both
+static and dynamic script models,
 while ordinary four-corner cards continue to draw as strips.
 Materials come from registered material assets. A model can be passed directly to
 `createLayer` or through its `model` option, and its instances share geometry while
@@ -892,8 +893,9 @@ resolved, to their own `clear` colours before the next frame (`sub_1401EE3A0`: t
 not the listed names, picks the buffers). SceneScript invokes these actions with
 `executeMaterialFunction(name)`. An effect's `swap` command exchanges two
 buffers where it stands among the effect's passes, so a simulation carries its state from one frame to the
-next; when the effect draws into the second buffer before reading it again, one copy
-into the first is the whole exchange, otherwise it goes through a temporary buffer.
+next. If the second buffer is reusable and the next pass writes it before any read,
+one copy into the first suffices. A unique second buffer needs both halves of the
+exchange because its writer may leave some or all of the swapped picture visible.
 A layer's colour blend
 mode mixes it with the screen behind it through Wallpaper Engine's passthrough
 material, the layer's last step; the passthrough takes the layer as its first pass

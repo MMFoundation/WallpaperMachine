@@ -736,10 +736,8 @@ bool EffectReadsBeforeWriting(const wpscene::WPImageEffect& effect, std::string_
 
 // An effect's `copy` and `swap` commands as copies between its buffers. A
 // `swap` exchanges two buffers after a pass: the first then holds what was
-// drawn into the second, and the second what the first held. When the effect
-// draws into the second before it reads it again, that half of the exchange is
-// never seen and one copy is the whole swap; otherwise it goes through a
-// temporary buffer of the second's size.
+// drawn into the second, and the second what the first held. A partial draw
+// to a private buffer can reveal the swapped picture even before a direct read.
 void LowerEffectCommands(const wpscene::WPImageEffect& effect,
                          const std::unordered_map<std::string, std::string>& fbo_map, Scene& scene,
                          std::vector<SceneImageEffect::Command>& commands) {
@@ -768,12 +766,13 @@ void LowerEffectCommands(const wpscene::WPImageEffect& effect,
             continue;
         }
         const auto after = static_cast<std::size_t>(std::max(0, command.afterpos));
-        if (! EffectReadsBeforeWriting(effect, command.target, after)) {
+        const auto& buffer = scene.renderTargets.at(target->second);
+        if (! buffer.NeedsSwapBack(EffectReadsBeforeWriting(effect, command.target, after))) {
             copy(source->second, target->second);
             continue;
         }
         const auto temporary = target->second + "_swap";
-        scene.renderTargets[temporary] = scene.renderTargets.at(target->second);
+        scene.renderTargets[temporary] = buffer.ScratchCopy();
         copy(temporary, source->second);
         copy(source->second, target->second);
         copy(target->second, temporary);
@@ -2755,8 +2754,7 @@ bool BuildEffect(ParseContext& context, const wpscene::WPImageObject& image,
     for (const auto& fbo : source.fbos) {
         const auto size = EffectBufferExtent(fbo, extent, fullscreen);
         const bool shared = ! fbo.unique && ! per_layer_buffers;
-        const auto name =
-            EffectBufferKey(fbo, image.id, index, size, image.config.passthrough, per_layer_buffers);
+        const auto name = EffectBufferKey(fbo, image.id, index, size, image.config.passthrough, per_layer_buffers);
         // A pass names a buffer by the first entry of that name (sub_1401E7170).
         fbo_map.try_emplace(fbo.name, name);
         buffer_keys.push_back(name);

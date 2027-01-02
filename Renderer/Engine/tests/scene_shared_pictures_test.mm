@@ -486,9 +486,8 @@ TEST_F(SharedPictures, RebuildingRereadsLooseTextureFilesEvenWhenTheirNameAndSiz
 
 // A pass can keep the last picture without reading its own output: place
 // every vertex outside the viewport while the scene is held.
-TEST_F(SharedPictures, AUniqueEffectBufferRetainsPixelsWhenItsWriterStopsCoveringThem)
+static void BuildHeldPicture(ScenePackage& package, bool swap)
 {
-    ScenePackage package;
     ImageLayer layer;
     layer.model = package.AddImageModel("hold-source", "util/white");
     const auto material = [&](const std::string& name) {
@@ -502,7 +501,7 @@ attribute vec3 a_Position;
 uniform float g_Time;
 void main() {
     gl_Position = vec4(a_Position, 1.0);
-    if (g_Time > 0.03) gl_Position.x += 4.0;
+    if (g_Time > 0.0) gl_Position.x += 4.0;
 }
 )", "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
     package.AddShader("hold-read", StandardVertexShader(), R"(
@@ -512,18 +511,26 @@ void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }
 )");
     material("hold-write");
     material("hold-read");
-    package.PutJson("effects/hold.json", {
-        { "name", "Hold" },
-        { "fbos", Json::array({ { { "name", "_rt_held" }, { "format", "rgba8888" }, { "unique", true } } }) },
-        { "passes", Json::array({
-            { { "material", "materials/hold-write.json" }, { "target", "_rt_held" } },
-            { { "material", "materials/hold-read.json" },
-              { "bind", Json::array({ { { "name", "_rt_held" }, { "index", 0 } } }) } }
-        }) }
-    });
+    Json buffers = Json::array({ { { "name", "_rt_held" }, { "format", "rgba8888" }, { "unique", true } } });
+    Json passes = Json::array({ { { "material", "materials/hold-write.json" }, { "target", "_rt_held" } } });
+    if (swap) {
+        buffers.push_back({ { "name", "_rt_other" }, { "format", "rgba8888" }, { "unique", true },
+                            { "clear", "1 0 0 1" } });
+        passes.push_back({ { "command", "swap" }, { "source", "_rt_other" }, { "target", "_rt_held" } });
+    }
+    const auto sampled = swap ? "_rt_other" : "_rt_held";
+    passes.push_back({ { "material", "materials/hold-read.json" },
+                       { "bind", Json::array({ { { "name", sampled }, { "index", 0 } } }) } });
+    package.PutJson("effects/hold.json", { { "name", "Hold" }, { "fbos", buffers }, { "passes", passes } });
     layer.effects = { EffectUse("effects/hold.json") };
     package.SetProject();
     package.SetScene(SceneJson({}, { ImageLayerJson(layer) }));
+}
+
+TEST_F(SharedPictures, AUniqueEffectBufferRetainsPixelsWhenItsWriterStopsCoveringThem)
+{
+    ScenePackage package;
+    BuildHeldPicture(package, false);
     for (bool optimized : { false, true }) {
         SCOPED_TRACE(optimized);
         GpuScene display(package, { .scene_optimization = optimized });
@@ -533,5 +540,22 @@ void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }
         EXPECT_TRUE(ExpectSamePicture(first, display.Run(5)));
         ASSERT_TRUE(display.Rebuild()) << display.error();
         EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+    }
+}
+
+TEST_F(SharedPictures, SwappingTwoHeldPicturesExchangesBothEvenWhenTheNextWriterIsClipped)
+{
+    ScenePackage package;
+    BuildHeldPicture(package, true);
+    for (bool optimized : { false, true }) {
+        SCOPED_TRACE(optimized);
+        GpuScene display(package, { .scene_optimization = optimized });
+        ASSERT_TRUE(display.ok()) << display.error();
+        const auto green = display.Run(1);
+        ASSERT_TRUE(ExpectPixel(green, 128, 72, { 0, 255, 0, 255 }, 1));
+        const auto red = display.Run(1);
+        EXPECT_TRUE(ExpectPixel(red, 128, 72, { 255, 0, 0, 255 }, 1));
+        EXPECT_TRUE(ExpectSamePicture(green, display.Run(1)));
+        EXPECT_TRUE(ExpectSamePicture(red, display.Run(1)));
     }
 }

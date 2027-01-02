@@ -85,6 +85,20 @@ public:
 		std::optional<bool> dynamic_vertices;
 		std::optional<bool> dynamic_indices;
 
+		/// A resized mesh replaces the vertex arrays but draws the same primitives.
+		Submesh CopyDrawSettings() const {
+			Submesh copy;
+			copy.material_slot        = material_slot;
+			copy.geometry_source      = geometry_source;
+			copy.output_override      = output_override;
+			copy.clear_output         = clear_output;
+			copy.non_indexed_topology = non_indexed_topology;
+			copy.dynamic_vertices     = dynamic_vertices;
+			copy.dynamic_indices      = dynamic_indices;
+			copy.m_ranges             = m_ranges;
+			return copy;
+		}
+
 	private:
 		std::vector<SceneVertexArray> m_vertices;
 		std::vector<SceneIndexArray> m_indices;
