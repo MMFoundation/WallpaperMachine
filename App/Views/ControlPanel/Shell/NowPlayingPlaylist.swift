@@ -426,7 +426,7 @@ struct NowPlayingPlaylistDetails: View {
     case .rotate: state.showsResume ? L("Playlist paused") : state.nextNote
     case .dayNight: state.showsResume ? L("Playlist paused") : L("Changes between the day and night wallpapers.")
     case .off:
-      L("To rotate wallpapers, press Play above All wallpapers, Favorites or a collection in Installed.")
+      L("To rotate wallpapers, press Play above All wallpapers, Favorites or a collection in Library.")
     }
   }
 }

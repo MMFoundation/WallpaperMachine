@@ -137,7 +137,7 @@ final class PanelWorkshopUpdateTests: MediaPanelTestCase {
     XCTAssertEqual(panel.workshop.downloadRequests.count, 1, "asking again keeps the one request")
   }
 
-  /// Settings' **View in Installed** switches to Installed filtered to wallpapers with available
+  /// Settings' **View in Library** switches to Library filtered to wallpapers with available
   /// updates, clearing any prior search or conflicting filter so none of them are hidden.
   func testShowInstalledUpdatesNavigatesToInstalledFilteredToUpdates() async throws {
     let changed = WorkshopItem(

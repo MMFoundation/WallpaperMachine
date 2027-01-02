@@ -34,7 +34,7 @@ extension PanelController {
   }
 
   /// Opens Installed filtered to wallpapers with available Workshop updates: Settings › Library
-  /// & Steam's View in Installed.
+  /// & Steam's View in Library.
   func showInstalledUpdates() async throws {
     library.showUpdates()
     try await navigate(.wallpaper)

@@ -384,24 +384,32 @@ private struct PixivScopeSwitcher: View {
         }
       }
     } label: {
-      let symbol = Image(systemName: current?.systemImage ?? "person.crop.circle")
-      if showsTitle {
-        HStack(spacing: 5) {
-          symbol.font(.panel(.controlSmall))
-          Text(verbatim: current?.title ?? L("Author"))
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-      } else {
-        symbol.font(.panel(.controlSmall))
-      }
+      PixivScopeMenuLabel(
+        systemImage: current?.systemImage ?? "person.crop.circle",
+        title: showsTitle ? (current?.title ?? L("Author")) : nil)
     }
     .menuStyle(.button)
+    .menuIndicator(.hidden)
     .buttonStyle(.panelCapsule)
-    .menuIndicator(showsTitle ? .visible : .hidden)
     .help(current?.title ?? L("pixiv feeds"))
     .accessibilityLabel(Text("pixiv feeds"))
     .accessibilityValue(current.map { Text(verbatim: $0.title) } ?? Text(verbatim: ""))
+  }
+}
+
+/// The capsule draws its own arrow, even when only the feed icon fits.
+struct PixivScopeMenuLabel: View {
+  let systemImage: String
+  let title: String?
+
+  var body: some View {
+    HStack(spacing: 5) {
+      Image(systemName: systemImage).font(.panel(.controlSmall))
+      if let title {
+        Text(verbatim: title).lineLimit(1).truncationMode(.tail)
+      }
+      PanelMenuChevron()
+    }
   }
 }
 

@@ -173,6 +173,27 @@ class PanelLocalizationTests(unittest.TestCase):
                 [f"{len(missing)} literal(s) without a key in {CATALOG.relative_to(ROOT)} "
                  "(they render English in every language):"] + missing[:SHOWN]))
 
+    def test_navigation_hints_use_the_destination_title_in_each_language(self):
+        # A translated key can still point readers to a page that no longer exists.
+        hints = {
+            "LibrarySettingsSection.swift": ("View in ", "Library"),
+            "DisplaysOrderEditor.swift": ("The list is empty.", "Library"),
+            "NowPlayingPlaylist.swift": ("To rotate wallpapers,", "Library"),
+            "WallpaperCarouselIntroView.swift": ("You can record the shortcut", "Keyboard Shortcuts"),
+        }
+        for file, (prefix, title) in hints.items():
+            keys = [key for literal in self.literals if literal.file.name == file
+                    for key in literal.keys() if key.startswith(prefix)]
+            self.assertEqual(len(keys), 1, file)
+            for tag in swift_languages():
+                with self.subTest(file=file, language=tag):
+                    self.assertIn(self.translation(title, tag), self.translation(keys[0], tag))
+
+    def translation(self, key, tag):
+        if tag == SOURCE_LANGUAGE:
+            return key
+        return self.catalog[key]["localizations"][tag]["stringUnit"]["value"]
+
     def test_the_keys_the_panel_uses_are_translated_in_every_shipped_language(self):
         languages = [tag for tag in swift_languages() if tag != SOURCE_LANGUAGE]
         untranslated = []

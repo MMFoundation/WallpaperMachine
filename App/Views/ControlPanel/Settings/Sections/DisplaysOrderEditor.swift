@@ -30,7 +30,7 @@ struct DisplaysOrderEditor: View {
         if rows.isEmpty {
           DisplaysNote(
             text: L(
-              "The list is empty. In Installed, select wallpapers and choose Add to playlist, or use the list button in a wallpaper’s details."
+              "The list is empty. In Library, select wallpapers and choose Add to playlist, or use the list button in a wallpaper’s details."
             ))
         } else {
           if whole { DisplaysItemNote(item: item, forced: true) }

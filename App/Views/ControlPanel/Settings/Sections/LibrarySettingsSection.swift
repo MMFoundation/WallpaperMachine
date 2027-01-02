@@ -70,7 +70,7 @@ struct LibrarySettingsSection: View {
     keywords: [
       "Check Now", "Checking…", "Not checked yet.",
       "\("12:00"): everything is up to date.",
-      "View in Installed", "Update All (\(1))",
+      "View in Library", "Update All (\(1))",
     ])
 
   static let downloadsAtOnce = SettingsItem(
@@ -567,7 +567,7 @@ private struct LibraryUpdatesRows: View {
         .buttonStyle(.panelPrimary(size: .small))
         .disabled(presentation.updateAllIsDisabled)
         .accessibilityIdentifier("library.updates.updateAll")
-        Button("View in Installed") {
+        Button("View in Library") {
           controller.launch(PanelActionCoordinator.key("navigate"), policy: .latestWins) {
             try await controller.showInstalledUpdates()
           }

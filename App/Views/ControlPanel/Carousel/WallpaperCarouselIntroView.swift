@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The wallpaper carousel's introduction, shown once after an update into it
 /// (`FeatureIntroduction.wallpaperCarousel`): a picture of the row of cards, what it does, and
-/// **Set Up Shortcut**, which opens Settings › Keyboard shortcuts, or **Not now**.
+/// **Set Up Shortcut**, which opens Settings › Keyboard Shortcuts, or **Not now**.
 struct WallpaperCarouselIntroView: View {
   let actions: FeatureIntroWindow.Actions
   @Environment(\.panelTheme) private var theme
@@ -42,7 +42,7 @@ struct WallpaperCarouselIntroView: View {
             detail: Text("Switch between all wallpapers, your favorites and each collection."))
         }
         .padding(.top, 20)
-        Text("You can record the shortcut any time in Settings › Keyboard shortcuts.")
+        Text("You can record the shortcut any time in Settings › Keyboard Shortcuts.")
           .font(.panel(.footnote))
           .foregroundStyle(theme.surface.muted.color)
           .fixedSize(horizontal: false, vertical: true)

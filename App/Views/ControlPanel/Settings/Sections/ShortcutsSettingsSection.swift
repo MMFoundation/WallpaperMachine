@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Settings › Keyboard shortcuts: the shortcuts that work in any app, recorded by pressing the
+/// Settings › Keyboard Shortcuts: the shortcuts that work in any app, recorded by pressing the
 /// keys, Presentation Mode options, display layout shortcuts, and what the Shortcuts app and links can do.
 struct ShortcutsSettingsSection: View {
-  // The card has no title of its own: the page's header already says "Keyboard shortcuts". The
+  // The card has no title of its own: the page's header already says "Keyboard Shortcuts". The
   // words stay searchable as a keyword of every row, which a group title used to give them.
   private static let hotkeys = SettingsItem.Group("hotkeys")
   private static let presentation = SettingsItem.Group("presentation", title: "Presentation mode")
@@ -11,7 +11,7 @@ struct ShortcutsSettingsSection: View {
   private static let automation = SettingsItem.Group("automation")
 
   private static let recordWords: [LocalizedStringResource] = [
-    "Keyboard shortcuts", "Add keyboard shortcut", "Not set", "Record…", "Change…", "Clear", "Press the new shortcut…",
+    "Keyboard Shortcuts", "Add keyboard shortcut", "Not set", "Record…", "Change…", "Clear", "Press the new shortcut…",
   ]
 
   static let togglePlayback = SettingsItem(
@@ -45,7 +45,7 @@ struct ShortcutsSettingsSection: View {
     id: "shortcuts.show-carousel", section: .shortcuts, group: hotkeys,
     title: "Wallpaper carousel", keywords: recordWords)
   static let footnote = SettingsItem(
-    id: "shortcuts.footnote", section: .shortcuts, group: hotkeys, title: "Keyboard shortcuts",
+    id: "shortcuts.footnote", section: .shortcuts, group: hotkeys, title: "Keyboard Shortcuts",
     note:
       "They work whichever app is in front. Hold ⌘, ⌥ or ⌃ with the key; F13 to F20 work alone. No permission is needed."
   )

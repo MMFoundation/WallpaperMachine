@@ -14,7 +14,9 @@ and each saved wallpaper links back to the work on pixiv.
 ## Browsing
 
 The pixiv page offers three top-level feeds in its header (**Explore**, **Bookmarks**, and
-**Following**), plus an in-app **Author** view with a bounded **Back** navigation stack (`⌘[`).
+**Following**). On narrower pages the feed switcher becomes a menu with an explicit down arrow.
+The compact version keeps the arrow beside the feed icon when the title no longer fits.
+The page also has an in-app **Author** view with a bounded **Back** navigation stack (`⌘[`).
 
 In **Explore**, an empty search bar browses a ranking; typing tags searches pixiv instead, and
 pasting a pixiv artwork URL (`https://www.pixiv.net/artworks/<id>`, `/en/artworks/<id>`,

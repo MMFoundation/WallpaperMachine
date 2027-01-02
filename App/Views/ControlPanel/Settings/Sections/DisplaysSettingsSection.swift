@@ -140,7 +140,7 @@ struct DisplaysSettingsSection: View {
     note: "Drag wallpapers to reorder them, or use Move up and Move down.",
     keywords: [
       "Move up", "Move down",
-      "The list is empty. In Installed, select wallpapers and choose Add to playlist, or use the list button in a wallpaper’s details.",
+      "The list is empty. In Library, select wallpapers and choose Add to playlist, or use the list button in a wallpaper’s details.",
     ])
   static let playlistSkipped = SettingsItem(
     id: "displays.playlist-skipped", section: .displays, inside: playlist,
