@@ -144,6 +144,21 @@ TEST(HdrOutputGpu, DisplayClipsTheSceneBeforeBloomSamplesItsEdge) {
     EXPECT_EQ(frame->height,64);
 }
 
+void InstallComposeShader(ScenePackage& package) {
+    // A compose layer's shader: its texture coordinates place the card in its own
+    // buffer, and the screen position it samples comes through the projection.
+    package.AddShader("composelayer",
+        "uniform mat4 g_ModelViewProjectionMatrix;\nattribute vec3 a_Position;\n"
+        "attribute vec2 a_TexCoord;\nvarying vec3 v_ScreenCoord;\n"
+        "void main(){v_ScreenCoord=mul(vec4(a_Position,1.0),g_ModelViewProjectionMatrix).xyw;\n"
+        "vec3 position=vec3(a_TexCoord,0.0);\n"
+        "#ifdef HLSL\nposition.y=1.0-position.y;v_ScreenCoord.y=-v_ScreenCoord.y;\n#endif\n"
+        "gl_Position=vec4(position.xy*2.0-1.0,0.0,1.0);}\n",
+        "uniform sampler2D g_Texture0;\nvarying vec3 v_ScreenCoord;\n"
+        "void main(){vec2 uv=v_ScreenCoord.xy/v_ScreenCoord.z*vec2(0.5,0.5)+0.5;\n"
+        "gl_FragColor=texSample2D(g_Texture0,uv);}\n");
+}
+
 void MakeFramingPattern(ScenePackage& package, bool hdr, int sampling_layer = 0) {
     HdrAssets(package);
     const auto image=we_test::Image::Quadrants(64,64,{200,40,20,255},{40,180,70,255},
@@ -165,18 +180,7 @@ void MakeFramingPattern(ScenePackage& package, bool hdr, int sampling_layer = 0)
             model_options.shader="passthrough";
         }
         if (sampling_layer == 4) {
-            // A compose layer's shader: its texture coordinates place the card in its own
-            // buffer, and the screen position it samples comes through the projection.
-            package.AddShader("composelayer",
-                "uniform mat4 g_ModelViewProjectionMatrix;\nattribute vec3 a_Position;\n"
-                "attribute vec2 a_TexCoord;\nvarying vec3 v_ScreenCoord;\n"
-                "void main(){v_ScreenCoord=mul(vec4(a_Position,1.0),g_ModelViewProjectionMatrix).xyw;\n"
-                "vec3 position=vec3(a_TexCoord,0.0);\n"
-                "#ifdef HLSL\nposition.y=1.0-position.y;v_ScreenCoord.y=-v_ScreenCoord.y;\n#endif\n"
-                "gl_Position=vec4(position.xy*2.0-1.0,0.0,1.0);}\n",
-                "uniform sampler2D g_Texture0;\nvarying vec3 v_ScreenCoord;\n"
-                "void main(){vec2 uv=v_ScreenCoord.xy/v_ScreenCoord.z*vec2(0.5,0.5)+0.5;\n"
-                "gl_FragColor=texSample2D(g_Texture0,uv);}\n");
+            InstallComposeShader(package);
             model_options.shader="composelayer";
         }
         const auto model=package.AddImageModel("screen","_rt_FullFrameBuffer",model_options);
@@ -423,6 +427,50 @@ struct DisplayResolutionScope {
     DisplayResolutionScope() { SetSceneResolution(SceneResolution::Display); }
     ~DisplayResolutionScope() { SetSceneResolution(value); }
 };
+
+TEST(HdrOutputGpu, AChildOfAnUnfilteredCompositionReceivesTheDisplayZoomOnce) {
+    WE_SKIP_WITHOUT_METAL();
+    DisplayResolutionScope display;
+    ScenePackage package;
+    HdrAssets(package);
+    package.AddTintEffect("util/effectpassthrough");
+    InstallComposeShader(package);
+    ImageLayer parent;
+    parent.id = 1;
+    parent.origin = {32,32,0};
+    parent.size = {32,32};
+    parent.model = package.AddImageModel("util/composelayer","_rt_FullFrameBuffer",{.shader="composelayer"});
+    package.PutJson(parent.model,{{"passthrough",true},{"material","materials/util/composelayer.json"}});
+    ImageLayer child;
+    child.id = 2;
+    child.parent = parent.id;
+    child.origin = {6,4,0};
+    child.size = {4,4};
+    child.model = package.AddImageModel("child","util/white");
+    SceneGeneral general;
+    general.canvas_width = general.canvas_height = 64;
+    general.extra = {{"hdr",true},{"bloom",true},{"bloomhdriterations",1},{"bloomhdrstrength",0}};
+    package.SetProject();
+    package.SetScene(SceneJson(general,{ImageLayerJson(parent),ImageLayerJson(child)}));
+    auto options = Options();
+    options.width = options.height = 128;
+    GpuScene scene(package,options);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    if (scene.renderer().SetWallpaperScalingMode(WallpaperScalingMode::FILL)) {
+        ASSERT_TRUE(scene.Rebuild());
+    }
+    scene.renderer().SetWallpaperScalingFactor(2.0);
+    const auto picture = scene.Run(3);
+    ASSERT_FALSE(picture.empty()) << scene.error();
+    ASSERT_TRUE(scene.scene().display_framed);
+    ASSERT_DOUBLE_EQ(scene.scene().display_clip[0], 2.0);
+    // The child at (38,36) is six units right and four up from the centre.
+    // Each scene unit occupies four pixels after the display zoom.
+    EXPECT_TRUE(ExpectPixel(picture,88,48,{255,255,255,255},2));
+    EXPECT_TRUE(ExpectPixel(picture,112,32,{0,0,0,255},2));
+    scene.renderer().SetWallpaperScalingFactor(1.0);
+    EXPECT_TRUE(ExpectPixel(scene.Run(2),76,56,{255,255,255,255},2));
+}
 
 TEST(SdrDisplayFraming, FillDrawsOnlyTheVisibleWindowAndComposesTheSamePicture) {
     WE_SKIP_WITHOUT_METAL();

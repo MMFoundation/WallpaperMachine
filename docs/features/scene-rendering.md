@@ -1780,7 +1780,20 @@ move meanwhile and keeps whatever hover state it had. An image layer is as large
 the size its scene saved; the `width` and `height` a model states (a sprite sheet's
 frame) size only a layer that saved none. A project layer
 (`models/util/projectlayer.json`) is as large as the scene's canvas, and the
-depth-testing composition layer composes like the plain one. A composition layer
+depth-testing composition layer composes like the plain one. A composition with
+children clips them to its card even when it has no effects of its own. When
+`copybackground` is on, uncovered parts of that card show the scene behind it.
+Children keep their world transforms inside the card. The display crop and
+zoom apply when the card reaches the scene, once. The background copy still
+uses the framed scene projection to sample the pixels under the outer card.
+A nested copy reads the current picture in its nearest enclosing composition
+through that composition’s camera. This keeps earlier siblings visible through
+the inner card, including when a layer with no effects or children supplies
+its picture to a linked viewer. The viewer still receives a full local image.
+Fullscreen compositions retain the scene camera.
+A project layer using the `composelayer` shader samples the screen through the
+world projection. Its UVs fill its own buffer, so moving or shrinking a parent
+does not leave a border of empty pixels around the copy. A composition layer
 no scene object is a child of still composes when scripts may give it children: some
 script creates layers and one names it by a quoted name or, with `getLayerByID` in use,
 by its id; what a script then parents to it is drawn into its buffer and through its

@@ -273,7 +273,7 @@ private:
             }
         }
         const bool copy_background = BoolOf(object, "copybackground", true);
-        const bool as_compose      = is_compose && has_child && (! copy_background || effect_count > 0);
+        const bool as_compose      = is_compose && has_child;
 
         bool passthrough = BoolOf(image, "passthrough", false);
         const auto config = object.find("config");
@@ -287,7 +287,7 @@ private:
             puppet_takes_over = Puppet(puppet_path, runtime, layer, puppet_blocked);
         }
 
-        const bool suppressed = (is_compose && effect_count == 0 && copy_background) ||
+        const bool suppressed = (is_compose && ! has_child && effect_count == 0 && copy_background) ||
                                 (passthrough && effect_count == 0 && ! is_compose) || puppet_takes_over ||
                                 puppet_blocked;
         const std::string base = StringOf(image, "material");
