@@ -11,13 +11,13 @@ wallpaper and closes the overlay.
 The first launch of a version that has the carousel, by someone who updates from 1.18.2 or
 older, opens a window that introduces it once
 ([feature introductions](updates.md#feature-introductions)): a picture of the row, what it
-does, and **Set Up Shortcut**, which opens Settings → Keyboard shortcuts, or **Not now**. A
+does, and **Set Up Shortcut**, which opens Settings → Keyboard Shortcuts, or **Not now**. A
 fresh install never sees it, and someone who crosses an older feature's introduction in the
 same update sees that one instead: one window an update, the oldest.
 
 ## Opening it
 
-- **Settings → Keyboard shortcuts → Wallpaper carousel** records a
+- **Settings → Keyboard Shortcuts → Wallpaper carousel** records a
   [global shortcut](automation.md#keyboard-shortcuts). None is set until recorded. Pressing it
   again while the carousel is open closes it.
 - The menu bar menu has **Wallpaper Carousel** after Random Wallpaper, in each display's

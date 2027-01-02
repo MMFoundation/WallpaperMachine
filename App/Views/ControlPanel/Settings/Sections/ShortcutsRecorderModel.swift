@@ -2,7 +2,7 @@ import AppKit
 import Carbon
 import Observation
 
-/// Records a global keyboard shortcut for one row of Settings › Keyboard shortcuts.
+/// Records a global keyboard shortcut for one row of Settings › Keyboard Shortcuts.
 ///
 /// While a row records, every key press goes to the recorder instead of the app: a local key
 /// monitor sees what the system would otherwise handle (⌘Q, ⌘W, Tab) and swallows it, and the

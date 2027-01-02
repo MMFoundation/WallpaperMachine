@@ -17,6 +17,16 @@ final class PanelButtonStyleTests: XCTestCase {
       .sizeThatFits(in: NSSize(width: 1000, height: 1000))
   }
 
+  func testPixivFeedMenuRetainsItsArrowWhenTheTitleDropsOut() {
+    let symbol = "person.crop.circle"
+    let icon = fitting(Image(systemName: symbol).font(.panel(.controlSmall)))
+    let arrow = fitting(PanelMenuChevron())
+    let compact = fitting(PixivScopeMenuLabel(systemImage: symbol, title: nil))
+    let titled = fitting(PixivScopeMenuLabel(systemImage: symbol, title: "Bookmarks"))
+    XCTAssertGreaterThanOrEqual(compact.width, icon.width + arrow.width)
+    XCTAssertGreaterThanOrEqual(titled.width, compact.width + fitting(Text(verbatim: "Bookmarks")).width - 1)
+  }
+
   func testTheQuietButtonIsAsLargeAsTheMainOneBesideItForTheSameWords() {
     for size in [PrimaryButtonStyle.Size.regular, .compact, .small] {
       for words in ["Revert", "Apply changes", "Pause download"] {

@@ -15,7 +15,7 @@ screen and remembers the playlist, so **Play** in Now Playing starts it again. C
 time on a turned-off display while its playlist still plays elsewhere gives that display settings of its
 own and leaves the playlist as it is.
 
-**Add to playlist** in a wallpaper's menu, or for a selection in Installed, lists the playlists made of
+**Add to playlist** in a wallpaper's menu, or for a selection in Library, lists the playlists made of
 chosen wallpapers. A tick marks the ones that already hold them; choosing a ticked one takes them out.
 **New playlist…** makes one from them and opens it, ready to be named. Making one starts nothing.
 

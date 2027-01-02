@@ -5,7 +5,7 @@ import SwiftUI
 /// (`FeatureIntroductionStore`): a picture of the feature, what it does, and a button that opens
 /// where it is set up, or **Not now**. Desktop widgets have **Set Up Desktop Widgets**, which
 /// opens Settings › Desktop Widgets (`DesktopWidgetsIntroView`); the wallpaper carousel has **Set
-/// Up Shortcut**, which opens Settings › Keyboard shortcuts (`WallpaperCarouselIntroView`).
+/// Up Shortcut**, which opens Settings › Keyboard Shortcuts (`WallpaperCarouselIntroView`).
 @MainActor
 enum FeatureIntroWindow {
   static let contentSize = NSSize(width: 560, height: 680)
