@@ -118,7 +118,8 @@ class IModelData {
 }
 G.IModelData = IModelData;
 function createModelData(configuration) {
-  var token = n.modelDataCreate(configuration);
+  // Shared timers and listeners keep their own timeout and retry rules.
+  var token = n.modelDataCreate(configuration, !!activeProgram && !activeSharedCallback);
   if (token === undefined) return undefined;
   try { return new IModelData(token, modelDataSecret); }
   catch (error) { n.modelDataDestroy(token); throw error; }

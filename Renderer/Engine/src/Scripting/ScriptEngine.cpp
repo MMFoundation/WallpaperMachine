@@ -1207,7 +1207,14 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     double                                    timer_due { std::numeric_limits<double>::infinity() };
     bool                                      audio_buffers { false };
     bool                                      has_update_listeners { false };
-    bool                                      retry_budget_used { false };
+    // One extension per outer call. Startup model compilation and callback
+    // retries must never accumulate time on the same deadline.
+    enum class Allowance { None, CallbackRetry, ModelSetup };
+    Allowance                                 allowance { Allowance::None };
+    bool                                      model_setup_used { false };
+    bool InUpdate() const { return active_call == kLibEvaluate || active_call == kLibTickScene; }
+    bool TryCallbackRetry();
+    void AccountForModelSetup();
     struct LogRecord {
         int    logged { 0 };
         int    suppressed { 0 };
@@ -1594,7 +1601,8 @@ void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* en
                                                 double budget_ms, bool reported_error) {
     if (expired) {
         if (JS_HasException(ctx)) TakeException(nullptr);
-        RecordInterrupt(guard, entry, budget_ms, reported_error);
+        const bool setup = allowance == Allowance::ModelSetup && active_call == kLibFnCount;
+        RecordInterrupt(guard, entry, setup ? limits.creation_budget_ms : budget_ms, reported_error);
         return;
     }
     std::string stack;
@@ -1657,7 +1665,7 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
         CallScope         scope(*this, nullptr, budget_ms);
         const auto        previous_call = std::exchange(active_call, fn);
         const bool        previous_err  = std::exchange(call_error_reported, false);
-        if (previous_call == kLibFnCount) retry_budget_used = false;
+        if (previous_call == kLibFnCount) allowance = Allowance::None;
         // Nested calls own their failures. Only the exported update being
         // invoked here can advance this guard's streak.
         ++g_call_counts.library_calls;
@@ -1947,6 +1955,34 @@ static JSValue DestroyScriptLayer(JSContext* ctx, SceneRuntimeContext* runtime, 
     return out;
 }
 
+// A shared callback may have inherited a nearly exhausted deadline. Give
+// one suspect per outer call a full budget before charging timeouts.
+bool ScriptEngineContext::TryCallbackRetry() {
+    if (allowance != Allowance::None || deadline_ns == 0) return false;
+    if (limits.call_budget_ms <= 0) return false;
+    allowance = Allowance::CallbackRetry;
+    deadline_ns = std::max(deadline_ns, NowNanoseconds() +
+                           static_cast<int64_t>(limits.call_budget_ms * 1e6));
+    return true;
+}
+
+// Some scenes build the initial meshes from update, after the other layers
+// exist. Loading their materials compiles shaders synchronously. Give this
+// batch the same total time as init, measured from the original call start.
+void ScriptEngineContext::AccountForModelSetup() {
+    if (model_setup_used || allowance != Allowance::None) return;
+    if (!InUpdate()) return;
+    // The outer host scope and its direct JS call. A nested entry keeps its
+    // caller's deadline. The scene clock advances before its first tick.
+    if (call_depth != 2 || last_host.runtime_seconds > last_host.frame_time) return;
+    if (deadline_ns == 0) return;
+    const double extra = limits.creation_budget_ms - limits.call_budget_ms;
+    if (extra <= 0.0) return;
+    model_setup_used = true;
+    allowance = Allowance::ModelSetup;
+    deadline_ns += static_cast<int64_t>(extra * 1e6);
+}
+
 JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
     ++g_call_counts.native_calls;
     SceneRuntimeContext* rt_ = runtime;
@@ -1994,15 +2030,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         has_update_listeners = flag(0);
         return JS_UNDEFINED;
     case kNative_retryCallback:
-        // A shared callback may have inherited a nearly exhausted deadline.
-        // On its next invocation, let one suspect per outer call demonstrate
-        // that it fits a full budget before charging consecutive timeouts.
-        if (retry_budget_used || deadline_ns == 0) return JS_FALSE;
-        if (limits.call_budget_ms <= 0) return JS_FALSE;
-        retry_budget_used = true;
-        deadline_ns = std::max(deadline_ns, NowNanoseconds() +
-                               static_cast<int64_t>(limits.call_budget_ms * 1e6));
-        return JS_TRUE;
+        return boolean(TryCallbackRetry());
     case kNative_callbackTimeout:
         return boolean(ShouldDropCallback(str(0), num(1), limits.max_consecutive_interrupts));
     case kNative_waiting:
@@ -2024,7 +2052,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         if (!rt_) return JS_UNDEFINED;
         if (create && (active_call == kLibMake || active_call == kLibFnCount))
             return JS_ThrowSyntaxError(ctx, "createModelData cannot be called from global scope.");
-        if (replace && (active_call == kLibEvaluate || active_call == kLibTickScene))
+        if (replace && InUpdate())
             return JS_ThrowSyntaxError(ctx, "IModelData.replace cannot be called in update.");
         const int input = create ? 0 : 1;
         if (argc <= input || (create && !JS_IsObject(argv[input]))) return JS_UNDEFINED;
@@ -2041,7 +2069,9 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
         if (create) {
             const auto token = rt_->CreateModelData(data.update, error);
             if (!error.empty()) return JS_ThrowSyntaxError(ctx, "%s", error.c_str());
-            return token ? JS_NewUint32(ctx, token) : JS_UNDEFINED;
+            if (!token) return JS_UNDEFINED;
+            if (flag(1) && !interrupted) AccountForModelSetup();
+            return JS_NewUint32(ctx, token);
         }
         uint32_t token = 0;
         if (JS_ToUint32(ctx, &token, argv[0]) < 0) return JS_EXCEPTION;

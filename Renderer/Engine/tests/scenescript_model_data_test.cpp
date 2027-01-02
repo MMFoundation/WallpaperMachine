@@ -1,5 +1,8 @@
 #include "scenescript_scenes.hpp"
 #include "Runtime/SceneRuntimeContext.hpp"
+#include "Runtime/SceneModelData.hpp"
+#include "Scripting/ScriptEngine.hpp"
+#include "Scene/SceneMaterial.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneMesh.h"
 #include "Scene/SceneNode.h"
@@ -47,6 +50,108 @@ TEST(ModelDataGeometry, UInt16TriangleDrawCountSurvivesACopy) {
     EXPECT_EQ(copy.Width(),SceneIndexWidth::UInt16);
     EXPECT_EQ(copy.DrawIndexCount(),3u);
     EXPECT_EQ(copy.DrawIndexBytes(),6u);
+}
+
+// Advance only while loading a real model shape. The next shape checks the
+// deadline, so no assertion depends on the speed of this machine or its GPU.
+void TimeModelMaterials(ScriptScene& scene)
+{
+    auto clock = std::make_shared<int64_t>(0);
+    auto& engine = scene.runtime().scriptEngine();
+    auto limits = engine.Limits();
+    limits.call_budget_ms = 10;
+    limits.creation_budget_ms = 25;
+    limits.clock_nanoseconds = [clock] { return *clock; };
+    engine.SetLimits(limits);
+    scene.runtime().ConfigureModelData(
+        [clock](std::string_view, uint32_t, std::string&) {
+            *clock += 6'000'000;
+            auto result = std::make_shared<ModelDataMaterial>();
+            result->material = std::make_shared<SceneMaterial>();
+            return result;
+        }, {});
+}
+
+constexpr char kCreateModels[] = R"JS(
+    function makeModels(count) {
+        const shape = { vertexBuffer:new Float32Array([0,0,0, 1,0,0, 0,1,0]),
+                        vertexFormat:[IModelData.POSITION], material:'materials/model_data_probe.json' };
+        for (let i = 0; i < count; ++i) thisScene.createModelData({shapes:[shape]});
+    }
+)JS";
+
+TEST(ScriptModelData, OnlyTheInitialModelBatchCanUseTheCreationBudget)
+{
+    ScenePackage package;
+    PublishModelScript(package, std::string(kCreateModels) + R"JS(
+        export function update(value) {
+            makeModels(3);
+            return new Vec3(value.x + 1, 0, 0);
+        }
+    )JS");
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    TimeModelMaterials(scene);
+    scene.Tick();
+    EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
+    EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
+    scene.Tick();
+    EXPECT_FALSE(scene.ScriptErrors().empty()) << "a second batch must fit an ordinary update";
+    EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
+}
+
+TEST(ScriptModelData, ManyCreationsInTheFirstUpdateCannotRenewTheDeadline)
+{
+    ScenePackage package;
+    PublishModelScript(package, std::string(kCreateModels) + R"JS(
+        export function update(value) {
+            makeModels(6);
+            return new Vec3(99, 0, 0);
+        }
+    )JS");
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    TimeModelMaterials(scene);
+    scene.Tick();
+    EXPECT_FALSE(scene.ScriptErrors().empty());
+    EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 0);
+}
+
+TEST(ScriptModelData, AFirstModelCreatedDuringPlaybackKeepsTheOrdinaryBudget)
+{
+    ScenePackage package;
+    PublishModelScript(package, std::string(kCreateModels) + R"JS(
+        let frames = 0;
+        export function update(value) {
+            if (++frames === 2) makeModels(3);
+            return value;
+        }
+    )JS");
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    TimeModelMaterials(scene);
+    scene.Tick();
+    ASSERT_TRUE(scene.ScriptErrors().empty());
+    scene.Tick();
+    EXPECT_FALSE(scene.ScriptErrors().empty());
+}
+
+TEST(ScriptModelData, ASharedTimerCannotClaimTheInitialModelAllowance)
+{
+    ScenePackage package;
+    PublishModelScript(package, std::string(kCreateModels) + R"JS(
+        export function init(value) {
+            engine.setTimeout(function() { makeModels(3); }, 0);
+            return value;
+        }
+        export function update(value) { return value; }
+    )JS");
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    TimeModelMaterials(scene);
+    scene.Tick();
+    const auto errors = Describe(scene.ScriptErrors());
+    EXPECT_NE(errors.find("Model data operation interrupted"), std::string::npos) << errors;
 }
 
 TEST(ScriptModelData, TypedArrayViewsCreateSharedGeometryAndApplyWithoutGraphRebuild) {
