@@ -9,6 +9,7 @@
 #include "support/gpu_scene.hpp"
 
 #include "MetalRender/MetalRender.hpp"
+#include "Scene/MetalRender/MetalProgramCache.hpp"
 
 #include <gtest/gtest.h>
 
@@ -88,6 +89,23 @@ void OpenStores(const Roots& roots, int first, int count)
 }
 
 } // namespace
+
+TEST(MetalArchiveStores, DroppingLibrariesRetainsCompiledPipelinesAndTheirArchiveEntry)
+{
+    WE_SKIP_WITHOUT_METAL();
+    Roots roots;
+    const auto variant = NextVariant();
+    const auto root = roots.At(0);
+    ASSERT_TRUE(MetalRender::BuildArchivedPipelineForTests(root, variant));
+    const auto before = MetalRender::ProgramCompilesForTests();
+    const auto collected = wallpaper::metal::MetalPipelineArchiveStatusForDiagnostics().collected;
+    wallpaper::metal::PurgeCompiledMetalLibraries(MTLCreateSystemDefaultDevice());
+    ASSERT_TRUE(MetalRender::BuildArchivedPipelineForTests(root, variant));
+    EXPECT_EQ(MetalRender::ProgramCompilesForTests(), before);
+    EXPECT_EQ(wallpaper::metal::MetalPipelineArchiveStatusForDiagnostics().collected, collected);
+    MetalRender::WaitForPipelineArchiveWritesForTests();
+    EXPECT_EQ(MetalRender::PipelineArchiveStoreForTests(root).descriptors, 1u);
+}
 
 TEST(MetalArchiveStores, ADelayedPublicationOutlivesItsCallerAndReleasesTheCache)
 {

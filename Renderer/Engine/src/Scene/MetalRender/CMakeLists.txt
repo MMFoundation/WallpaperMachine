@@ -25,6 +25,7 @@ if(APPLE)
     MetalBackdrop.mm
     MetalImageLevels.mm
     MetalPosterCapture.mm
+    MetalProgramCache.mm
     MetalSharedImages.mm
     MetalTextureOptimize.mm
     MetalTransientHeap.mm
