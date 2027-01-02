@@ -736,10 +736,8 @@ bool EffectReadsBeforeWriting(const wpscene::WPImageEffect& effect, std::string_
 
 // An effect's `copy` and `swap` commands as copies between its buffers. A
 // `swap` exchanges two buffers after a pass: the first then holds what was
-// drawn into the second, and the second what the first held. When the effect
-// draws into the second before it reads it again, that half of the exchange is
-// never seen and one copy is the whole swap; otherwise it goes through a
-// temporary buffer of the second's size.
+// drawn into the second, and the second what the first held. A partial draw
+// to a private buffer can reveal the swapped picture even before a direct read.
 void LowerEffectCommands(const wpscene::WPImageEffect& effect,
                          const std::unordered_map<std::string, std::string>& fbo_map, Scene& scene,
                          std::vector<SceneImageEffect::Command>& commands) {
@@ -768,12 +766,13 @@ void LowerEffectCommands(const wpscene::WPImageEffect& effect,
             continue;
         }
         const auto after = static_cast<std::size_t>(std::max(0, command.afterpos));
-        if (! EffectReadsBeforeWriting(effect, command.target, after)) {
+        const auto& buffer = scene.renderTargets.at(target->second);
+        if (! buffer.NeedsSwapBack(EffectReadsBeforeWriting(effect, command.target, after))) {
             copy(source->second, target->second);
             continue;
         }
         const auto temporary = target->second + "_swap";
-        scene.renderTargets[temporary] = scene.renderTargets.at(target->second);
+        scene.renderTargets[temporary] = buffer.ScratchCopy();
         copy(temporary, source->second);
         copy(source->second, target->second);
         copy(target->second, temporary);
@@ -2592,30 +2591,38 @@ std::string EffectBufferName(const std::string& fbo_name, int32_t layer_id, std:
     return std::string(WE_SPEC_PREFIX) + fbo_name + owner + "_named";
 }
 
-/// The size of the buffer `fbo` declares for a layer drawn at `extent` (R55).
-std::array<int32_t, 2> EffectBufferExtent(const wpscene::WPEffectFbo& fbo, std::array<int32_t, 2> extent,
-                                          bool follows_screen) {
+/// Resolve the size and its binding before lowering commands. A swap's scratch
+/// target then follows the same screen or text card as its destination.
+SceneRenderTarget EffectBufferTarget(const wpscene::WPEffectFbo& fbo, std::array<int32_t, 2> extent,
+                                     bool follows_screen, std::string_view resize_with) {
     const auto fixed = follows_screen ? std::nullopt
                                       : FixedEffectFboExtent(fbo, static_cast<float>(extent[0]),
                                                              static_cast<float>(extent[1]));
-    return fixed.has_value() ? *fixed
-                             : std::array<int32_t, 2> { ResolveRenderTargetDimension(extent[0], fbo.scale),
-                                                        ResolveRenderTargetDimension(extent[1], fbo.scale) };
+    if (fixed) return SceneRenderTarget { .width = (*fixed)[0], .height = (*fixed)[1] };
+    SceneRenderTarget target { .width  = ResolveRenderTargetDimension(extent[0], fbo.scale),
+                               .height = ResolveRenderTargetDimension(extent[1], fbo.scale) };
+    if (follows_screen || !resize_with.empty()) {
+        target.bind.enable = true;
+        target.bind.screen = follows_screen;
+        target.bind.name   = resize_with;
+        target.bind.scale  = 1.0 / std::max<double>(1.0, fbo.scale);
+    }
+    return target;
 }
 
 /// The render target an effect buffer is drawn in, as Wallpaper Engine shares them
 /// (`sub_1401EA500`): a `unique` buffer is its effect instance's own; any other is one target for
 /// every effect of the scene that declares the name at the same size and scale, and in a
-/// passthrough layer one for every effect that declares the name. `per_layer` keeps every buffer
-/// the instance's own (a text layer's buffers follow its card as the text changes).
+/// passthrough layer one for every effect that declares the name. Text effects own their
+/// buffers because each text card resizes independently.
 std::string EffectBufferKey(const wpscene::WPEffectFbo& fbo, int32_t layer_id, std::size_t position,
-                            std::array<int32_t, 2> size, bool passthrough_layer, bool per_layer) {
-    if (fbo.unique || per_layer) return EffectBufferName(fbo.name, layer_id, position);
+                            const SceneRenderTarget& target, bool passthrough_layer, bool shared) {
+    if (!shared) return EffectBufferName(fbo.name, layer_id, position);
     // WE keys the texture by the name as written: `plain` and `_rt_plain` are two buffers.
     std::string key = StartsWithText(fbo.name, WE_SPEC_PREFIX) ? fbo.name
                                                                : std::string(WE_SPEC_PREFIX) + fbo.name + "_named";
     if (! passthrough_layer) {
-        key += "_" + std::to_string(size[0]) + "_" + std::to_string(size[1]) + "_" + std::to_string(fbo.scale);
+        key += "_" + std::to_string(target.width) + "_" + std::to_string(target.height) + "_" + std::to_string(fbo.scale);
     }
     return key + "_shared";
 }
@@ -2624,8 +2631,8 @@ std::string EffectBufferKey(const wpscene::WPEffectFbo& fbo, int32_t layer_id, s
 /// registered before keeps that registration (Wallpaper Engine finds the target by name), and
 /// carries the previous frame when either effect reads it before writing.
 void RegisterEffectBuffer(ParseContext& context, const std::string& name,
-                          const wpscene::WPEffectFbo& fbo, std::array<int32_t, 2> extent,
-                          bool follows_screen, bool carries_previous_frame, bool shared) {
+                          const wpscene::WPEffectFbo& fbo, SceneRenderTarget target,
+                          bool carries_previous_frame, bool shared) {
     auto& scene = *context.scene;
     if (const auto existing = scene.renderTargets.find(name); shared && existing != scene.renderTargets.end()) {
         // sub_1401EA500 applies each declaration's explicit clear even when the
@@ -2637,24 +2644,17 @@ void RegisterEffectBuffer(ParseContext& context, const std::string& name,
         }
         return;
     }
-    const auto size = EffectBufferExtent(fbo, extent, follows_screen);
-    SceneRenderTarget target;
-    target.width                = size[0];
-    target.height               = size[1];
-    target.allowReuse           = ! carries_previous_frame;
-    target.carriesPreviousFrame = carries_previous_frame;
+    // A writer can hold its picture by moving entirely outside the viewport.
+    target.preserveUnwrittenPixels = fbo.unique;
+    target.carriesPreviousFrame    = carries_previous_frame;
+    target.allowReuse              = ! target.keepsPixels();
     // `uvs: "repeat"` wraps (sub_1401EA500 passes wrap 0 instead of 2).
     const auto wrap             = fbo.repeat ? TextureWrap::REPEAT : TextureWrap::CLAMP_TO_EDGE;
     target.sample               = { wrap, wrap, TextureFilter::LINEAR, TextureFilter::LINEAR };
     target.format               = EffectFboFormat(fbo.format, scene.hdr);
     // A `clear` buffer is cleared to its colour whenever it is made (sub_1401EA500).
     if (fbo.clear) target.initial_clear = fbo.clear_color;
-    if (follows_screen) {
-        target.bind.enable = true;
-        target.bind.screen = true;
-        target.bind.scale  = 1.0 / std::max<double>(1.0, fbo.scale);
-    }
-    scene.renderTargets[name] = target;
+    scene.renderTargets[name] = std::move(target);
 }
 
 /// The mesh a layer's own pass draws and the mesh of its final card, sized by the layer.
@@ -2744,7 +2744,7 @@ bool BuildEffect(ParseContext& context, const wpscene::WPImageObject& image,
                  bool mandatory_previous_slot0 = false,
                  bool is_authored_effect = false,
                  std::array<float, 2> alt_model_scale = { 1.0f, 1.0f },
-                 bool per_layer_buffers = false) {
+                 std::string_view resize_with = {}) {
     auto&      scene = *context.scene;
     const auto previous_name = PingPongName(WE_EFFECT_PPONG_PREFIX_A, camera_name);
     const auto output_name   = PingPongName(WE_EFFECT_PPONG_PREFIX_B, camera_name);
@@ -2754,14 +2754,13 @@ bool BuildEffect(ParseContext& context, const wpscene::WPImageObject& image,
     std::vector<std::string> buffer_keys;
     buffer_keys.reserve(source.fbos.size());
     for (const auto& fbo : source.fbos) {
-        const auto size = EffectBufferExtent(fbo, extent, fullscreen);
-        const bool shared = ! fbo.unique && ! per_layer_buffers;
-        const auto name =
-            EffectBufferKey(fbo, image.id, index, size, image.config.passthrough, per_layer_buffers);
+        auto target = EffectBufferTarget(fbo, extent, fullscreen, resize_with);
+        const bool shared = !fbo.unique && resize_with.empty();
+        const auto name = EffectBufferKey(fbo, image.id, index, target, image.config.passthrough, shared);
         // A pass names a buffer by the first entry of that name (sub_1401E7170).
         fbo_map.try_emplace(fbo.name, name);
         buffer_keys.push_back(name);
-        RegisterEffectBuffer(context, name, fbo, extent, fullscreen,
+        RegisterEffectBuffer(context, name, fbo, std::move(target),
                              EffectReadsBeforeWriting(source, fbo.name, 0), shared);
     }
 
@@ -5564,7 +5563,7 @@ bool LoadTextEntry(ParseContext& context, std::size_t at, const nlohmann::json& 
             std::shared_ptr<SceneImageEffect> built;
             if (BuildEffect(context, proxy, source, index, node, *chain, extent, false, is_fixed_pass,
                             false, false, plan.key, camera_name, unused_tint, all_materials, &built,
-                            nullptr, false, ! is_fixed_pass, { 1.0f, 1.0f }, /*per_layer_buffers*/ true)) {
+                            nullptr, false, ! is_fixed_pass, { 1.0f, 1.0f }, /*resize_with*/ first)) {
                 if (! source.scripted_visible && (! context.scripts_use_effects || is_fixed_pass)) {
                     any_fixed = true;
                 }
@@ -5586,26 +5585,6 @@ bool LoadTextEntry(ParseContext& context, std::size_t at, const nlohmann::json& 
                     fallback != nullptr) {
                     fallback->fallback = true;
                 }
-            }
-        }
-        // The buffers an effect declares without a size of its own follow the first one,
-        // which is the card: they are resized with it as the text changes.
-        {
-            std::size_t position = 0;
-            for (const auto& source : chain_sources) {
-                for (const auto& fbo : source.fbos) {
-                    const auto found = scene.renderTargets.find(EffectBufferName(fbo.name, plan.id, position));
-                    if (found == scene.renderTargets.end()) continue;
-                    if (FixedEffectFboExtent(fbo, static_cast<float>(extent[0]),
-                                             static_cast<float>(extent[1])).has_value()) {
-                        continue;
-                    }
-                    found->second.bind.enable = true;
-                    found->second.bind.screen = false;
-                    found->second.bind.name   = first;
-                    found->second.bind.scale  = 1.0 / std::max<double>(1.0, fbo.scale);
-                }
-                ++position;
             }
         }
         auto camera_node = std::make_shared<SceneNode>(

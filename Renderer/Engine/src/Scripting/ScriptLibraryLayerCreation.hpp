@@ -117,9 +117,13 @@ class IModelData {
   toConfigString() { return this.__modelDataToken; }
 }
 G.IModelData = IModelData;
+// Shared timers and listeners keep their own timeout and retry rules.
+function directModelOwner() {
+  if (activeSharedCallback || !activeProgram) return undefined;
+  return activeProgram.id;
+}
 function createModelData(configuration) {
-  // Shared timers and listeners keep their own timeout and retry rules.
-  var token = n.modelDataCreate(configuration, !!activeProgram && !activeSharedCallback);
+  var token = n.modelDataCreate(configuration, directModelOwner());
   if (token === undefined) return undefined;
   try { return new IModelData(token, modelDataSecret); }
   catch (error) { n.modelDataDestroy(token); throw error; }

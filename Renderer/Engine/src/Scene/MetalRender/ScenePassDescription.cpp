@@ -397,9 +397,7 @@ void EnsureCopyDestination(Scene& scene, const std::string& source, const std::s
     if (destination.empty() || scene.FindRenderTarget(destination) != nullptr) return;
     const auto* source_target = scene.FindRenderTarget(source);
     if (source_target == nullptr) return;
-    auto copy       = *source_target;
-    copy.allowReuse = true;
-    scene.renderTargets[destination] = copy;
+    scene.renderTargets[destination] = source_target->ScratchCopy();
 }
 
 /// Every render-target key a pass samples, in slot order for a draw and as the

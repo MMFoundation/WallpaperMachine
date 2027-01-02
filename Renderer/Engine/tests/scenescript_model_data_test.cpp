@@ -100,6 +100,36 @@ TEST(ScriptModelData, OnlyTheInitialModelBatchCanUseTheCreationBudget)
     EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
 }
 
+// Under load, preparing the vertex data can consume the first tick before
+// the first model reaches the engine. A retry still has to create a model
+// successfully on the ordinary deadline before it can use the allowance.
+TEST(ScriptModelData, OnlyAConsecutiveRetryCanFinishAnInterruptedStartupBatch)
+{
+    for (const bool retry : { true, false }) {
+        SCOPED_TRACE(retry);
+        ScenePackage package;
+        const auto create = retry ? "makeModels(3);" : "if (frames == 3) makeModels(3);";
+        PublishModelScript(package, std::string(kCreateModels) + R"JS(
+            let frames = 0;
+            export function update(value) {
+                if (++frames === 1) for (;;) {}
+        )JS" + create + R"JS(
+                return new Vec3(value.x + 1, 0, 0);
+            }
+        )JS");
+        ScriptScene scene(package);
+        ASSERT_TRUE(scene.ok()) << scene.error();
+        scene.Tick();
+        ASSERT_FALSE(scene.ScriptErrors().empty());
+        TimeModelMaterials(scene);
+        scene.Tick();
+        EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
+        // In both cases the third tick has only the ordinary allowance.
+        scene.Tick();
+        EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
+    }
+}
+
 TEST(ScriptModelData, TheInitialDeadlineAlsoCoversReadingTheReturnedVector)
 {
     ScenePackage package;

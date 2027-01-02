@@ -267,7 +267,11 @@ gain a native lifetime. Unbacked timeline, sheet and video objects are invalid t
 buffers and optional Uint16/Uint32 index buffers, including typed-array views with
 nonzero byte offsets. The vertex format selects position, normal, signed tangent,
 UV and colour components in that canonical order. Coordinates are pixels in a 2D
-scene and scene units in a 3D scene; triangles use counter-clockwise winding.
+scene and scene units in a 3D scene. Triangles use counter-clockwise winding.
+Without an index buffer each group of three vertices forms an independent
+triangle. Resizing a layer keeps that topology. Metal uses this layout for both
+static and dynamic script models,
+while ordinary four-corner cards continue to draw as strips.
 Materials come from registered material assets. A model can be passed directly to
 `createLayer` or through its `model` option, and its instances share geometry while
 keeping their own transforms, tint and opacity.
@@ -447,8 +451,10 @@ for their one-time `init`, which can create and arrange layers. An `update` norm
 has the shorter call budget (50 ms by default). Some scenes wait until the first
 update to create their meshes. The first direct update that successfully creates
 model data at startup can use the creation budget once per scene. This covers
-the time spent loading materials and compiling shaders. The deadline still runs
-from the start of the call. Further models cannot reset it, and a callback retry
+the time spent loading materials and compiling shaders. If vertex preparation
+times out before creating a model, the same program can still qualify on a
+consecutive retry. Each attempt must reach a successful model creation on its
+ordinary budget. The deadline still runs from the start of that call. Further models cannot reset it, and a callback retry
 cannot add another allowance to that call. Later updates keep the ordinary limit.
 
 If a SceneScript `update` function or an individual `update` listener throws on
@@ -873,9 +879,11 @@ float ones, so a fluid simulation's velocity and pressure keep their sign), the 
 back-buffer formats follow the scene, and a name the table does not have, `r32f` included,
 is 8-bit RGBA; a buffer with its own `width`/`height` or a `fit` has that size, its longer
 side shrunk to the `fit` with its aspect kept, before `scale`. A `unique` buffer belongs to
-its effect; any other is one target for every effect of the scene that names it at the same
-size and scale (by name alone in a passthrough layer), as in Wallpaper Engine; text layers
-keep their buffers their own because they follow the card. `uvs: "repeat"` samples the buffer
+its effect and keeps pixels that the next frame leaves untouched. For example, a shader
+can freeze the picture by moving its vertices outside the viewport until drawing resumes.
+Keeping those pixels does not keep an idle scene ticking.
+Other buffers are shared by effects that name them at the same size and scale (by name
+alone in a passthrough layer). Text layers keep their own buffers as the card resizes. `uvs: "repeat"` samples the buffer
 wrapped. A `clear` colour (`"r g b a"`, or an empty string for black) clears the buffer to it
 whenever it is made or resized. For a shared buffer, the last declaration with an explicit
 clear supplies that colour; a later declaration without one keeps it. `conditions` on a buffer, a pass or a bind keep it only when
@@ -887,8 +895,11 @@ resolved, to their own `clear` colours before the next frame (`sub_1401EE3A0`: t
 not the listed names, picks the buffers). SceneScript invokes these actions with
 `executeMaterialFunction(name)`. An effect's `swap` command exchanges two
 buffers where it stands among the effect's passes, so a simulation carries its state from one frame to the
-next; when the effect draws into the second buffer before reading it again, one copy
-into the first is the whole exchange, otherwise it goes through a temporary buffer.
+next. If the second buffer is reusable and the next pass writes it before any read,
+one copy into the first suffices. A unique second buffer needs both halves of the
+exchange because its writer may leave some or all of the swapped picture visible.
+The temporary follows the same size rule as the destination. When a text card
+grows, the exchange keeps its full detail. Explicit buffer dimensions stay fixed.
 A layer's colour blend
 mode mixes it with the screen behind it through Wallpaper Engine's passthrough
 material, the layer's last step; the passthrough takes the layer as its first pass

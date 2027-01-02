@@ -76,10 +76,28 @@ public:
 		std::string output_override;
 		/// Clear output_override to transparent right before this submesh draws.
 		bool clear_output {false};
+		/// Without indices, cards share corners in a strip. Model data
+		/// supplies a fresh group of three vertices for each triangle.
+		enum class Topology : uint8_t { TriangleStrip, TriangleList };
+		Topology non_indexed_topology {Topology::TriangleStrip};
 		/// Explicit policies for custom model streams. Other mesh producers inherit
 		/// their mesh's update policy.
 		std::optional<bool> dynamic_vertices;
 		std::optional<bool> dynamic_indices;
+
+		/// A resized mesh replaces the vertex arrays but draws the same primitives.
+		Submesh CopyDrawSettings() const {
+			Submesh copy;
+			copy.material_slot        = material_slot;
+			copy.geometry_source      = geometry_source;
+			copy.output_override      = output_override;
+			copy.clear_output         = clear_output;
+			copy.non_indexed_topology = non_indexed_topology;
+			copy.dynamic_vertices     = dynamic_vertices;
+			copy.dynamic_indices      = dynamic_indices;
+			copy.m_ranges             = m_ranges;
+			return copy;
+		}
 
 	private:
 		std::vector<SceneVertexArray> m_vertices;

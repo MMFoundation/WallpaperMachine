@@ -1474,8 +1474,9 @@ struct MetalRender::Impl
         std::vector<NSUInteger>            vertex_buffer_slots;
         id<MTLBuffer>                      index_buffer { nil };
         uint32_t                           index_count { 0 };
+        uint32_t                           index_element_size { sizeof(uint16_t) };
         MTLIndexType                       index_type { MTLIndexTypeUInt16 };
-        NSUInteger                         index_element_size { sizeof(uint16_t) };
+        MTLPrimitiveType                   vertex_primitive { MTLPrimitiveTypeTriangleStrip };
         std::vector<SceneMesh::DrawRange>  draw_ranges;
         uint32_t                           vertex_count { 0 };
         /// A texture slot the shader samples names nothing: the render graph
@@ -1518,6 +1519,20 @@ struct MetalRender::Impl
         id<MTLDepthStencilState>           depth_stencil { nil };
         bool                               depth_test { false };
         bool                               depth_write { false };
+
+        void beginVertexLayout(const SceneMesh::Submesh& geometry)
+        {
+            vertex_buffers.clear();
+            vertex_buffer_slots.clear();
+            vertex_count = 0;
+            vertex_primitive = geometry.non_indexed_topology == SceneMesh::Submesh::Topology::TriangleList
+                ? MTLPrimitiveTypeTriangle : MTLPrimitiveTypeTriangleStrip;
+        }
+
+        bool drawsQuadStrip() const
+        {
+            return index_buffer == nil && vertex_count == 4 && vertex_primitive == MTLPrimitiveTypeTriangleStrip;
+        }
 
         /// What can be proven when the graph is prepared that this pass's one draw writes
         /// every texel of its target: the shader's coverage facts, the quad it draws, its
@@ -3857,7 +3872,7 @@ bool MetalRender::Impl::prepareTargets(Scene& scene, bool defer_clears)
     const std::string output = scene.ResolveRenderTargetName(SpecTex_Default);
     for (const auto& [name, target] : scene.renderTargets) {
         // A scene that does not clear its output draws every frame over the one before.
-        const bool carried = target.carriesPreviousFrame || IsUnclearedOutput(scene, name, output);
+        const bool carried = target.keepsPixels() || IsUnclearedOutput(scene, name, output);
         if (! required.contains(name) || ! carried) continue;
         if (target.width <= 0 || target.height <= 0 || target_aliases.count(name) != 0) continue;
         id<MTLTexture> texture = take_held(name, target);
@@ -4126,7 +4141,7 @@ void MetalRender::Impl::prepareOverwriteProof(const ScenePassDescription& desc, 
                 std::memcpy(&indices[k], bytes + k * sizeof(uint32_t), sizeof(uint32_t));
             }
         }
-    } else if (out.index_buffer == nil && out.vertex_count == 4) {
+    } else if (out.drawsQuadStrip()) {
         indices = { 0, 1, 2, 1, 2, 3 };
     } else {
         return;
@@ -4354,7 +4369,7 @@ void MetalRender::Impl::planHiddenWork(const Scene& scene)
             std::string_view(key).starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) {
             return false;
         }
-        if (const auto* target = scene.FindRenderTarget(key); target == nullptr || target->carriesPreviousFrame) return false;
+        if (const auto* target = scene.FindRenderTarget(key); target == nullptr || target->keepsPixels()) return false;
         for (std::size_t k = 0; k < feedback_swaps.size(); ++k) {
             const auto& swap = feedback_swaps[k];
             if (swap.valid && k != i && (swap.source_key == key || swap.copy_key == key)) return false;
@@ -4512,7 +4527,7 @@ void MetalRender::Impl::shareTargetImages(Scene& scene)
             continue;
         }
         const auto* target = scene.FindRenderTarget(key);
-        if (target == nullptr || target->carriesPreviousFrame ||
+        if (target == nullptr || target->keepsPixels() ||
             std::string_view(key).starts_with(WE_IMAGE_LAYER_COMPOSITE_PREFIX)) {
             continue;
         }
@@ -4583,7 +4598,7 @@ void MetalRender::Impl::planPooledTrades(Scene& scene)
         for (const auto i : copies) {
             const auto& key = feedback_swaps[i].copy_key;
             const auto* target = scene.FindRenderTarget(key);
-            if (target == nullptr || target->carriesPreviousFrame ||
+            if (target == nullptr || target->keepsPixels() ||
                 feedback_swaps[i].copy_passes != std::vector<std::size_t> { i } ||
                 pinned_target_keys.count(key) != 0) {
                 qualifies = false;
@@ -4725,7 +4740,7 @@ void MetalRender::Impl::releaseTransientResidencyState()
 bool MetalRender::Impl::targetCarriesPreviousFrame(const Scene& scene, const std::string& key) const
 {
     const auto* spec = scene.FindRenderTarget(key);
-    return spec != nullptr && spec->carriesPreviousFrame;
+    return spec != nullptr && spec->keepsPixels();
 }
 
 void MetalRender::Impl::markPersistentKey(const std::string& key)
@@ -4876,7 +4891,7 @@ bool MetalRender::Impl::isTransientHeapCandidate(id<MTLTexture> tex, const Scene
     for (const auto& key : keys) {
         if (owned_targets.count(key) == 0 && target_aliases.count(key) == 0) return false;
         const auto* spec = scene.FindRenderTarget(key);
-        if (spec == nullptr || spec->carriesPreviousFrame) return false;
+        if (spec == nullptr || spec->keepsPixels()) return false;
     }
     return true;
 }
@@ -5785,7 +5800,7 @@ bool MetalRender::Impl::snapshotGeometryAllowsFetch(const Scene& scene, std::siz
         const auto target = pass_targets[reader];
         if (target.width != (*extent)[0] || target.height != (*extent)[1]) return false;
     }
-    // Match the encoder's choice of indexed triangles or a non-indexed strip.
+    // Only a single triangle or a proven two-triangle quad permits this optimization.
     auto count = pass.vertex_count;
     if (pass.index_buffer != nil && pass.index_count > 0) {
         if (pass.draw_ranges.size() > 1) return false;
@@ -6495,9 +6510,7 @@ bool MetalRender::Impl::prepareDraw(Scene& scene, std::size_t index, PreparedPas
     // ---- vertex layout
     MTLVertexDescriptor* vertex_descriptor = [MTLVertexDescriptor new];
     uint64_t             layout_id         = 0xcbf29ce484222325ULL;
-    out.vertex_buffers.clear();
-    out.vertex_buffer_slots.clear();
-    out.vertex_count = 0;
+    out.beginVertexLayout(submesh);
     if (submesh.VertexCount() == 0) return fail("a draw step has no vertices");
     if (submesh.VertexCount() > kVertexBufferTopIndex) {
         return fail("a draw step needs more vertex buffers than Metal can bind");
@@ -6634,7 +6647,7 @@ bool MetalRender::Impl::prepareDraw(Scene& scene, std::size_t index, PreparedPas
         const auto& indices = submesh.GetIndexArray(0);
         out.index_type         = indices.Width() == SceneIndexWidth::UInt32 ? MTLIndexTypeUInt32
                                                                            : MTLIndexTypeUInt16;
-        out.index_element_size = indices.ElementSize();
+        out.index_element_size = static_cast<uint32_t>(indices.ElementSize());
         // Packed 16-bit indices occupy a 32-bit array; 32-bit indices occupy
         // one slot each. DrawIndexCount() is the number of indices to draw.
         if (dynamic_indices) {
@@ -6676,10 +6689,8 @@ bool MetalRender::Impl::prepareDraw(Scene& scene, std::size_t index, PreparedPas
             }
         }
     } else if (out.dynamic_mesh) {
-        // A text layer's card carries no index stream: four corners drawn as a
-        // triangle strip, exactly like the immutable card meshes below. The
-        // count is re-read from the uploaded array every frame, because a
-        // relayout rewrites the corners in place.
+        // Text cards and script models may rewrite their vertex buffers.
+        // The count follows the uploaded array, the topology stays fixed.
         out.vertex_count = static_cast<uint32_t>(submesh.GetVertexArray(0).VertexCount());
     }
     if (geometry_owner) {
@@ -7686,7 +7697,7 @@ void MetalRender::Impl::collapsePrivateEffectChains(
         const auto& pass = descriptions[i];
         const auto* target = scene.FindRenderTarget(pass.target_key);
         if (target == nullptr || !target->allowReuse) return false;
-        if (target->carriesPreviousFrame || pass.target_key == scene_output_key) return false;
+        if (target->keepsPixels() || pass.target_key == scene_output_key) return false;
         if (prepared[i].unproduced_input || descs[i].dynamic_reasons != 0) return false;
         if (pass.samples != 1 || pass.depth_only) return false;
         return !pass.reads_scene_depth && pass_depths[i] == nil;
@@ -7957,7 +7968,7 @@ std::unordered_set<std::string> MetalRender::Impl::collectStaticExternalOutputs(
 {
     std::unordered_set<std::string> external_outputs { scene_output_key };
     for (const auto& [key, rt] : scene.renderTargets) {
-        if (rt.carriesPreviousFrame) external_outputs.insert(key);
+        if (rt.keepsPixels()) external_outputs.insert(key);
     }
     for (const auto& [key, texture] : targets) {
         (void)texture;
@@ -8617,12 +8628,10 @@ void MetalRender::Impl::refreshOrderedLoads(Scene& scene)
         } else if (desc.kind == MetalPassKind::CustomShader && !desc.depth_only) {
             const bool force = target && target->forceClear && !is_output;
             if (!state.written || force) {
-                const bool clear = is_output ? scene.clearEnabled : target && (target->allowReuse || target->forceClear);
-                // A scene with clearing disabled keeps its previous image, including beneath
-                // partial or translucent draws. DontCare makes those reads undefined. A proven
-                // full overwrite still takes the existing clear-on-overwrite path when encoded.
-                const bool preserve = is_output && !scene.clearEnabled;
-                desc.load_action = clear ? MetalLoadAction::Clear : preserve ? MetalLoadAction::Load : MetalLoadAction::DontCare;
+                // A proven full overwrite still takes the clear-on-overwrite path when encoded.
+                const auto first = SceneRenderTarget::FirstDraw(target, is_output, scene.clearEnabled);
+                desc.load_action = first == SceneRenderTarget::FirstLoad::Clear ? MetalLoadAction::Clear :
+                    first == SceneRenderTarget::FirstLoad::Preserve ? MetalLoadAction::Load : MetalLoadAction::DontCare;
                 desc.samples = desc.force_single_sample ? 1 : samples;
             } else {
                 desc.load_action = !is_output && state.transparent ? MetalLoadAction::Clear : MetalLoadAction::Load;
@@ -10260,7 +10269,7 @@ bool MetalRender::drawFrame(Scene& scene, bool* presented)
                                      indexBufferOffset:0];
                     }
                 } else if (pass.vertex_count > 0) {
-                    [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    [encoder drawPrimitives:pass.vertex_primitive
                                 vertexStart:0
                                 vertexCount:pass.vertex_count];
                 }

@@ -328,6 +328,36 @@ TEST_F(TextEffectChain, ScaledBuffersFollowTextWhileExplicitExtentsStayFixed)
     }
 }
 
+TEST_F(TextEffectChain, SwapTemporaryFollowsTheScaledTextBufferWithoutInheritingItsHistory)
+{
+    PutPassThroughEffect(world, false);
+    world.PutAsset(kEffectFile, R"({
+        "name":"gradient", "version":1,
+        "fbos":[{"name":"_rt_A","format":"rgba8888","scale":2,"unique":true},
+                {"name":"_rt_B","format":"rgba8888","scale":2,"unique":true}],
+        "passes":[{"material":"materials/effects/gradient.json","target":"_rt_B"},
+                  {"command":"swap","source":"_rt_A","target":"_rt_B"},
+                  {"material":"materials/effects/gradient.json","bind":[{"name":"_rt_A","index":0}]}]
+    })");
+    ASSERT_TRUE(Load(SceneDocument({ EffectCaption("M", { { "padding", 0 } }) })));
+    Chain chain(*scene);
+    ASSERT_TRUE(chain.Ok());
+    const auto* buffer = chain.Buffer();
+    ASSERT_NE(buffer, nullptr);
+    const auto& commands = chain.layer->GetEffect(0)->commands;
+    ASSERT_EQ(commands.size(), 3u);
+    const auto* scratch = scene->FindRenderTarget(commands.front().dst);
+    ASSERT_NE(scratch, nullptr);
+    EXPECT_TRUE(scratch->allowReuse);
+    EXPECT_FALSE(scratch->keepsPixels());
+    const auto width = buffer->width;
+    ASSERT_TRUE(Runtime().SetNodeText("caption", Longer()));
+    ASSERT_TRUE(PumpUntilClean(Runtime(), { "caption" }));
+    ASSERT_GT(buffer->width, width);
+    EXPECT_EQ(scratch->width, buffer->width);
+    EXPECT_EQ(scratch->height, buffer->height);
+}
+
 TEST_F(TextEffectChain, AScriptSetTextKeepsTheFinalCardWhole)
 {
     PutPassThroughEffect(world, false);
