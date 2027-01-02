@@ -25,6 +25,7 @@ final class WorkshopBrowserModel {
   /// The search field's text. Edit it through `edit(text:)`.
   private(set) var text: String
   private(set) var sort: WorkshopSort
+  private var sortBeforeSearch: WorkshopSort?
   private(set) var filters: WorkshopFilterDraft
 
   // MARK: Page state
@@ -95,6 +96,7 @@ final class WorkshopBrowserModel {
     let workshop = controller.workshop
     text = workshop.searchText
     sort = workshop.sort
+    sortBeforeSearch = workshop.sortBeforeSearch
     filters = WorkshopFilterDraft(tags: workshop.tags, excludedTags: workshop.excludedTags)
     previews = WorkshopPreviewCoordinator(images: controller.images)
   }
@@ -106,10 +108,11 @@ final class WorkshopBrowserModel {
   func edit(text new: String) {
     let old = text
     guard new != old else { return }
-    text = new
+    let source = controller.workshop.source
+    setSearchText(new, in: source)
     pendingSearch?.cancel()
     pendingSearch = nil
-    if controller.workshop.source.isAuthor {
+    if source.isAuthor {
       searchAfterPause()
       return
     }
@@ -121,10 +124,30 @@ final class WorkshopBrowserModel {
     }
   }
 
-  func resetSearchText() {
+  /// Entering a keyword search selects Relevance once. A manual choice then lasts until the
+  /// field is cleared or replaced by an item lookup. An author's local search has its own field.
+  private func setSearchText(_ new: String, in source: WorkshopSource) {
+    text = new
+    guard source.usesSteamSearch else { return }
+    let typed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+    if typed.isEmpty || (source == .browse && WorkshopLink.itemID(in: typed) != nil) {
+      if let previous = sortBeforeSearch {
+        sort = previous
+        sortBeforeSearch = nil
+      }
+    } else if sortBeforeSearch == nil {
+      sortBeforeSearch = sort
+      sort = .relevance
+    }
+  }
+
+  func resetSearchDraft() {
     pendingSearch?.cancel()
     pendingSearch = nil
-    text = controller.workshop.searchText
+    let workshop = controller.workshop
+    text = workshop.searchText
+    sort = workshop.sort
+    sortBeforeSearch = workshop.sortBeforeSearch
   }
 
   private func searchAfterPause() {
@@ -145,6 +168,7 @@ final class WorkshopBrowserModel {
     if author != nil, text != controller.workshop.searchText { scrollToTop() }
     let text = text
     let sort = sort
+    let sortBeforeSearch = sortBeforeSearch
     let tags = filters.tags
     let excluded = filters.excludedTags
     return controller.launch(
@@ -152,7 +176,7 @@ final class WorkshopBrowserModel {
     ) { [controller] in
       guard controller.workshop.source.authorID == author else { return }
       try await controller.searchWorkshop(
-        text: text, sort: sort, tags: tags, excludedTags: excluded)
+        text: text, sort: sort, sortBeforeSearch: sortBeforeSearch, tags: tags, excludedTags: excluded)
     }
   }
 
@@ -299,7 +323,7 @@ final class WorkshopBrowserModel {
   func clearSearchAndFilters() {
     pendingSearch?.cancel()
     pendingSearch = nil
-    text = ""
+    setSearchText("", in: controller.workshop.source)
     filters.clear()
     search()
   }
@@ -327,7 +351,7 @@ final class WorkshopBrowserModel {
   func lookUp(itemID id: String) -> Task<Void, Never> {
     pendingSearch?.cancel()
     pendingSearch = nil
-    text = id
+    setSearchText(id, in: .browse)
     scrollToTop()
     return controller.launch(
       PanelActionCoordinator.key("workshopSearch"), policy: .latestWins
@@ -383,7 +407,6 @@ final class WorkshopBrowserModel {
       let offset = try await controller.workshopGoBack()
       guard let self else { return }
       let workshop = controller.workshop
-      sort = workshop.sort
       filters = WorkshopFilterDraft(
         tags: workshop.tags, excludedTags: workshop.excludedTags,
         hideInstalled: filters.hideInstalled)

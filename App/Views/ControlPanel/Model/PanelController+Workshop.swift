@@ -157,8 +157,8 @@ extension PanelController {
   /// A search whose typing pause or translation ends after the window closed is dropped, so
   /// nothing reads Steam again for a closed panel.
   func searchWorkshop(
-    text: String, sort: WorkshopSort, tags: [String], excludedTags: [String],
-    kind: WorkshopKind = .all
+    text: String, sort: WorkshopSort, sortBeforeSearch: WorkshopSort? = nil,
+    tags: [String], excludedTags: [String], kind: WorkshopKind = .all
   ) async throws {
     guard text.count <= Self.maxTextLength, tags.count <= 32, tags.allSatisfy({ $0.count <= 128 }),
       excludedTags.count <= 64, excludedTags.allSatisfy({ $0.count <= 128 })
@@ -178,6 +178,7 @@ extension PanelController {
       }
       workshop.kind = kind
       workshop.sort = sort
+      workshop.sortBeforeSearch = sortBeforeSearch
       workshop.tags = tags
       workshop.excludedTags = excludedTags
       workshop.search()
@@ -194,7 +195,7 @@ extension PanelController {
     let changesSearchScope = source.isAuthor || workshop.source.isAuthor || source == .following
     let leavingFollowing = workshop.source == .following && source != .following
     workshop.open(source, leavingAt: offset)
-    if changesSearchScope { workshopBrowser.resetSearchText() }
+    if changesSearchScope { workshopBrowser.resetSearchDraft() }
     if leavingFollowing { workshopBrowser.readSubscriptionsOnce() }
   }
 
@@ -226,14 +227,18 @@ extension PanelController {
 
   /// Installed's **Show in Steam Workshop**, for a Workshop link or id that is not installed:
   /// Discover with the wallpapers list showing that one item, as pasting its link into the search
-  /// field does. The sort and the filters stay as they were; an item asked for by name ignores
-  /// them. `id` is a Workshop id that names its item alone (`WorkshopLink.isBareItemID(_:)`),
+  /// field does. A lookup ends any keyword search and keeps the browsing order and filters.
+  /// `id` is a Workshop id that names its item alone (`WorkshopLink.isBareItemID(_:)`),
   /// since the search field it is put in looks up nothing shorter; Installed offers no other.
   func lookUpWorkshopItem(id: String) async throws {
     guard WorkshopLink.isBareItemID(id) else { throw InvalidControlValue() }
     try await run(.immediate) {
       workshop.browseSearchText = id
       workshop.searchTranslation = nil
+      if let previous = workshop.sortBeforeSearch {
+        workshop.sort = previous
+        workshop.sortBeforeSearch = nil
+      }
       workshop.kind = .all
       openWorkshopSource(.browse)
     }
@@ -249,7 +254,7 @@ extension PanelController {
     var offset: Double?
     try await run(.immediate) {
       offset = workshop.back()
-      workshopBrowser.resetSearchText()
+      workshopBrowser.resetSearchDraft()
     }
     return offset
   }

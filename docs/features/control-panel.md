@@ -1265,9 +1265,11 @@ tags are not claimed to be represented by the sum of visible group counts.
 - **Discover:** the sidebar is Wallpaper Engine's own filter list — Show only
   (required tags), then Type, Age rating and Resolution as tick boxes whose
   unticked entries are excluded, and the Tags chips (see [workshop-downloads](workshop-downloads.md)).
-  Sort opens on Most popular this year; the other orders are listed there too.
-  The sort and filters of the last search are kept across relaunches and app
-  updates (`WorkshopStore.browseFiltersKey`); the search text is not.
+  Sort starts on Most popular this year. A keyword search on Wallpapers or
+  Collections starts on Relevance. Clearing the search restores the previous
+  browsing order. The app saves that order and the filters across relaunches
+  and updates (`WorkshopStore.browseFiltersKey`). Search text and the order
+  chosen during a search last only for that search.
 - **pixiv:** the sidebar starts with the pixiv account (sign in, or who is signed
   in and **Log out**). Signed-out Bookmarks and Following show the sign-in action only in the
   page message. The filters include Orientation, Minimum size, Age rating and
