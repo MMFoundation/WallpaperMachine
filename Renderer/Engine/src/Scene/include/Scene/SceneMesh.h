@@ -76,6 +76,10 @@ public:
 		std::string output_override;
 		/// Clear output_override to transparent right before this submesh draws.
 		bool clear_output {false};
+		/// Without indices, cards share corners in a strip. Model data
+		/// supplies a fresh group of three vertices for each triangle.
+		enum class Topology : uint8_t { TriangleStrip, TriangleList };
+		Topology non_indexed_topology {Topology::TriangleStrip};
 		/// Explicit policies for custom model streams. Other mesh producers inherit
 		/// their mesh's update policy.
 		std::optional<bool> dynamic_vertices;

@@ -1199,12 +1199,9 @@ private:
         desc.clear_on_first_use       = false;
         desc.preserve_target_contents = false;
         if (! state.written || force) {
-            if (output) {
-                desc.clear_on_first_use = m_scene.clearEnabled;
-                desc.preserve_target_contents = ! m_scene.clearEnabled;
-            } else {
-                desc.clear_on_first_use = record != nullptr && (record->allowReuse || record->forceClear);
-            }
+            const auto first = SceneRenderTarget::FirstDraw(record, output, m_scene.clearEnabled);
+            desc.clear_on_first_use       = first == SceneRenderTarget::FirstLoad::Clear;
+            desc.preserve_target_contents = first == SceneRenderTarget::FirstLoad::Preserve;
             desc.samples        = samples;
             state.single_sample = false;
         } else {

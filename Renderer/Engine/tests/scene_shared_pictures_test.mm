@@ -483,3 +483,55 @@ TEST_F(SharedPictures, RebuildingRereadsLooseTextureFilesEvenWhenTheirNameAndSiz
     EXPECT_GT(CountDifferingPixels(first, changed), 0u);
     EXPECT_TRUE(ExpectPixel(changed, 128, 72, { 11, 22, 33, 255 }, 1));
 }
+
+// A pass can keep the last picture without reading its own output: place
+// every vertex outside the viewport while the scene is held.
+TEST_F(SharedPictures, AUniqueEffectBufferRetainsPixelsWhenItsWriterStopsCoveringThem)
+{
+    ScenePackage package;
+    ImageLayer layer;
+    layer.model = package.AddImageModel("hold-source", "util/white");
+    const auto material = [&](const std::string& name) {
+        package.PutJson("materials/" + name + ".json",
+            { { "passes", Json::array({ { { "shader", name }, { "blending", "normal" },
+                { "cullmode", "nocull" }, { "depthtest", "disabled" }, { "depthwrite", "disabled" },
+                { "textures", Json::array({ nullptr }) } } }) } });
+    };
+    package.AddShader("hold-write", R"(
+attribute vec3 a_Position;
+uniform float g_Time;
+void main() {
+    gl_Position = vec4(a_Position, 1.0);
+    if (g_Time > 0.03) gl_Position.x += 4.0;
+}
+)", "void main() { gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
+    package.AddShader("hold-read", StandardVertexShader(), R"(
+uniform sampler2D g_Texture0;
+varying vec2 v_TexCoord;
+void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }
+)");
+    material("hold-write");
+    material("hold-read");
+    package.PutJson("effects/hold.json", {
+        { "name", "Hold" },
+        { "fbos", Json::array({ { { "name", "_rt_held" }, { "format", "rgba8888" }, { "unique", true } } }) },
+        { "passes", Json::array({
+            { { "material", "materials/hold-write.json" }, { "target", "_rt_held" } },
+            { { "material", "materials/hold-read.json" },
+              { "bind", Json::array({ { { "name", "_rt_held" }, { "index", 0 } } }) } }
+        }) }
+    });
+    layer.effects = { EffectUse("effects/hold.json") };
+    package.SetProject();
+    package.SetScene(SceneJson({}, { ImageLayerJson(layer) }));
+    for (bool optimized : { false, true }) {
+        SCOPED_TRACE(optimized);
+        GpuScene display(package, { .scene_optimization = optimized });
+        ASSERT_TRUE(display.ok()) << display.error();
+        const auto first = display.Run(1);
+        ASSERT_TRUE(ExpectPixel(first, 128, 72, { 0, 255, 0, 255 }, 1));
+        EXPECT_TRUE(ExpectSamePicture(first, display.Run(5)));
+        ASSERT_TRUE(display.Rebuild()) << display.error();
+        EXPECT_TRUE(ExpectSamePicture(first, display.Run(1)));
+    }
+}

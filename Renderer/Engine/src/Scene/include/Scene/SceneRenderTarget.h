@@ -29,6 +29,9 @@ struct SceneRenderTarget {
     i32           authored_height { 0 };
     bool          use_authored_resolution { false };
     bool          allowReuse { false };
+    /// A unique effect buffer owns the pixels its writer leaves untouched.
+    /// Keeping those pixels alone does not require another frame.
+    bool          preserveUnwrittenPixels { false };
     bool          forceClear { false };
     bool          withDepth { false };
     bool          has_mipmap { false };
@@ -41,9 +44,8 @@ struct SceneRenderTarget {
     uint32_t      sample_count { 1 };
     /// Authored color intermediates may exceed one; masks/media keep RGBA8.
     TextureFormat format { TextureFormat::RGBA8 };
-    /// Read in a frame before anything writes it, so it holds what the previous
-    /// frame left there (an effect's history buffer). It owns its image: one
-    /// shared with another target would hold that target's pixels instead.
+    /// An early reader uses the previous frame, so feedback can advance
+    /// even when all other inputs stand still.
     bool          carriesPreviousFrame { false };
     /// Kept at the size the scene gave it whatever the internal render scale is (the shadow
     /// atlas: its tiles are laid out in texels of the shadows quality).
@@ -51,5 +53,17 @@ struct SceneRenderTarget {
     /// What the target is cleared to whenever it is made: an effect buffer's `clear` colour
     /// (`sub_1401EA500`); transparent black otherwise.
     std::array<float, 4> initial_clear { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    bool keepsPixels() const { return carriesPreviousFrame || preserveUnwrittenPixels; }
+
+    /// Both the authored order and the sorted draw order start a reusable
+    /// composite fresh, even if an earlier reader needed its previous frame.
+    enum class FirstLoad { Discard, Clear, Preserve };
+    static FirstLoad FirstDraw(const SceneRenderTarget* target, bool output, bool clear_scene) {
+        if (output) return clear_scene ? FirstLoad::Clear : FirstLoad::Preserve;
+        if (! target) return FirstLoad::Discard;
+        if (target->allowReuse || target->forceClear) return FirstLoad::Clear;
+        return target->preserveUnwrittenPixels ? FirstLoad::Preserve : FirstLoad::Discard;
+    }
 };
 } // namespace wallpaper

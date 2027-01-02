@@ -2624,7 +2624,7 @@ std::string EffectBufferKey(const wpscene::WPEffectFbo& fbo, int32_t layer_id, s
 /// registered before keeps that registration (Wallpaper Engine finds the target by name), and
 /// carries the previous frame when either effect reads it before writing.
 void RegisterEffectBuffer(ParseContext& context, const std::string& name,
-                          const wpscene::WPEffectFbo& fbo, std::array<int32_t, 2> extent,
+                          const wpscene::WPEffectFbo& fbo, std::array<int32_t, 2> size,
                           bool follows_screen, bool carries_previous_frame, bool shared) {
     auto& scene = *context.scene;
     if (const auto existing = scene.renderTargets.find(name); shared && existing != scene.renderTargets.end()) {
@@ -2637,12 +2637,11 @@ void RegisterEffectBuffer(ParseContext& context, const std::string& name,
         }
         return;
     }
-    const auto size = EffectBufferExtent(fbo, extent, follows_screen);
-    SceneRenderTarget target;
-    target.width                = size[0];
-    target.height               = size[1];
-    target.allowReuse           = ! carries_previous_frame;
-    target.carriesPreviousFrame = carries_previous_frame;
+    SceneRenderTarget target { .width = size[0], .height = size[1] };
+    // A writer can hold its picture by moving entirely outside the viewport.
+    target.preserveUnwrittenPixels = fbo.unique;
+    target.carriesPreviousFrame    = carries_previous_frame;
+    target.allowReuse              = ! target.keepsPixels();
     // `uvs: "repeat"` wraps (sub_1401EA500 passes wrap 0 instead of 2).
     const auto wrap             = fbo.repeat ? TextureWrap::REPEAT : TextureWrap::CLAMP_TO_EDGE;
     target.sample               = { wrap, wrap, TextureFilter::LINEAR, TextureFilter::LINEAR };
@@ -2761,7 +2760,7 @@ bool BuildEffect(ParseContext& context, const wpscene::WPImageObject& image,
         // A pass names a buffer by the first entry of that name (sub_1401E7170).
         fbo_map.try_emplace(fbo.name, name);
         buffer_keys.push_back(name);
-        RegisterEffectBuffer(context, name, fbo, extent, fullscreen,
+        RegisterEffectBuffer(context, name, fbo, size, fullscreen,
                              EffectReadsBeforeWriting(source, fbo.name, 0), shared);
     }
 

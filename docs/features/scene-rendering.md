@@ -267,7 +267,10 @@ gain a native lifetime. Unbacked timeline, sheet and video objects are invalid t
 buffers and optional Uint16/Uint32 index buffers, including typed-array views with
 nonzero byte offsets. The vertex format selects position, normal, signed tangent,
 UV and colour components in that canonical order. Coordinates are pixels in a 2D
-scene and scene units in a 3D scene; triangles use counter-clockwise winding.
+scene and scene units in a 3D scene. Triangles use counter-clockwise winding.
+Without an index buffer each group of three vertices forms an independent
+triangle. Metal uses this layout for both static and dynamic script models,
+while ordinary four-corner cards continue to draw as strips.
 Materials come from registered material assets. A model can be passed directly to
 `createLayer` or through its `model` option, and its instances share geometry while
 keeping their own transforms, tint and opacity.
@@ -873,9 +876,11 @@ float ones, so a fluid simulation's velocity and pressure keep their sign), the 
 back-buffer formats follow the scene, and a name the table does not have, `r32f` included,
 is 8-bit RGBA; a buffer with its own `width`/`height` or a `fit` has that size, its longer
 side shrunk to the `fit` with its aspect kept, before `scale`. A `unique` buffer belongs to
-its effect; any other is one target for every effect of the scene that names it at the same
-size and scale (by name alone in a passthrough layer), as in Wallpaper Engine; text layers
-keep their buffers their own because they follow the card. `uvs: "repeat"` samples the buffer
+its effect and keeps pixels that the next frame leaves untouched. For example, a shader
+can freeze the picture by moving its vertices outside the viewport until drawing resumes.
+Keeping those pixels does not keep an idle scene ticking.
+Other buffers are shared by effects that name them at the same size and scale (by name
+alone in a passthrough layer). Text layers keep their own buffers as the card resizes. `uvs: "repeat"` samples the buffer
 wrapped. A `clear` colour (`"r g b a"`, or an empty string for black) clears the buffer to it
 whenever it is made or resized. For a shared buffer, the last declaration with an explicit
 clear supplies that colour; a later declaration without one keeps it. `conditions` on a buffer, a pass or a bind keep it only when

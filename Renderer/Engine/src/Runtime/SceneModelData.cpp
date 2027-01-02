@@ -39,6 +39,15 @@ ModelDataBufferView IndexBytes(const SceneMesh::Submesh& mesh) {
 }
 bool Fail(std::string& error,const char* reason) { error=reason;return false; }
 
+SceneMesh::Submesh ModelSubmesh(const ModelDataShape& shape, std::size_t material_slot) {
+    SceneMesh::Submesh submesh;
+    submesh.non_indexed_topology = SceneMesh::Submesh::Topology::TriangleList;
+    submesh.material_slot = static_cast<uint32_t>(material_slot);
+    submesh.dynamic_vertices = shape.dynamic_vertices;
+    submesh.dynamic_indices = shape.dynamic_indices;
+    return submesh;
+}
+
 // A replacement is prepared independently; no visible layer or old geometry is
 // changed until every shape and material passed validation.
 std::shared_ptr<ModelDataResource> Prepare(
@@ -98,10 +107,7 @@ std::shared_ptr<ModelDataResource> Prepare(
         if ((shape.material->required_format&shape.format)!=shape.material->required_format) {
             Fail(error,"Shader expecting more vertex data");return {};
         }
-        SceneMesh::Submesh submesh;
-        submesh.material_slot=static_cast<uint32_t>(materials.size());
-        submesh.dynamic_vertices=shape.dynamic_vertices;
-        submesh.dynamic_indices=shape.dynamic_indices;
+        auto submesh = ModelSubmesh(shape, materials.size());
         SceneVertexArray array(attributes,vertices.bytes.size()/(stride*sizeof(float)));
         // Typed-array views have aligned storage. The bridge retains their backing
         // buffers until this synchronous copy has finished.

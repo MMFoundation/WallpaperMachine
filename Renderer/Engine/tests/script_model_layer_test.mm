@@ -139,6 +139,40 @@ export function init(value) {
     EXPECT_TRUE(ExpectPixel(picture, 200, Row(40), kBlack, 2));
 }
 
+TEST_F(ScriptModelLayer, SeparateTrianglesLeaveAGapWithoutAnIndexBuffer)
+{
+    ScenePackage package;
+    Build(package, R"JS(
+export function init(value) {
+    const vertices = new Float32Array([
+        20,  8, 0, 0, 0, 1, 0, 0, 1,
+        72,  8, 0, 1, 0, 1, 0, 0, 1,
+        72, 60, 0, 1, 1, 1, 0, 0, 1,
+       160,  8, 0, 0, 0, 0, 0, 1, 1,
+       212,  8, 0, 1, 0, 0, 0, 1, 1,
+       212, 60, 0, 1, 1, 0, 0, 1, 1
+    ]);
+    for (const dynamic of [false, true]) {
+        const model = thisScene.createModelData({ vertexBuffer:vertices,
+            vertexFormat:FORMAT, material, isVertexBufferDynamic:dynamic });
+        thisScene.createLayer({model, origin:new Vec3(0, dynamic ? 72 : 0, 0)});
+    }
+    return value;
+}
+)JS");
+    GpuScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    const Image picture = scene.Run(3);
+    ASSERT_FALSE(picture.empty()) << scene.error();
+    ASSERT_EQ(Errors(scene), "");
+    for (const auto y : { 20u, 92u }) {
+        EXPECT_TRUE(ExpectPixel(picture, 60, Row(y), kRed, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 195, Row(y), kBlue, 2));
+        EXPECT_TRUE(ExpectPixel(picture, 105, Row(y), kBlack, 2))
+            << "the next three vertices must start a separate triangle";
+    }
+}
+
 TEST_F(ScriptModelLayer, ApplyDataRewritesADynamicVertexBufferForEveryLayerUsingTheModel)
 {
     ScenePackage package;
