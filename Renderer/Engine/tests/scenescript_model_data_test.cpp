@@ -100,6 +100,27 @@ TEST(ScriptModelData, OnlyTheInitialModelBatchCanUseTheCreationBudget)
     EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 1);
 }
 
+TEST(ScriptModelData, TheInitialDeadlineAlsoCoversReadingTheReturnedVector)
+{
+    ScenePackage package;
+    PublishModelScript(package, std::string(kCreateModels) + R"JS(
+        export function update() {
+            makeModels(3);
+            return {get x() {
+                let n = 0;
+                for (let i = 0; i < 50000; ++i) ++n;
+                return n;
+            }, y:2, z:3};
+        }
+    )JS");
+    ScriptScene scene(package);
+    ASSERT_TRUE(scene.ok()) << scene.error();
+    TimeModelMaterials(scene);
+    scene.Tick();
+    EXPECT_TRUE(scene.ScriptErrors().empty()) << Describe(scene.ScriptErrors());
+    EXPECT_FLOAT_EQ(scene.Origin("controller")[0], 50000);
+}
+
 TEST(ScriptModelData, ManyCreationsInTheFirstUpdateCannotRenewTheDeadline)
 {
     ScenePackage package;

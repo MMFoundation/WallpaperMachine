@@ -1212,6 +1212,11 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     enum class Allowance { None, CallbackRetry, ModelSetup };
     Allowance                                 allowance { Allowance::None };
     bool                                      model_setup_used { false };
+    double InterruptBudget(double requested) const {
+        if (allowance == Allowance::ModelSetup && active_call == kLibFnCount)
+            return limits.creation_budget_ms;
+        return requested > 0.0 ? requested : limits.call_budget_ms;
+    }
     bool InUpdate() const { return active_call == kLibEvaluate || active_call == kLibTickScene; }
     bool TryCallbackRetry();
     void AccountForModelSetup();
@@ -1290,7 +1295,12 @@ public:
         if (runtime != nullptr) context.runtime = runtime;
         // The host enters from the thread that loaded the scene and from the one that
         // ticks it; the limit follows the thread that is on the stack now.
-        if (context.call_depth++ == 0) context.AdoptThreadStack();
+        if (context.call_depth++ == 0) {
+            context.AdoptThreadStack();
+            // Accessors may run before the next library call. Do not report
+            // a previous update's model budget against their shorter limit.
+            context.allowance = ScriptEngineContext::Allowance::None;
+        }
         context.interrupted = false;
         const auto budget   = static_cast<int64_t>(budget_ms * 1.0e6);
         const auto deadline = budget > 0 ? context.NowNanoseconds() + budget : int64_t { 0 };
@@ -1298,6 +1308,13 @@ public:
         context.deadline_ns = (m_previous_deadline != 0 && deadline != 0)
                                   ? std::min(deadline, m_previous_deadline)
                                   : (deadline != 0 ? deadline : m_previous_deadline);
+    }
+    // The caller still has to read the returned vector, including any JS
+    // getters. Carry the absolute deadline back to that evaluation only.
+    void PreserveModelSetupDeadline() {
+        if (m_context.allowance != ScriptEngineContext::Allowance::ModelSetup) return;
+        if (m_context.call_depth == 2 && m_context.active_call == kLibEvaluate)
+            m_previous_deadline = m_context.deadline_ns;
     }
     ~CallScope() {
         --m_context.call_depth;
@@ -1601,8 +1618,7 @@ void ScriptEngineContext::HandleCallException(ScriptGuard* guard, const char* en
                                                 double budget_ms, bool reported_error) {
     if (expired) {
         if (JS_HasException(ctx)) TakeException(nullptr);
-        const bool setup = allowance == Allowance::ModelSetup && active_call == kLibFnCount;
-        RecordInterrupt(guard, entry, setup ? limits.creation_budget_ms : budget_ms, reported_error);
+        RecordInterrupt(guard, entry, budget_ms, reported_error);
         return;
     }
     std::string stack;
@@ -1626,7 +1642,7 @@ void ScriptEngineContext::HandleCallSuccess(ScriptGuard* guard, const char* entr
 void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry, double budget_ms,
                                             bool reported_error) {
     // A call that borrowed the budget of the scope around it names that one.
-    const double shown   = budget_ms > 0.0 ? budget_ms : limits.call_budget_ms;
+    const double shown = InterruptBudget(budget_ms);
     const auto   message = "interrupted after " + std::to_string(static_cast<long long>(shown)) + " ms";
     ReportError(entry, message, "");
     const auto phase = RunCleanup(kLibResetTransient);
@@ -1676,6 +1692,7 @@ bool ScriptEngineContext::Call(ScriptGuard* guard, const char* entry, LibFn fn,
             JS_FreeValue(ctx, answer);
             answer = JS_EXCEPTION;
         }
+        scope.PreserveModelSetupDeadline();
         reported_error = std::exchange(call_error_reported, previous_err);
         active_call    = previous_call;
         expired = interrupted;
