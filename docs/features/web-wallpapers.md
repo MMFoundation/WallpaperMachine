@@ -452,7 +452,7 @@ property name of 1 to 256.
   is insufficient: the frame must actually be submitted. This uses a small,
   bounded Metal allocation and one GPU submission per backing layer. Battery
   impact has not been measured.
-  `WebWallpaperWindowComposition` also preserves WindowServer's transition
+  `WallpaperWindowComposition` also preserves WindowServer's transition
   surface policy (tag 55, `kCGSNeverFlattenSurfacesDuringSwipesTagBit`) at creation
   and after live resize. AppKit clears the tag after `didEndLiveResize`, so it is
   reapplied on the next main-queue turn. Optional SkyLight entry points are

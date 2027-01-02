@@ -512,6 +512,13 @@ that picture. If the animated lock screen is on, its [native provider](lock-scre
 holds a still frame after settling. When reporting a freeze, say whether it lasts
 after the swipe finishes on an uncovered desktop.
 
+Scene and web wallpapers ask WindowServer to keep their live surfaces during
+Stage Manager transitions. The scene window gets the same policy as the web
+window as soon as the renderer installs a Metal layer, including on preloaded
+windows. AppKit can clear the policy during live resize, so it is reapplied
+after resizing ends. This adds no frame callbacks. Where the system does not
+support the request, the window keeps its default composition behavior.
+
 Each display follows its own visibility even when both use the same wallpaper.
 Waking or unlocking re-evaluates every display in the same pass: one that is visible
 again resumes without a click or refresh, while one still covered stays paused.

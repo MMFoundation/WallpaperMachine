@@ -53,7 +53,7 @@ final class WebWallpaperWindow: NSWindow {
         container.autoresizesSubviews = true
         contentView = container
         page.attach(to: container)
-        WebWallpaperWindowComposition.preserveLiveSurfaces(in: self)
+        WallpaperWindowComposition.preserveLiveSurfaces(in: self)
         NotificationCenter.default.addObserver(
             self, selector: #selector(restoreTransitionComposition),
             name: NSWindow.didEndLiveResizeNotification, object: self)
@@ -64,7 +64,7 @@ final class WebWallpaperWindow: NSWindow {
         // Wait for that call to finish, without introducing idle or frame work.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            WebWallpaperWindowComposition.preserveLiveSurfaces(in: self)
+            WallpaperWindowComposition.preserveLiveSurfaces(in: self)
         }
     }
 
