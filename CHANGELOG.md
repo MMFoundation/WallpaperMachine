@@ -12,6 +12,32 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.27.1](https://github.com/MMFoundation/WallpaperMachine/compare/v1.27.0...v1.27.1) (2027-01-02)
+
+### English
+
+Find closer matches when searching the Steam Workshop
+
+#### Bug Fixes
+
+- Keyword searches in Wallpapers and Collections now start with Relevance. You can change the sort while searching. Clearing the search restores your previous browsing order ([5424ade](https://github.com/MMFoundation/WallpaperMachine/commit/5424ade71bc8f1386190f014019fbdeabe7ad09d))
+
+### 简体中文
+
+Steam 创意工坊搜索优先显示与关键词匹配的结果
+
+#### 问题修复
+
+- 在「壁纸」和「合集」中输入关键词时，排序会自动切换到「相关性」。搜索期间仍可手动调整排序，清空搜索后会恢复之前的浏览顺序 ([5424ade](https://github.com/MMFoundation/WallpaperMachine/commit/5424ade71bc8f1386190f014019fbdeabe7ad09d))
+
+### 한국어
+
+Steam 창작마당에서 검색어와 더 잘 맞는 항목을 먼저 확인하세요
+
+#### 버그 수정
+
+- 배경화면과 컬렉션에서 검색어를 입력하면 자동으로 관련도순으로 정렬됩니다. 검색 중에도 정렬 방식을 바꿀 수 있으며, 검색어를 지우면 검색 전의 정렬 방식으로 돌아갑니다 ([5424ade](https://github.com/MMFoundation/WallpaperMachine/commit/5424ade71bc8f1386190f014019fbdeabe7ad09d))
+
 ## [1.27.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.26.0...v1.27.0) (2027-01-02)
 
 ### English
