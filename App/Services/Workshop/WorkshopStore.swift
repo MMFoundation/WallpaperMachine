@@ -16,9 +16,7 @@ struct WorkshopQuery: Hashable, Sendable {
   /// The words as typed when `text` is their English translation; Steam never sees it.
   var translation: WorkshopSearchTranslation? = nil
 
-  /// The Workshop item a pasted link or id names. Only the wallpapers list takes it: the
-  /// other sources read `text` as words to search for.
-  var itemID: String? { source == .browse ? WorkshopLink.itemID(in: text) : nil }
+  var itemID: String? { source.lookupID(in: text) }
   var searchesAuthor: Bool { source.isAuthor && !text.isEmpty }
 }
 

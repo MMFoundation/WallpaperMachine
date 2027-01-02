@@ -29,6 +29,11 @@ enum WorkshopSource: Hashable, Sendable {
     var usesSteamSearch: Bool { self == .browse || self == .collections }
     var isSearchable: Bool { isAuthor || usesSteamSearch }
 
+    /// Only Wallpapers treats an item link or ID as a direct lookup. Other lists search it as text.
+    func lookupID(in text: String) -> String? {
+        self == .browse ? WorkshopLink.itemID(in: text) : nil
+    }
+
     /// The name the panel knows it by.
     var key: String {
         switch self {

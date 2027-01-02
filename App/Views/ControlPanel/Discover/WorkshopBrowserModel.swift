@@ -130,7 +130,7 @@ final class WorkshopBrowserModel {
     text = new
     guard source.usesSteamSearch else { return }
     let typed = new.trimmingCharacters(in: .whitespacesAndNewlines)
-    if typed.isEmpty || (source == .browse && WorkshopLink.itemID(in: typed) != nil) {
+    if typed.isEmpty || source.lookupID(in: typed) != nil {
       if let previous = sortBeforeSearch {
         sort = previous
         sortBeforeSearch = nil
