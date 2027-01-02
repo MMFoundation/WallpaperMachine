@@ -1860,6 +1860,12 @@ centred. The inspector's Displays section offers it for scenes and videos
 screen-saver extension draws a scene or video at the exported position
 ([lock screen](lock-screen.md#where-the-picture-sits)).
 
+[`MetalProgramCache`](../../Renderer/Engine/src/Scene/MetalRender/MetalProgramCache.mm) owns
+the process-wide library and pipeline caches, the archive queue and its delayed writes.
+The draw backend supplies a device, a pipeline description and the requesting scene’s
+archive directory. After a graph compiles, the renderer can release the compiled
+libraries while keeping its pipeline states.
+
 Compiled work is reused across launches where it can be. A scene's translated Metal
 shaders, their reflection and their binding plans are stored in that scene's shader
 cache, including the optional direct-plane program, which is prepared in the
