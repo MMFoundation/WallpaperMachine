@@ -4,6 +4,11 @@ use objc2_quartz_core::{CAMetalLayer, CATransaction};
 use wallpaper_core::{DisplayDesc, PlaceholderStyle};
 
 fn check(label: &str, layer: &CAMetalLayer) {
+    assert_eq!(
+        layer.maximumDrawableCount(), 3,
+        "{label}: leave a drawable available during desktop transitions",
+    );
+    assert!(layer.displaySyncEnabled(), "{label}: keep display synchronization");
     let mut pixels = [255u8; 8 * 8 * 4];
     let space = CGColorSpace::new_device_rgb().unwrap();
     let context = unsafe {

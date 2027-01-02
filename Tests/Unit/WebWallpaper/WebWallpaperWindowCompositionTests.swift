@@ -112,11 +112,7 @@ final class WebWallpaperWindowCompositionTests: XCTestCase {
       let view = try XCTUnwrap(window.contentView)
       view.layer = layer
       view.wantsLayer = true
-      // Wait for the initial collection behavior and mouse policy, just
-      // as we wait for WindowServer after submitting the transition tag.
-      CATransaction.flush()
-      try await Task.sleep(for: .milliseconds(20))
-      let before = try readTags(window)
+      let before = try await initialTags(window)
       center.post(name: WallpaperSwitchHoldNotification.layerInstalled, object: layer,
                   userInfo: ["displayID": 1, "reason": reason.rawValue])
       try await assertLiveSurfaces(window)
@@ -250,14 +246,28 @@ final class WebWallpaperWindowCompositionTests: XCTestCase {
     defer { window.close() }
     window.ignoresMouseEvents = true
     window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-    CATransaction.flush()
-    try await Task.sleep(for: .milliseconds(20))
-    let before = try readTags(window)
+    let before = try await initialTags(window)
     WallpaperWindowComposition.preserveLiveSurfaces(in: window)
     try await assertLiveSurfaces(window)
     let after = try readTags(window)
     XCTAssertEqual(after[0], before[0], "Input and window-management policy are preserved")
     XCTAssertEqual(after[1] & ~(1 << 23), before[1] & ~(1 << 23))
+  }
+
+  /// Both fixtures set a collection behavior and ignore mouse events. Under
+  /// load, WindowServer can acknowledge a read before applying either policy.
+  /// An all-zero first word cannot serve as the baseline for the comparison.
+  private func initialTags(_ window: NSWindow) async throws -> [UInt32] {
+    CATransaction.flush()
+    let deadline = ContinuousClock.now + .seconds(2)
+    var tags: [UInt32]
+    repeat {
+      try await Task.sleep(for: .milliseconds(20))
+      CATransaction.flush()
+      tags = try readTags(window)
+    } while tags[0] == 0 && ContinuousClock.now < deadline
+    XCTAssertNotEqual(tags[0], 0, "WindowServer must apply the initial window policy")
+    return tags
   }
 
   private func assertLiveSurfaces(_ window: NSWindow, file: StaticString = #filePath,
