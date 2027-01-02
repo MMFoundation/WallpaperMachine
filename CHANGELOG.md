@@ -12,6 +12,83 @@ update offer shows the new version's localized notes. Settings → About shows i
 release history offline; the GitHub Release body repeats only the English notes.
 See [docs/release.md](docs/release.md) for how a version is cut.
 
+## [1.27.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.26.0...v1.27.0) (2027-01-02)
+
+### English
+
+See your playlist move as you drag, and keep scene wallpapers playing smoothly when you switch windows
+
+#### Highlights
+
+- Drag a wallpaper to see where it will land in a playlist. Press Escape to cancel before dropping it ([d94399d](https://github.com/MMFoundation/WallpaperMachine/commit/d94399dc7086d5e302a71cf0688cfa040c692d00))
+- Scene wallpapers keep moving when you switch windows in Stage Manager or open Mission Control (closes [#460](https://github.com/MMFoundation/WallpaperMachine/issues/460)) ([de8d0e8](https://github.com/MMFoundation/WallpaperMachine/commit/de8d0e834024771c9e29adea84b37c6074517e95), [196411d](https://github.com/MMFoundation/WallpaperMachine/commit/196411d0face35297f38783d1c24b097856c69cb))
+- Muted MP4 wallpapers no longer start audio output while loading, so they’re less likely to interrupt your listening (closes [#476](https://github.com/MMFoundation/WallpaperMachine/issues/476)) ([1f106ad](https://github.com/MMFoundation/WallpaperMachine/commit/1f106ad94b30e62025d158a07abfe2be54eeb2f2))
+
+#### Improvements
+
+- Website logos make links easier to recognize. Filter panels open without covering the sidebar, and Settings explains which files stay when you clear caches ([c85df6f](https://github.com/MMFoundation/WallpaperMachine/commit/c85df6fca12aa16d3c3f1185889d5b6f4f9d21e2), [2df1863](https://github.com/MMFoundation/WallpaperMachine/commit/2df186339850ab02586c4f644481be5c7538829a), [5f687ba](https://github.com/MMFoundation/WallpaperMachine/commit/5f687ba2ea6cb14599ce76c9706bbfae861bea59))
+- Scenes reuse textures when effects change, reducing the work needed to redraw a wallpaper (closes [#471](https://github.com/MMFoundation/WallpaperMachine/issues/471)) ([8ef6ec3](https://github.com/MMFoundation/WallpaperMachine/commit/8ef6ec34fe0bc9fdc0be8c2e05a5a93d5d7f472c))
+
+#### Bug Fixes
+
+- Use the Mac Delete key to remove selected entries from a playlist or selected widgets from the canvas ([b173e6d](https://github.com/MMFoundation/WallpaperMachine/commit/b173e6ddc399711e17fdba6cf3af93839463c1a2))
+- Animated artwork plays in Preview, and gallery thumbnails keep the same crop when they start moving (closes [#469](https://github.com/MMFoundation/WallpaperMachine/issues/469)) ([ea270d6](https://github.com/MMFoundation/WallpaperMachine/commit/ea270d6f586b3729b7a061380ec81c867156ad37))
+- A failed volume adjustment on one display no longer blocks playback changes on other displays (closes [#478](https://github.com/MMFoundation/WallpaperMachine/issues/478)) ([7f4f4d4](https://github.com/MMFoundation/WallpaperMachine/commit/7f4f4d48ee385f05cfb9a94fdac1d7385a51fd9e))
+- Interactive scenes now play scripted sounds, respond to clicks on transparent controls and draw layers in the intended order (closes [#467](https://github.com/MMFoundation/WallpaperMachine/issues/467)) ([8bd0a28](https://github.com/MMFoundation/WallpaperMachine/commit/8bd0a28bf28ed3b852bc17b4304b3badc9646501))
+- Fixed stray triangles, missing pictures in interaction guides and effects that covered nearby objects in some scenes (closes [#459](https://github.com/MMFoundation/WallpaperMachine/issues/459), closes [#472](https://github.com/MMFoundation/WallpaperMachine/issues/472)) ([e61b054](https://github.com/MMFoundation/WallpaperMachine/commit/e61b0542cce1796c002e76964af0eda4c27bd672), [abf2da5](https://github.com/MMFoundation/WallpaperMachine/commit/abf2da571744981fc113a979ab899bae60333c10), [860eda9](https://github.com/MMFoundation/WallpaperMachine/commit/860eda98d5a2f4c0520c57fd0520c664e63074e1))
+
+Thanks to [@michi-onl](https://github.com/michi-onl) for contributing to this release.
+
+### 简体中文
+
+拖动壁纸时实时查看播放列表的新顺序，切换窗口时场景壁纸播放更流畅
+
+#### 亮点
+
+- 拖动壁纸时，播放列表会实时显示放置位置。松手前按 Esc 即可取消 ([d94399d](https://github.com/MMFoundation/WallpaperMachine/commit/d94399dc7086d5e302a71cf0688cfa040c692d00))
+- 使用前台调度切换窗口或打开调度中心时，场景壁纸不再长时间停顿 (closes [#460](https://github.com/MMFoundation/WallpaperMachine/issues/460)) ([de8d0e8](https://github.com/MMFoundation/WallpaperMachine/commit/de8d0e834024771c9e29adea84b37c6074517e95), [196411d](https://github.com/MMFoundation/WallpaperMachine/commit/196411d0face35297f38783d1c24b097856c69cb))
+- 静音的 MP4 壁纸在加载时不再启动音频输出，减少对其他音频播放的干扰 (closes [#476](https://github.com/MMFoundation/WallpaperMachine/issues/476)) ([1f106ad](https://github.com/MMFoundation/WallpaperMachine/commit/1f106ad94b30e62025d158a07abfe2be54eeb2f2))
+
+#### 改进
+
+- 网站链接新增站点图标，展开筛选面板时不再遮住侧栏。设置中也明确说明了清理缓存会保留哪些文件 ([c85df6f](https://github.com/MMFoundation/WallpaperMachine/commit/c85df6fca12aa16d3c3f1185889d5b6f4f9d21e2), [2df1863](https://github.com/MMFoundation/WallpaperMachine/commit/2df186339850ab02586c4f644481be5c7538829a), [5f687ba](https://github.com/MMFoundation/WallpaperMachine/commit/5f687ba2ea6cb14599ce76c9706bbfae861bea59))
+- 场景切换特效时会复用已加载的纹理，减少重复解码 (closes [#471](https://github.com/MMFoundation/WallpaperMachine/issues/471)) ([8ef6ec3](https://github.com/MMFoundation/WallpaperMachine/commit/8ef6ec34fe0bc9fdc0be8c2e05a5a93d5d7f472c))
+
+#### 问题修复
+
+- 现在可以用 Mac 键盘上的 Delete 键移除播放列表中的选中项或画布上的选中小组件 ([b173e6d](https://github.com/MMFoundation/WallpaperMachine/commit/b173e6ddc399711e17fdba6cf3af93839463c1a2))
+- 预览视图能播放动态封面，画廊缩略图开始播放时也能保持原来的裁切范围 (closes [#469](https://github.com/MMFoundation/WallpaperMachine/issues/469)) ([ea270d6](https://github.com/MMFoundation/WallpaperMachine/commit/ea270d6f586b3729b7a061380ec81c867156ad37))
+- 一台显示器的音量调整失败时，不再阻塞其他显示器的播放控制 (closes [#478](https://github.com/MMFoundation/WallpaperMachine/issues/478)) ([7f4f4d4](https://github.com/MMFoundation/WallpaperMachine/commit/7f4f4d48ee385f05cfb9a94fdac1d7385a51fd9e))
+- 互动场景现在能播放脚本创建的音效，透明控件能响应点击，图层也会按设定顺序显示 (closes [#467](https://github.com/MMFoundation/WallpaperMachine/issues/467)) ([8bd0a28](https://github.com/MMFoundation/WallpaperMachine/commit/8bd0a28bf28ed3b852bc17b4304b3badc9646501))
+- 修复了部分场景中的三角形杂纹、互动指引画面消失，以及特效越界遮挡其他物件的问题 (closes [#459](https://github.com/MMFoundation/WallpaperMachine/issues/459), closes [#472](https://github.com/MMFoundation/WallpaperMachine/issues/472)) ([e61b054](https://github.com/MMFoundation/WallpaperMachine/commit/e61b0542cce1796c002e76964af0eda4c27bd672), [abf2da5](https://github.com/MMFoundation/WallpaperMachine/commit/abf2da571744981fc113a979ab899bae60333c10), [860eda9](https://github.com/MMFoundation/WallpaperMachine/commit/860eda98d5a2f4c0520c57fd0520c664e63074e1))
+
+感谢 [@michi-onl](https://github.com/michi-onl) 为本版本做出的贡献。
+
+### 한국어
+
+드래그하는 동안 재생목록의 새 순서를 바로 확인하고 창을 전환할 때도 장면 배경화면을 더 부드럽게 감상하세요
+
+#### 주요 변경 사항
+
+- 배경화면을 드래그하면 재생목록에서 놓일 위치가 바로 보입니다. 놓기 전에 Esc 키를 누르면 취소됩니다 ([d94399d](https://github.com/MMFoundation/WallpaperMachine/commit/d94399dc7086d5e302a71cf0688cfa040c692d00))
+- 스테이지 매니저에서 창을 전환하거나 Mission Control을 열 때 장면 배경화면이 오래 멈추던 문제를 해결했습니다 (closes [#460](https://github.com/MMFoundation/WallpaperMachine/issues/460)) ([de8d0e8](https://github.com/MMFoundation/WallpaperMachine/commit/de8d0e834024771c9e29adea84b37c6074517e95), [196411d](https://github.com/MMFoundation/WallpaperMachine/commit/196411d0face35297f38783d1c24b097856c69cb))
+- 음소거한 MP4 배경화면을 불러올 때 오디오 출력을 시작하지 않아 다른 오디오 재생을 방해하는 일이 줄었습니다 (closes [#476](https://github.com/MMFoundation/WallpaperMachine/issues/476)) ([1f106ad](https://github.com/MMFoundation/WallpaperMachine/commit/1f106ad94b30e62025d158a07abfe2be54eeb2f2))
+
+#### 개선 사항
+
+- 웹사이트 링크에 로고가 표시되고 필터 패널을 열어도 사이드바가 가려지지 않습니다. 설정에서 캐시를 지울 때 어떤 파일이 유지되는지 확인할 수 있습니다 ([c85df6f](https://github.com/MMFoundation/WallpaperMachine/commit/c85df6fca12aa16d3c3f1185889d5b6f4f9d21e2), [2df1863](https://github.com/MMFoundation/WallpaperMachine/commit/2df186339850ab02586c4f644481be5c7538829a), [5f687ba](https://github.com/MMFoundation/WallpaperMachine/commit/5f687ba2ea6cb14599ce76c9706bbfae861bea59))
+- 장면 효과가 바뀌면 이미 불러온 텍스처를 재사용해 반복적인 디코딩을 줄입니다 (closes [#471](https://github.com/MMFoundation/WallpaperMachine/issues/471)) ([8ef6ec3](https://github.com/MMFoundation/WallpaperMachine/commit/8ef6ec34fe0bc9fdc0be8c2e05a5a93d5d7f472c))
+
+#### 버그 수정
+
+- Mac 키보드의 Delete 키로 재생목록에서 선택한 항목이나 캔버스에서 선택한 위젯을 제거할 수 있습니다 ([b173e6d](https://github.com/MMFoundation/WallpaperMachine/commit/b173e6ddc399711e17fdba6cf3af93839463c1a2))
+- 미리보기에서 움직이는 커버가 재생되며 갤러리 썸네일도 재생을 시작할 때 같은 구도를 유지합니다 (closes [#469](https://github.com/MMFoundation/WallpaperMachine/issues/469)) ([ea270d6](https://github.com/MMFoundation/WallpaperMachine/commit/ea270d6f586b3729b7a061380ec81c867156ad37))
+- 한 디스플레이에서 음량 조절에 실패해도 다른 디스플레이의 재생 상태를 변경할 수 있습니다 (closes [#478](https://github.com/MMFoundation/WallpaperMachine/issues/478)) ([7f4f4d4](https://github.com/MMFoundation/WallpaperMachine/commit/7f4f4d48ee385f05cfb9a94fdac1d7385a51fd9e))
+- 대화형 장면에서 스크립트로 만든 소리가 재생되고 투명한 컨트롤이 클릭에 반응하며 레이어가 지정된 순서대로 표시됩니다 (closes [#467](https://github.com/MMFoundation/WallpaperMachine/issues/467)) ([8bd0a28](https://github.com/MMFoundation/WallpaperMachine/commit/8bd0a28bf28ed3b852bc17b4304b3badc9646501))
+- 일부 장면에서 삼각형 잔상이 나타나거나 상호작용 안내 화면의 그림이 사라지고 효과가 주변 물체를 가리던 문제를 해결했습니다 (closes [#459](https://github.com/MMFoundation/WallpaperMachine/issues/459), closes [#472](https://github.com/MMFoundation/WallpaperMachine/issues/472)) ([e61b054](https://github.com/MMFoundation/WallpaperMachine/commit/e61b0542cce1796c002e76964af0eda4c27bd672), [abf2da5](https://github.com/MMFoundation/WallpaperMachine/commit/abf2da571744981fc113a979ab899bae60333c10), [860eda9](https://github.com/MMFoundation/WallpaperMachine/commit/860eda98d5a2f4c0520c57fd0520c664e63074e1))
+
+이번 릴리스에 기여해 주신 [@michi-onl](https://github.com/michi-onl) 님께 감사드립니다.
+
 ## [1.26.0](https://github.com/MMFoundation/WallpaperMachine/compare/v1.25.0...v1.26.0) (2026-12-29)
 
 ### English
