@@ -555,6 +555,7 @@
 		60BEE651333FB59B969B0990 /* WebMOpening.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09D6A4B7D122BC9C9BCCB1FC /* WebMOpening.swift */; };
 		613389AEB622A9D3C3EC95AE /* MediaPanelTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DB327194441C18B9DEC9E74 /* MediaPanelTestCase.swift */; };
 		6150B942D0BFF6F4ECD0E254 /* FeatureIntroductionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BEA4432BBC8137C24259699 /* FeatureIntroductionTests.swift */; };
+		615E541734719D425B705C0B /* AppDelegate+Automation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E914EDF4B5D6EB2F8EE189 /* AppDelegate+Automation.swift */; };
 		61683D279883D7C82D1A1B25 /* LockScreenRequestShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C726B8EFBE98D87C57F488 /* LockScreenRequestShape.swift */; };
 		61969453476BDF04767E5854 /* NativeWorkshopFakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FAB20EC9504B8AF8BD9BA7C /* NativeWorkshopFakes.swift */; };
 		61C78647E05275EB509D690E /* PanelDisplayActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB39220D40F063E09E07B98 /* PanelDisplayActionsTests.swift */; };
@@ -2853,6 +2854,7 @@
 		F58E9BBB875B75579395EB5E /* PanelController+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+Settings.swift"; sourceTree = "<group>"; };
 		F6355F804B9A37B35C93C858 /* SetupPackService+Validation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SetupPackService+Validation.swift"; sourceTree = "<group>"; };
 		F6AF2E0E1E2DA8B8440D8CF4 /* DisplaysCardSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplaysCardSearch.swift; sourceTree = "<group>"; };
+		F6E914EDF4B5D6EB2F8EE189 /* AppDelegate+Automation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppDelegate+Automation.swift"; sourceTree = "<group>"; };
 		F7220B4F3C3C74CDADE6477C /* ClientPathsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientPathsTests.swift; sourceTree = "<group>"; };
 		F72747F059A785DF13CD2D96 /* PanelLibraryRowsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLibraryRowsTests.swift; sourceTree = "<group>"; };
 		F77580F645FC149E97CB44B6 /* PanelController+Compatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PanelController+Compatibility.swift"; sourceTree = "<group>"; };
@@ -3564,6 +3566,7 @@
 			isa = PBXGroup;
 			children = (
 				07A8672C9A03D8353209ACD5 /* AppDelegate.swift */,
+				F6E914EDF4B5D6EB2F8EE189 /* AppDelegate+Automation.swift */,
 				9E03B1A3E691D6D12D55A356 /* AppDelegate+Carousel.swift */,
 				35C28D49A610D0E3231557AC /* AppDelegate+DesktopPosters.swift */,
 				AD728A481561CBC2A9C22700 /* AppDelegate+MenuBarEnergy.swift */,
@@ -5912,6 +5915,7 @@
 				3E9F18C2C9D132C92FB800E9 /* AddToPlaylistMenu.swift in Sources */,
 				33339F3AD2B3665C3F0462FF /* AnimatedPreview.swift in Sources */,
 				47612DAC45AAF2E378150CE2 /* AppAutomation.swift in Sources */,
+				615E541734719D425B705C0B /* AppDelegate+Automation.swift in Sources */,
 				C6F6F779F9E1836A8047CDB4 /* AppDelegate+Carousel.swift in Sources */,
 				C8104A023A7F7C47FDA4F9E7 /* AppDelegate+DesktopPosters.swift in Sources */,
 				8C649983ECA4044F7A25E2D1 /* AppDelegate+MenuBarEnergy.swift in Sources */,

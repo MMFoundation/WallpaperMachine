@@ -92,6 +92,23 @@ final class AppAutomationTests: XCTestCase {
         let layouts = await automation.availableDisplayLayouts()
         XCTAssertEqual(layouts.first?.id, "desk")
     }
+    func testDelegateRejectsCommandsUntilItsStoreIsReady() async {
+        let delegate = AppDelegate()
+        let commands: [AutomationCommand] = [
+            .pause, .next(display: nil), .applyPlaylist(planID: "plan", display: nil),
+            .setVolume(.nan, displayID: nil), .applyEverywhere(wallpaperID: "missing"),
+        ]
+        for command in commands {
+            do {
+                try await delegate.performAutomation(command)
+                XCTFail("Unexpected dispatch before startup")
+            } catch {
+                XCTAssertEqual(error as? AutomationError, .notReady)
+            }
+        }
+        XCTAssertFalse(delegate.playbackSnapshotCurrent)
+    }
+
     func testACommandWaitsForTheAppToBeReady() async throws {
         let automation = AppAutomation(wait: .seconds(5), poll: .milliseconds(5))
         var received: [AutomationCommand] = []
