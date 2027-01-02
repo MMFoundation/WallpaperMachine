@@ -88,6 +88,11 @@ public:
     /// on screen.
     void  SetChildrenUseSceneCamera(bool scene) { m_childrenUseSceneCamera = scene; }
     bool  ChildrenUseSceneCamera() const { return m_childrenUseSceneCamera; }
+    /// A composition camera places its children in world coordinates inside
+    /// the card. Only the closing draw takes the display crop and zoom.
+    bool UsesDisplayFraming() const {
+        return !IsLayerLocal() && (!IsComposeLayer() || ChildrenUseSceneCamera());
+    }
 
     linalg::Vector3d GetPosition() const;
     linalg::Vector3d GetDirection() const;

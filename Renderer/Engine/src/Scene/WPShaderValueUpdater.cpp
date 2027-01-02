@@ -995,7 +995,7 @@ void WPShaderValueUpdater::UpdateUniforms(SceneNode* node, uint32_t material_slo
             : camera->GetViewProjectionMatrix();
     };
     const bool view_scene_space = compose_first ||
-        (camera_name != "effect" && !draw_camera->IsLayerLocal());
+        (camera_name != "effect" && draw_camera->UsesDisplayFraming());
     if (info->has_VP) write(G_VP, ShaderValue::fromMatrix(projection(view_camera, view_scene_space)));
     if (info->has_VVPM) {
         // A caster draws one viewport per pass (instance 0): its view first, the rest identity.
