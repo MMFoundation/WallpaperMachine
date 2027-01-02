@@ -1,5 +1,6 @@
 // Clean-room implementation from the WallpaperMachine spec e3-scripting.md; written without access to the original source.
 #include "Scripting/ScriptEngine.hpp"
+#include "Scripting/ScriptGuard.hpp"
 #include "Scripting/ModelDataInput.hpp"
 #include "Scripting/ScriptLibraryCore.hpp"
 #include "Scripting/ScriptLibraryPrograms.hpp"
@@ -1160,16 +1161,6 @@ bool ProjectPropertiesEqual(const ProjectProperties& a, const ProjectProperties&
 
 } // namespace
 
-// The things one script program needs to be told apart from the others while it is
-// being called: its consecutive interruptions, and whether it was switched off.
-struct ScriptGuard {
-    int         interrupts { 0 };
-    int         consecutive_errors { 0 };
-    bool        disabled { false };
-    std::string name;
-    std::string program_id;
-};
-
 struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     ScriptLimits limits;
     JSRuntime*   rt { nullptr };
@@ -1195,11 +1186,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     int                                       call_depth { 0 };
     LibFn                                     active_call { kLibFnCount };
     bool                                      call_error_reported { false };
-    struct RegisteredProgram {
-        ScriptGuard* guard { nullptr };
-        JSValue*     prog { nullptr };
-    };
-    std::unordered_map<std::string, RegisteredProgram> programs_by_id;
+    ScriptPrograms                            programs_by_id;
     // What the library reports through `n.waiting`: the scene time at which its earliest live
     // timer is due (infinite with none) and whether any audio buffer is registered. With no
     // timer due and no buffer, the per-frame call of a value program without `update` would
@@ -1219,7 +1206,7 @@ struct ScriptEngineContext : std::enable_shared_from_this<ScriptEngineContext> {
     }
     bool InUpdate() const { return active_call == kLibEvaluate || active_call == kLibTickScene; }
     bool TryCallbackRetry();
-    void AccountForModelSetup();
+    void AccountForModelSetup(JSValueConst owner);
     struct LogRecord {
         int    logged { 0 };
         int    suppressed { 0 };
@@ -1593,7 +1580,7 @@ void ScriptEngineContext::DisableProgram(ScriptGuard* guard, const std::string& 
 
 void ScriptEngineContext::RecordUpdateError(ScriptGuard* guard) {
     if (guard == nullptr || guard->disabled) return;
-    if (++guard->consecutive_errors < limits.max_consecutive_errors) return;
+    if (!guard->ReachedUpdateErrorLimit(limits)) return;
     DisableProgram(guard, "script " + guard->name + " failed on " +
                               std::to_string(guard->consecutive_errors) + " consecutive updates");
 }
@@ -1653,7 +1640,7 @@ void ScriptEngineContext::RecordInterrupt(ScriptGuard* guard, const char* entry,
         return;
     }
     if (guard == nullptr || guard->disabled) return;
-    if (++guard->interrupts < limits.max_consecutive_interrupts) return;
+    if (!guard->ReachedInterruptLimit(entry, last_host, limits)) return;
     DisableProgram(guard, "script " + guard->name + " was interrupted on " +
                               std::to_string(guard->interrupts) + " consecutive calls and is switched off");
 }
@@ -1986,12 +1973,12 @@ bool ScriptEngineContext::TryCallbackRetry() {
 // Some scenes build the initial meshes from update, after the other layers
 // exist. Loading their materials compiles shaders synchronously. Give this
 // batch the same total time as init, measured from the original call start.
-void ScriptEngineContext::AccountForModelSetup() {
+void ScriptEngineContext::AccountForModelSetup(JSValueConst owner) {
     if (model_setup_used || allowance != Allowance::None) return;
     if (!InUpdate()) return;
     // The outer host scope and its direct JS call. A nested entry keeps its
     // caller's deadline. The scene clock advances before its first tick.
-    if (call_depth != 2 || last_host.runtime_seconds > last_host.frame_time) return;
+    if (call_depth != 2 || !StartupModelBatch(last_host, programs_by_id, ctx, owner)) return;
     if (deadline_ns == 0) return;
     const double extra = limits.creation_budget_ms - limits.call_budget_ms;
     if (extra <= 0.0) return;
@@ -2087,7 +2074,7 @@ JSValue ScriptEngineContext::NativeCall(int id, int argc, JSValueConst* argv) {
             const auto token = rt_->CreateModelData(data.update, error);
             if (!error.empty()) return JS_ThrowSyntaxError(ctx, "%s", error.c_str());
             if (!token) return JS_UNDEFINED;
-            if (flag(1) && !interrupted) AccountForModelSetup();
+            if (flag(1) && !interrupted) AccountForModelSetup(argv[1]);
             return JS_NewUint32(ctx, token);
         }
         uint32_t token = 0;
@@ -2854,9 +2841,7 @@ bool CreateProgram(ProgramCore& core, bool scene, const std::string& source, con
         return false;
     }
     core.prog   = record;
-    e.programs_by_id.insert_or_assign(
-        core.guard.program_id,
-        ScriptEngineContext::RegisteredProgram { &core.guard, &core.prog });
+    e.programs_by_id.insert_or_assign(core.guard.program_id, RegisteredProgram { &core.guard, &core.prog });
     core.params = JS_GetPropertyStr(e.ctx, record, "sp");
     JSValue caps = JS_GetPropertyStr(e.ctx, record, "caps");
     int32_t bits = 0;

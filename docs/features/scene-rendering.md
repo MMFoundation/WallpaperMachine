@@ -451,8 +451,10 @@ for their one-time `init`, which can create and arrange layers. An `update` norm
 has the shorter call budget (50 ms by default). Some scenes wait until the first
 update to create their meshes. The first direct update that successfully creates
 model data at startup can use the creation budget once per scene. This covers
-the time spent loading materials and compiling shaders. The deadline still runs
-from the start of the call. Further models cannot reset it, and a callback retry
+the time spent loading materials and compiling shaders. If vertex preparation
+times out before creating a model, the same program can still qualify on a
+consecutive retry. Each attempt must reach a successful model creation on its
+ordinary budget. The deadline still runs from the start of that call. Further models cannot reset it, and a callback retry
 cannot add another allowance to that call. Later updates keep the ordinary limit.
 
 If a SceneScript `update` function or an individual `update` listener throws on
