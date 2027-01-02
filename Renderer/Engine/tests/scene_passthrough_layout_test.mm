@@ -448,9 +448,10 @@ TEST_F(PassThroughLayoutMoved, ACompositionWithoutEffectsStillClipsItsChildrenTo
     EXPECT_TRUE(ExpectPixel(image, 92, 80, expected.At(92, 80), 1)) << "uncovered background";
 }
 
-TEST_F(PassThroughLayoutMoved, ANestedCompositionCopiesTheEarlierSiblingInItsParentSpace)
+// A green sibling sits in a larger composition, behind a smaller one.
+// The inner card either has a child or feeds a separate viewer on the left.
+static void BuildNestedComposition(ScenePackage& package, bool linked)
 {
-    ScenePackage package;
     World world;
     AddBackdrop(package, world);
     AddProjectedShader(package);
@@ -482,18 +483,38 @@ TEST_F(PassThroughLayoutMoved, ANestedCompositionCopiesTheEarlierSiblingInItsPar
     world.objects.push_back(ImageLayerJson(inner));
     ImageLayer child;
     child.id = 5;
-    child.parent = inner.id;
-    child.model = white;
-    child.origin = { 22, 0, 0 };
-    child.size = { 10, 8 };
+    if (linked) {
+        child.model = package.AddImageModel("viewer", "_rt_imageLayerComposite_4", { .blending = "disabled" });
+        child.origin = { 40, 72, 0 };
+        child.size = inner.size;
+    } else {
+        child.parent = inner.id;
+        child.model = white;
+        child.origin = { 22, 0, 0 };
+        child.size = { 10, 8 };
+    }
     world.objects.push_back(ImageLayerJson(child));
     package.SetProject();
     package.SetScene(SceneJson({}, world.objects));
-    GpuScene scene(package);
-    ASSERT_TRUE(scene.ok()) << scene.error();
-    const auto picture = scene.Run(3);
-    ASSERT_FALSE(picture.empty());
-    EXPECT_TRUE(ExpectPixel(picture, 148, 64, { 0, 255, 0, 255 }, 1)) << "outer sibling";
-    EXPECT_TRUE(ExpectPixel(picture, 166, 64, { 255, 255, 255, 255 }, 1)) << "inner child";
-    EXPECT_TRUE(ExpectPixel(picture, 120, 78, Backdrop().At(120, 78), 1)) << "uncovered background";
+}
+
+TEST_F(PassThroughLayoutMoved, NestedCompositionsKeepEarlierSiblingsInBothDirectAndLinkedPictures)
+{
+    for (bool linked : { false, true }) {
+        SCOPED_TRACE(linked);
+        ScenePackage package;
+        BuildNestedComposition(package, linked);
+        GpuScene scene(package);
+        ASSERT_TRUE(scene.ok()) << scene.error();
+        const auto picture = scene.Run(3);
+        ASSERT_FALSE(picture.empty());
+        EXPECT_TRUE(ExpectPixel(picture, 148, 64, { 0, 255, 0, 255 }, 1)) << "outer sibling";
+        if (linked) {
+            EXPECT_TRUE(ExpectPixel(picture, 44, 72, { 0, 255, 0, 255 }, 1)) << "sibling in the viewer";
+            EXPECT_TRUE(ExpectPixel(picture, 16, 86, Backdrop().At(120, 78), 1)) << "background in the viewer";
+        } else {
+            EXPECT_TRUE(ExpectPixel(picture, 166, 64, { 255, 255, 255, 255 }, 1)) << "inner child";
+            EXPECT_TRUE(ExpectPixel(picture, 120, 78, Backdrop().At(120, 78), 1)) << "uncovered background";
+        }
+    }
 }

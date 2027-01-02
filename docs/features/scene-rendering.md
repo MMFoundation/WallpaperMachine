@@ -1788,7 +1788,9 @@ zoom apply when the card reaches the scene, once. The background copy still
 uses the framed scene projection to sample the pixels under the outer card.
 A nested copy reads the current picture in its nearest enclosing composition
 through that composition’s camera. This keeps earlier siblings visible through
-the inner card. Fullscreen compositions retain the scene camera.
+the inner card, including when a layer with no effects or children supplies
+its picture to a linked viewer. The viewer still receives a full local image.
+Fullscreen compositions retain the scene camera.
 A project layer using the `composelayer` shader samples the screen through the
 world projection. Its UVs fill its own buffer, so moving or shrinking a parent
 does not leave a border of empty pixels around the copy. A composition layer

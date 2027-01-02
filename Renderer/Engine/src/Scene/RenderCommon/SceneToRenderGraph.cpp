@@ -65,12 +65,16 @@ struct DrawSource {
     SceneNode*  redirect_from { nullptr };
     std::string camera;
     PictureRole role { PictureRole::None };
-    // When copying the backdrop of a nested card, read its enclosing
-    // composition's current picture instead of the scene output.
-    std::string_view background;
+};
+
+/// A projected card samples the previous contents of the enclosing target.
+/// The target and camera belong to the scene and outlive pass construction.
+struct BackgroundCopy {
+    std::string_view target;
+    std::string_view camera;
 
     std::string_view sampledTexture(std::string_view name) const {
-        return !background.empty() && name == SpecTex_Default ? background : name;
+        return !target.empty() && name == SpecTex_Default ? target : name;
     }
 };
 
@@ -524,41 +528,36 @@ private:
         return nullptr;
     }
 
-    void routeBackground(DrawSource& source, bool compose) const {
-        if (compose) source.camera = m_active_camera_key;
-        const auto* material = source.node->Mesh()->MaterialForSlot(0);
-        if (!material || material->name != "composelayer") return;
+    BackgroundCopy backgroundFor(const DrawSource& source, const SceneMaterial& material, const Route& route) const {
+        const BackgroundCopy plain { {}, route.camera };
+        if (material.name != "composelayer") return plain;
+        if (source.role != PictureRole::PlainCard && source.role != PictureRole::ChainCard) return plain;
+        // UVs place even a linked card's output locally. Its projection must
+        // sample the camera of its input, regardless of the output camera.
         auto* outer = enclosingComposition(source.redirect_from);
-        if (!outer) return;
+        if (!outer) return plain;
         auto* camera = cameraOf(outer);
-        source.background = camera->GetImgEffect()->FirstTarget();
-        source.camera = camera->ChildrenUseSceneCamera() ? m_active_camera_key : outer->Camera();
+        return { camera->GetImgEffect()->FirstTarget(),
+                 camera->ChildrenUseSceneCamera() ? m_active_camera_key : outer->Camera() };
     }
 
     void drawCard(SceneNode* node, SceneImageEffectLayer* layer, bool compose) {
-        DrawSource source;
-        source.node            = node;
-        source.visibility_node = node;
-        source.image_id        = node->ID();
-        source.redirect_from   = node->Parent();
-        if (layer == nullptr) {
-            source.destination = std::string(SpecTex_Default);
-            source.role        = PictureRole::PlainCard;
-        } else {
+        DrawSource source { .node = node, .visibility_node = node, .image_id = node->ID(),
+                            .redirect_from = node->Parent() };
+        if (layer) {
             source.destination = resolve(layer->FirstTarget());
-            source.role        = PictureRole::ChainCard;
-            routeBackground(source, compose);
+            source.role = PictureRole::ChainCard;
+        } else {
+            source.destination = SpecTex_Default;
+            source.role = PictureRole::PlainCard;
         }
+        if (compose) source.camera = m_active_camera_key;
         drawNode(source);
         if (layer == nullptr || compose) return;
         for (const auto& overlay : layer->CardOverlays()) {
             if (overlay == nullptr) continue;
-            DrawSource paint;
-            paint.node            = overlay.get();
-            paint.visibility_node = overlay.get();
-            paint.image_id        = node->ID();
-            paint.redirect_from   = node->Parent();
-            paint.destination     = source.destination;
+            DrawSource paint { .node = overlay.get(), .visibility_node = overlay.get(), .image_id = node->ID(),
+                               .destination = source.destination, .redirect_from = node->Parent() };
             drawNode(paint);
         }
     }
@@ -814,6 +813,19 @@ private:
         return ! scene_output;
     }
 
+    void selectCamera(DrawPass::Desc& desc, const Route& route, const BackgroundCopy& background) const {
+        desc.camera_override = background.camera;
+        if (!m_reflection_pass) return;
+        const auto& camera_name = desc.camera_override.empty() ? desc.node->Camera() : desc.camera_override;
+        const auto camera = m_scene.cameras.find(camera_name);
+        const bool active = camera != m_scene.cameras.end() && camera->second.get() == m_scene.activeCamera;
+        if (route.dest == kReflectionTarget || active) {
+            // The mirrored camera reverses world winding and WE keeps the same front
+            // face (reflection-cull-v7 with ordinary-cull-v1): no flip here.
+            desc.camera_override = std::string(kReflectionCamera);
+        }
+    }
+
     void emitPass(const DrawSource& source, std::size_t submesh, uint32_t slot,
                   const SceneMaterial& material, const Route& route, bool first_route) {
         DrawPass::Desc desc;
@@ -822,15 +834,8 @@ private:
         desc.node            = source.node;
         desc.visibility_node = source.visibility_node;
         desc.output          = route.dest;
-        desc.camera_override = route.camera;
-        const auto camera_name = route.camera.empty() ? source.node->Camera() : route.camera;
-        const auto camera = m_scene.cameras.find(camera_name);
-        if (m_reflection_pass && (route.dest == kReflectionTarget ||
-            (camera != m_scene.cameras.end() && camera->second.get() == m_scene.activeCamera))) {
-            // The mirrored camera reverses world winding and WE keeps the same front
-            // face (reflection-cull-v7 with ordinary-cull-v1): no flip here.
-            desc.camera_override=std::string(kReflectionCamera);
-        }
+        const auto background = backgroundFor(source, material, route);
+        selectCamera(desc, route, background);
         desc.submesh_index   = submesh;
         desc.material_slot   = slot;
         desc.force_single_sample = m_postprocessing;
@@ -864,7 +869,7 @@ private:
                 links.emplace_back(static_cast<uint32_t>(i), static_cast<i32>(ParseLinkTex(name)));
                 continue;
             }
-            const std::string key = resolve(source.sampledTexture(name));
+            const std::string key = resolve(background.sampledTexture(name));
             if(m_reflection_pass && key==kReflectionTarget && route.dest==kReflectionTarget) {
                 // The native reflection attachment is not simultaneously bound
                 // as an SRV: reads return zero, including alpha. General scene
