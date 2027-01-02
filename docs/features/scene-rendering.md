@@ -898,6 +898,8 @@ buffers where it stands among the effect's passes, so a simulation carries its s
 next. If the second buffer is reusable and the next pass writes it before any read,
 one copy into the first suffices. A unique second buffer needs both halves of the
 exchange because its writer may leave some or all of the swapped picture visible.
+The temporary follows the same size rule as the destination. When a text card
+grows, the exchange keeps its full detail. Explicit buffer dimensions stay fixed.
 A layer's colour blend
 mode mixes it with the screen behind it through Wallpaper Engine's passthrough
 material, the layer's last step; the passthrough takes the layer as its first pass
