@@ -177,8 +177,7 @@ extension PanelController {
         if workshop.declinedTranslationText != typed { workshop.declinedTranslationText = nil }
       }
       workshop.kind = kind
-      workshop.sort = sort
-      workshop.sortBeforeSearch = sortBeforeSearch
+      workshop.sorting = WorkshopSortSelection(current: sort, beforeSearch: sortBeforeSearch)
       workshop.tags = tags
       workshop.excludedTags = excludedTags
       workshop.search()
@@ -195,7 +194,11 @@ extension PanelController {
     let changesSearchScope = source.isAuthor || workshop.source.isAuthor || source == .following
     let leavingFollowing = workshop.source == .following && source != .following
     workshop.open(source, leavingAt: offset)
-    if changesSearchScope { workshopBrowser.resetSearchDraft() }
+    if changesSearchScope {
+      workshopBrowser.resetSearchDraft()
+    } else if source.usesSteamSearch {
+      workshopBrowser.updateSearchSort(in: source)
+    }
     if leavingFollowing { workshopBrowser.readSubscriptionsOnce() }
   }
 
@@ -235,10 +238,6 @@ extension PanelController {
     try await run(.immediate) {
       workshop.browseSearchText = id
       workshop.searchTranslation = nil
-      if let previous = workshop.sortBeforeSearch {
-        workshop.sort = previous
-        workshop.sortBeforeSearch = nil
-      }
       workshop.kind = .all
       openWorkshopSource(.browse)
     }

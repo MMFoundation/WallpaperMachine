@@ -222,6 +222,10 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
     XCTAssertEqual(panel.workshop.committedQuery?.sort, .newest)
     let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
     XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.trendingYear.rawValue)
+    try await panel.controller.openWorkshop(.browse)
+    try await loaded(panel)
+    XCTAssertEqual(model.sort, .newest, "the same keyword search keeps its manual order across tabs")
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .newest)
     let reopened = WorkshopBrowserModel(controller: panel.controller)
     XCTAssertEqual(reopened.sort, .newest)
     reopened.clearSearchAndFilters()
@@ -230,6 +234,30 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
     XCTAssertEqual(reopened.sort, .trendingYear)
     XCTAssertEqual(panel.workshop.committedQuery?.sort, .trendingYear)
     XCTAssertTrue(panel.workshop.tags.isEmpty)
+  }
+
+  func testItemIDBecomesAKeywordOnlyWhileBrowsingCollections() async throws {
+    let panel = try makePanel()
+    panel.workshop.sort = .popular
+    panel.workshop.searchText = "3632513108"
+    let model = panel.controller.workshopBrowser
+    XCTAssertEqual(model.sort, .popular)
+
+    try await panel.controller.openWorkshop(.collections)
+    try await loaded(panel)
+    XCTAssertEqual(model.sort, .relevance)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .relevance)
+    let request = try XCTUnwrap(WorkshopBrowseProtocol.requests.last)
+    XCTAssertEqual(WorkshopBrowseProtocol.values("browsesort", in: request), "textsearch")
+    model.choose(sort: .newest)
+    try await waitFor { panel.workshop.committedQuery?.sort == .newest }
+    let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
+    XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.popular.rawValue)
+
+    try await panel.controller.openWorkshop(.browse)
+    XCTAssertEqual(model.sort, .popular)
+    XCTAssertEqual(panel.workshop.sort, .popular)
+    panel.workshop.cancelSearch()
   }
 
   func testAuthorSearchAndBackPreserveTheOrderToRestoreFromAKeywordSearch() async throws {

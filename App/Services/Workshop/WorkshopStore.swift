@@ -91,10 +91,11 @@ final class WorkshopStore {
   /// panel keeps it too.
   var declinedTranslationText: String?
   var kind: WorkshopKind = .all
-  var sort: WorkshopSort = .trendingYear
-  /// A keyword search has its own temporary order. Keep the browse order across panel windows
-  /// and persist only that order, since the search text itself does not survive a relaunch.
-  var sortBeforeSearch: WorkshopSort?
+  var sorting = WorkshopSortSelection()
+  var sort: WorkshopSort {
+    get { sorting.current }
+    set { sorting.current = newValue }
+  }
   var tags: [String] = []
   var excludedTags: [String] = WorkshopStore.defaultExcludedTags
   /// Wallpaper Engine's own defaults: the sidebar lists every Type, Age rating, Resolution and
@@ -1209,7 +1210,7 @@ final class WorkshopStore {
 
   private func persistBrowseFilters() {
     let value: [String: Any] = [
-      "sort": (sortBeforeSearch ?? sort).rawValue, "tags": tags, "excludedTags": excludedTags,
+      "sort": sorting.browsing.rawValue, "tags": tags, "excludedTags": excludedTags,
     ]
     defaults.set(value, forKey: Self.browseFiltersKey)
   }
@@ -1238,6 +1239,7 @@ final class WorkshopStore {
     }
     source = next
     if next.isAuthor { authorSearchText = "" }
+    sorting.update(for: browseSearchText, in: next)
     selectedItem = nil
     search()
   }

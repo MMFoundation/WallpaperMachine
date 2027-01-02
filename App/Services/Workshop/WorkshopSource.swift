@@ -65,6 +65,26 @@ enum WorkshopSource: Hashable, Sendable {
     }
 }
 
+/// The draft and the submitted search use the same rule when text or its source changes.
+/// Keep a manual search order until the field is cleared or becomes an item lookup.
+struct WorkshopSortSelection: Equatable, Sendable {
+    var current: WorkshopSort = .trendingYear
+    var beforeSearch: WorkshopSort?
+    var browsing: WorkshopSort { beforeSearch ?? current }
+
+    mutating func update(for text: String, in source: WorkshopSource) {
+        guard source.usesSteamSearch else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty || source.lookupID(in: typed) != nil {
+            current = browsing
+            beforeSearch = nil
+        } else if beforeSearch == nil {
+            beforeSearch = current
+            current = .relevance
+        }
+    }
+}
+
 /// The orders Steam offers a favorites list in, as its own `sortmethod` values.
 enum WorkshopFavoritesOrder: String, CaseIterable, Identifiable, Sendable {
     case dateFavorited = "subscriptiondate"

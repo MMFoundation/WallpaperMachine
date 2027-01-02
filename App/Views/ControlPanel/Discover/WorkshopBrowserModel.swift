@@ -24,8 +24,8 @@ final class WorkshopBrowserModel {
 
   /// The search field's text. Edit it through `edit(text:)`.
   private(set) var text: String
-  private(set) var sort: WorkshopSort
-  private var sortBeforeSearch: WorkshopSort?
+  private var sorting: WorkshopSortSelection
+  var sort: WorkshopSort { sorting.current }
   private(set) var filters: WorkshopFilterDraft
 
   // MARK: Page state
@@ -95,8 +95,7 @@ final class WorkshopBrowserModel {
     self.controller = controller
     let workshop = controller.workshop
     text = workshop.searchText
-    sort = workshop.sort
-    sortBeforeSearch = workshop.sortBeforeSearch
+    sorting = workshop.sorting
     filters = WorkshopFilterDraft(tags: workshop.tags, excludedTags: workshop.excludedTags)
     previews = WorkshopPreviewCoordinator(images: controller.images)
   }
@@ -109,7 +108,8 @@ final class WorkshopBrowserModel {
     let old = text
     guard new != old else { return }
     let source = controller.workshop.source
-    setSearchText(new, in: source)
+    text = new
+    updateSearchSort(in: source)
     pendingSearch?.cancel()
     pendingSearch = nil
     if source.isAuthor {
@@ -124,21 +124,9 @@ final class WorkshopBrowserModel {
     }
   }
 
-  /// Entering a keyword search selects Relevance once. A manual choice then lasts until the
-  /// field is cleared or replaced by an item lookup. An author's local search has its own field.
-  private func setSearchText(_ new: String, in source: WorkshopSource) {
-    text = new
-    guard source.usesSteamSearch else { return }
-    let typed = new.trimmingCharacters(in: .whitespacesAndNewlines)
-    if typed.isEmpty || source.lookupID(in: typed) != nil {
-      if let previous = sortBeforeSearch {
-        sort = previous
-        sortBeforeSearch = nil
-      }
-    } else if sortBeforeSearch == nil {
-      sortBeforeSearch = sort
-      sort = .relevance
-    }
+  /// On a tab change the field may hold a newer draft than the query the store just opened.
+  func updateSearchSort(in source: WorkshopSource) {
+    sorting.update(for: text, in: source)
   }
 
   func resetSearchDraft() {
@@ -146,8 +134,7 @@ final class WorkshopBrowserModel {
     pendingSearch = nil
     let workshop = controller.workshop
     text = workshop.searchText
-    sort = workshop.sort
-    sortBeforeSearch = workshop.sortBeforeSearch
+    sorting = workshop.sorting
   }
 
   private func searchAfterPause() {
@@ -167,8 +154,7 @@ final class WorkshopBrowserModel {
     let author = controller.workshop.source.authorID
     if author != nil, text != controller.workshop.searchText { scrollToTop() }
     let text = text
-    let sort = sort
-    let sortBeforeSearch = sortBeforeSearch
+    let sorting = sorting
     let tags = filters.tags
     let excluded = filters.excludedTags
     return controller.launch(
@@ -176,7 +162,8 @@ final class WorkshopBrowserModel {
     ) { [controller] in
       guard controller.workshop.source.authorID == author else { return }
       try await controller.searchWorkshop(
-        text: text, sort: sort, sortBeforeSearch: sortBeforeSearch, tags: tags, excludedTags: excluded)
+        text: text, sort: sorting.current, sortBeforeSearch: sorting.beforeSearch,
+        tags: tags, excludedTags: excluded)
     }
   }
 
@@ -198,7 +185,7 @@ final class WorkshopBrowserModel {
   }
 
   func choose(sort new: WorkshopSort) {
-    sort = new
+    sorting.current = new
     search()
   }
 
@@ -323,7 +310,8 @@ final class WorkshopBrowserModel {
   func clearSearchAndFilters() {
     pendingSearch?.cancel()
     pendingSearch = nil
-    setSearchText("", in: controller.workshop.source)
+    text = ""
+    updateSearchSort(in: controller.workshop.source)
     filters.clear()
     search()
   }
@@ -351,7 +339,8 @@ final class WorkshopBrowserModel {
   func lookUp(itemID id: String) -> Task<Void, Never> {
     pendingSearch?.cancel()
     pendingSearch = nil
-    setSearchText(id, in: .browse)
+    text = id
+    updateSearchSort(in: .browse)
     scrollToTop()
     return controller.launch(
       PanelActionCoordinator.key("workshopSearch"), policy: .latestWins
