@@ -91,6 +91,12 @@ trending window. Steam's public browse page has no "most voted" sort and silentl
 treats unknown `browsesort` values as trending, so none is offered. Wallpaper Engine's
 "mobile compatible" box has no Steam tag behind it, so it is not offered either.
 
+On Wallpapers and Collections, entering keywords switches the sort to **Relevance**.
+You can choose another order while searching. Clearing the field restores the order
+you used before the search, even if you changed the sort several times. Only the
+browsing order is saved across app launches. Looking up a wallpaper by link or ID
+and searching an author's wallpapers leave that preference alone.
+
 ### Removing a downloaded wallpaper
 
 An installed wallpaper's Steam Workshop inspector leads with **Apply wallpaper**

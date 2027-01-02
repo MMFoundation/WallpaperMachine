@@ -24,7 +24,8 @@ final class WorkshopBrowserModel {
 
   /// The search field's text. Edit it through `edit(text:)`.
   private(set) var text: String
-  private(set) var sort: WorkshopSort
+  private var sorting: WorkshopSortSelection
+  var sort: WorkshopSort { sorting.current }
   private(set) var filters: WorkshopFilterDraft
 
   // MARK: Page state
@@ -94,7 +95,7 @@ final class WorkshopBrowserModel {
     self.controller = controller
     let workshop = controller.workshop
     text = workshop.searchText
-    sort = workshop.sort
+    sorting = workshop.sorting
     filters = WorkshopFilterDraft(tags: workshop.tags, excludedTags: workshop.excludedTags)
     previews = WorkshopPreviewCoordinator(images: controller.images)
   }
@@ -106,10 +107,12 @@ final class WorkshopBrowserModel {
   func edit(text new: String) {
     let old = text
     guard new != old else { return }
+    let source = controller.workshop.source
     text = new
+    updateSearchSort(in: source)
     pendingSearch?.cancel()
     pendingSearch = nil
-    if controller.workshop.source.isAuthor {
+    if source.isAuthor {
       searchAfterPause()
       return
     }
@@ -121,10 +124,17 @@ final class WorkshopBrowserModel {
     }
   }
 
-  func resetSearchText() {
+  /// On a tab change the field may hold a newer draft than the query the store just opened.
+  func updateSearchSort(in source: WorkshopSource) {
+    sorting.update(for: text, in: source)
+  }
+
+  func resetSearchDraft() {
     pendingSearch?.cancel()
     pendingSearch = nil
-    text = controller.workshop.searchText
+    let workshop = controller.workshop
+    text = workshop.searchText
+    sorting = workshop.sorting
   }
 
   private func searchAfterPause() {
@@ -144,15 +154,14 @@ final class WorkshopBrowserModel {
     let author = controller.workshop.source.authorID
     if author != nil, text != controller.workshop.searchText { scrollToTop() }
     let text = text
-    let sort = sort
+    let sorting = sorting
     let tags = filters.tags
     let excluded = filters.excludedTags
     return controller.launch(
       PanelActionCoordinator.key("workshopSearch", id: author), policy: .latestWins
     ) { [controller] in
       guard controller.workshop.source.authorID == author else { return }
-      try await controller.searchWorkshop(
-        text: text, sort: sort, tags: tags, excludedTags: excluded)
+      try await controller.searchWorkshop(text: text, sorting: sorting, tags: tags, excludedTags: excluded)
     }
   }
 
@@ -174,7 +183,7 @@ final class WorkshopBrowserModel {
   }
 
   func choose(sort new: WorkshopSort) {
-    sort = new
+    sorting.current = new
     search()
   }
 
@@ -300,6 +309,7 @@ final class WorkshopBrowserModel {
     pendingSearch?.cancel()
     pendingSearch = nil
     text = ""
+    updateSearchSort(in: controller.workshop.source)
     filters.clear()
     search()
   }
@@ -328,6 +338,7 @@ final class WorkshopBrowserModel {
     pendingSearch?.cancel()
     pendingSearch = nil
     text = id
+    updateSearchSort(in: .browse)
     scrollToTop()
     return controller.launch(
       PanelActionCoordinator.key("workshopSearch"), policy: .latestWins
@@ -383,7 +394,6 @@ final class WorkshopBrowserModel {
       let offset = try await controller.workshopGoBack()
       guard let self else { return }
       let workshop = controller.workshop
-      sort = workshop.sort
       filters = WorkshopFilterDraft(
         tags: workshop.tags, excludedTags: workshop.excludedTags,
         hideInstalled: filters.hideInstalled)

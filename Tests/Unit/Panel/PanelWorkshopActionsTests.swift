@@ -227,6 +227,20 @@ final class PanelWorkshopActionsTests: MediaPanelTestCase {
     XCTAssertFalse(controller.workshopBrowser.hasPendingSearch, "the typing that waited is superseded")
   }
 
+  func testLookingUpAnItemFromInstalledEndsTheTemporarySearchOrder() async throws {
+    let panel = try makePanel()
+    let model = panel.controller.workshopBrowser
+    model.edit(text: OfflineProtocol.changedLayoutSearch)
+    await model.search().value
+    try await waitFor { !panel.workshop.isLoading && panel.workshop.hasLoaded }
+    XCTAssertEqual(model.sort, .relevance)
+
+    await model.lookUp(itemID: OfflineProtocol.itemID).value
+    try await waitFor { panel.controller.workshopBrowse.isLookup }
+    XCTAssertEqual(model.sort, .trendingYear)
+    XCTAssertEqual(panel.workshop.sort, .trendingYear)
+  }
+
   /// The page says a list may be incomplete only while the grid shows one found from the links of a
   /// page whose markup changed, and not once another list has taken its place.
   func testTheStateFlagsAListFoundFromAPageSteamChanged() async throws {

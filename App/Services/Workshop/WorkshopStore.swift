@@ -16,9 +16,7 @@ struct WorkshopQuery: Hashable, Sendable {
   /// The words as typed when `text` is their English translation; Steam never sees it.
   var translation: WorkshopSearchTranslation? = nil
 
-  /// The Workshop item a pasted link or id names. Only the wallpapers list takes it: the
-  /// other sources read `text` as words to search for.
-  var itemID: String? { source == .browse ? WorkshopLink.itemID(in: text) : nil }
+  var itemID: String? { source.lookupID(in: text) }
   var searchesAuthor: Bool { source.isAuthor && !text.isEmpty }
 }
 
@@ -93,7 +91,11 @@ final class WorkshopStore {
   /// panel keeps it too.
   var declinedTranslationText: String?
   var kind: WorkshopKind = .all
-  var sort: WorkshopSort = .trendingYear
+  var sorting = WorkshopSortSelection()
+  var sort: WorkshopSort {
+    get { sorting.current }
+    set { sorting.current = newValue }
+  }
   var tags: [String] = []
   var excludedTags: [String] = WorkshopStore.defaultExcludedTags
   /// Wallpaper Engine's own defaults: the sidebar lists every Type, Age rating, Resolution and
@@ -201,7 +203,7 @@ final class WorkshopStore {
   @ObservationIgnored let service: WorkshopService
   @ObservationIgnored let defaults: UserDefaults
   nonisolated static let concurrentDownloadsKey = "WallpaperMachine.concurrentDownloads"
-  /// The sort and filters of the last search, kept across launches (and so across updates).
+  /// The browse order and filters, kept across launches (and so across updates).
   static let browseFiltersKey = "WallpaperMachine.workshopBrowseFilters"
   var username = ""
   private var rememberTypedSession = true
@@ -1207,7 +1209,9 @@ final class WorkshopStore {
   }
 
   private func persistBrowseFilters() {
-    let value: [String: Any] = ["sort": sort.rawValue, "tags": tags, "excludedTags": excludedTags]
+    let value: [String: Any] = [
+      "sort": sorting.browsing.rawValue, "tags": tags, "excludedTags": excludedTags,
+    ]
     defaults.set(value, forKey: Self.browseFiltersKey)
   }
 
@@ -1235,6 +1239,7 @@ final class WorkshopStore {
     }
     source = next
     if next.isAuthor { authorSearchText = "" }
+    sorting.update(for: browseSearchText, in: next)
     selectedItem = nil
     search()
   }

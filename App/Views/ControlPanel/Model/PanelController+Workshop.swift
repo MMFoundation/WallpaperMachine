@@ -145,6 +145,17 @@ extension PanelController {
 
   // MARK: Browsing
 
+  /// A caller choosing an explicit sort overrides the default for this search.
+  func searchWorkshop(
+    text: String, sort: WorkshopSort, tags: [String], excludedTags: [String],
+    kind: WorkshopKind = .all
+  ) async throws {
+    var sorting = workshop.sorting
+    sorting.update(for: text, in: workshop.source)
+    sorting.current = sort
+    try await searchWorkshop(text: text, sorting: sorting, tags: tags, excludedTags: excludedTags, kind: kind)
+  }
+
   /// Searches Steam: stores the query and starts it afresh from the first page. A repeat while a
   /// search is pending should use `.latestWins`, so the newest search is the one on show.
   ///
@@ -157,7 +168,7 @@ extension PanelController {
   /// A search whose typing pause or translation ends after the window closed is dropped, so
   /// nothing reads Steam again for a closed panel.
   func searchWorkshop(
-    text: String, sort: WorkshopSort, tags: [String], excludedTags: [String],
+    text: String, sorting: WorkshopSortSelection, tags: [String], excludedTags: [String],
     kind: WorkshopKind = .all
   ) async throws {
     guard text.count <= Self.maxTextLength, tags.count <= 32, tags.allSatisfy({ $0.count <= 128 }),
@@ -177,7 +188,10 @@ extension PanelController {
         if workshop.declinedTranslationText != typed { workshop.declinedTranslationText = nil }
       }
       workshop.kind = kind
-      workshop.sort = sort
+      // A queued search can outlive a tab change, even while waiting for an earlier translation.
+      var submitted = sorting
+      submitted.update(for: typed, in: workshop.source)
+      workshop.sorting = submitted
       workshop.tags = tags
       workshop.excludedTags = excludedTags
       workshop.search()
@@ -194,7 +208,11 @@ extension PanelController {
     let changesSearchScope = source.isAuthor || workshop.source.isAuthor || source == .following
     let leavingFollowing = workshop.source == .following && source != .following
     workshop.open(source, leavingAt: offset)
-    if changesSearchScope { workshopBrowser.resetSearchText() }
+    if changesSearchScope {
+      workshopBrowser.resetSearchDraft()
+    } else if source.usesSteamSearch {
+      workshopBrowser.updateSearchSort(in: source)
+    }
     if leavingFollowing { workshopBrowser.readSubscriptionsOnce() }
   }
 
@@ -226,8 +244,8 @@ extension PanelController {
 
   /// Installed's **Show in Steam Workshop**, for a Workshop link or id that is not installed:
   /// Discover with the wallpapers list showing that one item, as pasting its link into the search
-  /// field does. The sort and the filters stay as they were; an item asked for by name ignores
-  /// them. `id` is a Workshop id that names its item alone (`WorkshopLink.isBareItemID(_:)`),
+  /// field does. A lookup ends any keyword search and keeps the browsing order and filters.
+  /// `id` is a Workshop id that names its item alone (`WorkshopLink.isBareItemID(_:)`),
   /// since the search field it is put in looks up nothing shorter; Installed offers no other.
   func lookUpWorkshopItem(id: String) async throws {
     guard WorkshopLink.isBareItemID(id) else { throw InvalidControlValue() }
@@ -249,7 +267,7 @@ extension PanelController {
     var offset: Double?
     try await run(.immediate) {
       offset = workshop.back()
-      workshopBrowser.resetSearchText()
+      workshopBrowser.resetSearchDraft()
     }
     return offset
   }

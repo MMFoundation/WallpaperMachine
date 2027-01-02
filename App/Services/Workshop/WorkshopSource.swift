@@ -29,6 +29,11 @@ enum WorkshopSource: Hashable, Sendable {
     var usesSteamSearch: Bool { self == .browse || self == .collections }
     var isSearchable: Bool { isAuthor || usesSteamSearch }
 
+    /// Only Wallpapers treats an item link or ID as a direct lookup. Other lists search it as text.
+    func lookupID(in text: String) -> String? {
+        self == .browse ? WorkshopLink.itemID(in: text) : nil
+    }
+
     /// The name the panel knows it by.
     var key: String {
         switch self {
@@ -56,6 +61,26 @@ enum WorkshopSource: Hashable, Sendable {
         case .collection(_, let title): title
         case .creator(_, let name): name
         default: nil
+        }
+    }
+}
+
+/// The draft and the submitted search use the same rule when text or its source changes.
+/// Keep a manual search order until the field is cleared or becomes an item lookup.
+struct WorkshopSortSelection: Equatable, Sendable {
+    var current: WorkshopSort = .trendingYear
+    var beforeSearch: WorkshopSort?
+    var browsing: WorkshopSort { beforeSearch ?? current }
+
+    mutating func update(for text: String, in source: WorkshopSource) {
+        guard source.usesSteamSearch else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if typed.isEmpty || source.lookupID(in: typed) != nil {
+            current = browsing
+            beforeSearch = nil
+        } else if beforeSearch == nil {
+            beforeSearch = current
+            current = .relevance
         }
     }
 }

@@ -141,6 +141,32 @@ final class WorkshopSearchTranslationTests: MediaPanelTestCase {
     XCTAssertEqual(backend.translations.count, translated, "nothing is translated again")
   }
 
+  func testQueuedItemLookupUsesKeywordOrderIfCollectionsOpensDuringTranslation() async throws {
+    let panel = try makePanel()
+    panel.workshop.sort = .popular
+    let model = panel.controller.workshopBrowser
+    backend.holdsTranslations = true
+    defer { backend.releaseTranslations() }
+    model.edit(text: "猫")
+    model.search()
+    try await waitFor { self.backend.heldCount == 1 }
+
+    let id = "3632513108"
+    model.edit(text: id)
+    let queued = model.search()
+    try await panel.controller.openWorkshop(.collections)
+    XCTAssertEqual(model.sort, .relevance)
+    backend.releaseTranslations()
+    await queued.value
+    try await loaded(panel)
+    XCTAssertEqual(panel.workshop.committedQuery?.text, id)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .relevance)
+    let request = try XCTUnwrap(WorkshopBrowseProtocol.requests.last)
+    XCTAssertEqual(WorkshopBrowseProtocol.values("browsesort", in: request), "textsearch")
+    let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
+    XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.popular.rawValue)
+  }
+
   func testASearchShowsAsSearchingWhileItIsTranslated() async throws {
     let panel = try makePanel()
     let controller = panel.controller

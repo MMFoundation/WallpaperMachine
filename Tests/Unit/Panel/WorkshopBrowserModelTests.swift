@@ -98,6 +98,8 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
     try await waitFor { panel.workshop.searchText == "na" }
     try await loaded(panel)
     XCTAssertEqual(searchTexts(), ["na"], "one search, for the newest text")
+    let request = try XCTUnwrap(WorkshopBrowseProtocol.requests.last)
+    XCTAssertEqual(WorkshopBrowseProtocol.values("browsesort", in: request), "textsearch")
     XCTAssertFalse(model.hasPendingSearch)
   }
 
@@ -110,6 +112,7 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
 
     model.edit(text: link)
     try await waitFor { panel.workshop.searchText == link }
+    XCTAssertEqual(model.sort, .trendingYear, "a direct lookup does not start a keyword search")
     XCTAssertTrue(sleeper.requested.isEmpty, "a pasted link starts no pause")
 
     model.edit(text: "")
@@ -136,6 +139,7 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
 
     try await model.search().value
     XCTAssertEqual(panel.workshop.searchText, "3632513108", "Return sends the id")
+    XCTAssertEqual(model.sort, .trendingYear)
   }
 
   func testAShortNumberAndPastedWordsGetThePause() async throws {
@@ -167,6 +171,113 @@ final class WorkshopBrowserModelTests: MediaPanelTestCase {
   }
 
   // MARK: Sort, filters, refresh
+
+  func testKeywordSearchUsesRelevanceAndClearingRestoresTheBrowseOrder() async throws {
+    let panel = try makePanel()
+    let model = panel.controller.workshopBrowser
+    let sleeper = ManualSleeper()
+    model.sleep = sleeper.closure
+    defer { sleeper.fireAll() }
+    model.choose(sort: .popular)
+    try await loaded(panel)
+
+    model.edit(text: "原神")
+    XCTAssertEqual(model.sort, .relevance)
+    await model.search().value
+    try await loaded(panel)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .relevance)
+    let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
+    XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.popular.rawValue)
+
+    model.edit(text: "forest")
+    await model.search().value
+    try await loaded(panel)
+    model.edit(text: "")
+    XCTAssertEqual(model.sort, .popular)
+    await sleeper.waitUntilPending(1)
+    sleeper.fireNext()
+    try await waitFor { panel.workshop.searchText.isEmpty }
+    try await loaded(panel)
+    XCTAssertEqual(searchTexts(), ["", "原神", "forest", ""])
+    XCTAssertEqual(
+      WorkshopBrowseProtocol.requests.compactMap { WorkshopBrowseProtocol.values("browsesort", in: $0) },
+      ["totaluniquesubscribers", "textsearch", "textsearch", "totaluniquesubscribers"])
+  }
+
+  func testManualOrderDuringCollectionSearchLastsUntilClear() async throws {
+    let panel = try makePanel()
+    let model = panel.controller.workshopBrowser
+    try await panel.controller.openWorkshop(.collections)
+    try await loaded(panel)
+    model.edit(text: "mountains")
+    await model.search().value
+    try await loaded(panel)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .relevance)
+
+    model.choose(sort: .newest)
+    try await waitFor { panel.workshop.committedQuery?.sort == .newest }
+    model.setRequired("Approved", true)
+    try await waitFor { panel.workshop.tags == ["Approved"] }
+    try await loaded(panel)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .newest)
+    let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
+    XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.trendingYear.rawValue)
+    try await panel.controller.openWorkshop(.browse)
+    try await loaded(panel)
+    XCTAssertEqual(model.sort, .newest, "the same keyword search keeps its manual order across tabs")
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .newest)
+    let reopened = WorkshopBrowserModel(controller: panel.controller)
+    XCTAssertEqual(reopened.sort, .newest)
+    reopened.clearSearchAndFilters()
+    try await waitFor { panel.workshop.searchText.isEmpty }
+    try await loaded(panel)
+    XCTAssertEqual(reopened.sort, .trendingYear)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .trendingYear)
+    XCTAssertTrue(panel.workshop.tags.isEmpty)
+  }
+
+  func testItemIDBecomesAKeywordOnlyWhileBrowsingCollections() async throws {
+    let panel = try makePanel()
+    panel.workshop.sort = .popular
+    panel.workshop.searchText = "3632513108"
+    let model = panel.controller.workshopBrowser
+    XCTAssertEqual(model.sort, .popular)
+
+    try await panel.controller.openWorkshop(.collections)
+    try await loaded(panel)
+    XCTAssertEqual(model.sort, .relevance)
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .relevance)
+    let request = try XCTUnwrap(WorkshopBrowseProtocol.requests.last)
+    XCTAssertEqual(WorkshopBrowseProtocol.values("browsesort", in: request), "textsearch")
+    model.choose(sort: .newest)
+    try await waitFor { panel.workshop.committedQuery?.sort == .newest }
+    let saved = panel.defaults.dictionary(forKey: WorkshopStore.browseFiltersKey)
+    XCTAssertEqual(saved?["sort"] as? String, WorkshopSort.popular.rawValue)
+
+    try await panel.controller.openWorkshop(.browse)
+    XCTAssertEqual(model.sort, .popular)
+    XCTAssertEqual(panel.workshop.sort, .popular)
+    panel.workshop.cancelSearch()
+  }
+
+  func testAuthorSearchAndBackPreserveTheOrderToRestoreFromAKeywordSearch() async throws {
+    let panel = try makePanel()
+    let model = panel.controller.workshopBrowser
+    model.edit(text: "ocean")
+    await model.search().value
+    try await loaded(panel)
+    try await panel.controller.openWorkshopAuthor(id: "76561198000000001", name: "Author")
+    model.edit(text: "waves")
+    await model.search().value
+    await model.goBack().value
+    XCTAssertEqual(model.text, "ocean")
+    XCTAssertEqual(model.sort, .relevance)
+    model.edit(text: "  \n")
+    await model.search().value
+    try await loaded(panel)
+    XCTAssertEqual(panel.workshop.committedQuery?.text, "")
+    XCTAssertEqual(panel.workshop.committedQuery?.sort, .trendingYear)
+  }
 
   func testASortAFilterAndRefreshEachSearchAtOnceWithTheDraft() async throws {
     let panel = try makePanel()
