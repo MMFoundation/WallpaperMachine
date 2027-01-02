@@ -3026,8 +3026,15 @@ When `WALLPAPER_MACHINE_HEAP_ALIASING` is enabled (the default), eligible transi
 targets whose live pass intervals do not overlap across different shapes are placed on
 a shared `MTLHeap` (`MTLHeapTypePlacement`), even across mismatched dimensions and
 formats. After compilation, compiled `MTLLibrary` objects are released while built
-`MTLRenderPipelineState` objects remain cached, and `CAMetalLayer` uses double
-buffering (`maximumDrawableCount = 2`).
+`MTLRenderPipelineState` objects remain cached.
+
+A desktop scene keeps Metal's default limit of three drawables. With two, acquiring
+the next drawable can stall for hundreds of milliseconds during Stage Manager
+and Mission Control transitions, even when GPU work finishes on time. The third
+slot leaves room to present during a transition. Display synchronization, the
+frame-rate ceiling and the render loop are unchanged. The pool can use up to
+one extra display-sized image (four bytes per pixel in SDR, eight in EDR).
+Suspension still releases the spare drawables as described below.
 
 While running, static images and retained non-heap render targets unused for 60 consecutive
 frames transition to `MTLPurgeableStateVolatile`

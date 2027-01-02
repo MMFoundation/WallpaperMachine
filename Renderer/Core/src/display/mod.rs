@@ -269,7 +269,9 @@ impl DisplayDesc {
             f64::from(self.width),
             f64::from(self.height),
         ));
-        layer.setMaximumDrawableCount(2);
+        // Keep Metal's default pool of three. During a Stage Manager or Mission
+        // Control transition the compositor can hold a drawable while the
+        // renderer needs the others to keep presenting at the display cadence.
         // SAFETY: the constant is a valid colour space name owned by CoreGraphics.
         let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
         layer.setColorspace(srgb.as_deref());
